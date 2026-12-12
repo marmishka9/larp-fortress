@@ -28,3 +28,15 @@ WIP: один агент — одна задача. Батч — не больш
 
 Задачи создаются оркестратором перед этапом, по одной YAML-задаче на файл в
 `tasks/M<N>/`. Доска обновляется после каждого батча.
+
+## Этап 1 — Скелет ядра
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M1-ECS-01 | ECS-обёртки и пулы | done | m1-wave-1 | `src/core/ecs/**` |
+| M1-TASKS-01 | Пул потоков и граф | done | m1-wave-1 | `src/core/tasks/**` |
+| M1-TIME-01 | Тик и календарь | done | m1-wave-1 | `src/core/time/**` |
+| M1-EVENTS-01 | Шина событий | in_progress | m1-wave-2 | `src/core/events/**` |
+| M1-RNG-01 | RNG и фазы | done | m1-wave-2 | `src/core/rng/**` |
+| M1-PROF-01 | Профилирование | in_progress | m1-wave-2 | `src/core/prof/**` |
+| M1-TESTS-01 | Интеграция ядра | draft | m1-wave-3 | `tests/integration/core/**` |

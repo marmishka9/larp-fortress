@@ -48,7 +48,7 @@
 
 | Уровень | Контракты | Правило изменения |
 |---|---|---|
-| `provisional` (M2-гейт) | `core`, `data`, `world`, `sim` | Остаются provisional до гейта M2. До гейта допустимы ломающие правки отдельной задачей архитектора + пересборка зон. После M2 гейта замораживаются: только задача архитектора + перезапуск затронутых задач с новым baseline |
+| `provisional` (M2-гейт) | `core`, `data` (v0.2), `world`, `sim` | Остаются provisional до гейта M2. До гейта допустимы ломающие правки отдельной задачей архитектора + пересборка зон. После M2 гейта замораживаются: только задача архитектора + перезапуск затронутых задач с новым baseline |
 | `provisional` | остальные | Можно менять без перезапуска, если сигнатуры не ломаются; пересборка зон обязательна |
 
 Уровень указан в шапке каждого заголовка. Это компромисс: горячие контракты
@@ -56,7 +56,9 @@
 версионируемыми, чтобы не сжигать батчи на каждой правке. До M2 ни один
 контракт не считается frozen: заглушки T0.9 ещё не покрывают поведение, а
 `data`/`industry` уже получили borrowed `Impl` (зона B) и могут меняться без
-перезапуска задач.
+перезапуска задач. `data` сейчас **v0.2** (DF-grounded body/material/creature/
+recipe/machine/faction + syndrome/interaction/plant), но по-прежнему
+provisional до M2.
 
 ---
 
@@ -208,25 +210,28 @@ struct Clock {
 
 ---
 
-## 3. data.hpp (provisional до M2; заголовок правит зона B)
-
-> Шапка `data.hpp` пока помечена `FROZEN`; зона B должна синхронизировать её с
-> политикой §1.1 (`provisional` до M2). Остальное содержимое уже v0.1.
+## 3. data.hpp v0.2 (provisional до M2; заголовок правит зона B)
 
 Дефы и реестр. Все записи неизменяемы после загрузки; `key` — строка только на
 границе, в горячем коде — `(DefKind, DefId)`. `DefId` стабилен только внутри
 своего namespace; полный ключ — `namespace:name`. `Registry` — borrowed-вид на
 состояние, которым владеет data-модуль (`const Impl*`): handle копируется, но
-дефы и таблицы контракт не освобождает.
+дефы и таблицы контракт не освобождает. v0.2 добавляет DF-композицию тела,
+атаки/физиологию существ, фазы/прочность материалов, селекторы реагентов,
+порты станков, политику фракций и реестры `Syndrome`/`Interaction`/`Plant`.
+Схемы данных — 19 (см. §14).
 
 ### 3.1. Вспомогательные перечисления
 
 ```cpp
 using TraitId = std::uint16_t;
+using BodyPartCategoryId = std::uint16_t; // registry-assigned, 0 = none
+using BodyPartTypeId = std::uint16_t;     // registry-assigned, 0 = none
 
 enum class DefKind : std::uint8_t {   // один DefId-space на namespace
   Material, Item, Creature, Recipe, Machine, Faction, BodyPlan,
-  Condition, Thought, Skill, Fluid, Gas, Tool, Event, Count
+  Condition, Thought, Skill, Fluid, Gas, Tool, Event,
+  Syndrome, Interaction, Plant, Count
 };
 constexpr bool is_valid_def_kind(DefKind) noexcept;
 constexpr const char* def_kind_prefix(DefKind) noexcept;  // "material", ...
@@ -237,7 +242,7 @@ enum class ItemCategory : std::uint8_t { Misc, Weapon, Ammo, Tool, Food, Drink,
 enum class WoundType : std::uint8_t { Blunt, Cut, Stab, Gunshot, Burn, Frostbite,
   Crush, Explosive, Bite, Acid, Count };
 enum class NeedKind : std::uint8_t { Hunger, Thirst, Sleep, Comfort, Hygiene,
-  Social, Fun, Safety, Count };  // порядок ОБЯЗАН совпадать с полями sim::Needs
+  Social, Fun, Safety, Count };
 enum class Diet : std::uint8_t { Herbivore, Carnivore, Omnivore };
 enum class BodyFunction : std::uint32_t { /* 9 битов, см. data.hpp */ };
 enum class ContractKind : std::uint8_t { Delivery, Escort, Purchase, Hunt, Recon, Count };
@@ -245,8 +250,39 @@ enum class PowerNodeKind : std::uint8_t { Generator, Battery, Substation };
 enum class ConditionKind : std::uint8_t { Bleeding, Pain, Shock, Infection,
   Necrosis, Sepsis, Fracture, Dislocation, Concussion, Edema, Dehydration,
   Starvation, Hypothermia, Hyperthermia, Poisoning, Radiation, Addiction,
-  MentalBreak, Count };                              // SPEC §5.2
+  MentalBreak, Count };
 enum class EventCategory : std::uint8_t { Local, Settlement, Regional, Count };
+
+// v0.2 enums
+enum class MaterialState : std::uint8_t { Solid, Liquid, Gas, Powder, Count };
+enum class EdibleFlag : std::uint8_t { Raw = 1u << 0, Cooked = 1u << 1, Vermin = 1u << 2 };
+enum class BodyPartSide : std::uint8_t { None, Left, Right, Center };
+enum class BodyPartPosition : std::uint8_t { None, Above, Below, Front, Back,
+  Embedded, Internal, Socket, Aperture };
+enum class BodyPartRelation : std::uint16_t { /* mask: ConnectsToParent,
+  ConnectsToCategory, Contains, AttachedTo, Grasp, Stance, Thought, Sight,
+  Smell, Breathe, Circulation, Nervous, Skeleton, Digit, Small */ };
+enum class TissueShape : std::uint8_t { Layer, Strands, Scales, Feathers, Count };
+enum class TissueFlag : std::uint16_t { /* Vascular, Pain, Insulation,
+  Structural, Functional, Connects, Cosmetic, Settable, Splintable */ };
+enum class BodySelectorBy : std::uint8_t { Part, Category, Type };
+enum class AttackPriority : std::uint8_t { Main, Second, Third };
+enum class AttackFlag : std::uint16_t { Edge = 1u << 0, Latch = 1u << 1, NoMulti = 1u << 2 };
+enum class GaitKind : std::uint8_t { Walk, Run, Sprint, Crawl, Climb, Swim, Fly, Count };
+enum class CreatureAbility : std::uint8_t { Fly, Swim, Amphibious, Climb, Web,
+  FireImmune, Venom, Echolocation, Count };
+enum class BreathMedium : std::uint8_t { Air, Water };
+enum class ProductUnits : std::uint8_t { Count, Milliliters, Liters, Grams };
+enum class MachinePortKind : std::uint8_t { Item, Fluid, Gas };
+enum class FactionSuccession : std::uint8_t { Appointment, Inheritance, Election, Trial, Count };
+enum class FactionResponsibility : std::uint16_t { /* mask: Leadership, Military,
+  Trade, Justice, Diplomacy, Religion, Labor, Research */ };
+enum class SyndromeRoute : std::uint8_t { Injected = 1u << 0, Inhaled = 1u << 1,
+  Ingested = 1u << 2, Contact = 1u << 3 };
+enum class InteractionSource : std::uint8_t { CreatureAction, Count };
+enum class InteractionEffect : std::uint8_t { Clean, Contact, MaterialEmission, Hide, Count };
+enum class SeasonFlag : std::uint8_t { Spring = 1u << 0, Summer = 1u << 1,
+  Autumn = 1u << 2, Winter = 1u << 3 };
 
 struct NeedRate { NeedKind need; float per_game_hour; };  // пункты/игровой час
 ```
@@ -257,108 +293,222 @@ struct NeedRate { NeedKind need; float per_game_hour; };  // пункты/игр
 
 ### 3.2. Записи
 
-Все «крупные» дефы (`MaterialDef`, `ItemDef`, `CreatureDef`, `RecipeDef`,
-`MachineDef`, `FactionDef`, `BodyPlanDef`, `ConditionDef`, `ThoughtDef`,
-`SkillDef`, `FluidDef`, `GasDef`, `ToolDef`, `EventDef`) имеют `DefId id`,
-`key` и `name_key`; у большинства есть опциональный `desc_key`. Полные поля —
-в `data.hpp`, здесь — контрактные акценты.
+Все «крупные» дефы имеют `DefId id`, `key` и `name_key`; у большинства есть
+`desc_key`. Полные поля — в `data.hpp`, здесь — контрактные акценты.
 
 ```cpp
-struct MaterialDef { /* физика: density_kg_m3, hardness, *_pa, melting_k,
-                        boiling_k, ignition_k, conductivity_w_mk,
-                        electrical_conductivity, specific_heat_j_kgk,
-                        radioactivity_bq_kg, toxicity, value, color, tags */ };
+// Фазы материала: solid/liquid/gas/powder, каждая с name_key/color/density.
+struct MaterialPhase { std::string name_key; std::uint32_t color; float density_kg_m3; };
+struct StressProps { float yield_pa, fracture_pa, strain_at_yield; };
+struct ReactionProduct { std::uint16_t reaction_class; DefId material; };
+struct PhaseLinks { DefId liquid_fluid; DefId gas_fluid; };
 
-struct ItemStack {                          // 12 байт, static_assert
-  DefId def, material;
-  std::uint8_t quality;       // 0..4
-  std::uint8_t count;         // 1..255
-  std::uint16_t durability;   // 0 = без износа
-  std::uint32_t record;       // 0 = без истории, иначе 1-based ItemRecord
-};
-static_assert(sizeof(ItemStack) == 12);     // alignof == 4
-
-// Побочная таблица истории, владеет items-модуль. Копии ItemStack делят запись.
-struct ItemRecord {
-  DefId recipe; EntityId maker; Tick created_tick; std::uint16_t origin_site;
+struct MaterialDef {
+  // идентичность + базовые SI-поля (density, hardness, elastic_modulus_pa,
+  // melting_k/boiling_k/ignition_k, conductivity_*, specific_heat_*, radiation,
+  // toxicity, value, color);
+  // прочность: tensile/compressive/shear + fracture/strain + torsion/bending/impact;
+  // max_edge, absorption, heat_damage_k, cold_damage_k, fixed_temp_k;
+  // phases[4] (MaterialState), reaction_classes[], reaction_products[],
+  // rots, miasma, edible (EdibleMask), phase_links, tags;
 };
 
-// Строка рецепта: item/fluid/gas + опциональный material-override item'а.
-struct RecipeStack {
-  DefKind kind;        // Item | Fluid | Gas (проверяет загрузчик)
-  DefId def;           // id в namespace kind
-  DefId material;      // 0 = материал дефа
-  std::uint16_t count; // единицы, не стеки
-};
-static_assert(sizeof(RecipeStack) == 8);    // alignof == 2
+struct ItemStack { /* 12 байт: def, material, quality, count, durability, record */ };
+struct ItemRecord { DefId recipe; EntityId maker; Tick created_tick; std::uint16_t origin_site; };
 
-struct WeaponDef { float damage, penetration, accuracy, range_m,
-                   fire_rate_per_s; std::uint16_t magazine; std::string ammo; };
+struct WeaponDef { float damage, penetration, accuracy, range_m, fire_rate_per_s;
+                   std::uint16_t magazine; std::string ammo; };
 struct FoodDef { float calories_kcal, water_ml, spoilage_s; };
 struct ToolStats { SkillId skill; float efficiency; };  // per-item, в ItemDef
 struct ContainerDef { float capacity_l; std::uint16_t slots; };
-
 struct ItemDef { /* category, mass_kg, volume_l, stack_max, max_durability,
-                    color, tags; optional weapon/food/tool/container.
-                    tool == ToolStats, не ToolDef */ };
+                    color, tags; optional weapon/food/tool/container */ };
 
-struct CreatureDef { /* body, size, need_rates, traits, diet, move_speed_m_s */ };
+// --- Body plans: композиция + ткани -------------------------------------
+struct TissueTemplateRef {
+  DefId tissue_template; // 0 = anonymous layer
+  DefId material;        // 0 = материал шаблона
+  float thickness_relative;
+  std::uint8_t order;
+  TissueShape shape;
+  TissueFlagMask flags;
+};
+struct BodyPartDef {
+  BodyPartId id, parent;              // parent 0 = корень
+  std::string name_key;
+  BodyPartCategoryId category;        // 0 = none
+  BodyPartTypeId type;                // 0 = none
+  BodyPartSide side;
+  BodyPartPosition position;
+  BodyPartRelationMask relations;     // mask
+  float relative_size;
+  std::vector<TissueTemplateRef> tissues; // упорядочены снаружи внутрь
+  bool has_fast_tissues;              // стандартный humanoid fast path
+  std::uint32_t functions;            // mask BodyFunction
+  bool vital;
+};
+struct BodyPlanDef {
+  BodyPlanId id; std::string key, name_key, desc_key;
+  std::vector<BodyPlanId> includes;   // композиция, загружается раньше
+  std::vector<BodyPartDef> parts;
+};
 
-struct RecipeDef { /* inputs/outputs: std::vector<RecipeStack>; work_seconds,
-                      power_w, heat_w, skill, skill_level, machine_tags */ };
+// --- Creatures -----------------------------------------------------------
+struct BodyPartSelector { BodySelectorBy by; BodyPartId part;
+                          BodyPartCategoryId category; BodyPartTypeId type; };
+struct AttackInject { DefId material; MaterialState state; std::uint16_t amount;
+                      std::uint8_t pct; };
+struct CreatureAttack {
+  std::string verb, verb_plural; SkillId skill; BodyPartSelector selector;
+  std::uint8_t contact_pct, penetration_pct, prepare_ticks, recover_ticks;
+  AttackPriority priority; AttackFlagMask flags; float velocity_mod;
+  std::optional<AttackInject> inject;
+};
+struct GaitDef { GaitKind kind; float speed_m_s[6]; }; // walk/run/sprint/crawl/climb/swim
+struct BodySizePoint { std::uint16_t year, day; float size; };
+struct CasteDef { DefId id; std::string key, name_key; bool male, female;
+                  float size_multiplier; std::vector<TraitId> traits; };
+struct TemperatureBand { std::uint16_t min_dk, max_dk; };
+struct VisionDef { float range_m, low_light_m; };
+struct BreathDef { BreathMedium medium; float capacity_l; };
 
-struct MachineDef { /* size (тайлы), power_demand_w, heat_w, recipe_tags, tags */ };
-struct FactionDef { /* archetype, aggression, trade, tech_level, tags */ };
-struct BodyPartDef { /* id, parent, name_key, size, tissue_thickness_m[6],
-                        functions, vital */ };
-struct BodyPlanDef { /* parts */ };
+struct CreatureDef {
+  // body, size, need_rates, traits, diet, move_speed_m_s;
+  // attacks[] (CreatureAttack), gaits[] (GaitDef), body_size_curve[],
+  // max_age (years), castes[], homeotherm_dk (0 = ectotherm),
+  // comfort_band_dk (TemperatureBand), vision, breath, abilities[], tags;
+};
 
-// Новые реестры v0.1 (зона B).
-struct ConditionDef { /* ConditionKind kind, max_severity, decay_per_hour,
-                         lethal, tags */ };
-struct ThoughtDef   { /* int16 weight, decay_per_day, duration_ticks,
-                         NeedKind need (Count = нет), tags */ };
-struct SkillDef     { /* SkillId id, max_level, tags */ };
-struct FluidDef     { /* density_kg_m3, viscosity_mpa_s, specific_heat_j_kgk,
-                         thermal_conductivity_w_mk, freezing_k, boiling_k,
-                         toxicity, flammability, color, tags */ };
-struct GasDef       { /* molar_mass_g_mol, density_kg_m3, ignition_k,
-                         toxicity, asphyxiant, color, tags */ };
-struct ToolDef      { /* DefId id, key, SkillId skill, float efficiency, tags:
-                         registry-level tool kind (work requirements,
-                         recipe tool filters), а НЕ per-item stats */ };
-struct EventDef     { /* EventCategory category, float weight,
-                         uint32 cooldown_days, tags */ };
+// --- Recipes: селекторы реагентов и вероятностные продукты --------------
+struct ReagentSelector {
+  DefKind kind;              // Item, Fluid, Gas, Material
+  DefId def, material; TagId tag; std::uint16_t reaction_class, body_component;
+  DefId contains; std::uint16_t count;
+  bool empty, unrotten, has_edge, preserve;
+};
+struct ProductDef {
+  std::uint8_t probability_pct; std::uint16_t count;
+  DefKind kind; DefId def, material; std::uint8_t from_reagent;
+  bool to_container; ProductUnits units;
+};
+struct RecipeDef {
+  std::string key, name_key, desc_key;
+  std::vector<ReagentSelector> inputs;
+  std::vector<ProductDef> outputs, byproducts;
+  bool fuel; std::vector<DefId> tools;
+  float heat_required_k, work_seconds, power_w, heat_w;
+  SkillId skill; std::uint8_t skill_level;
+  std::vector<TagId> categories, machine_tags;
+};
 
-using DefRef = std::variant<const MaterialDef*, const ItemDef*, /* ... */
-                            const EventDef*>;   // 14 альтернатив
+// --- Machines ------------------------------------------------------------
+struct MachinePort { Vec3i direction; MachinePortKind kind; float capacity;
+                     std::vector<TagId> filter_tags; };
+struct MachineDef {
+  std::string key, name_key, desc_key; Vec3i size;
+  /* build_cost: массив stack-строк {kind,def,material,count}; build_labor */
+  std::uint32_t build_labor;
+  SkillId build_skill; Vec3i work_location;
+  float power_produce_w, power_demand_w, heat_w;
+  std::uint16_t operating_temp_dk;
+  std::int16_t fuel_slot;   // -1 = нет
+  std::uint8_t tool_slots;
+  std::vector<MachinePort> ports;
+  std::vector<SkillId> allowed_skills;
+  std::uint16_t queue;
+  std::vector<TagId> recipe_tags, tags;
+};
+
+// --- Factions ------------------------------------------------------------
+struct FactionPosition {
+  std::uint16_t number; FactionSuccession succession;
+  FactionResponsibilityMask responsibilities;
+  std::uint16_t appointed_by; bool squad; std::vector<TagId> requirements;
+};
+struct FactionDef {
+  std::string key, name_key, desc_key, archetype;
+  float aggression, trade; std::uint8_t tech_level;
+  std::vector<std::uint16_t> ethics, values;
+  std::vector<FactionPosition> positions;
+  std::vector<DefId> currencies;
+  std::vector<std::uint16_t> permitted_jobs; // JobKind как uint16
+  /* equipment: массив stack-строк {kind,def,material,count} */
+  std::vector<std::uint16_t> sites, biomes, religions;
+  std::uint32_t max_pop;
+  std::vector<TagId> tags;
+};
+
+// --- Conditions / thoughts / skills / fluids / gases / tools / events ---
+struct ConditionDef { ConditionKind kind; float max_severity, decay_per_hour;
+                      bool lethal; std::vector<TagId> tags; };
+struct ThoughtDef { std::int16_t weight; float decay_per_day;
+                    std::uint32_t duration_ticks; NeedKind need;
+                    std::vector<TagId> tags; };
+struct SkillDef { SkillId id; std::uint8_t max_level; std::vector<TagId> tags; };
+struct FluidDef { float density_kg_m3, viscosity_mpa_s, specific_heat_j_kgk,
+                  thermal_conductivity_w_mk, freezing_k, boiling_k,
+                  toxicity, flammability; std::uint32_t color;
+                  std::vector<TagId> tags; };
+struct GasDef { float molar_mass_g_mol, density_kg_m3, ignition_k, toxicity;
+                bool asphyxiant; std::uint32_t color; std::vector<TagId> tags; };
+struct ToolDef { SkillId skill; float efficiency; std::vector<TagId> tags; };
+struct EventDef { EventCategory category; float weight;
+                  std::uint32_t cooldown_days; std::vector<TagId> tags; };
+
+// --- Syndrome / interaction / plant (v0.2) -------------------------------
+struct SyndromeEffect {
+  DefId condition; std::uint8_t severity, probability_pct;
+  std::uint16_t start_ticks, peak_ticks, end_ticks; // end 0 = never ends
+  bool resistable, size_dilutes; BodyPartSelector body_selector;
+};
+struct SyndromeDef {
+  SyndromeRouteMask routes; std::vector<DefId> immune_creatures;
+  std::vector<std::uint16_t> immune_classes; std::uint32_t dose;
+  std::vector<SyndromeEffect> effects; std::vector<TagId> tags;
+};
+struct InteractionTarget { std::uint8_t role; DefKind kind;
+                           std::uint16_t location; bool manual_input; };
+struct InteractionDef { InteractionSource source;
+                        std::vector<InteractionTarget> targets;
+                        InteractionEffect effect; std::vector<TagId> tags; };
+struct PlantGrowth { std::uint8_t stage; std::uint32_t grow_ticks;
+                     DefId item, material; };
+struct PlantSeed { DefId item; std::uint16_t amount; SkillId skill; };
+struct PlantDef { std::vector<PlantGrowth> growths; SeasonMask seasons;
+                  std::vector<std::uint16_t> biomes;
+                  std::vector<PlantSeed> seeds;
+                  /* byproducts: массив stack-строк {kind,def,material,count} */
+                  std::vector<TagId> tags; };
+
+// 17 альтернатив: Material…Event + Syndrome/Interaction/Plant.
+using DefRef = std::variant<const MaterialDef*, /* ... */, const PlantDef*>;
 
 class Registry {                              // borrowed view над data-модулем
  public:
-  struct Impl;                               // opaque, определён в data
+  struct Impl;
   Registry() noexcept = default;
   explicit constexpr Registry(const Impl* impl) noexcept; // handle копируется
 
   const MaterialDef* material(DefId) const;
-  const ItemDef*     item(DefId) const;
+  const ItemDef* item(DefId) const;
   const CreatureDef* creature(DefId) const;
-  const RecipeDef*   recipe(DefId) const;
-  const MachineDef*  machine(DefId) const;
-  const FactionDef*  faction(DefId) const;
+  const RecipeDef* recipe(DefId) const;
+  const MachineDef* machine(DefId) const;
+  const FactionDef* faction(DefId) const;
   const BodyPlanDef* body_plan(BodyPlanId) const;
   const ConditionDef* condition(DefId) const;
-  const ThoughtDef*  thought(DefId) const;
-  const SkillDef*    skill(SkillId) const;
-  const FluidDef*    fluid(DefId) const;
-  const GasDef*      gas(DefId) const;
-  const ToolDef*     tool(DefId) const;
-  const EventDef*    event(DefId) const;
-  const TagId*       tag(std::string_view key) const;
+  const ThoughtDef* thought(DefId) const;
+  const SkillDef* skill(SkillId) const;
+  const FluidDef* fluid(DefId) const;
+  const GasDef* gas(DefId) const;
+  const ToolDef* tool(DefId) const;
+  const EventDef* event(DefId) const;
+  const SyndromeDef* syndrome(DefId) const;
+  const InteractionDef* interaction(DefId) const;
+  const PlantDef* plant(DefId) const;
+  const TagId* tag(std::string_view key) const;
 
-  // Generic access для tooling/save/mod-validation; пусто, если id чужой kind.
   std::optional<DefRef> def(DefKind kind, DefId id) const;
-
-  // Границы: полный ключ или голое имя в namespace; kInvalidDef если нет.
   DefId find(std::string_view key) const;             // "material:steel"
   DefId find(DefKind kind, std::string_view name) const;
 };
@@ -366,8 +516,10 @@ class Registry {                              // borrowed view над data-мо�
 
 `ItemStack`: `def/material` — 16-битные id, `quality` 0..4, `count` 1..255,
 `durability` 0 — без износа, `record` — 1-based индекс `ItemRecord` (0 = нет).
-`sizeof`/`alignof` зафиксированы `static_assert` (12/4). `RecipeStack` —
-8 байт, `kind` выбирает namespace, `material` допустим только для item.
+`sizeof`/`alignof` зафиксированы `static_assert` (12/4). Простая строка
+`{kind,def,material,count}` — 8 байт, `kind` выбирает namespace; используется
+для стоимости постройки, снаряжения фракций и побочных продуктов растений, а
+не для рецептов (там `ReagentSelector`/`ProductDef`).
 
 ---
 
@@ -594,6 +746,11 @@ struct Scheduler {                // stateful: таблица систем и г
 ## 6. entities.hpp (provisional)
 
 ```cpp
+inline constexpr std::uint8_t kDefaultTissueLayerCount = 6;
+inline constexpr std::size_t kMaxTissueLayers = 8;   // capacity, not a target
+inline constexpr std::uint8_t kNoTissueLayer = 0xFF; // "not localised"
+inline constexpr std::uint16_t kBodyTemperatureDk = 3101; // 36.95 °C, Health default
+
 struct Position { Vec3i tile; Vec2f sub; };   // хранение: тайлы; sub в тайлах
 struct Velocity { Vec3f v; };                 // физика: метры/с
 
@@ -601,9 +758,12 @@ struct TissueLayer { float thickness_m; float integrity; };  // integrity 0..1
 struct BodyPart {
   BodyPartId id, parent;
   float size;
-  std::array<TissueLayer, 6> tissues;   // кожа, жир, мышца, фасция, хрящ, кость
+  std::array<TissueLayer, kMaxTissueLayers> tissues; // valid prefix [0, tissue_count)
+  std::uint8_t tissue_count = kDefaultTissueLayerCount;
   std::uint32_t functions;
   bool vital;
+  // category/type/side/position/relations живут в BodyPartDef (data v0.2),
+  // а не в runtime-компоненте.
 };
 struct Body { BodyPlanId plan; std::vector<BodyPart> parts; };
 
@@ -612,12 +772,27 @@ struct Wound {
   float depth, size;            // метры
   float bleeding, pain, infection;  // 0..1
   std::uint32_t created_tick;
+
+  // v0.2 (DF-parity), добавлено в конец:
+  std::uint8_t tissue_layer = kNoTissueLayer; // индекс в BodyPart::tissues
+  bool severed = false;         // часть отделена/разрушена
+  bool arterial = false;        // вскрыта артерия
+  float nerve_damage = 0.0f;    // 0..1
 };
+static_assert(sizeof(Wound) == 36); // save-format input
+
 struct Condition { DefId id; float severity; std::uint32_t expires_tick; };
 struct Health {
   float blood, pain, shock, consciousness;  // 0..1
   std::vector<Wound> wounds;
   std::vector<Condition> conditions;
+
+  // v0.2, добавлено в конец:
+  float oxygen = 1.0f;                               // 0..1
+  std::uint16_t temperature_dk = kBodyTemperatureDk; // деци-Кельвин
+  float dizziness = 0.0f;                            // 0..1
+  float nausea = 0.0f;                               // 0..1
+  float grime = 0.0f;                                // 0..1, поверхностная грязь
 };
 
 struct Item {                   // предмет-сущность; лента использует ItemStack
@@ -633,7 +808,10 @@ struct Relationship { EntityId other; std::int16_t opinion; std::uint8_t flags; 
 ```
 
 Горячие контейнеры (`Wound`, `Condition`, `Thought`, `Inventory`) используют
-SBO 8–16 элементов с overflow-ареной (docs/ARCHITECTURE.md §3).
+SBO 8–16 элементов с overflow-ареной (docs/ARCHITECTURE.md §3). Раны и `Health`
+остаются плоскими/trivially copyable: новые поля только дописаны в конец, а
+`BodyPart` не аллоцирует в тике. Планы с числом тканей больше
+`kMaxTissueLayers` загрузчик обязан отвергать, а не обрезать.
 
 ---
 
@@ -710,9 +888,9 @@ class SignalNetwork {             // borrowed Impl: интерн/граф у ind
 
 `PowerGrid`/`PipeNetwork`/`SignalNetwork` — borrowed-handle над состоянием,
 которым владеет `industry` (или `SystemContext`): контракт не освобождает
-`Impl`, владелец должен жить дольше handle. `PowerNode` разделяет энергию
-(`capacity_j`/`charge_j`) и мощности (`max_charge_w`/`max_discharge_w`);
-`capacity_w` из v0 удалён как неоднозначный.
+`Impl`, владелец должен жить дольше handle. `PowerNode` разделяет энергию (`capacity_j`/`charge_j`) и мощности
+(`max_charge_w`/`max_discharge_w`); старое поле мощности из v0 (в ваттах)
+удалено как неоднозначное.
 
 ---
 
@@ -724,14 +902,29 @@ struct Projectile {
   float mass, energy_j, penetration;
   EntityId shooter; DefId ammo;
 };
-struct Attack { EntityId attacker, target; DefId weapon; Vec3i aim; std::uint8_t mode; }; // aim — тайл
-struct DamageEvent { EntityId target; BodyPartId part; WoundType type; float energy_j, penetration; Vec3i from; };
+// aim — тайл. weapon — ItemDef (0 = без оружия); natural_attack — индекс
+// в CreatureDef::attacks (0 = нет). При natural_attack != 0 weapon должен
+// быть 0; пара валидируется один раз при создании атаки.
+struct Attack {
+  EntityId attacker, target; DefId weapon; Vec3i aim; std::uint8_t mode;
+  DefId natural_attack;
+};
+// tissue_layer — индекс в entities::BodyPart::tissues, который достиг урон;
+// kNoTissueLayer = не локализован (например, тупая травма).
+struct DamageEvent {
+  EntityId target; BodyPartId part; WoundType type;
+  float energy_j, penetration; Vec3i from;
+  std::uint8_t tissue_layer = kNoTissueLayer;
+};
 enum class SquadOrder : std::uint8_t { Hold, Move, Guard, Attack, FocusFire, Retreat, Cover };
 struct Squad { std::vector<EntityId> members; SquadOrder order; Vec3i order_pos; std::uint8_t formation; };
 ```
 
 `mode`: 0 single, 1 burst, 2 melee, 3 throw. `Vec3f` в бою — всегда метры
-(конвертация тайлов через `kTileSizeX/Y/Z`), не тайлы.
+(конвертация тайлов через `kTileSizeX/Y/Z`), не тайлы. По контракту data v0.2
+`CreatureDef::attacks` существует, поэтому `natural_attack` — реальный индекс;
+комментарий в `combat.hpp` про data v0.1 устарел (см. §17.4). Тип поля —
+`DefId` (uint16) ради стабильного ABI.
 
 ---
 
@@ -932,9 +1125,10 @@ struct SaveWriter {                          // stateful: очередь/IO-по
 
 ## 14. JSON-схемы
 
-Файлы: `data/schema/<type>.schema.json` — material, item, recipe, machine,
-creature, faction, body, condition, thought, skill, fluid, gas, tool, event,
-task, ml. Все — JSON Schema draft 2020-12.
+Файлы: `data/schema/<type>.schema.json` — 19 схем: material, item, recipe,
+machine, creature, faction, body, condition, thought, skill, fluid, gas, tool,
+event, syndrome, interaction, plant, task, ml. Все — JSON Schema draft
+2020-12.
 
 Соглашения:
 
@@ -950,8 +1144,15 @@ task, ml. Все — JSON Schema draft 2020-12.
 
 ### 14.1. Материал
 
-`data/schema/material.schema.json`; обязательны все физические поля. Пример —
-`data/materials/steel.json`.
+`data/schema/material.schema.json`; обязательны базовые физические поля
+(`density_kg_m3`, `hardness`, yield'ы, `elastic_modulus_pa`, температуры,
+проводимости, `specific_heat_j_kgk`, радиация, токсичность, `value`, `color`,
+`tags`). v0.2 опционально: `phases` (`solid|liquid|gas|powder`, каждая —
+`name_key`/`color`/`density_kg_m3`), полный набор `*_fracture_pa`/
+`*_strain_at_yield` (+ `torsion`/`bending`/`impact`), `max_edge`, `absorption`,
+`heat_damage_k`, `cold_damage_k`, `fixed_temp_k`, `reaction_classes`,
+`reaction_products`, `rots`, `miasma`, `edible` (`raw|cooked|vermin`),
+`phase_links` (`liquid`/`gas`). Пример — `data/materials/steel.json`.
 
 ### 14.2. Предмет
 
@@ -968,33 +1169,58 @@ task, ml. Все — JSON Schema draft 2020-12.
 
 ### 14.3. Рецепт
 
-`data/schema/recipe.schema.json`; `inputs`/`outputs` — массивы `RecipeStack`:
-`{kind: item|fluid|gas, def, material?, count}`, где `def` — полный ключ
-соответствующего namespace, `material` допустим только для `kind=item`,
-`count` — единицы (не стеки). Поля: `work_seconds`, `power_w`, `heat_w`
-(отрицательный — холод), `skill`, `skill_level`, `machine_tags`.
+`data/schema/recipe.schema.json`; `inputs` — `ReagentSelector`:
+`kind: item|fluid|gas|material`, `def`, `material?`, `tag?`,
+`reaction_class?`, `body_component?`, `contains?`, `empty`, `unrotten`,
+`has_edge`, `preserve`, `count` (единицы). `outputs`/`byproducts` —
+`ProductDef`: `probability_pct`, `count`, `kind`, `def`, `material?`,
+`from_reagent` (1-based индекс входа; 0 = не из входа), `to_container`,
+`units: count|milliliters|liters|grams`. Поля: `fuel`, `tools` (`tool:...`),
+`heat_required_k`, `categories`, `work_seconds`, `power_w`, `heat_w`,
+`skill`, `skill_level`, `machine_tags`.
 
 ### 14.4. Станок
 
 `data/schema/machine.schema.json`; `size` — ровно три целых (тайлы),
-`power_demand_w`, `heat_w`, `recipe_tags`, `tags`.
+`build_cost` — stack-строки `{kind, def, material?, count}`,
+`build_labor`, `build_skill`, `work_location` (относительное смещение в
+тайлах), `power_produce_w`, `power_demand_w`, `heat_w`, `operating_temp_dk`,
+`fuel_slot` (-1 = нет), `tool_slots`, `ports[]`
+(`dir`, `kind: item|fluid|gas`, `capacity`, `filter_tags`),
+`allowed_skills`, `queue`, `recipe_tags`, `tags`.
 
 ### 14.5. Существо
 
 `data/schema/creature.schema.json`; `body` — ссылка `body:...`, `size` —
 относительный объём, `move_speed_m_s`, `diet`, `need_rates` с обязательными
-`hunger_per_hour`, `thirst_per_hour`, `sleep_per_hour`.
+`hunger_per_hour`, `thirst_per_hour`, `sleep_per_hour`. v0.2: `attacks[]`
+(`verb`, `skill`, `selector` по part/category/type, `contact_pct`,
+`penetration_pct`, `prepare_ticks`, `recover_ticks`, `priority`, `flags`,
+`velocity_mod`, `inject`), `gaits[]` (`kind`, `speed_m_s` — 6 значений:
+walk/run/sprint/crawl/climb/swim), `body_size_curve[]` (`year`, `day`,
+`size`), `max_age`, `castes[]`, `homeotherm_dk` (0 = эктотерм),
+`comfort_band_dk` (`min_dk`/`max_dk`), `vision` (`range_m`, `low_light_m`),
+`breath` (`medium: air|water`, `capacity_l`), `abilities[]`, `traits`, `tags`.
 
 ### 14.6. Фракция
 
 `data/schema/faction.schema.json`; `archetype`, `aggression` и `trade` (0..1),
-`tech_level` (0..10), `tags`.
+`tech_level` (0..10), `tags`. v0.2: `ethics[]` (`ethic:...`), `values[]`
+(`value:...`), `positions[]` (`number`, `succession`, `responsibilities`,
+`appointed_by`, `squad`, `requirements`), `currencies[]` (`item:...`),
+`permitted_jobs[]` (`job:...`), `equipment[]` — stack-строки, `sites[]`,
+`biomes[]` (`biome:...`), `religions[]` (`religion:...`), `max_pop`.
 
 ### 14.7. Тело
 
-`data/schema/body.schema.json`; `parts[]` с `id`, `parent` (0 = корень),
-`name_key`, `size`, `tissue_thickness_m` (ровно 6 значений в фиксированном
-порядке), `functions[]`, `vital`.
+`data/schema/body.schema.json`; `includes[]` — композиция планов, `parts[]` с
+`id`, `parent` (0 = корень), `name_key`, `category`, `type`, `side`
+(`none|left|right|center`), `position` (`above|below|front|back|embedded|
+internal|socket|aperture|none`), `relations[]` (маска связей), `relative_size`
+(легаси-алиас `size`), `tissues[]` (`template`, `material?`,
+`thickness_relative`, `order`, `shape`, `flags`), `functions[]`, `vital`.
+Для людей/животных сохранён legacy humanoid fast path из шести толщин
+(маппится в `has_fast_tissues`), но канон — `tissues[]`.
 
 ### 14.8. Задача
 
@@ -1051,6 +1277,28 @@ task, ml. Все — JSON Schema draft 2020-12.
 `weight` (>= 0), `cooldown_days` (0 = без кулдауна), `tags`. Шаблон
 летописи/истории, не runtime-событие `EventBus`.
 
+### 14.17. Синдром
+
+`data/schema/syndrome.schema.json`; `routes[]` (`injected|inhaled|ingested|
+contact`), `immune_creatures[]`, `immune_classes[]`, `dose`, `effects[]`:
+`condition`, `severity` (0..100), `probability_pct`, `start_ticks`,
+`peak_ticks`, `end_ticks` (0 = никогда не кончается), `resistable`,
+`size_dilutes`, `body_selector` (part/category/type), `tags`.
+
+### 14.18. Взаимодействие
+
+`data/schema/interaction.schema.json`; `source` (`creature_action`),
+`targets[]` (`role`, `kind: creature|item|material|location`, `location`
+(`context:...`), `manual_input`), `effect`
+(`clean|contact|material_emission|hide`), `tags`.
+
+### 14.19. Растение
+
+`data/schema/plant.schema.json`; `growths[]` (`stage`, `grow_ticks`, `item?`,
+`material?`), `seasons[]` (`spring|summer|autumn|winter`), `biomes[]`
+(`biome:...`), `seeds[]` (`item`, `amount`, `skill?`), `byproducts[]` —
+stack-строки `{kind, def, material?, count}`, `tags`.
+
 ---
 
 ## 15. Схема задачи
@@ -1091,91 +1339,102 @@ report: "AGENTS.md §10"
 
 ---
 
-## 17. Что создано в Этапе 0 и решения v0.1
+## 17. Что создано в Этапе 0 и решения v0.2
 
 Создано:
 
 - 14 заголовков `include/contracts/*.hpp`: core, data, world, worldgen, sim,
   entities, industry, combat, economy, render, ui_bridge, ml, modding, save;
-- 16 схем `data/schema/*.schema.json`: material, item, recipe, machine,
+- 19 схем `data/schema/*.schema.json`: material, item, recipe, machine,
   creature, faction, body, condition, thought, skill, fluid, gas, tool, event,
-  task, ml;
+  syndrome, interaction, plant, task, ml;
 - каждый заголовок компилируется отдельно (`#pragma once`, `namespace nd`,
-  C++20); layout-ассерты `Tile` (16), `ItemStack` (12), `RecipeStack` (8),
-  `GlyphInstance` (6) проходят.
+  C++20); layout-ассерты `Tile` (16), `ItemStack` (12), `GlyphInstance` (6),
+  `Wound` (36) зафиксированы в заголовках.
 
-### 17.1. Решения v0.1 (зона A: core/world/sim/entities/combat/render/save)
+### 17.1. Решения v0.1 (кратко, зона A)
 
-- `EntityId` — **безусловно** `entt::entity`; `#include <entt/entt.hpp>`;
-  условная ветка и `ND_CONTRACTS_*` макросы удалены. `kNoEntity ==
-  entt::null`. Причина и последствия — ADR-0012.
-- **Статус**: `core`, `data`, `world`, `sim` — `provisional` до M2-гейта, а не
-  `frozen`. После гейта морозятся; до него ломающие правки допустимы отдельной
-  задачей архитектора с пересборкой зон.
-- **Владение состоянием**: у stateful-подсистем появился `Impl`:
-  - владеющие (`EventBus`, `TaskPool`, `World`, `SpatialIndex`, `PathSearch`,
-    `JobBoard`, `Scheduler`, `SaveWriter`) — non-copyable, movable; `Impl`
-    создаёт и освобождает модуль;
-  - borrowed view (`Registry`, `PowerGrid`, `PipeNetwork`, `SignalNetwork`) —
-    handle копируется, состояние принадлежит модулю.
-- `Archive`: `failed`/`ok()`/`bounds(size_t)` + `kArchiveEndianTag`; выход за
-  границы больше не «тихий».
-- `EventBus`: per-thread арены, `dispatch()` на барьере; хендлеры выполняются
-  на потоке-диспетчере, а не на потоке-публикаторе. Противоречие v0 устранено.
-- `TaskPool`: состояние (потоки/очереди/приоритеты) за `Impl`.
-- `SystemRate`: добавлены `Hz2` (10 тиков) и `HzTenth` (200 тиков); покрыты
-  все частоты `docs/SPEC.md` §3.
-- `Scheduler`: `SystemContext` (`World*, Registry*, EventBus*, TaskPool*, Rng*,
-  Clock, dt, speed`), `SystemFn(SystemContext&, void* user)`, `SystemDesc.user`,
-  `tick(SystemContext&)`. `TaskPool` сохранил сигнатуру `void (*)(void*)`;
-  `SystemDesc` использует `SystemFn`.
-- `JobBoard`: `query(kind, filter, region, out)` и `release(id)`; lifecycle
-  `create -> claim -> complete | release | cancel` зафиксирован.
-- `PathSearch`: resumable-объект с `search_id`, `done` и
-  `step(budget_nodes)`; `PathResult`/`PathRequest` несут `search_id`, прогресс
-  не теряется между тиками.
-- Температура: единый источник в `core.hpp` — `kInvalidTemperatureDk=0xFFFF`,
-  `kMaxTemperatureDk=0xFFFE`, `kRoomTemperatureDk=2932` (20.0 °C),
-  `dk_to_kelvin`/`kelvin_to_dk`; `Tile` по умолчанию комнатной температуры,
-  `Item::temperature_dk` — `uint16_t`.
-- Единицы: `kTileSizeX/Y/Z = 2.0/2.0/2.5 м`; `Vec3f` — метры (физика),
-  `Velocity` и `Projectile` — метры/с; `Position`/`Vec3i` — тайлы. Хранение в
-  тайлах, физика в метрах, конвертация на границе.
-- `GlyphInstance`: ABI 6 байт (5 payload + padding), offsets закреплены
-  `static_assert`.
-- `save`: `SaveStatus` + `SaveWriter::write(...) -> SaveStatus` + `busy()`;
+- `EntityId` — безусловно `entt::entity`; `kNoEntity == entt::null`;
+  условная ветка и `ND_CONTRACTS_*` удалены (ADR-0012).
+- `core`/`data`/`world`/`sim` — `provisional` до M2-гейта.
+- Stateful-подсистемы: owned `Impl` (`EventBus`, `TaskPool`, `World`,
+  `SpatialIndex`, `PathSearch`, `JobBoard`, `Scheduler`, `SaveWriter`) и
+  borrowed view (`Registry`, `PowerGrid`, `PipeNetwork`, `SignalNetwork`).
+- `Archive` — `ok()`/`bounds()`/`kArchiveEndianTag`; `EventBus` — per-thread
+  арены + `dispatch()`; `TaskPool` — stateful.
+- `SystemRate` c `Hz2`/`HzTenth`; `SystemContext`/`SystemFn`/`SystemDesc.user`;
+  `Scheduler::tick(SystemContext&)`.
+- `JobBoard::query/release`; resumable `PathSearch`; `SaveStatus` +
   `ModuleSerializer {name, version, serialize, payload}`.
+- Температура/геометрия: `kInvalidTemperatureDk`/`kMaxTemperatureDk`/
+  `kRoomTemperatureDk`, `kTileSizeX/Y/Z`; хранение в тайлах, физика в метрах.
 
-### 17.2. Решения v0.1 (зона B: data/industry/ml/ui_bridge/modding)
+### 17.2. Решения v0.2 (зона B: data)
 
-- `data.hpp`: `DefKind` (Material…Event) и generic
-  `Registry::def(DefKind, DefId)`; typed accessors сохранены. `Registry::find`
-  работает по полному ключу и по `(DefKind, name)`.
-- Новые реестры: `ConditionDef`, `ThoughtDef`, `SkillDef`, `FluidDef`,
-  `GasDef`, `ToolDef`, `EventDef` (+ `ConditionKind`, `EventCategory`).
-- `ToolStats` — per-item стат-блок в `ItemDef::tool`; `ToolDef` — registry-level
-  вид инструмента (work requirements, recipe tool filters). Имена разведены.
-- `RecipeDef::inputs/outputs` — `std::vector<RecipeStack>`:
-  `{kind, def, material?, count}` (item/fluid/gas), 8 байт.
-- `ItemRecord` — явная side-table за `ItemStack::record` (1-based; 0 = нет).
-- `PowerNode`: `capacity_j`/`charge_j` (энергия) отделены от
-  `max_charge_w`/`max_discharge_w` (мощности); `capacity_w` удалён.
-- `PowerGrid`/`PipeNetwork`/`SignalNetwork` — borrowed `Impl` (handle
-  копируется; освобождает industry-модуль).
-- `MlConfig`: добавлены `cache` и `show_indicator`; отражены в
-  `ml.schema.json`.
-- `ui_bridge`/`modding`: контракты — чистые интерфейсы; реализация владеет
-  состоянием приватно (opaque `Impl` в `src/ui_bridge` / `src/modding`).
-- Схемы: добавлены `condition`, `thought`, `skill`, `fluid`, `gas`, `tool`,
-  `event`; `recipe` описывает `RecipeStack`, `item.tool` — `ToolStats`,
-  `ml` — `cache`/`show_indicator`.
+- `DefKind` расширен: `Syndrome`, `Interaction`, `Plant` (append-only);
+  `Registry` получил `syndrome()`, `interaction()`, `plant()`; `DefRef` — 17
+  альтернатив.
+- **Body plans**: `BodyPlanDef::includes[]` (композиция),
+  `BodyPartDef` — `category`/`type`/`side`/`position`/`relations`/
+  `relative_size` и упорядоченный `tissues[]` (`TissueTemplateRef`:
+  template/material/thickness_relative/order/shape/flags); humanoid fast path
+  сохранён через `has_fast_tissues`.
+- **CreatureDef**: `attacks[]`, `gaits[]`, `body_size_curve[]`, `max_age`,
+  `castes[]`, `homeotherm_dk`, `comfort_band_dk`, `vision`, `breath`,
+  `abilities[]`, `tags`.
+- **MaterialDef**: `phases[4]`, полный stress-набор (fracture/strain +
+  torsion/bending/impact), `max_edge`, `absorption`, heat/cold damage,
+  `fixed_temp_k`, `reaction_classes`/`reaction_products`, `rots`/`miasma`/
+  `edible`, `phase_links` (fluid/gas).
+- **RecipeDef**: `ReagentSelector` inputs и `ProductDef` outputs/byproducts
+  (вероятность, единицы, `from_reagent`, `to_container`), `fuel`, `tools`,
+  `heat_required_k`, `categories`.
+- **MachineDef**: `build_cost`/`build_labor`/`build_skill`, `work_location`,
+  `power_produce_w`/`power_demand_w`, `operating_temp_dk`, `fuel_slot`,
+  `tool_slots`, `ports[]`, `allowed_skills`, `queue`.
+- **FactionDef**: `ethics`, `values`, `positions[]`, `currencies`,
+  `permitted_jobs`, `equipment`, `sites`, `biomes`, `religions`, `max_pop`.
+- **SyndromeDef** (routes, dose, immune lists, timed effects),
+  **InteractionDef** (source/targets/effect), **PlantDef** (growths, seasons,
+  biomes, seeds, byproducts).
+- Схемы: добавлены `syndrome`, `interaction`, `plant`; обновлены
+  `material`, `body`, `creature`, `recipe`, `machine`, `faction`. Простые
+  stack-строки `{kind,def,material,count}` используются для build cost,
+  faction equipment и plant byproducts, но **не** для рецептов.
 
-### 17.3. Открытые вопросы
+### 17.3. Решения v0.2 (зона A: entities/combat)
 
-- `data/items/rifle_ak.json` пока использует legacy `fire_rate`; после
-  переименования контент-задачей legacy-алиас удаляется новой версией схемы.
-- `tasks/schema.yaml` и `data/schema/task.schema.json` дублируют друг друга;
-  интегратор может свести их к одному источнику.
-- `EntityId` в `ItemRecord`/`PathRequest` хранится как числовое значение;
-  перед использованием обязательна проверка по реестру сущностей.
-- Детали и влияние на M1–M8 — `docs/adr/0012-contract-v0.1-state-units.md`.
+- `BodyPart`: `std::array<TissueLayer, kMaxTissueLayers>` +
+  `tissue_count`; `kDefaultTissueLayerCount=6`, `kMaxTissueLayers=8`,
+  `kNoTissueLayer=0xFF`; категория/тип/сторона остаются def-side.
+- `Wound` (v0.2, дописано в конец): `tissue_layer`, `severed`, `arterial`,
+  `nerve_damage`; `sizeof(Wound) == 36` как save-format input.
+- `Health` (v0.2, дописано в конец): `oxygen`, `temperature_dk`
+  (`kBodyTemperatureDk=3101`), `dizziness`, `nausea`, `grime`.
+- `DamageEvent`: `tissue_layer` (индекс слоя, `kNoTissueLayer` = не
+  локализован). `Attack`: `natural_attack` (индекс в `CreatureDef::attacks`,
+  0 = нет; при нём `weapon == 0`).
+- data v0.2 уже отдаёт `CreatureDef::attacks`, поэтому `natural_attack` — не
+  заглушка; тип поля оставлен `DefId` (uint16) ради ABI.
+
+### 17.4. Что осталось и риски
+
+- **`Attack.natural_attack` типизирован как `DefId`, а не отдельным
+  `AttackId`**: это индекс в массиве, но выглядит как стабильный id. Риск
+  путаницы; при стабилизации данных — отдельный `AttackId`/`DefKind::Attack`.
+- **Комментарий в `combat.hpp`** всё ещё говорит «data v0.1 не отдаёт
+  attacks»; это устаревший текст, правится отдельной задачей (заголовок вне
+  зоны документации).
+- **Ёмкость тканей = 8**: планы с большим числом слоёв загрузчик обязан
+  отвергать, а не обрезать; иначе молчаливая потеря ткани.
+- **Save version bump**: `Wound` (36 байт) и дописанные поля `Health`/
+  `BodyPart` меняют layout — нужен новый `kSaveFormatVersion`/миграция v0.1→v0.2
+  до включения сохранений в M2/M5.
+- **StackState (температура/порча предметов)** пока не в `ItemStack`:
+  side-table для температуры/порчи не определён, это отдельное решение.
+- Простые stack-строки `{kind,def,material,count}` остаются только для build
+  cost/equipment/byproducts/economy; рецепты используют
+  `ReagentSelector`/`ProductDef`.
+- `data` v0.2 по-прежнему **provisional** до M2; после гейта — заморозка.
+- Детали v0.1 — `docs/adr/0012-contract-v0.1-state-units.md`; v0.2 —
+  `docs/adr/0013-contract-v0.2-data-df.md`.

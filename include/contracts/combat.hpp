@@ -48,8 +48,7 @@ struct Projectile {
 //     CreatureDef::attacks list (0 = none). When it is non-zero the attack is
 //     resolved from that entry and `weapon` must be 0; the pair is validated
 //     once at attack creation, never per tick.
-// The data contract does not expose CreatureDef::attacks yet (data v0.1);
-// until it does, producers must pass 0 here.
+// data v0.2 exposes CreatureDef::attacks; index 0 is reserved for "none".
 struct Attack {
   EntityId attacker = kNoEntity;
   EntityId target = kNoEntity;

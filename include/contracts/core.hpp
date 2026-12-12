@@ -240,6 +240,7 @@ struct TaskPool {
   Impl* impl = nullptr;
 
   TaskPool() noexcept = default;
+  explicit TaskPool(unsigned worker_count); // 0 = hardware default, clamped
   ~TaskPool();
   TaskPool(const TaskPool&) = delete;
   TaskPool& operator=(const TaskPool&) = delete;

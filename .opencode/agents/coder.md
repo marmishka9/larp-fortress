@@ -62,6 +62,9 @@ permissions:
     resource: "bash scripts/check-zone.sh *"
     effect: allow
   - action: shell
+    resource: "bash scripts/configure-task.sh *"
+    effect: allow
+  - action: shell
     resource: "bash scripts/validate-data.sh*"
     effect: allow
   - action: shell
