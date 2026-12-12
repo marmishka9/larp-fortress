@@ -72,7 +72,7 @@ struct SystemReport {
 // Сборщик замеров по системам. Кольцо на каждую систему выделяется один раз в
 // register_system(); запись замера не аллоцирует (в отличие от reports()).
 class Profiler {
- public:
+public:
   using SystemIndex = std::size_t;
   static constexpr SystemIndex kInvalidSystem = static_cast<SystemIndex>(-1);
 
@@ -86,7 +86,9 @@ class Profiler {
   // Поиск без регистрации. Возвращает kInvalidSystem, если имя не найдено.
   SystemIndex find_system(const char* name) const noexcept;
 
-  std::size_t system_count() const noexcept { return systems_.size(); }
+  std::size_t system_count() const noexcept {
+    return systems_.size();
+  }
   const char* system_name(SystemIndex index) const noexcept;
 
   // Сбрасывает замеры всех систем, сохраняя регистрации и бюджеты.
@@ -119,9 +121,11 @@ class Profiler {
   std::string to_csv() const;
   std::string to_json() const;
 
-  std::size_t ring_capacity() const noexcept { return ring_capacity_; }
+  std::size_t ring_capacity() const noexcept {
+    return ring_capacity_;
+  }
 
- private:
+private:
   struct State {
     std::string name;
     SystemBudget budget{};
@@ -145,7 +149,7 @@ class Profiler {
 // stop()/elapsed_ms(). С Profiler записывает замер в систему `system` на
 // разрушении (или при явном stop()). Повторный stop() идемпотентен.
 class ScopedTimer {
- public:
+public:
   ScopedTimer() noexcept;
   ScopedTimer(Profiler& profiler, const char* system) noexcept;
   ~ScopedTimer();
@@ -162,12 +166,14 @@ class ScopedTimer {
   // Прошедшие миллисекунды: измеренные после stop() или текущие до него.
   double elapsed_ms() const noexcept;
 
-  bool stopped() const noexcept { return stopped_; }
+  bool stopped() const noexcept {
+    return stopped_;
+  }
 
   // Перезапускает таймер с тем же Profiler/именем системы.
   void reset() noexcept;
 
- private:
+private:
   std::chrono::steady_clock::time_point start_;
   Profiler* profiler_ = nullptr;
   const char* system_ = nullptr;

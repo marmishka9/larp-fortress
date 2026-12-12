@@ -46,7 +46,8 @@ struct SplitMix64 {
       return lo;
     }
     const std::uint64_t span =
-        static_cast<std::uint64_t>(static_cast<std::int64_t>(hi) - static_cast<std::int64_t>(lo)) + 1u;
+        static_cast<std::uint64_t>(static_cast<std::int64_t>(hi) - static_cast<std::int64_t>(lo)) +
+        1u;
     return lo + static_cast<std::int32_t>(next_u64() % span);
   }
 };
@@ -202,8 +203,10 @@ void compute_flow(const std::vector<std::uint16_t>& elevation, std::int32_t widt
     const FloodEntry current = queue.top();
     queue.pop();
 
-    const std::int32_t cx = static_cast<std::int32_t>(current.cell % static_cast<std::uint32_t>(width));
-    const std::int32_t cy = static_cast<std::int32_t>(current.cell / static_cast<std::uint32_t>(width));
+    const std::int32_t cx =
+        static_cast<std::int32_t>(current.cell % static_cast<std::uint32_t>(width));
+    const std::int32_t cy =
+        static_cast<std::int32_t>(current.cell / static_cast<std::uint32_t>(width));
 
     for (std::int32_t direction = 0; direction < 8; ++direction) {
       const std::int32_t nx = cx + kDx8[direction];
@@ -301,8 +304,9 @@ WorldGenerator::WorldGenerator(WorldGenConfig config) : config_(config) {
 
 std::uint32_t default_site_count(std::int32_t size) noexcept {
   const std::int32_t clamped = std::max<std::int32_t>(1, size);
-  const double ratio = static_cast<double>(clamped) * static_cast<double>(clamped) /
-                       (static_cast<double>(kDefaultWorldSize) * static_cast<double>(kDefaultWorldSize));
+  const double ratio =
+      static_cast<double>(clamped) * static_cast<double>(clamped) /
+      (static_cast<double>(kDefaultWorldSize) * static_cast<double>(kDefaultWorldSize));
   const double scaled = static_cast<double>(kDefaultSiteCount) * ratio;
   if (scaled < 1.0) {
     return 1u;
@@ -397,8 +401,8 @@ GeneratedWorld WorldGenerator::generate() const {
       const float lapse_rate = static_cast<float>(elevation[cell]) * 0.0065f;
       const float wiggle =
           (value_noise(noise_x * 2.7f, noise_y * 2.7f, seed_temperature) - 0.5f) * 4.0f;
-      const float kelvin = std::clamp(
-          304.0f - 46.0f * latitude * latitude - lapse_rate + wiggle, 220.0f, 330.0f);
+      const float kelvin =
+          std::clamp(304.0f - 46.0f * latitude * latitude - lapse_rate + wiggle, 220.0f, 330.0f);
       temperature[cell] = static_cast<std::uint16_t>(kelvin * 10.0f + 0.5f);
 
       const float wet = fbm(noise_x * 1.7f, noise_y * 1.7f, seed_moisture, 5);
@@ -517,8 +521,8 @@ GeneratedWorld WorldGenerator::generate() const {
   // Увлажнение у рек: русло и прибрежная полоса.
   for (const River& river : rivers) {
     for (const std::uint32_t cell : river.cells) {
-      moisture[cell] = static_cast<std::uint16_t>(
-          std::min(1000, static_cast<int>(moisture[cell]) + 300));
+      moisture[cell] =
+          static_cast<std::uint16_t>(std::min(1000, static_cast<int>(moisture[cell]) + 300));
       const std::int32_t cx = static_cast<std::int32_t>(cell % static_cast<std::uint32_t>(width));
       const std::int32_t cy = static_cast<std::int32_t>(cell / static_cast<std::uint32_t>(width));
       for (std::int32_t direction = 0; direction < 8; ++direction) {
@@ -528,8 +532,8 @@ GeneratedWorld WorldGenerator::generate() const {
           continue;
         }
         const std::uint32_t neighbour = index_of(nx, ny, width);
-        moisture[neighbour] = static_cast<std::uint16_t>(
-            std::min(1000, static_cast<int>(moisture[neighbour]) + 60));
+        moisture[neighbour] =
+            static_cast<std::uint16_t>(std::min(1000, static_cast<int>(moisture[neighbour]) + 60));
       }
     }
   }
@@ -566,8 +570,7 @@ GeneratedWorld WorldGenerator::generate() const {
       for (const Faction& existing : factions) {
         const std::int64_t dx = static_cast<std::int64_t>(x) - existing.seat_x;
         const std::int64_t dy = static_cast<std::int64_t>(y) - existing.seat_y;
-        if (dx * dx + dy * dy <
-            static_cast<std::int64_t>(min_separation) * min_separation) {
+        if (dx * dx + dy * dy < static_cast<std::int64_t>(min_separation) * min_separation) {
           far_enough = false;
           break;
         }
@@ -648,7 +651,8 @@ GeneratedWorld WorldGenerator::generate() const {
 
   const float spacing = std::sqrt((static_cast<float>(width) * static_cast<float>(height)) /
                                   static_cast<float>(site_target));
-  const std::int32_t min_distance = std::max<std::int32_t>(4, static_cast<std::int32_t>(spacing * 0.58f));
+  const std::int32_t min_distance =
+      std::max<std::int32_t>(4, static_cast<std::int32_t>(spacing * 0.58f));
   const std::int32_t region_size = std::max<std::int32_t>(4, min_distance);
   const std::int32_t region_cols = (width + region_size - 1) / region_size;
   const std::int32_t region_rows = (height + region_size - 1) / region_size;
@@ -775,8 +779,8 @@ GeneratedWorld WorldGenerator::generate() const {
   const std::int64_t min_distance_sq =
       static_cast<std::int64_t>(min_distance) * static_cast<std::int64_t>(min_distance);
   const std::int32_t grid_dim = (width + min_distance - 1) / min_distance;
-  std::vector<std::vector<std::uint32_t>> buckets(
-      static_cast<std::size_t>(grid_dim) * static_cast<std::size_t>(grid_dim));
+  std::vector<std::vector<std::uint32_t>> buckets(static_cast<std::size_t>(grid_dim) *
+                                                  static_cast<std::size_t>(grid_dim));
   std::vector<std::uint8_t> site_mark(cell_count, 0u);
   std::vector<SiteCandidate> accepted;
   accepted.reserve(site_target);
@@ -868,15 +872,12 @@ GeneratedWorld WorldGenerator::generate() const {
   if (site_count > 1) {
     std::vector<std::uint8_t> in_tree(site_count, 0u);
     std::vector<std::size_t> best_from(site_count, 0u);
-    std::vector<std::int64_t> best_distance(site_count,
-                                            std::numeric_limits<std::int64_t>::max());
+    std::vector<std::int64_t> best_distance(site_count, std::numeric_limits<std::int64_t>::max());
     in_tree[0] = 1u;
 
     for (std::size_t site = 1; site < site_count; ++site) {
-      const std::int64_t dx =
-          static_cast<std::int64_t>(result.sites[site].x) - result.sites[0].x;
-      const std::int64_t dy =
-          static_cast<std::int64_t>(result.sites[site].y) - result.sites[0].y;
+      const std::int64_t dx = static_cast<std::int64_t>(result.sites[site].x) - result.sites[0].x;
+      const std::int64_t dy = static_cast<std::int64_t>(result.sites[site].y) - result.sites[0].y;
       best_distance[site] = dx * dx + dy * dy;
       best_from[site] = 0u;
     }

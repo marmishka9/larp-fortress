@@ -206,8 +206,7 @@ bool WorldSerializer::deserialize(Archive& archive, World& world) {
           return false;
         }
         if (!read_active(archive, chunk->fluid_active) ||
-            !read_active(archive, chunk->temp_active) ||
-            !read_active(archive, chunk->gas_active)) {
+            !read_active(archive, chunk->temp_active) || !read_active(archive, chunk->gas_active)) {
           return false;
         }
       }

@@ -29,7 +29,6 @@ struct World::Impl {
 };
 
 struct SpatialIndex::Impl {};
-struct PathSearch::Impl {};
 
 namespace {
 
@@ -134,39 +133,6 @@ void SpatialIndex::query_radius(Vec3i center, float radius, std::vector<EntityId
   (void)center;
   (void)radius;
   out.clear();
-}
-
-PathSearch::~PathSearch() {
-  delete impl;
-}
-
-PathSearch::PathSearch(PathSearch&& other) noexcept
-    : impl(other.impl), search_id(other.search_id), done(other.done) {
-  other.impl = nullptr;
-  other.search_id = kInvalidPathSearch;
-  other.done = true;
-}
-
-PathSearch& PathSearch::operator=(PathSearch&& other) noexcept {
-  if (this != &other) {
-    delete impl;
-    impl = other.impl;
-    search_id = other.search_id;
-    done = other.done;
-    other.impl = nullptr;
-    other.search_id = kInvalidPathSearch;
-    other.done = true;
-  }
-  return *this;
-}
-
-PathResult PathSearch::step(std::uint32_t budget_nodes) {
-  (void)budget_nodes;
-  done = true;
-  PathResult result;
-  result.search_id = search_id;
-  result.partial = false;
-  return result;
 }
 
 } // namespace nd

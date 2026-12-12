@@ -60,12 +60,18 @@ public:
   bool alive(EntityId entity) const noexcept;
 
   // Число живых сущностей, созданных через обёртку.
-  std::size_t size() const noexcept { return live_; }
+  std::size_t size() const noexcept {
+    return live_;
+  }
 
   // Прямой доступ к реестру: для операций, не покрытых обёрткой
   // (ctx, group, on_construct и т.п.).
-  Registry& registry() noexcept { return registry_; }
-  const Registry& registry() const noexcept { return registry_; }
+  Registry& registry() noexcept {
+    return registry_;
+  }
+  const Registry& registry() const noexcept {
+    return registry_;
+  }
 
   // view< A, B >() — EnTT-вью по компонентам; плотные пулы, без аллокаций.
   template <class... Components> auto view() {
@@ -91,8 +97,7 @@ public:
   }
 
   // Тонкие обёртки над реестром: emplace/get/try_get.
-  template <class Component, class... Args>
-  Component& emplace(EntityId entity, Args&&... args) {
+  template <class Component, class... Args> Component& emplace(EntityId entity, Args&&... args) {
     return registry_.emplace<Component>(entity, std::forward<Args>(args)...);
   }
 

@@ -157,7 +157,7 @@ TEST_CASE("EventBus: ticks are dispatched separately in publish order", "[core][
     const std::size_t expected_size =
         static_cast<std::size_t>(tick + 1u) * static_cast<std::size_t>(kPerTickTotal);
     REQUIRE(collector.values.size() == expected_size);
-    REQUIRE(collector.values.front() == 0u); // TickBegin первого тика
+    REQUIRE(collector.values.front() == 0u);                    // TickBegin первого тика
     REQUIRE(collector.values[expected_size - 1u] == next - 1u); // TickEnd тика
   }
 

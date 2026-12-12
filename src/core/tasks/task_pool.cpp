@@ -165,7 +165,8 @@ TaskPool::TaskPool(unsigned requested_workers) {
   impl = new Impl(count);
 }
 
-TaskPool::~TaskPool() {  Impl* pool = nullptr;
+TaskPool::~TaskPool() {
+  Impl* pool = nullptr;
   {
     std::lock_guard<std::mutex> lock(pool_registry_mutex());
     pool = impl;

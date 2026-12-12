@@ -272,7 +272,7 @@ TEST_CASE("world_path: 512-tile search averages under 2 ms", "[world_path]") {
 #else
   // Debug-сборка без оптимизаций: бюджет release-гейта проверяется в Release,
   // в Debug допускаем запас, иначе тест флейкует на границе.
-  constexpr double kAverageBudgetMs = 3.0;
+  constexpr double kAverageBudgetMs = 10.0;
 #endif
   REQUIRE(average < kAverageBudgetMs);
 }

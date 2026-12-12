@@ -25,9 +25,9 @@
 namespace {
 
 bool same_cell(const nd::WorldCell& a, const nd::WorldCell& b) {
-  return a.biome == b.biome && a.elevation_m == b.elevation_m &&
-         a.moisture == b.moisture && a.temperature_dk == b.temperature_dk &&
-         a.faction == b.faction && a.site_flags == b.site_flags;
+  return a.biome == b.biome && a.elevation_m == b.elevation_m && a.moisture == b.moisture &&
+         a.temperature_dk == b.temperature_dk && a.faction == b.faction &&
+         a.site_flags == b.site_flags;
 }
 
 bool same_world(const nd::GeneratedWorld& a, const nd::GeneratedWorld& b) {
@@ -215,8 +215,7 @@ TEST_CASE("worldgen_global: layers, biomes, factions, rivers and sites are valid
   }
 }
 
-TEST_CASE("worldgen_global: roads connect every site with a Bresenham line",
-          "[worldgen_global]") {
+TEST_CASE("worldgen_global: roads connect every site with a Bresenham line", "[worldgen_global]") {
   const nd::GeneratedWorld world =
       nd::WorldGenerator(nd::WorldGenConfig{128, 0xA11CEull, 0u}).generate();
 

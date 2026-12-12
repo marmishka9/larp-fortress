@@ -56,7 +56,9 @@ struct Record {
 // thread swaps the two buffers at the barrier, so payloads stay alive until the
 // end of dispatch() and publishing from a handler only affects the next tick.
 struct Arena {
-  Arena() { blocks_.push_back(std::make_unique<Block>(kBlockCapacity)); }
+  Arena() {
+    blocks_.push_back(std::make_unique<Block>(kBlockCapacity));
+  }
 
   Arena(const Arena&) = delete;
   Arena& operator=(const Arena&) = delete;
@@ -302,8 +304,7 @@ void EventBus::unsubscribe(EventId id, void* owner) {
   if (!impl->subscribers) {
     return;
   }
-  std::vector<Subscription>& subscriptions =
-      impl->subscribers[static_cast<std::size_t>(id)];
+  std::vector<Subscription>& subscriptions = impl->subscribers[static_cast<std::size_t>(id)];
   std::size_t kept = 0;
   for (std::size_t index = 0; index < subscriptions.size(); ++index) {
     if (subscriptions[index].owner != owner) {

@@ -159,14 +159,27 @@ TEST_CASE("save_world: truncated payloads are rejected and leave the target inta
   REQUIRE(make_payload(original, payload));
 
   // Cut at header boundaries and inside the first chunk (tiles start at 32).
-  const std::size_t cuts[] = {0,  1,  7,  8,  9,  11, 12, 15,
-                              16, 21, 22, 25, 26, 32, 64, payload.size() / 2,
+  const std::size_t cuts[] = {0,
+                              1,
+                              7,
+                              8,
+                              9,
+                              11,
+                              12,
+                              15,
+                              16,
+                              21,
+                              22,
+                              25,
+                              26,
+                              32,
+                              64,
+                              payload.size() / 2,
                               payload.size() - 1};
   for (std::size_t cut : cuts) {
     nd::Archive reader;
     reader.writing = false;
-    reader.storage.assign(payload.begin(),
-                          payload.begin() + static_cast<std::ptrdiff_t>(cut));
+    reader.storage.assign(payload.begin(), payload.begin() + static_cast<std::ptrdiff_t>(cut));
     reader.position = 0;
 
     // The target has a tile planted before the load; a failed load must not

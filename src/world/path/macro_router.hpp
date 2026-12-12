@@ -38,7 +38,7 @@ inline constexpr std::uint64_t kMaxMacroChunks = 1u << 20;
 // Fills `allowed` (one byte per chunk, row-major x fastest) with the chunks on
 // the route from `from` to `to`, and `dims` with the chunk extents. Returns
 // false when the macro tier is unavailable (empty/oversized world, no route).
-bool build_chunk_corridor(World& world, Vec3i from, Vec3i to,
-                          std::vector<std::uint8_t>& allowed, ChunkDims& dims);
+bool build_chunk_corridor(World& world, Vec3i from, Vec3i to, std::vector<std::uint8_t>& allowed,
+                          ChunkDims& dims);
 
 } // namespace nd::path

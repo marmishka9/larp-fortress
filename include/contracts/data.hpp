@@ -305,8 +305,8 @@ struct MaterialDef {
   float electrical_conductivity = 0.0f; // S/m
   float specific_heat_j_kgk = 0.0f;
   float radioactivity_bq_kg = 0.0f;
-  float toxicity = 0.0f; // dimensionless index
-  float value = 0.0f;    // abstract trade value per unit
+  float toxicity = 0.0f;   // dimensionless index
+  float value = 0.0f;      // abstract trade value per unit
   std::uint32_t color = 0; // 0xRRGGBB (JSON: "#RRGGBB")
 
   // Stress family. The three yield fields are kept as the required v0.1
@@ -325,8 +325,8 @@ struct MaterialDef {
   StressProps bending;
   StressProps impact;
 
-  float max_edge = 0.0f;     // unitless edge sharpness
-  float absorption = 0.0f;   // 0..1 liquid absorption
+  float max_edge = 0.0f;      // unitless edge sharpness
+  float absorption = 0.0f;    // 0..1 liquid absorption
   float heat_damage_k = 0.0f; // 0 = no heat damage threshold
   float cold_damage_k = 0.0f; // 0 = no cold damage threshold
   float fixed_temp_k = 0.0f;  // 0 = natural; otherwise constant temperature
@@ -365,8 +365,8 @@ static_assert(std::is_trivially_copyable_v<ItemStack>,
 // of the stack (belts copy ItemStack by value, not the record payload).
 // EntityId is numeric here; validate it against the entity registry before use.
 struct ItemRecord {
-  DefId recipe = 0;              // producing recipe, 0 = natural/unknown
-  EntityId maker = kNoEntity;    // crafter/builder, validated before use
+  DefId recipe = 0;           // producing recipe, 0 = natural/unknown
+  EntityId maker = kNoEntity; // crafter/builder, validated before use
   Tick created_tick = 0;
   std::uint16_t origin_site = 0; // worldgen site id, 0 = unknown
 };
@@ -835,7 +835,7 @@ struct FactionDef {
   std::vector<std::uint16_t> ethics; // registry-assigned ethic ids
   std::vector<std::uint16_t> values; // registry-assigned value ids
   std::vector<FactionPosition> positions;
-  std::vector<DefId> currencies;     // ItemDef ids
+  std::vector<DefId> currencies; // ItemDef ids
   // JobKind values from sim.hpp, kept as uint16 to avoid a data -> sim
   // dependency. 0 = none.
   std::vector<std::uint16_t> permitted_jobs;
@@ -931,7 +931,7 @@ struct EventDef {
   std::string name_key;
   std::string desc_key;
   EventCategory category = EventCategory::Local;
-  float weight = 1.0f;            // >= 0
+  float weight = 1.0f;             // >= 0
   std::uint32_t cooldown_days = 0; // 0 = no cooldown
   std::vector<TagId> tags;
 };
@@ -949,8 +949,8 @@ enum class SyndromeRoute : std::uint8_t {
 using SyndromeRouteMask = std::uint8_t;
 
 struct SyndromeEffect {
-  DefId condition = 0;          // ConditionDef id
-  std::uint8_t severity = 0;    // 0..100
+  DefId condition = 0;       // ConditionDef id
+  std::uint8_t severity = 0; // 0..100
   std::uint8_t probability_pct = 100;
   std::uint32_t start_ticks = 0;
   std::uint32_t peak_ticks = 0;
@@ -1041,12 +1041,11 @@ struct PlantDef {
 // Generic tagged reference returned by Registry::def(). The active alternative
 // determines the record type; the pointer is borrowed and never null when the
 // optional is engaged.
-using DefRef = std::variant<
-    const MaterialDef*, const ItemDef*, const CreatureDef*, const RecipeDef*,
-    const MachineDef*, const FactionDef*, const BodyPlanDef*, const ConditionDef*,
-    const ThoughtDef*, const SkillDef*, const FluidDef*, const GasDef*,
-    const ToolDef*, const EventDef*, const SyndromeDef*, const InteractionDef*,
-    const PlantDef*>;
+using DefRef =
+    std::variant<const MaterialDef*, const ItemDef*, const CreatureDef*, const RecipeDef*,
+                 const MachineDef*, const FactionDef*, const BodyPlanDef*, const ConditionDef*,
+                 const ThoughtDef*, const SkillDef*, const FluidDef*, const GasDef*, const ToolDef*,
+                 const EventDef*, const SyndromeDef*, const InteractionDef*, const PlantDef*>;
 
 // Immutable registry of the currently loaded def set.
 //

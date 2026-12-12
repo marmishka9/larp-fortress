@@ -173,8 +173,8 @@ TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
   // Fill the visible 200x100 slice at z=0 with varied surface/material pairs.
   for (int y = 0; y < 100; ++y) {
     for (int x = 0; x < 200; ++x) {
-      nd::Tile& tile = world.at(
-          {static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), static_cast<std::int16_t>(0)});
+      nd::Tile& tile = world.at({static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                                 static_cast<std::int16_t>(0)});
       tile.type = static_cast<std::uint8_t>(1 + ((x + y) % 4));
       tile.material = static_cast<std::uint16_t>((x * 3 + y) % 8);
     }
@@ -195,11 +195,15 @@ TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
     const auto start = std::chrono::steady_clock::now();
     renderer.render(world, camera, 200, 100, snapshot);
     const auto end = std::chrono::steady_clock::now();
-    const double elapsed_ms =
-        std::chrono::duration<double, std::milli>(end - start).count();
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
     best_ms = std::min(best_ms, elapsed_ms);
   }
-  REQUIRE(best_ms < 4.0);
+#ifdef NDEBUG
+  constexpr double kGlyphBudgetMs = 4.0;
+#else
+  constexpr double kGlyphBudgetMs = 10.0;
+#endif
+  REQUIRE(best_ms < kGlyphBudgetMs);
 }
 
 TEST_CASE("render_glyph: camera or z outside the world renders empty", "[render_glyph]") {

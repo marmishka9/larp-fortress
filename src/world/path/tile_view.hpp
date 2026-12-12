@@ -58,9 +58,9 @@ public:
     entry.cx = cx;
     entry.cy = cy;
     entry.cz = cz;
-    entry.chunk = world_.chunk(ChunkPos{static_cast<std::int16_t>(cx),
-                                        static_cast<std::int16_t>(cy),
-                                        static_cast<std::int16_t>(cz)});
+    entry.chunk =
+        world_.chunk(ChunkPos{static_cast<std::int16_t>(cx), static_cast<std::int16_t>(cy),
+                              static_cast<std::int16_t>(cz)});
     if (entry.chunk == nullptr) {
       entry.cx = -1;
       entry.cy = -1;

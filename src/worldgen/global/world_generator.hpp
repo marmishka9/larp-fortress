@@ -67,10 +67,10 @@ inline constexpr std::uint16_t kMaxMoisture = 1000;
 
 // Фракция-заглушка. Полноценная политика/история — следующие этапы.
 struct Faction {
-  FactionId id = 0;              // 1..kFactionCount, 0 = «нет»
+  FactionId id = 0; // 1..kFactionCount, 0 = «нет»
   std::int32_t seat_x = 0;
   std::int32_t seat_y = 0;
-  std::uint8_t archetype = 0;    // 1..20, заглушка архетипа
+  std::uint8_t archetype = 0; // 1..20, заглушка архетипа
 };
 
 // Один сайт (поселение/руина) на глобальной карте.
@@ -121,8 +121,8 @@ struct GeneratedWorld {
     if (x < 0 || y < 0 || x >= map.width || y >= map.height) {
       return nullptr;
     }
-    const std::size_t index =
-        static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) + static_cast<std::size_t>(x);
+    const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) +
+                              static_cast<std::size_t>(x);
     return index < map.cells.size() ? &map.cells[index] : nullptr;
   }
 
@@ -130,8 +130,8 @@ struct GeneratedWorld {
     if (x < 0 || y < 0 || x >= map.width || y >= map.height) {
       return nullptr;
     }
-    const std::size_t index =
-        static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) + static_cast<std::size_t>(x);
+    const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) +
+                              static_cast<std::size_t>(x);
     return index < map.cells.size() ? &map.cells[index] : nullptr;
   }
 
@@ -139,8 +139,8 @@ struct GeneratedWorld {
     if (x < 0 || y < 0 || x >= map.width || y >= map.height) {
       return false;
     }
-    const std::size_t index =
-        static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) + static_cast<std::size_t>(x);
+    const std::size_t index = static_cast<std::size_t>(y) * static_cast<std::size_t>(map.width) +
+                              static_cast<std::size_t>(x);
     return index < river_mask.size() && river_mask[index] != 0;
   }
 };

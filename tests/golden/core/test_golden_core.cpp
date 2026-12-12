@@ -417,13 +417,13 @@ void check_parser(bool& ok) {
 
   // Значения через отдельный аргумент тоже принимаются.
   {
-    const char* args[] = {"golden", "--workers=1", "--fixed-rng", "--seed", "77",
-                          "--ticks",  "5",         "--entities", "3"};
+    const char* args[] = {"golden",  "--workers=1", "--fixed-rng", "--seed", "77",
+                          "--ticks", "5",           "--entities",  "3"};
     probe = Options{};
     error.clear();
     const ParseStatus status = parse_args(9, args, probe, error);
-    if (status != ParseStatus::Ok || probe.seed != 77 || probe.ticks != 5 ||
-        probe.entities != 3 || probe.workers != 1 || !probe.fixed_rng) {
+    if (status != ParseStatus::Ok || probe.seed != 77 || probe.ticks != 5 || probe.entities != 3 ||
+        probe.workers != 1 || !probe.fixed_rng) {
       std::fprintf(stderr, "core_golden: FAIL: парсер не провёл значения опций\n");
       ok = false;
     }

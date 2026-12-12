@@ -342,9 +342,9 @@ std::string Profiler::to_csv() const {
   const std::uint64_t rss_kb = current_rss_kb();
   for (std::size_t i = 0; i < systems_.size(); ++i) {
     const SystemReport row = report(i);
-    out << csv_field(row.name) << ',' << row.p50_ms << ',' << row.p95_ms << ',' << row.p99_ms
-        << ',' << row.mean_ms << ',' << row.max_ms << ',' << row.last_ms << ',' << row.samples
-        << ',' << row.total << ',' << static_cast<double>(row.budget.budget_ms) << ','
+    out << csv_field(row.name) << ',' << row.p50_ms << ',' << row.p95_ms << ',' << row.p99_ms << ','
+        << row.mean_ms << ',' << row.max_ms << ',' << row.last_ms << ',' << row.samples << ','
+        << row.total << ',' << static_cast<double>(row.budget.budget_ms) << ','
         << static_cast<double>(row.budget.max_cpu_ms) << ',' << (row.has_budget ? 1 : 0) << ','
         << (row.budget_exceeded ? 1 : 0) << ',' << rss_kb << '\n';
   }

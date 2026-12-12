@@ -218,9 +218,7 @@ TEST_CASE("core_ecs: view and for_each honor component subsets", "[core_ecs]") {
   REQUIRE(both_count == 100);
 
   std::size_t position_count = 0;
-  ecs.for_each<nd::Position>([&position_count](nd::EntityId, nd::Position&) {
-    ++position_count;
-  });
+  ecs.for_each<nd::Position>([&position_count](nd::EntityId, nd::Position&) { ++position_count; });
   REQUIRE(position_count == 50);
 
   // Ни одна сущность не имеет Needs и Position одновременно.

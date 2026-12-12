@@ -34,8 +34,7 @@ namespace nd {
 namespace {
 
 constexpr std::uint32_t kHeuristicAxis = static_cast<std::uint32_t>(path::kMinAxisStepCost);
-constexpr std::uint32_t kHeuristicDiagonal =
-    static_cast<std::uint32_t>(path::kMinDiagonalStepCost);
+constexpr std::uint32_t kHeuristicDiagonal = static_cast<std::uint32_t>(path::kMinDiagonalStepCost);
 
 // Exact cost in an empty 26-neighbourhood at the cheapest tile modifiers: the
 // three sorted axis deltas are covered by d1 diagonal steps and (d2 - d1) axis
@@ -124,9 +123,9 @@ void arm_start(PathSearch::Impl& search) {
   path::NodeRecord& node = search.nodes.insert(search.start_key);
   node.g = 0;
   node.parent = path::kNoNode;
-  const std::uint32_t estimate = octile3(search.start.x - search.goal.x,
-                                         search.start.y - search.goal.y,
-                                         search.start.z - search.goal.z);
+  const std::uint32_t estimate =
+      octile3(search.start.x - search.goal.x, search.start.y - search.goal.y,
+              search.start.z - search.goal.z);
   search.open.push(path::HeapEntry{estimate, estimate, 0, search.start_key});
 }
 
@@ -153,8 +152,7 @@ void begin_search(PathSearch& self) {
   }
 
   const auto key_of = [&search](Vec3i p) -> std::uint64_t {
-    return (static_cast<std::uint64_t>(p.z) * search.size_y +
-            static_cast<std::uint64_t>(p.y)) *
+    return (static_cast<std::uint64_t>(p.z) * search.size_y + static_cast<std::uint64_t>(p.y)) *
                search.size_x +
            static_cast<std::uint64_t>(p.x);
   };
@@ -319,14 +317,13 @@ PathResult PathSearch::step(std::uint32_t budget_nodes) {
             continue;
           }
           const std::uint64_t next_key =
-              (static_cast<std::uint64_t>(nz) * search.size_y +
-               static_cast<std::uint64_t>(ny)) *
+              (static_cast<std::uint64_t>(nz) * search.size_y + static_cast<std::uint64_t>(ny)) *
                   search.size_x +
               static_cast<std::uint64_t>(nx);
           const Vec3i next{static_cast<std::int16_t>(nx), static_cast<std::int16_t>(ny),
                            static_cast<std::int16_t>(nz)};
-          const std::uint32_t estimate = octile3(next.x - search.goal.x, next.y - search.goal.y,
-                                                 next.z - search.goal.z);
+          const std::uint32_t estimate =
+              octile3(next.x - search.goal.x, next.y - search.goal.y, next.z - search.goal.z);
 
           path::NodeRecord* existing = search.nodes.find(next_key);
           if (existing == nullptr) {

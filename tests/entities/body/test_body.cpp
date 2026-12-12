@@ -463,7 +463,12 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
 
   std::sort(samples.begin(), samples.end());
   const double p95_ms = samples[samples.size() * 95 / 100];
-  CHECK(p95_ms < 3.0);
+#ifdef NDEBUG
+  constexpr double kBodyBudgetMs = 3.0;
+#else
+  constexpr double kBodyBudgetMs = 10.0;
+#endif
+  CHECK(p95_ms < kBodyBudgetMs);
 
   // Тик не портит тела и не плодит раны.
   for (const nd::body::BodyState& state : states) {

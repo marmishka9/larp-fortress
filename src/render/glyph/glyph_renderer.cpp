@@ -59,7 +59,7 @@ std::uint8_t material_color(std::uint8_t type, std::uint16_t material) noexcept 
   switch (material) {
   case 0:
     break; // fall through to the type default
-  case 1: // stone
+  case 1:  // stone
     return static_cast<std::uint8_t>(DfColor::Gray);
   case 2: // dirt/sand
     return static_cast<std::uint8_t>(DfColor::Brown);
@@ -75,14 +75,10 @@ std::uint8_t material_color(std::uint8_t type, std::uint16_t material) noexcept 
     return static_cast<std::uint8_t>(DfColor::Green);
   default: {
     static constexpr std::uint8_t kCycle[8] = {
-        static_cast<std::uint8_t>(DfColor::Gray),
-        static_cast<std::uint8_t>(DfColor::Brown),
-        static_cast<std::uint8_t>(DfColor::White),
-        static_cast<std::uint8_t>(DfColor::Cyan),
-        static_cast<std::uint8_t>(DfColor::Yellow),
-        static_cast<std::uint8_t>(DfColor::Green),
-        static_cast<std::uint8_t>(DfColor::Red),
-        static_cast<std::uint8_t>(DfColor::Blue),
+        static_cast<std::uint8_t>(DfColor::Gray),   static_cast<std::uint8_t>(DfColor::Brown),
+        static_cast<std::uint8_t>(DfColor::White),  static_cast<std::uint8_t>(DfColor::Cyan),
+        static_cast<std::uint8_t>(DfColor::Yellow), static_cast<std::uint8_t>(DfColor::Green),
+        static_cast<std::uint8_t>(DfColor::Red),    static_cast<std::uint8_t>(DfColor::Blue),
     };
     return kCycle[material % 8u];
   }
@@ -165,8 +161,8 @@ void AsciiRenderer::render(const World& world, const Camera& camera, int width, 
   buffer_.resize(width, height);
   const int origin_x = clamp_i16(floor_to_int(camera.center.x) - buffer_.width() / 2);
   const int origin_y = clamp_i16(floor_to_int(camera.center.y) - buffer_.height() / 2);
-  origin_ = Vec3i{static_cast<std::int16_t>(origin_x), static_cast<std::int16_t>(origin_y),
-                  camera.z};
+  origin_ =
+      Vec3i{static_cast<std::int16_t>(origin_x), static_cast<std::int16_t>(origin_y), camera.z};
 
   last_camera_ = camera;
   last_world_size_ = world.size;
@@ -206,8 +202,7 @@ bool AsciiRenderer::update(World& world, const Camera& camera, int width, int he
       }
       const int screen_x = static_cast<int>(tile.x) - origin_.x;
       const int screen_y = static_cast<int>(tile.y) - origin_.y;
-      if (screen_x < 0 || screen_y < 0 || screen_x >= last_width_ ||
-          screen_y >= last_height_) {
+      if (screen_x < 0 || screen_y < 0 || screen_x >= last_width_ || screen_y >= last_height_) {
         continue;
       }
       write_cell(world, screen_x, screen_y, tile.x, tile.y, z);
@@ -339,8 +334,8 @@ GlyphInstance AsciiRenderer::base_glyph(const Tile& tile) const {
 
 GlyphInstance AsciiRenderer::cell_glyph(const World& world, int tile_x, int tile_y,
                                         int tile_z) const {
-  if (tile_x < 0 || tile_y < 0 || tile_z < 0 || tile_x >= world.size.x ||
-      tile_y >= world.size.y || tile_z >= world.size.z) {
+  if (tile_x < 0 || tile_y < 0 || tile_z < 0 || tile_x >= world.size.x || tile_y >= world.size.y ||
+      tile_z >= world.size.z) {
     // Outside the world, including the whole slice when z is out of range.
     return empty_glyph();
   }

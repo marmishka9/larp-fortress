@@ -107,8 +107,7 @@ void update_entities(nd::ecs::Ecs& ecs, nd::Tick tick, std::uint64_t& sink) {
   ecs.for_each<nd::Position, nd::Needs, nd::Mood>(
       [step_forward, &local](nd::EntityId, nd::Position& position, nd::Needs& needs,
                              nd::Mood& mood) {
-        position.tile.x =
-            static_cast<std::int16_t>(position.tile.x + (step_forward ? 1 : -1));
+        position.tile.x = static_cast<std::int16_t>(position.tile.x + (step_forward ? 1 : -1));
         needs.hunger = static_cast<std::uint8_t>(needs.hunger == 0u ? 255u : needs.hunger - 1u);
         mood.stress = static_cast<std::int16_t>((mood.stress + 1) % 101);
         local += static_cast<std::uint64_t>(position.tile.x & 0x7FFF);
@@ -131,9 +130,8 @@ struct TickMetrics {
 // проверки бюджета — он не зависит от фоновой нагрузки машины.
 TickMetrics run_entity_ticks(Scene& scene, int ticks, const char* system_name) {
   nd::Profiler profiler(static_cast<std::size_t>(ticks));
-  const nd::Profiler::SystemIndex index =
-      profiler.register_system(system_name, nd::SystemBudget{NEON_CORE_TICK_BUDGET_MS,
-                                                            NEON_CORE_TICK_BUDGET_MS});
+  const nd::Profiler::SystemIndex index = profiler.register_system(
+      system_name, nd::SystemBudget{NEON_CORE_TICK_BUDGET_MS, NEON_CORE_TICK_BUDGET_MS});
   double min_ms = std::numeric_limits<double>::max();
   for (int tick = 0; tick < ticks; ++tick) {
     const auto start = std::chrono::steady_clock::now();
@@ -160,9 +158,9 @@ TickMetrics run_entity_ticks(Scene& scene, int ticks, const char* system_name) {
 TickMetrics run_empty_ticks(int ticks) {
   nd::Clock clock{};
   nd::Profiler profiler(static_cast<std::size_t>(ticks));
-  const nd::Profiler::SystemIndex index = profiler.register_system(
-      "empty_tick", nd::SystemBudget{NEON_CORE_EMPTY_TICK_BUDGET_MS,
-                                     NEON_CORE_EMPTY_TICK_BUDGET_MS});
+  const nd::Profiler::SystemIndex index =
+      profiler.register_system("empty_tick", nd::SystemBudget{NEON_CORE_EMPTY_TICK_BUDGET_MS,
+                                                              NEON_CORE_EMPTY_TICK_BUDGET_MS});
   double min_ms = std::numeric_limits<double>::max();
   for (int tick = 0; tick < ticks; ++tick) {
     const auto start = std::chrono::steady_clock::now();
@@ -444,7 +442,7 @@ TEST_CASE("core_integration: event bus merges worker arenas", "[core_integration
   bus.dispatch();
   CHECK(recorder.calls == kThreads * kPerThread);
   CHECK(recorder.sum == static_cast<std::uint64_t>(kThreads * kPerThread - 1) *
-                           static_cast<std::uint64_t>(kThreads * kPerThread) / 2u);
+                            static_cast<std::uint64_t>(kThreads * kPerThread) / 2u);
 
   // Повторный барьер без publish ничего не доставляет.
   bus.dispatch();

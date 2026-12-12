@@ -108,8 +108,8 @@ ChunkDims chunk_dims(Vec3i size) noexcept {
   return dims;
 }
 
-bool build_chunk_corridor(World& world, Vec3i from, Vec3i to,
-                          std::vector<std::uint8_t>& allowed, ChunkDims& dims) {
+bool build_chunk_corridor(World& world, Vec3i from, Vec3i to, std::vector<std::uint8_t>& allowed,
+                          ChunkDims& dims) {
   dims = chunk_dims(world.size);
   allowed.clear();
   if (dims.empty()) {
@@ -155,8 +155,8 @@ bool build_chunk_corridor(World& world, Vec3i from, Vec3i to,
   const auto heuristic = [&goal](ChunkPos p) -> std::uint32_t {
     return static_cast<std::uint32_t>(chebyshev(p, goal) * kAxisStepCost);
   };
-  heap.push(HeapEntry{heuristic(start), heuristic(start), 0,
-                      static_cast<std::uint64_t>(start_index)});
+  heap.push(
+      HeapEntry{heuristic(start), heuristic(start), 0, static_cast<std::uint64_t>(start_index)});
 
   bool reached = false;
   while (!heap.empty()) {
@@ -171,8 +171,8 @@ bool build_chunk_corridor(World& world, Vec3i from, Vec3i to,
       break;
     }
 
-    const int cz = static_cast<int>(current / (static_cast<std::size_t>(dims.x) *
-                                               static_cast<std::size_t>(dims.y)));
+    const int cz = static_cast<int>(
+        current / (static_cast<std::size_t>(dims.x) * static_cast<std::size_t>(dims.y)));
     const std::size_t rem =
         current % (static_cast<std::size_t>(dims.x) * static_cast<std::size_t>(dims.y));
     const int cy = static_cast<int>(rem / static_cast<std::size_t>(dims.x));
@@ -208,9 +208,8 @@ bool build_chunk_corridor(World& world, Vec3i from, Vec3i to,
           g[next_index] = candidate;
           parent[next_index] = static_cast<std::int32_t>(current);
           const std::uint32_t estimate = heuristic(next);
-          heap.push(
-              HeapEntry{candidate + estimate, estimate, candidate,
-                        static_cast<std::uint64_t>(next_index)});
+          heap.push(HeapEntry{candidate + estimate, estimate, candidate,
+                              static_cast<std::uint64_t>(next_index)});
         }
       }
     }

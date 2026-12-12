@@ -367,10 +367,9 @@ int main(int argc, char** argv) {
     return kExitFailed;
   }
 
-  std::printf(
-      "golden_smoke: ok workers=%d fixed_rng=%d seed=%llu ticks=%d hash=%016llx\n",
-      options.workers, options.fixed_rng ? 1 : 0,
-      static_cast<unsigned long long>(options.seed), options.ticks,
-      static_cast<unsigned long long>(first.hash));
+  std::printf("golden_smoke: ok workers=%d fixed_rng=%d seed=%llu ticks=%d hash=%016llx\n",
+              options.workers, options.fixed_rng ? 1 : 0,
+              static_cast<unsigned long long>(options.seed), options.ticks,
+              static_cast<unsigned long long>(first.hash));
   return kExitOk;
 }

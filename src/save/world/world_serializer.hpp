@@ -57,13 +57,11 @@ struct WorldSerializer {
 // `<path>.tmp` in the same directory, flushed, then renamed over `path`.
 // Failures are reported by value; `error`, when non-null, receives a short
 // reason and the on-disk target is left untouched.
-bool save_world_file(const std::filesystem::path& path, World& world,
-                     std::string* error = nullptr);
+bool save_world_file(const std::filesystem::path& path, World& world, std::string* error = nullptr);
 
 // Reads a file produced by save_world_file(). On failure returns false and,
 // when `error` is non-null, stores a short reason. `world` is only modified on
 // success.
-bool load_world_file(const std::filesystem::path& path, World& world,
-                     std::string* error = nullptr);
+bool load_world_file(const std::filesystem::path& path, World& world, std::string* error = nullptr);
 
 } // namespace nd

@@ -231,8 +231,8 @@ TEST_CASE("contracts: temperature helpers round-trip and clamp", "[contracts]") 
 
 TEST_CASE("contracts: system rates map to documented intervals", "[contracts]") {
   const std::array<nd::SystemRate, 7> rates{
-      nd::SystemRate::Hz20, nd::SystemRate::Hz10, nd::SystemRate::Hz4,   nd::SystemRate::Hz1,
-      nd::SystemRate::HzHalf, nd::SystemRate::Hz2, nd::SystemRate::HzTenth};
+      nd::SystemRate::Hz20,   nd::SystemRate::Hz10, nd::SystemRate::Hz4,    nd::SystemRate::Hz1,
+      nd::SystemRate::HzHalf, nd::SystemRate::Hz2,  nd::SystemRate::HzTenth};
   const std::array<std::uint32_t, 7> intervals{1, 2, 5, 20, 40, 10, 200};
   const std::array<float, 7> hertz{20.0f, 10.0f, 4.0f, 1.0f, 0.5f, 2.0f, 0.1f};
 
@@ -481,4 +481,3 @@ TEST_CASE("contracts: invalid def lookups are rejected", "[contracts]") {
   REQUIRE_FALSE(nd::is_valid_def_kind(nd::DefKind::Count));
   REQUIRE(std::string(nd::def_kind_prefix(nd::DefKind::Count)).empty());
 }
-
