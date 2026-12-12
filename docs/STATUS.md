@@ -2,10 +2,10 @@
 
 ## Коротко
 
-- **49/49 тестов** зелёные в Debug и ASan/UBSan.
+- **50/50 тестов** зелёные в Debug и ASan/UBSan.
 - `scripts/ci.sh` зелёный: сборка, тесты, JSON-схемы, данные, задачи, clang-format, Godot.
-- **Godot-демо играбельно**: ASCII-мир 32×32×32, копание, tick 20 Гц, save/load.
-- M0–M7 закрыты, M8/M9 — в основном; Modding/Lua и ML-клиент ещё нет.
+- **Godot-демо играбельно**: ASCII-мир 128×128×96 (витрина), копание, tick 20 Гц, save/load.
+- M0–M9 закрыты, ML-клиент готов; Modding/Lua и полный UI — нет.
 
 ## Запуск
 
@@ -43,7 +43,7 @@ ctest --test-dir build/check --output-on-failure
 ## Известные ограничения
 
 1. **Modding/Lua** не реализован (контракт `LuaHost` есть, загрузчик JSON-модов — нет).
-2. **ML-клиент** не реализован (контракт `MlClient`, настройки — есть).
+2. **ML-клиент** готов, но не подключён к UI-настройкам.
 3. **Контент skills**: 40 дефов (все 38 из SPEC + 2 legacy) в SPEC; остальные добавляются content-задачей.
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` уже вынесены в субмодули,
