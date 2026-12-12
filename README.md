@@ -97,3 +97,14 @@ cat docs/ROADMAP.md      # что делаем и в каком порядке
 Скрипты проверок используют: `bash`, `git`, `rsync`, `python3`, `ruby`
 (psych), `shellcheck`, `yamllint`; на macOS всё, кроме двух последних, есть
 из коробки.
+
+## Быстрый старт витрины
+
+```bash
+cmake --preset debug && cmake --build build/debug -j
+/Applications/Godot.app/Contents/MacOS/Godot --path godot
+```
+
+Управление: ЛКМ/D — копать, стрелки — камера, Space — пауза, +/- — скорость,
+S/L — save/load, [ ] — z-срез, R — рейд. В мире 128×128×96: лес, руды, вода,
+руины, колония, станки, ленты, энергия, трубы, турель, 20 жителей, 8 рейдеров.
