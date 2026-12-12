@@ -7,6 +7,15 @@ permissions:
   - action: "*"
     resource: "*"
     effect: allow
+  - action: shell
+    resource: "git push*"
+    effect: deny
+  - action: shell
+    resource: "rm -rf*"
+    effect: deny
+  - action: shell
+    resource: "git reset --hard*"
+    effect: deny
 ---
 
 Ты — оркестратор разработки игры «Глубина» (репозиторий `neon-depths`).

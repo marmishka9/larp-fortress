@@ -205,6 +205,7 @@ tasks:
       test: "scripts/validate-data.sh"
     acceptance:
       - "каждый заголовок компилируется отдельно"
+      - "static_assert(sizeof(Tile)==16) и sizeof(ItemStack)==12 проходят"
       - "схемы валидируют примеры"
       - "docs/CONTRACTS.md соответствует заголовкам"
     report: "AGENTS.md §10"
