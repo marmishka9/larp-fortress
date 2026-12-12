@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "machine:assembler",
+  "name_key": "machine.assembler",
+  "size": [1, 1, 1],
+  "recipe_tags": ["tag:assembler"],
+  "tags": ["tag:production"]
+}

@@ -57,7 +57,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M2-LOC-01 | Локализация | done | m2-wave-1 | `src/data/loc/**` |
 | M2-CONTENT-01 | Контент-пак v0 | in_progress | m2-wave-1 | `data/**` |
 | M2-LOAD-01 | Загрузчик JSON | done | m2-wave-2 | `src/data/loader/**` |
-| M2-VAL-01 | Целостность/reachability | draft | m2-wave-3 | `src/data/validate/**` |
+| M2-VAL-01 | Целостность/reachability | done | m2-wave-3 | `src/data/validate/**` |
 
 ## Этап 3 — Мир
 
@@ -73,5 +73,13 @@ WIP: один агент — одна задача. Батч — не больш
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| M4-PATH-01 | A* и PathSearch | in_progress | m4-wave-1 | `src/world/path/**` |
+| M4-PATH-01 | A* и PathSearch | done | m4-wave-1 | `src/world/path/**` |
 | M4-JOBS-01 | Доска работ | done | m4-wave-1 | `src/sim/jobs/**` |
+
+## Этап 5 — Жители (начало)
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M5-BODY-01 | Тела и раны | done | m5-wave-1 | `src/entities/body/**` |
+| M5-NEEDS-01 | Потребности/стресс | done | m5-wave-1 | `src/sim/needs/**` |
+| M5-REL-01 | Отношения | done | m5-wave-1 | `src/sim/relations/**` |

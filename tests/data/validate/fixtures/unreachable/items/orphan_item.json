@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "item:orphan_item",
+  "name_key": "item.orphan_item",
+  "category": "misc",
+  "mass_kg": 1,
+  "volume_l": 1,
+  "stack_max": 1,
+  "tags": ["tag:stock"]
+}

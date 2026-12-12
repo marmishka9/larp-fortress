@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "material:leaky",
+  "name_key": "material.leaky",
+  "phase_links": {
+    "liquid": "fluid:missing"
+  }
+}

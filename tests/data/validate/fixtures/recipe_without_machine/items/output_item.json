@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "item:output_item",
+  "name_key": "item.output_item",
+  "category": "component",
+  "mass_kg": 1,
+  "volume_l": 1,
+  "stack_max": 10,
+  "tags": ["tag:stock"]
+}

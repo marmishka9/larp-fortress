@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_made",
+  "name_key": "recipe.make_made",
+  "inputs": [
+    { "kind": "item", "def": "item:raw_item", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:made_item", "count": 1 }
+  ],
+  "work_seconds": 1,
+  "machine_tags": ["tag:assembler"]
+}

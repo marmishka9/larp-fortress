@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "recipe:orphan_recipe",
+  "name_key": "recipe.orphan_recipe",
+  "inputs": [
+    { "kind": "item", "def": "item:raw_item", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:output_item", "count": 1 }
+  ],
+  "work_seconds": 1,
+  "machine_tags": ["tag:missing_machine"]
+}

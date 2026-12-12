@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "recipe:shape_brick",
+  "name_key": "recipe.shape_brick",
+  "desc_key": "recipe.shape_brick.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:brick", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:brick", "count": 1 }
+  ],
+  "work_seconds": 8,
+  "power_w": 200,
+  "skill": "skill:construction",
+  "skill_level": 0,
+  "machine_tags": ["tag:assembler"]
+}
