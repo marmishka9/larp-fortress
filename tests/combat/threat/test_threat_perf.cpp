@@ -41,8 +41,7 @@ void register_targets(nd::ThreatSystem& system) {
 
 } // namespace
 
-TEST_CASE("combat_threat: 100+ waves and 1000 units drain without leaks",
-          "[combat_threat][perf]") {
+TEST_CASE("combat_threat: 100+ waves and 1000 units drain without leaks", "[combat_threat][perf]") {
   nd::ThreatSystem system;
   system.set_seed(31337);
   // Волна раз в секунду, жизнь длинная: волны копятся и упираются в потолок.
@@ -66,8 +65,7 @@ TEST_CASE("combat_threat: 100+ waves and 1000 units drain without leaks",
   const auto end = std::chrono::steady_clock::now();
   const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
 
-  std::printf("[combat_threat] 500 ticks: %.3f ms, spawned=%u, max_live_units=%u, "
-              "max_waves=%zu\n",
+  std::printf("[combat_threat] 500 ticks: %.3f ms, spawned=%u, max_live=%u, waves=%zu\n",
               elapsed_ms, system.spawned_total(), max_live, max_waves);
 
   CHECK(system.spawned_total() >= 100);

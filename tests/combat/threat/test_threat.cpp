@@ -34,8 +34,7 @@ bool same_tile(nd::Vec3i a, nd::Vec3i b) {
 }
 
 bool inside(nd::Vec3i p, nd::Vec3i lo, nd::Vec3i hi) {
-  return p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z &&
-         p.z <= hi.z;
+  return p.x >= lo.x && p.x <= hi.x && p.y >= lo.y && p.y <= hi.y && p.z >= lo.z && p.z <= hi.z;
 }
 
 bool on_edge(nd::Vec3i p, nd::Vec3i lo, nd::Vec3i hi) {
@@ -59,6 +58,42 @@ const nd::ThreatWave* first_active(const nd::ThreatSystem& system) {
     }
   }
   return nullptr;
+}
+
+// Прогон сценария с фиксированным seed: копит активные волны для сравнения.
+void run_waves(std::uint64_t seed, std::uint32_t ticks, std::vector<nd::ThreatWave>& out) {
+  nd::ThreatSystem system;
+  system.set_seed(seed);
+  system.set_bounds(tile(-25, -25, 0), tile(25, 25, 2));
+  system.set_inputs(nd::ThreatInputs{4000.0f, 30.0f, nd::ThreatRegion::Contested});
+  system.configure(nd::ThreatConfig{1, 1, 40});
+  system.add_target(nd::RaidTargetKind::Depot, tile(4, 4, 0));
+  system.add_target(nd::RaidTargetKind::Residents, tile(-4, 4, 0));
+  system.add_target(nd::RaidTargetKind::Turrets, tile(4, -4, 0));
+  for (std::uint32_t i = 0; i < ticks; ++i) {
+    system.tick();
+  }
+  for (const nd::ThreatWave& wave : system.waves()) {
+    if (wave.active) {
+      out.push_back(wave);
+    }
+  }
+}
+
+// Отпечаток волны: все поля, которые определяет RNG и входы.
+std::uint64_t wave_fingerprint(const nd::ThreatWave& wave) {
+  std::uint64_t hash = static_cast<std::uint64_t>(wave.id);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.faction);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.style);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.target_kind);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.units);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.spawn_tick);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.arrive_tick);
+  hash = hash * 131U + static_cast<std::uint64_t>(wave.expire_tick);
+  hash = hash * 131U + static_cast<std::uint64_t>(static_cast<std::uint16_t>(wave.origin.x));
+  hash = hash * 131U + static_cast<std::uint64_t>(static_cast<std::uint16_t>(wave.origin.y));
+  hash = hash * 131U + static_cast<std::uint64_t>(static_cast<std::uint16_t>(wave.objective.x));
+  return hash;
 }
 
 } // namespace
@@ -118,7 +153,8 @@ TEST_CASE("combat_threat: waves spawn on the edge and stay in bounds", "[combat_
     CHECK(inside(wave.origin, lo, hi));
     CHECK(on_edge(wave.origin, lo, hi));
     CHECK(inside(wave.objective, lo, hi));
-    CHECK(wave.origin.z >= lo.z && wave.origin.z <= hi.z);
+    CHECK(wave.origin.z >= lo.z);
+    CHECK(wave.origin.z <= hi.z);
   }
 }
 
@@ -142,7 +178,7 @@ TEST_CASE("combat_threat: raid targets come from the registered lists", "[combat
   for (const nd::Vec3i& pos : turrets) {
     REQUIRE(system.add_target(nd::RaidTargetKind::Turrets, pos));
   }
-  REQUIRE(system.target_count() == std::size_t{9});
+  REQUIRE(system.target_count() == 9U);
 
   int kinds_seen[static_cast<std::size_t>(nd::RaidTargetKind::Count)] = {0, 0, 0};
   for (int i = 0; i < 250; ++i) {
@@ -196,9 +232,10 @@ TEST_CASE("combat_threat: scale grows with wealth, notoriety and region", "[comb
 
   const nd::ThreatInputs frontier_broke{0.0f, 0.0f, nd::ThreatRegion::Frontier};
   const nd::ThreatInputs frontier_rich{30000.0f, 0.0f, nd::ThreatRegion::Frontier};
-  CHECK(nd::ThreatSystem::threat_tier(frontier_broke) == 1);
-  CHECK(nd::ThreatSystem::threat_tier(frontier_rich) > nd::ThreatSystem::threat_tier(
-                                                        frontier_broke));
+  const std::uint16_t broke_tier = nd::ThreatSystem::threat_tier(frontier_broke);
+  const std::uint16_t rich_tier = nd::ThreatSystem::threat_tier(frontier_rich);
+  CHECK(broke_tier == 1);
+  CHECK(rich_tier > broke_tier);
 
   // Тот же seed, тот же регион, та же цель: масштаб отличается только
   // богатством, поэтому сила волны строго больше.
@@ -257,30 +294,10 @@ TEST_CASE("combat_threat: cooldown delays the next wave", "[combat_threat]") {
 }
 
 TEST_CASE("combat_threat: same seed repeats waves, different seed diverges", "[combat_threat]") {
-  const auto run = [](std::uint64_t seed, std::uint32_t ticks,
-                      std::vector<nd::ThreatWave>& out) {
-    nd::ThreatSystem system;
-    system.set_seed(seed);
-    system.set_bounds(tile(-25, -25, 0), tile(25, 25, 2));
-    system.set_inputs(nd::ThreatInputs{4000.0f, 30.0f, nd::ThreatRegion::Contested});
-    system.configure(nd::ThreatConfig{1, 1, 40});
-    system.add_target(nd::RaidTargetKind::Depot, tile(4, 4, 0));
-    system.add_target(nd::RaidTargetKind::Residents, tile(-4, 4, 0));
-    system.add_target(nd::RaidTargetKind::Turrets, tile(4, -4, 0));
-    for (std::uint32_t i = 0; i < ticks; ++i) {
-      system.tick();
-    }
-    for (const nd::ThreatWave& wave : system.waves()) {
-      if (wave.active) {
-        out.push_back(wave);
-      }
-    }
-  };
-
   std::vector<nd::ThreatWave> a;
   std::vector<nd::ThreatWave> b;
-  run(9001, 20, a);
-  run(9001, 20, b);
+  run_waves(9001, 20, a);
+  run_waves(9001, 20, b);
 
   REQUIRE(!a.empty());
   REQUIRE(a.size() == b.size());
@@ -295,18 +312,17 @@ TEST_CASE("combat_threat: same seed repeats waves, different seed diverges", "[c
     CHECK(a[i].spawn_tick == b[i].spawn_tick);
     CHECK(a[i].arrive_tick == b[i].arrive_tick);
     CHECK(a[i].expire_tick == b[i].expire_tick);
+    CHECK(wave_fingerprint(a[i]) == wave_fingerprint(b[i]));
   }
 
   std::vector<nd::ThreatWave> c;
-  run(9002, 20, c);
+  run_waves(9002, 20, c);
   REQUIRE(!c.empty());
+  REQUIRE(c.size() == a.size());
 
   bool diverged = false;
-  const std::size_t common = a.size() < c.size() ? a.size() : c.size();
-  for (std::size_t i = 0; i < common; ++i) {
-    if (a[i].id != c[i].id || a[i].faction != c[i].faction || a[i].style != c[i].style ||
-        a[i].target_kind != c[i].target_kind || !same_tile(a[i].origin, c[i].origin) ||
-        !same_tile(a[i].objective, c[i].objective) || a[i].units != c[i].units) {
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    if (wave_fingerprint(a[i]) != wave_fingerprint(c[i])) {
       diverged = true;
     }
   }
