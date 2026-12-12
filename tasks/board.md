@@ -95,3 +95,9 @@ WIP: один агент — одна задача. Батч — не больш
 | M6-POWER-01 | Энергосеть | done | m6-wave-1 | `src/industry/power/**` |
 | M6-FLUIDS-01 | Трубы | done | m6-wave-1 | `src/industry/fluids/**` |
 
+
+## Этап 7 — Бой
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M7-BALLISTICS-01 | Баллистика | done | m7-wave-1 | `src/combat/projectile/**` |
