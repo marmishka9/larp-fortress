@@ -60,6 +60,7 @@ func _refresh(force: bool) -> void:
 		_frame_requested = false
 		view.draw_frame(sim.get_frame_bbcode(view.columns, view.rows, view.slice_z))
 	view.set_status(_status_text(status))
+	view.set_sidebar(_sidebar_text(status))
 	if tick - _last_log_tick >= LOG_EVERY_TICKS:
 		_last_log_tick = tick
 		print("[demo] tick=%d z=%d fps=%d" % [tick, view.slice_z, Engine.get_frames_per_second()])
@@ -75,6 +76,71 @@ func _status_text(status: Dictionary) -> String:
 		int(status["day"]), clock, view.slice_z,
 		Engine.get_frames_per_second(), int(status["seed"]), str(status["io"]),
 	]
+
+
+## Текст правой панели-витрины: сводка мира и легенда глифов. Данные витрины
+## (sc_*) может ещё не отдавать вторая зона — недостающие ключи читаются как 0,
+## поэтому панель не падает, пока get_status() растёт.
+func _sidebar_text(status: Dictionary) -> String:
+	var tick_in_day: int = _safe_int(status, "tick_in_day")
+	var total_minutes: int = int(float(tick_in_day) / 1200.0 * 1440.0)
+	var clock := "%02d:%02d" % [total_minutes / 60, total_minutes % 60]
+
+	var residents_count: int = _safe_int(status, "sc_residents")
+	if residents_count == 0:
+		var residents_value: Variant = status.get("residents", null)
+		if residents_value is Array:
+			residents_count = (residents_value as Array).size()
+
+	var lines := PackedStringArray()
+	lines.append("ГЛУБИНА — SHOWCASE")
+	lines.append("world %dx%dx%d · surface z=%d · seed %d" % [
+		_safe_int(status, "world_x"), _safe_int(status, "world_y"), _safe_int(status, "world_z"),
+		_safe_int(status, "surface_z"), _safe_int(status, "seed"),
+	])
+	lines.append("tick %d · day %d %s · z=%d · FPS %d" % [
+		_safe_int(status, "tick"), _safe_int(status, "day"), clock, view.slice_z,
+		Engine.get_frames_per_second(),
+	])
+	lines.append("residents %d · raiders %d · props %d" % [
+		residents_count, _safe_int(status, "sc_raiders"), _safe_int(status, "sc_props"),
+	])
+	lines.append("ore %d · water %d · ruins %d · loot %d · power %d" % [
+		_safe_int(status, "sc_ore"), _safe_int(status, "sc_water"), _safe_int(status, "sc_ruins"),
+		_safe_int(status, "sc_loot"), _safe_int(status, "sc_power"),
+	])
+	lines.append("machines %d · belts %d" % [
+		_safe_int(status, "sc_machines"), _safe_int(status, "sc_belts"),
+	])
+	lines.append("")
+	lines.append("LMB/D dig · arrows pan")
+	lines.append("Space pause · +/- speed")
+	lines.append("S/L save/load · [ ] z")
+	lines.append("")
+	lines.append("@ вы · d житель · r рейдер")
+	lines.append("V караван · S/A/R/M станки")
+	lines.append("G/B энергия · T турель")
+	lines.append("= лента · P/O трубы/бак")
+	lines.append("D бур · W насос · ? лут")
+	lines.append("! питание · X ИИ · F огонь")
+	lines.append("~ газ · R радиация")
+	lines.append("# , . тайлы")
+	return "\n".join(lines)
+
+
+## Читает целое из словаря статуса, не падая на отсутствующем/чужом ключе.
+func _safe_int(source: Dictionary, key: String) -> int:
+	if not source.has(key):
+		return 0
+	var value: Variant = source[key]
+	if value == null:
+		return 0
+	var value_type := typeof(value)
+	if value_type == TYPE_INT or value_type == TYPE_FLOAT or value_type == TYPE_BOOL:
+		return int(value)
+	if value_type == TYPE_STRING or value_type == TYPE_STRING_NAME:
+		return int(String(value))
+	return 0
 
 
 ## --- команды для AsciiView (ввод) -----------------------------------------

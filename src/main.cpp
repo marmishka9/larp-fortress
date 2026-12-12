@@ -1,11 +1,13 @@
 // «Глубина» — GDExtension-мост первого играбельного ASCII-экрана (M8-UI-01).
 //
 // Зона файла: integrator (AGENTS.md §2). Здесь живёт точка сборки расширения:
-// демо-мир 32^3 (World + SiteGenerator), часы 20 Гц, три жителя и мост для
-// GDScript (docs/ARCHITECTURE.md §12). Рендер не дублируется: кадр собирает
-// CPU-половина `render_glyph` (src/render/glyph), класс лишь отдаёт строку в
-// Godot, принимает команды и хранит состояние симуляции. GDScript состояние
-// не хранит — только кэш для отображения (docs/ARCHITECTURE.md §12).
+// демо-мир-витрина 128x128x96 (World + SiteGenerator + RuinsGenerator), часы
+// 20 Гц, 20 жителей, 8 рейдеров, слой визуальных маркеров (машины, руда, вода,
+// руины, угрозы) и мост для GDScript (docs/ARCHITECTURE.md §12). Рендер не
+// дублируется: кадр собирает CPU-половина `render_glyph` (src/render/glyph),
+// класс лишь отдаёт строку в Godot, принимает команды и хранит состояние
+// симуляции. GDScript состояние не хранит — только кэш для отображения
+// (docs/ARCHITECTURE.md §12).
 //
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
@@ -13,6 +15,7 @@
 #include <gdextension_interface.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -36,16 +39,20 @@
 #include "contracts/worldgen.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
+#include "worldgen/ruins/ruins_generator.hpp"
 #include "worldgen/site/site_generator.hpp"
 
 namespace nd {
 
 namespace {
 
-// Демо-мир: 32^3 тайлов (512 KiB чанков), поверхность на z = 20. Такой участок
-// генерируется за единицы миллисекунд и целиком влезает в экран 80x25.
-constexpr std::int16_t kDemoSize = 32;
-constexpr std::int16_t kDemoSurfaceZ = 20;
+// Демо-мир-витрина: 128x128x96 тайлов, поверхность на z = 64. Участок такого
+// размера покрывает все слои (трава, почва, песчаник, известняк, гранит, вода,
+// руды) и по высоте оставляет место над поверхностью и подземным руинам.
+constexpr std::int16_t kWorldSizeX = 128;
+constexpr std::int16_t kWorldSizeY = 128;
+constexpr std::int16_t kWorldSizeZ = 96;
+constexpr std::int16_t kDemoSurfaceZ = 64;
 constexpr std::uint64_t kDefaultSeed = 20261213ull;
 
 // Clock 20 Гц (include/contracts/core.hpp): 20 тиков в секунду, 1200 тиков в
@@ -56,7 +63,8 @@ constexpr std::uint32_t kTicksPerDay = 1200;
 constexpr std::uint32_t kDaysPerMonth = 28;
 constexpr std::uint32_t kMonthsPerYear = 12;
 
-constexpr std::size_t kResidentCount = 3;       // 0 — игрок, 1.. — гуляющие жители
+constexpr std::size_t kResidentCount = 20;      // 0 — игрок, 1.. — гуляющие жители
+constexpr std::size_t kRaiderCount = 8;         // стоят у края поверхности
 constexpr std::int64_t kMaxTicksPerCall = 2000; // защита от зависания GDScript
 constexpr int kMaxFrameWidth = 400;             // с запасом от SPEC §17.1 (240)
 constexpr int kMaxFrameHeight = 200;            // с запасом от SPEC §17.1 (80)
@@ -65,6 +73,16 @@ constexpr int kMaxFrameHeight = 200;            // с запасом от SPEC �
 // подключатся позже — здесь достаточно позиции для оверлея.
 struct Resident {
   Vec3i pos{};
+};
+
+// Визуальный маркер витрины: глиф, цвет и подпись. Это не сущность и не тайл:
+// props_ только рисуются оверлеем на своём z, поэтому генератор/симуляция о
+// них ничего не знают.
+struct DemoProp {
+  Vec3i pos{};
+  char glyph = '?';
+  DfColor fg = DfColor::White;
+  std::string label;
 };
 
 // worldgen пишет в Tile::type свои локальные id (SiteTile, см.
@@ -90,6 +108,59 @@ std::uint8_t render_type_for(SiteTile type) noexcept {
   return kTileTypeEmpty;
 }
 
+// Руины (20..27) пишутся поверх участка и тоже требуют адаптера к render-id:
+// проходимые тайлы (комнаты/коридоры/двери/лестницы/маркеры) — пол, обшивка —
+// стена. Остальные значения идут через render_type_for.
+std::uint8_t render_type_for_tile(std::uint8_t type) noexcept {
+  if (ruins_type_is_ruin(type)) {
+    return static_cast<RuinsTile>(type) == RuinsTile::Wall ? kTileTypeWall : kTileTypeFloor;
+  }
+  return render_type_for(static_cast<SiteTile>(type));
+}
+
+// Собирает по одному тайлу руды на каждый z, где руда есть. Так маркеры буров
+// гарантированно попадают на разные слои и не толпятся в одной жиле.
+std::vector<Vec3i> collect_ore_tiles(const World& world) {
+  std::vector<Vec3i> out;
+  for (int z = 0; z < world.size.z; ++z) {
+    bool found = false;
+    for (int y = 0; y < world.size.y && !found; ++y) {
+      for (int x = 0; x < world.size.x && !found; ++x) {
+        const Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                      static_cast<std::int16_t>(z)};
+        const Tile& tile = world.at(p);
+        const auto material = static_cast<SiteMaterial>(tile.material);
+        if (material == SiteMaterial::IronOre || material == SiteMaterial::CopperOre ||
+            material == SiteMaterial::Coal) {
+          out.push_back(p);
+          found = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// То же для воды: по одному тайлу с liquid_level > 0 на каждый z.
+std::vector<Vec3i> collect_water_tiles(const World& world) {
+  std::vector<Vec3i> out;
+  for (int z = 0; z < world.size.z; ++z) {
+    bool found = false;
+    for (int y = 0; y < world.size.y && !found; ++y) {
+      for (int x = 0; x < world.size.x && !found; ++x) {
+        const Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                      static_cast<std::int16_t>(z)};
+        const Tile& tile = world.at(p);
+        if (tile.liquid != 0 && tile.liquid_level > 0) {
+          out.push_back(p);
+          found = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 void append_bbcode_color(std::string& out, std::uint8_t palette_index) {
   const DfRgba& color = kDfPalette[palette_index % kDfColorCount];
   char buffer[32] = {};
@@ -113,7 +184,7 @@ class NeonDepths : public godot::Node {
 
 public:
   NeonDepths() {
-    renderer_.set_overlay(GlyphOverlay{&NeonDepths::highlight_residents, this});
+    renderer_.set_overlay(GlyphOverlay{&NeonDepths::highlight_scene, this});
   }
   ~NeonDepths() override = default;
 
@@ -150,16 +221,24 @@ private:
   void rebuild_world(std::uint64_t seed);
   void normalize_tiles();
   void place_residents();
+  void place_raiders();
+  void reset_scene_counters();
+  void build_showcase(const RuinsLayout& ruins);
+  void place_resource_markers(const std::vector<Vec3i>& ore_tiles,
+                              const std::vector<Vec3i>& water_tiles);
+  void add_prop(int x, int y, int z, char glyph, DfColor fg, std::string label);
   void advance_clock();
   void step_residents();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
-  static void highlight_residents(void* user, Vec3i tile, GlyphInstance& glyph);
+  static void highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph);
 
   World world_;
   Clock clock_{};
   SiteParams params_{};
   std::vector<Resident> residents_;
+  std::vector<Resident> raiders_;
+  std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
   RenderSnapshot snapshot_{};
   Camera camera_{};
@@ -167,6 +246,15 @@ private:
   std::int64_t dig_count_ = 0;
   bool demo_started_ = false;
   std::string io_message_ = "demo not started";
+  // Счётчики витрины считаются один раз при rebuild_world, а не в каждом кадре
+  // или вызове get_status.
+  int sc_ore_ = 0;
+  int sc_water_ = 0;
+  int sc_ruins_ = 0;
+  int sc_loot_ = 0;
+  int sc_power_ = 0;
+  int sc_machines_ = 0;
+  int sc_belts_ = 0;
 };
 
 void NeonDepths::_bind_methods() {
@@ -174,8 +262,7 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("start_demo", "seed"), &NeonDepths::start_demo);
   godot::ClassDB::bind_method(godot::D_METHOD("tick", "count"), &NeonDepths::tick);
   godot::ClassDB::bind_method(godot::D_METHOD("dig", "x", "y", "z"), &NeonDepths::dig);
-  godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"),
-                              &NeonDepths::move_camera);
+  godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"), &NeonDepths::move_camera);
   godot::ClassDB::bind_method(godot::D_METHOD("get_tick"), &NeonDepths::get_tick);
   godot::ClassDB::bind_method(godot::D_METHOD("get_frame", "width", "height", "z"),
                               &NeonDepths::get_frame);
@@ -206,21 +293,48 @@ void NeonDepths::start_demo(std::int64_t seed) {
   line += ", seed " + std::to_string(seed_);
   line += ", surface z=" + std::to_string(kDemoSurfaceZ);
   godot::UtilityFunctions::print(to_godot_string(line));
+
+  // Одна строка сводки витрины: удобно для headless-проверок и отчётов.
+  std::string stats = "[neon-depths] showcase: props=" + std::to_string(props_.size());
+  stats += ", residents=" + std::to_string(residents_.size());
+  stats += ", raiders=" + std::to_string(raiders_.size());
+  stats += ", ruins=" + std::to_string(sc_ruins_);
+  stats += ", ore=" + std::to_string(sc_ore_);
+  stats += ", water=" + std::to_string(sc_water_);
+  stats += ", loot=" + std::to_string(sc_loot_);
+  stats += ", power=" + std::to_string(sc_power_);
+  stats += ", " + io_message_;
+  godot::UtilityFunctions::print(to_godot_string(stats));
 }
 
 void NeonDepths::rebuild_world(std::uint64_t seed) {
   seed_ = seed;
   params_ = SiteParams{};
-  params_.size = Vec3i{kDemoSize, kDemoSize, kDemoSize};
+  params_.size = Vec3i{kWorldSizeX, kWorldSizeY, kWorldSizeZ};
   params_.seed = seed_;
   params_.surface_z = kDemoSurfaceZ;
   params_.region_cell = 0;
 
-  // Генерируем в свежий World и подменяем владение: старые чанки не должны
-  // протечь в новый участок, даже если размеры совпали.
+  const auto started = std::chrono::steady_clock::now();
+
+  // Генерируем в свежий World: сначала участок, затем в нём вырезаем руины.
+  // Оба генератора детерминированы от seed и не зависят от прошлого состояния.
   World generated;
   const SiteGenerator generator(params_);
   generator.generate(generated);
+
+  RuinsConfig ruins_config = default_ruins_config(params_);
+  ruins_config.min_rooms = 5;
+  ruins_config.max_rooms = 8;
+  const RuinsGenerator ruins(params_, ruins_config);
+  const RuinsLayout layout = ruins.generate(generated);
+
+  // Руды и воду ищем по материалу/жидкости ДО нормализации Tile::type: после
+  // неё руда неотличима от стены, а вода остаётся, но завязываться на неё уже
+  // не нужно.
+  const std::vector<Vec3i> ore_tiles = collect_ore_tiles(generated);
+  const std::vector<Vec3i> water_tiles = collect_water_tiles(generated);
+
   world_ = std::move(generated);
   normalize_tiles();
 
@@ -235,7 +349,14 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   camera_.zoom = 1.0f;
 
   place_residents();
-  set_io_message("demo world generated");
+  place_raiders();
+  build_showcase(layout);
+  place_resource_markers(ore_tiles, water_tiles);
+
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                           std::chrono::steady_clock::now() - started)
+                           .count();
+  set_io_message("demo world generated in " + std::to_string(elapsed) + " ms");
 }
 
 void NeonDepths::normalize_tiles() {
@@ -245,7 +366,7 @@ void NeonDepths::normalize_tiles() {
         const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                         static_cast<std::int16_t>(z)};
         Tile& tile = world_.at(pos);
-        tile.type = render_type_for(static_cast<SiteTile>(tile.type));
+        tile.type = render_type_for_tile(tile.type);
       }
     }
   }
@@ -268,8 +389,139 @@ void NeonDepths::place_residents() {
   };
 
   residents_.push_back(at(center_x, center_y)); // игрок
-  residents_.push_back(at(center_x - 5, center_y + 4));
-  residents_.push_back(at(center_x + 5, center_y - 6));
+  for (std::size_t i = 1; i < kResidentCount; ++i) {
+    const int idx = static_cast<int>(i) - 1;
+    const int dx = (idx % 6) * 2 - 5; // -5..5
+    const int dy = (idx / 6) * 2 + 2; // 2,4,6,8 — ниже игрока, без наложения
+    residents_.push_back(at(center_x + dx, center_y + dy));
+  }
+}
+
+void NeonDepths::place_raiders() {
+  raiders_.clear();
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
+    return;
+  }
+  raiders_.reserve(kRaiderCount);
+  const int floor_z = static_cast<int>(site_surface_z(params_));
+  const int y_center = static_cast<int>(world_.size.y) / 2;
+  const int edge_x = static_cast<int>(world_.size.x) - 4;
+  for (std::size_t i = 0; i < kRaiderCount; ++i) {
+    const int y = y_center + static_cast<int>(i) - static_cast<int>(kRaiderCount / 2);
+    raiders_.push_back(
+        Resident{Vec3i{static_cast<std::int16_t>(std::clamp(edge_x, 0, world_.size.x - 1)),
+                       static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
+                       static_cast<std::int16_t>(floor_z)}});
+  }
+}
+
+void NeonDepths::reset_scene_counters() {
+  sc_ore_ = 0;
+  sc_water_ = 0;
+  sc_ruins_ = 0;
+  sc_loot_ = 0;
+  sc_power_ = 0;
+  sc_machines_ = 0;
+  sc_belts_ = 0;
+}
+
+void NeonDepths::add_prop(int x, int y, int z, char glyph, DfColor fg, std::string label) {
+  props_.push_back(DemoProp{Vec3i{static_cast<std::int16_t>(std::clamp(x, 0, world_.size.x - 1)),
+                                  static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
+                                  static_cast<std::int16_t>(std::clamp(z, 0, world_.size.z - 1))},
+                            glyph, fg, std::move(label)});
+}
+
+void NeonDepths::build_showcase(const RuinsLayout& ruins) {
+  props_.clear();
+  reset_scene_counters();
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
+    return;
+  }
+
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+
+  // Колония в центре поверхности: машины, питание, жидкости, лампа, ящик и
+  // башня. Машины — Yellow, питание — Yellow (в палитре DF нет LightYellow,
+  // самый яркий жёлтый и есть Yellow), жидкости — LightBlue.
+  add_prop(cx - 6, cy - 4, surface, 'S', DfColor::Yellow, "smelter");
+  add_prop(cx - 4, cy - 4, surface, 'A', DfColor::Yellow, "assembler");
+  add_prop(cx - 2, cy - 4, surface, 'R', DfColor::Yellow, "refinery");
+  add_prop(cx, cy - 4, surface, 'M', DfColor::Yellow, "mill");
+  add_prop(cx + 2, cy - 4, surface, 'G', DfColor::Yellow, "generator");
+  add_prop(cx + 4, cy - 4, surface, 'B', DfColor::Yellow, "battery");
+  add_prop(cx + 6, cy - 4, surface, 'T', DfColor::LightRed, "turret");
+  add_prop(cx - 6, cy - 2, surface, 'P', DfColor::LightBlue, "pipe");
+  add_prop(cx - 4, cy - 2, surface, 'O', DfColor::LightBlue, "tank");
+  add_prop(cx - 2, cy - 2, surface, 'L', DfColor::White, "lamp");
+  add_prop(cx, cy - 2, surface, 'C', DfColor::Brown, "crate");
+  sc_machines_ = 7; // S/A/R/M/G/B/T
+
+  // Ряд конвейеров.
+  for (int x = cx - 6; x <= cx + 6; ++x) {
+    add_prop(x, cy + 2, surface, '=', DfColor::Brown, "belt");
+    ++sc_belts_;
+  }
+
+  // Караван у одного края поверхности; рейдеры — у другого (place_raiders).
+  add_prop(3, cy, surface, 'V', DfColor::Cyan, "caravan");
+
+  // Руины: лут, узлы питания и точки спавна ИИ берём из RuinsLayout, поэтому
+  // маркеры стоят ровно на вырезанных тайлах, а не «на глаз».
+  sc_ruins_ = static_cast<int>(ruins.rooms.size());
+  for (const Vec3i& p : ruins.loot) {
+    add_prop(p.x, p.y, p.z, '?', DfColor::White, "loot");
+    ++sc_loot_;
+  }
+  for (const Vec3i& p : ruins.power_nodes) {
+    add_prop(p.x, p.y, p.z, '!', DfColor::Yellow, "power node");
+    ++sc_power_;
+  }
+  for (const Vec3i& p : ruins.spawn_points) {
+    add_prop(p.x, p.y, p.z, 'X', DfColor::Magenta, "ai spawn");
+  }
+
+  // Угрозы в подземелье: по два маркера каждого вида на полу разных комнат.
+  const DfColor hazard_color[3] = {DfColor::Red, DfColor::Green, DfColor::LightGreen};
+  const char hazard_glyph[3] = {'F', '~', 'R'}; // fire, gas, radiation
+  const char* hazard_label[3] = {"fire", "gas", "radiation"};
+  for (int kind = 0; kind < 3; ++kind) {
+    const std::size_t room_index = static_cast<std::size_t>(kind);
+    if (room_index >= ruins.rooms.size()) {
+      break;
+    }
+    const Vec3i center = ruins.rooms[room_index].center;
+    add_prop(center.x, center.y, center.z, hazard_glyph[kind], hazard_color[kind],
+             hazard_label[kind]);
+    add_prop(center.x + 1, center.y, center.z, hazard_glyph[kind], hazard_color[kind],
+             hazard_label[kind]);
+  }
+}
+
+void NeonDepths::place_resource_markers(const std::vector<Vec3i>& ore_tiles,
+                                        const std::vector<Vec3i>& water_tiles) {
+  const auto place = [&](const std::vector<Vec3i>& tiles, int max_count, char glyph, DfColor fg,
+                         const char* label, int& counter) {
+    if (tiles.empty() || max_count <= 0) {
+      return;
+    }
+    const int count = std::min<int>(max_count, static_cast<int>(tiles.size()));
+    // Каждый тайл из collect_*_tiles уже лежит на своём z, поэтому бур/насос
+    // на разных слоях получается даже при простом шаге по списку.
+    const int stride = std::max(1, static_cast<int>(tiles.size()) / count);
+    for (int i = 0; i < count; ++i) {
+      const std::size_t index = std::min<std::size_t>(
+          static_cast<std::size_t>(i) * static_cast<std::size_t>(stride), tiles.size() - 1);
+      const Vec3i& p = tiles[index];
+      add_prop(p.x, p.y, p.z, glyph, fg, label);
+      ++counter;
+    }
+  };
+
+  place(ore_tiles, 6, 'D', DfColor::Yellow, "drill", sc_ore_);
+  place(water_tiles, 4, 'W', DfColor::LightBlue, "pump", sc_water_);
 }
 
 void NeonDepths::tick(std::int64_t count) {
@@ -457,6 +709,29 @@ godot::Dictionary NeonDepths::get_status() const {
     positions.push_back(godot::Vector3i(resident.pos.x, resident.pos.y, resident.pos.z));
   }
   status["residents"] = positions;
+
+  godot::Array raiders;
+  for (const Resident& raider : raiders_) {
+    raiders.push_back(godot::Vector3i(raider.pos.x, raider.pos.y, raider.pos.z));
+  }
+  status["raiders"] = raiders;
+
+  // Счётчики витрины: residents/raiders/props считаются по размерам векторов,
+  // остальные — один раз при rebuild_world.
+  status["sc_residents"] = static_cast<std::int64_t>(residents_.size());
+  status["sc_raiders"] = static_cast<std::int64_t>(raiders_.size());
+  status["sc_props"] = static_cast<std::int64_t>(props_.size());
+  status["sc_ore"] = static_cast<std::int64_t>(sc_ore_);
+  status["sc_water"] = static_cast<std::int64_t>(sc_water_);
+  status["sc_ruins"] = static_cast<std::int64_t>(sc_ruins_);
+  status["sc_loot"] = static_cast<std::int64_t>(sc_loot_);
+  status["sc_power"] = static_cast<std::int64_t>(sc_power_);
+  status["sc_machines"] = static_cast<std::int64_t>(sc_machines_);
+  status["sc_belts"] = static_cast<std::int64_t>(sc_belts_);
+  status["sc_legend"] = to_godot_string(
+      "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
+      "L lamp C crate = belt | D drill W pump | ? loot ! power X ai | V caravan r raider "
+      "@ you | D dig Space pause +/- speed S/L save [ ] slice arrows pan");
   return status;
 }
 
@@ -497,6 +772,11 @@ bool NeonDepths::load(godot::String path) {
   camera_.z = site_surface_z(params_);
   camera_.zoom = 1.0f;
 
+  // Загруженный мир не содержит RuinsLayout, поэтому витрину не восстанавливаем:
+  // убираем маркеры прошлого мира и счётчики, жителей ставим заново.
+  props_.clear();
+  raiders_.clear();
+  reset_scene_counters();
   place_residents();
   set_io_message("loaded " + path_utf8);
   return true;
@@ -506,11 +786,27 @@ void NeonDepths::set_io_message(std::string message) {
   io_message_ = std::move(message);
 }
 
-void NeonDepths::highlight_residents(void* user, Vec3i tile, GlyphInstance& glyph) {
+void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
   const auto* self = static_cast<const NeonDepths*>(user);
   if (self == nullptr) {
     return;
   }
+
+  // 1) Витрина: машины/конвейеры/руда/вода/руины/угрозы. Props рисуются
+  //    первыми, чтобы живой юнит на том же тайле был виден поверх маркера.
+  for (const DemoProp& prop : self->props_) {
+    const Vec3i& pos = prop.pos;
+    if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
+      continue;
+    }
+    glyph.glyph = static_cast<std::uint16_t>(static_cast<unsigned char>(prop.glyph));
+    glyph.fg = static_cast<std::uint8_t>(prop.fg);
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+    break;
+  }
+
+  // 2) Жители: 0 — игрок '@', остальные 'd'.
   for (std::size_t i = 0; i < self->residents_.size(); ++i) {
     const Vec3i& pos = self->residents_[i].pos;
     if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
@@ -520,7 +816,20 @@ void NeonDepths::highlight_residents(void* user, Vec3i tile, GlyphInstance& glyp
     glyph.fg = (i == 0) ? static_cast<std::uint8_t>(DfColor::LightCyan)
                         : static_cast<std::uint8_t>(DfColor::Yellow);
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
-    glyph.flags = kGlyphFlagBold;
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+    return;
+  }
+
+  // 3) Рейдеры стоят на месте: 'r' красным.
+  for (const Resident& raider : self->raiders_) {
+    const Vec3i& pos = raider.pos;
+    if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
+      continue;
+    }
+    glyph.glyph = 'r';
+    glyph.fg = static_cast<std::uint8_t>(DfColor::Red);
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
     return;
   }
 }

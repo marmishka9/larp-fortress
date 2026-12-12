@@ -182,7 +182,8 @@ endif()
 # модулей объявлены ниже (src/*/CMakeLists.txt): до этого момента CMake принял
 # бы их за имена внешних библиотек.
 if(NEON_BUILD_GODOT)
-    target_link_libraries(neon_depths PRIVATE world worldgen_site render_glyph save_world)
+    target_link_libraries(neon_depths PRIVATE world worldgen_site worldgen_ruins render_glyph
+                                  save_world)
 endif()
 
 # --- сводка ---------------------------------------------------------------

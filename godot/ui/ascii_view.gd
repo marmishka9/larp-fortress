@@ -13,6 +13,10 @@ extends Control
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const FONT_SIZE := 18
+const SIDEBAR_FONT_SIZE := 16
+## Ширина правой панели-витрины и запас, на который уезжает Frame.
+const SIDEBAR_WIDTH := 340.0
+const SIDEBAR_RESERVE := 352.0
 const MIN_COLUMNS := 40
 const MAX_COLUMNS := 160
 const MIN_ROWS := 15
@@ -28,6 +32,7 @@ var _sim: NeonDepths = null
 var _host: Node = null
 var _frame_label: RichTextLabel = null
 var _status_label: Label = null
+var _sidebar_label: Label = null
 var _mono_font: SystemFont = null
 var _advance: float = 0.0
 var _line_height: float = 0.0
@@ -50,8 +55,36 @@ func _ready() -> void:
 		_status_label.add_theme_font_override("font", _mono_font)
 		_status_label.add_theme_font_size_override("font_size", FONT_SIZE)
 
+	_setup_sidebar()
 	resized.connect(_on_resized)
 	_recompute_grid()
+
+
+## Правая панель-витрина. В сцене (godot/main.tscn) узел Sidebar создаёт
+## integrator; если его ещё нет, панель поднимается здесь, чтобы витрина
+## работала и без правки общего файла сцены. Frame при этом уезжает влево на
+## ширину панели, Status остаётся внизу.
+func _setup_sidebar() -> void:
+	_sidebar_label = get_node_or_null("Sidebar") as Label
+	if _sidebar_label == null:
+		_sidebar_label = Label.new()
+		_sidebar_label.name = "Sidebar"
+		add_child(_sidebar_label)
+		_sidebar_label.anchor_left = 1.0
+		_sidebar_label.anchor_right = 1.0
+		_sidebar_label.anchor_bottom = 1.0
+		_sidebar_label.offset_left = -(SIDEBAR_WIDTH + 8.0)
+		_sidebar_label.offset_top = 8.0
+		_sidebar_label.offset_right = -8.0
+		_sidebar_label.offset_bottom = -40.0
+		_sidebar_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+		_sidebar_label.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_sidebar_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_sidebar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_sidebar_label.add_theme_font_override("font", _mono_font)
+	_sidebar_label.add_theme_font_size_override("font_size", SIDEBAR_FONT_SIZE)
+	if _frame_label != null:
+		_frame_label.offset_right = -SIDEBAR_RESERVE
 
 
 ## Связывает вид с мостом C++ и хостом (main.gd), который владеет паузой,
@@ -70,6 +103,11 @@ func draw_frame(bbcode: String) -> void:
 func set_status(text: String) -> void:
 	if _status_label != null:
 		_status_label.text = text
+
+
+func set_sidebar(text: String) -> void:
+	if _sidebar_label != null:
+		_sidebar_label.text = text
 
 
 func _on_resized() -> void:
