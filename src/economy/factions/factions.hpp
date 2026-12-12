@@ -1,0 +1,261 @@
+#pragma once
+
+// ---------------------------------------------------------------------------
+// src/economy/factions/factions.hpp — фракции и дипломатия (M8-FACTIONS-01).
+//
+// Зона: src/economy/factions/** (AGENTS.md §2). Контракт: contracts/economy.hpp
+// (FactionId/Caravan) и contracts/data.hpp (FactionDef).
+//
+// Модель (docs/SPEC.md §15):
+//   * каждая фракция — запись FactionState: ресурсы (еда, материалы,
+//     богатство), армия, население и территория. Начальные значения выводятся
+//     из FactionDef (max_pop, sites, aggression, trade, tech_level);
+//   * архетип (ethics/values/positions) не хранится как указатель: при add()
+//     из него выводятся эффективные aggression/trade/diplomacy/militarism.
+//     Это убирает зависимость от времени жизни FactionDef и не тянет строки в
+//     горячий путь; def_id остаётся для внешних таблиц/сейва;
+//   * отношения фракций хранятся попарно в [-100, 100] плюс статус
+//     Neutral/War/Alliance. Отношение симметрично: запись (a, b) и (b, a)
+//     всегда совпадают;
+//   * ежедневный тик (update_daily) двигает экономику/армию, дрейф отношений,
+//     объявляет войны и союзы, заключает мир по истощению, порождает
+//     миграцию/беженцев. Решения о войне/мире/союзе — детерминированные
+//     пороги; Rng используется только для шума отношений и мирной миграции,
+//     поэтому один seed даёт один и тот же ряд состояний;
+//   * репутация игрока [-100, 100] хранится отдельно (PlayerStanding) и влияет
+//     на дипломатические действия: торговля, союз и мир принимаются только при
+//     достаточной репутации;
+//   * события (war/peace/alliance/migration/refugees/famine/raid) копятся в
+//     буфере последнего тика: без глобального состояния и без роста памяти в
+//     установившемся режиме (буфер очищается и переиспользуется).
+//
+// Бюджет: docs/PERFORMANCE.md §2 «Мир и фракции» — 0,5 мс раз в игровой день.
+// 20 фракций = 190 пар; тик — O(n^2) без аллокаций и без std::map.
+// ---------------------------------------------------------------------------
+
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include "contracts/economy.hpp"
+
+namespace nd {
+namespace factions {
+
+// Статус отношений двух фракций (и игрока с фракцией — тот же enum).
+// Значения входят в сейв: добавлять перед Count, не перенумеровывать.
+enum class DiplomaticStatus : std::uint8_t {
+  Neutral = 0,
+  War = 1,
+  Alliance = 2,
+  Count = 3,
+};
+
+// Дипломатическое действие игрока по отношению к фракции.
+enum class FactionAction : std::uint8_t {
+  Contact = 0,        // контакт: небольшой рост репутации
+  Trade = 1,          // торговля: репутация и богатство фракции
+  ProposeAlliance = 2, // союз: нужен высокий порог репутации
+  DeclareWar = 3,     // война: репутация падает до минимума
+  MakePeace = 4,      // мир: нужна репутация не ниже порога
+  Count = 5,
+};
+
+// Тип события фракционной симуляции. b == 0 — событие с участием игрока
+// (a = фракция) или одностороннее (голод).
+enum class FactionEventKind : std::uint8_t {
+  WarDeclared = 0,
+  PeaceMade = 1,
+  AllianceFormed = 2,
+  AllianceBroken = 3,
+  Migration = 4, // мирная миграция между дружественными фракциями
+  Refugees = 5,  // беженцы из зоны войны
+  Famine = 6,
+  Raid = 7,      // налёт на фракцию, воюющую с игроком
+  PlayerPeace = 8,
+  Count = 9,
+};
+
+struct FactionEvent {
+  FactionEventKind kind = FactionEventKind::WarDeclared;
+  FactionId a = 0;
+  FactionId b = 0; // 0 = вторая сторона отсутствует (игрок/одностороннее)
+  std::int32_t value = 0; // величина (люди/урон), смысл зависит от kind
+};
+
+// Запись отношения. Симметрична: (a, b) == (b, a).
+struct Relation {
+  std::int32_t attitude = 0; // -100..100
+  DiplomaticStatus status = DiplomaticStatus::Neutral;
+  std::uint16_t war_days = 0;   // длительность текущей войны, дней
+  std::uint16_t truce_days = 0; // перемирие после мира, дней
+};
+
+// Положение игрока у фракции.
+struct PlayerStanding {
+  std::int32_t reputation = 0; // -100..100
+  DiplomaticStatus status = DiplomaticStatus::Neutral;
+  std::uint16_t war_days = 0;
+  std::uint16_t truce_days = 0;
+};
+
+// Изменяемое состояние фракции. Производные от FactionDef поля (aggression,
+// trade, diplomacy, ethics/values/positions) фиксируются в add() и дальше не
+// зависят от времени жизни дефа.
+struct FactionState {
+  FactionId id = 0;  // FactionId = DefId фракции, 1..N, 0 = «нет»
+  DefId def_id = 0;
+
+  float aggression = 0.0f; // эффективная, 0..1
+  float trade = 0.0f;      // эффективная, 0..1
+  float diplomacy = 0.0f;  // эффективная, 0..1
+  std::uint8_t tech_level = 0;
+
+  std::uint32_t ethics = 0;    // сколько ethics у FactionDef
+  std::uint32_t values = 0;    // сколько values у FactionDef
+  std::uint32_t positions = 0; // сумма number по positions
+
+  std::uint32_t population = 0;
+  std::uint32_t max_pop = 1;
+  std::uint32_t army = 0;      // условные «бойцы»
+  std::uint32_t territory = 0; // число сайтов/клеток, >= 1
+
+  float food = 0.0f;
+  float materials = 0.0f;
+  float wealth = 0.0f;
+};
+
+// Результат дипломатического действия игрока.
+struct ActionResult {
+  bool ok = false;
+  FactionAction action = FactionAction::Contact;
+  DiplomaticStatus status = DiplomaticStatus::Neutral; // статус игрока после
+  std::int32_t reputation = 0;                         // репутация после
+};
+
+// --- Пороги и коэффициенты модели (единый источник истины) -----------------
+inline constexpr int kAttitudeMin = -100;
+inline constexpr int kAttitudeMax = 100;
+inline constexpr int kWarAttitude = -60;        // при <= — возможна война
+inline constexpr int kAllianceAttitude = 60;    // при >= — возможен союз
+inline constexpr int kAllianceBreakAttitude = 10; // ниже — союз распадается
+inline constexpr float kWarAggression = 0.5f;   // порог агрессии для войны
+inline constexpr float kAllianceTrade = 0.2f;   // минимум trade для союза
+inline constexpr int kMaxAttitudeStep = 4;      // шаг дрейфа отношений за день
+inline constexpr int kPostWarAttitude = -20;    // пол отношений после мира
+inline constexpr std::uint16_t kStartTruceDays = 30; // перемирие после мира
+inline constexpr std::uint16_t kWarMaxDays = 90;     // истощение войны
+inline constexpr std::uint16_t kRefugeeIntervalDays = 10; // беженцы раз в N дней
+inline constexpr std::uint16_t kMigrationIntervalDays = 30; // мирная миграция
+inline constexpr int kMigrationMinAttitude = 70;
+inline constexpr float kMigrationMinTrade = 0.5f;
+inline constexpr std::uint16_t kPlayerPeaceDays = 30; // игрок: мир по репутации
+inline constexpr int kPlayerPeaceReputation = 40;
+inline constexpr std::uint16_t kForcedPlayerPeaceDays = 90; // принудительный мир
+inline constexpr int kTradeReputationMin = -40;
+inline constexpr int kAllianceReputationMin = 50;
+inline constexpr int kPeaceReputationMin = -20;
+
+// Система фракций и дипломатии. Всё состояние принадлежит экземпляру,
+// глобального состояния нет. Копирование даёт независимую систему.
+class FactionSystem {
+public:
+  explicit FactionSystem(std::uint64_t seed = 0);
+
+  // --- Регистрация ---------------------------------------------------------
+  // def.id должен быть ненулевым и уникальным; иначе false. Начальные ресурсы,
+  // армия и отношения с уже добавленными фракциями выводятся из def и rng.
+  // Порядок add() входит в детерминизм (он задаёт поток rng).
+  bool add(const FactionDef& def);
+
+  std::size_t count() const noexcept {
+    return factions_.size();
+  }
+  FactionId id_at(std::size_t index) const noexcept;
+
+  const FactionState* state(FactionId id) const noexcept;
+  FactionState* state(FactionId id) noexcept;
+
+  // --- Отношения фракций ---------------------------------------------------
+  Relation relation(FactionId a, FactionId b) const noexcept;
+  std::int32_t attitude(FactionId a, FactionId b) const noexcept;
+  DiplomaticStatus status(FactionId a, FactionId b) const noexcept;
+  bool at_war(FactionId a, FactionId b) const noexcept;
+  bool allied(FactionId a, FactionId b) const noexcept;
+
+  // Прямые правки отношения/статуса (для сценариев, сейва и тестов).
+  void set_attitude(FactionId a, FactionId b, int value) noexcept;
+  void adjust_attitude(FactionId a, FactionId b, int delta) noexcept;
+  bool declare_war(FactionId a, FactionId b) noexcept;
+  bool make_peace(FactionId a, FactionId b) noexcept;
+  bool form_alliance(FactionId a, FactionId b) noexcept;
+  bool break_alliance(FactionId a, FactionId b) noexcept;
+
+  std::size_t war_count() const noexcept;
+  std::size_t alliance_count() const noexcept;
+
+  // --- Игрок ---------------------------------------------------------------
+  std::int32_t reputation(FactionId id) const noexcept;
+  void adjust_reputation(FactionId id, int delta) noexcept;
+  DiplomaticStatus player_status(FactionId id) const noexcept;
+  bool player_at_war(FactionId id) const noexcept;
+  bool player_allied(FactionId id) const noexcept;
+
+  // Дипломатическое действие игрока. Пороги репутации — константы k* выше.
+  ActionResult diplo_action(FactionId id, FactionAction action) noexcept;
+
+  // --- Тик и события -------------------------------------------------------
+  // Один игровой день. Буфер events() очищается в начале тика.
+  void update_daily() noexcept;
+
+  const std::vector<FactionEvent>& events() const noexcept {
+    return events_;
+  }
+  void clear_events() noexcept {
+    events_.clear();
+  }
+
+  std::uint64_t day() const noexcept {
+    return day_;
+  }
+  std::uint64_t seed() const noexcept {
+    return seed_;
+  }
+
+  // FNV-1a по всему числовому состоянию: детерминизм и сравнение сейвов.
+  std::uint64_t digest() const noexcept;
+
+private:
+  static constexpr std::size_t kInvalidIndex = static_cast<std::size_t>(-1);
+
+  std::size_t index_of(FactionId id) const noexcept;
+  void write_relation(std::size_t i, std::size_t j, const Relation& relation) noexcept;
+
+  void declare_war_at(std::size_t i, std::size_t j) noexcept;
+  void make_peace_at(std::size_t i, std::size_t j) noexcept;
+  void form_alliance_at(std::size_t i, std::size_t j) noexcept;
+  void break_alliance_at(std::size_t i, std::size_t j) noexcept;
+  void push_event(FactionEventKind kind, FactionId a, FactionId b,
+                  std::int32_t value) noexcept;
+
+  void economy_pass() noexcept;
+  void relations_pass() noexcept;
+  void player_pass() noexcept;
+
+  void transfer_population(std::size_t from, std::size_t to, std::uint32_t amount) noexcept;
+  void maybe_migrate(std::size_t i, std::size_t j) noexcept;
+  std::uint32_t refugee_amount(std::size_t index) const noexcept;
+  std::size_t refugee_receiver(std::size_t from, std::size_t avoid) const noexcept;
+
+  std::uint64_t seed_ = 0;
+  Rng rng_{};
+  std::uint64_t day_ = 0;
+
+  std::vector<FactionState> factions_;
+  std::vector<Relation> relations_;       // n * n, симметрично
+  std::vector<PlayerStanding> players_;   // n
+  std::vector<FactionEvent> events_;
+};
+
+} // namespace factions
+} // namespace nd
