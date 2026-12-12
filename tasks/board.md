@@ -45,5 +45,22 @@ WIP: один агент — одна задача. Батч — не больш
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| SPK-CORE-01 | 32³, копание, ASCII, save/load | draft | spike-core | `src/spike/**` |
-| SPK-E2E-01 | E2E и инварианты | draft | spike-e2e | `tests/spike/e2e/**` |
+| SPK-CORE-01 | 32³, копание, ASCII, save/load | done | spike-core | `src/spike/**` |
+| SPK-E2E-01 | E2E и инварианты | in_progress | spike-e2e | `tests/spike/e2e/**` |
+
+## Этап 2 — Данные
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M2-REG-01 | RegistryStore и Registry | in_progress | m2-wave-1 | `src/data/registry/**` |
+| M2-TAGS-01 | TagTable | done | m2-wave-1 | `src/data/tags/**` |
+| M2-LOC-01 | Локализация | in_progress | m2-wave-1 | `src/data/loc/**` |
+| M2-CONTENT-01 | Контент-пак v0 | in_progress | m2-wave-1 | `data/**` |
+| M2-LOAD-01 | Загрузчик JSON | draft | m2-wave-2 | `src/data/loader/**` |
+| M2-VAL-01 | Целостность/reachability | draft | m2-wave-3 | `src/data/validate/**` |
+
+## Этап 3 — Мир
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M3-TILE-01 | Тайлы и чанки | in_progress | m3-wave-1 | `src/world/tile/**` |
