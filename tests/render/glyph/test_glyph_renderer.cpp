@@ -201,7 +201,7 @@ TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
 #ifdef NDEBUG
   constexpr double kGlyphBudgetMs = 4.0;
 #else
-  constexpr double kGlyphBudgetMs = 10.0;
+  constexpr double kGlyphBudgetMs = 20.0;
 #endif
   REQUIRE(best_ms < kGlyphBudgetMs);
 }

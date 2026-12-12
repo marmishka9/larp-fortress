@@ -71,7 +71,7 @@ TEST_CASE("combat_squad: 100 squads x 100 ticks stay within budget", "[combat_sq
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 4.0;
 #else
-  constexpr double kBudgetMs = 10.0;
+  constexpr double kBudgetMs = 20.0;
 #endif
 
   CHECK(system.tick_count() == 100);

@@ -38,6 +38,7 @@
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
+#include "industry/mining/mining.hpp"
 #include "industry/power/power_system.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
@@ -262,6 +263,7 @@ private:
   MoodSystem mood_system_;
   entt::registry power_registry_;
   std::unique_ptr<PowerSystem> power_system_;
+  std::unique_ptr<mining::MiningSystem> mining_system_;
   std::vector<Resident> raiders_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
@@ -580,6 +582,9 @@ void NeonDepths::advance_clock() {
   if (power_system_) {
     power_system_->tick(1.0f / static_cast<float>(kTickHz));
   }
+  if (mining_system_) {
+    mining_system_->tick(1.0f / static_cast<float>(kTickHz));
+  }
   if (clock_.tick % 20u == 0u) {
     for (Resident& resident : residents_) {
       needs_system_.tick(resident.needs, 0.4f); // 1 с = 0.4 игрового часа
@@ -771,6 +776,12 @@ godot::Dictionary NeonDepths::get_status() const {
             ? 100.0 * static_cast<double>(power.battery_charge_j / power.battery_capacity_j)
             : 0.0;
     status["sc_battery_pct"] = battery_pct;
+  }
+  if (mining_system_) {
+    const mining::MiningSystem::Stats& mined = mining_system_->stats();
+    status["sc_mined_items"] = static_cast<std::int64_t>(mined.produced_items);
+    status["sc_mined_litres"] = static_cast<double>(mined.produced_litres);
+    status["sc_mining_working"] = static_cast<std::int64_t>(mined.working);
   }
 
   godot::Array positions;

@@ -27,7 +27,7 @@ else()
     message(STATUS "neon: ccache не найден — сборка без кеша")
 endif()
 
-project(neon_depths VERSION 0.1.0 LANGUAGES CXX)
+project(neon_depths VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -183,7 +183,7 @@ endif()
 # бы их за имена внешних библиотек.
 if(NEON_BUILD_GODOT)
     target_link_libraries(neon_depths PRIVATE world worldgen_site worldgen_ruins render_glyph
-                                  save_world sim_needs industry_power)
+                                  save_world sim_needs industry_power industry_mining)
 endif()
 
 # --- сводка ---------------------------------------------------------------

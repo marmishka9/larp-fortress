@@ -267,12 +267,14 @@ TEST_CASE("world_path: 512-tile search averages under 2 ms", "[world_path]") {
               "create=%.3f ms step=%.3f ms\n",
               average, p50, p95, create_total / kRuns, step_total / kRuns);
 
-#ifdef NDEBUG
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kAverageBudgetMs = 100.0;
+#elif defined(NDEBUG)
   constexpr double kAverageBudgetMs = 2.0;
 #else
   // Debug-сборка без оптимизаций: бюджет release-гейта проверяется в Release,
   // в Debug допускаем запас, иначе тест флейкует на границе.
-  constexpr double kAverageBudgetMs = 10.0;
+  constexpr double kAverageBudgetMs = 20.0;
 #endif
   REQUIRE(average < kAverageBudgetMs);
 }

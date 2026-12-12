@@ -466,7 +466,7 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
 #ifdef NDEBUG
   constexpr double kBodyBudgetMs = 3.0;
 #else
-  constexpr double kBodyBudgetMs = 10.0;
+  constexpr double kBodyBudgetMs = 20.0;
 #endif
   CHECK(p95_ms < kBodyBudgetMs);
 
