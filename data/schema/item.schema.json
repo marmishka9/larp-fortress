@@ -1,0 +1,196 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/item.json",
+  "title": "ItemDef",
+  "description": "Item definition (data/items/*.json). mass_kg and volume_l are per unit; stack_max is a count; range_m is metres. fire_rate_per_s is shots per second; the legacy fire_rate alias is accepted for schema_version 1 data written before T0.8 and maps to the same field.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "category",
+    "mass_kg",
+    "volume_l",
+    "stack_max",
+    "tags"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "misc",
+        "weapon",
+        "ammo",
+        "tool",
+        "food",
+        "drink",
+        "medicine",
+        "material",
+        "component",
+        "container",
+        "clothing",
+        "armor",
+        "fuel",
+        "electronics",
+        "blueprint"
+      ]
+    },
+    "mass_kg": {
+      "type": "number",
+      "minimum": 0
+    },
+    "volume_l": {
+      "type": "number",
+      "minimum": 0
+    },
+    "stack_max": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 255
+    },
+    "max_durability": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    },
+    "weapon": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "damage",
+        "penetration",
+        "accuracy",
+        "range_m",
+        "magazine",
+        "ammo"
+      ],
+      "properties": {
+        "damage": {
+          "type": "number",
+          "minimum": 0
+        },
+        "penetration": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "range_m": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fire_rate_per_s": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Shots per second; canonical name."
+        },
+        "fire_rate": {
+          "type": "number",
+          "minimum": 0,
+          "deprecated": true,
+          "description": "Legacy alias for fire_rate_per_s; accepted only for schema_version 1 compatibility."
+        },
+        "magazine": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "ammo": {
+          "type": "string",
+          "pattern": "^(item|ammo):[a-z0-9_]+$"
+        }
+      },
+      "oneOf": [
+        {
+          "required": ["fire_rate_per_s"]
+        },
+        {
+          "required": ["fire_rate"]
+        }
+      ]
+    },
+    "food": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["calories_kcal", "water_ml", "spoilage_s"],
+      "properties": {
+        "calories_kcal": {
+          "type": "number",
+          "minimum": 0
+        },
+        "water_ml": {
+          "type": "number",
+          "minimum": 0
+        },
+        "spoilage_s": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "efficiency"],
+      "properties": {
+        "skill": {
+          "type": "string",
+          "pattern": "^skill:[a-z0-9_]+$"
+        },
+        "efficiency": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "container": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capacity_l", "slots"],
+      "properties": {
+        "capacity_l": {
+          "type": "number",
+          "minimum": 0
+        },
+        "slots": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,55 @@
+# Внешние зависимости «Глубины» (FetchContent).
+#
+# Политика версий — ADR-0009: зависимости фиксируются по SHA/tag, без
+# плавающих веток. Минимум для T0.6: godot-cpp + EnTT.
+#
+# godot-cpp:
+#   Проверено `git ls-remote` на 2026-12-12: отдельных веток/тегов 4.6/4.7/4.8
+#   нет, master синхронизирован с Godot 4.8-stable и содержит готовые
+#   gdextension/extension_api-4-{3..8}.json. Берём запиненный коммит master и
+#   собираем против API 4.7 (см. GODOTCPP_API_VERSION в корневом CMakeLists).
+#   Проверка веток: `git ls-remote --heads --tags https://github.com/godotengine/godot-cpp`.
+#
+# EnTT:
+#   v3.16.0 (требование ARCHITECTURE.md — 3.14+), header-only, цель EnTT::EnTT.
+
+include(FetchContent)
+
+set(FETCHCONTENT_QUIET OFF)
+
+# --- godot-cpp ------------------------------------------------------------
+# master @ 2026-12-10, sync с Godot 4.8-stable; API 4.7 в комплекте.
+set(NEON_GODOT_CPP_COMMIT "7d69bf214ce5f4bd2a75ce9047f606bdd536e679")
+set(NEON_GODOT_CPP_URL
+    "https://github.com/godotengine/godot-cpp/archive/${NEON_GODOT_CPP_COMMIT}.tar.gz"
+)
+set(NEON_GODOT_CPP_SHA256 "a342b531be78c49af85cbec33103c908821fb12bfff940e80bb4ea1cd57579a0")
+
+FetchContent_Declare(godot-cpp
+    URL "${NEON_GODOT_CPP_URL}"
+    URL_HASH "SHA256=${NEON_GODOT_CPP_SHA256}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
+# --- EnTT -----------------------------------------------------------------
+set(NEON_ENTT_VERSION "3.16.0")
+set(NEON_ENTT_URL
+    "https://github.com/skypjack/entt/archive/refs/tags/v${NEON_ENTT_VERSION}.tar.gz"
+)
+set(NEON_ENTT_SHA256 "7d7b4037b737992342049ffab14f22fa10243e01664f8c3a0657aa247ac52f71")
+
+FetchContent_Declare(entt
+    URL "${NEON_ENTT_URL}"
+    URL_HASH "SHA256=${NEON_ENTT_SHA256}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
+FetchContent_MakeAvailable(godot-cpp entt)
+
+# Общий интерфейс зависимостей, который получают модульные цели.
+add_library(neon_deps INTERFACE)
+target_link_libraries(neon_deps INTERFACE EnTT::EnTT)
+target_compile_features(neon_deps INTERFACE cxx_std_20)
+
+message(STATUS "neon: godot-cpp    @ ${NEON_GODOT_CPP_COMMIT}")
+message(STATUS "neon: EnTT         v${NEON_ENTT_VERSION}")

@@ -1,0 +1,18 @@
+[configuration]
+
+entry_symbol = "neon_depths_library_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+
+macos.debug = "res://bin/libneon_depths.template_debug.dylib"
+macos.release = "res://bin/libneon_depths.template_release.dylib"
+windows.debug.x86_64 = "res://bin/neon_depths.template_debug.dll"
+windows.release.x86_64 = "res://bin/neon_depths.template_release.dll"
+windows.debug.arm64 = "res://bin/neon_depths.template_debug.dll"
+windows.release.arm64 = "res://bin/neon_depths.template_release.dll"
+linux.debug.x86_64 = "res://bin/libneon_depths.template_debug.so"
+linux.release.x86_64 = "res://bin/libneon_depths.template_release.so"
+linux.debug.arm64 = "res://bin/libneon_depths.template_debug.so"
+linux.release.arm64 = "res://bin/libneon_depths.template_release.so"

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/faction.json",
+  "title": "FactionDef",
+  "description": "Faction definition (data/factions/*.json). aggression and trade are dimensionless 0..1 weights; tech_level is 0..10.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "archetype",
+    "aggression",
+    "trade",
+    "tech_level",
+    "tags"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^faction:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "archetype": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "aggression": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "trade": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "tech_level": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    }
+  }
+}

@@ -1,11 +1,11 @@
 # CONTRACTS — модули, зоны, интерфейсы
 
-Документ описывает **замороженные** границы между модулями. Кодеры работают
+Документ описывает **границы между модулями** «Глубины». Кодеры работают
 против этих интерфейсов и не меняют их. Изменения — только через `architect`
 и отдельную задачу (см. `AGENTS.md` §3).
 
-Статус: v0 (проект). В Этапе 0 контракты превращаются в реальные заголовки и
-JSON-схемы, после чего замораживаются.
+Статус: **v0, заморожено 2026-12-12**. Заголовки — `include/contracts/*.hpp`,
+схемы — `data/schema/*.schema.json`.
 
 ---
 
@@ -34,7 +34,8 @@ JSON-схемы, после чего замораживаются.
 - `industry` не знает про `ui_bridge`;
 - `render` не мутирует мир;
 - `ml` не вызывается из горячего цикла синхронно;
-- `sim` не лезет во внутренности `industry`, только через контракт.
+- `sim` не лезет во внутренности `industry`, только через контракт;
+- межмодульные включения — только `include/contracts/**`, не `src/<module>/**`.
 
 ### 1.1. Уровни стабильности
 
@@ -43,688 +44,653 @@ JSON-схемы, после чего замораживаются.
 | `frozen` | `core`, `data`, `world`, `sim` | Только задача архитектора + перезапуск затронутых задач с новым baseline |
 | `provisional` | остальные | Можно менять без перезапуска, если сигнатуры не ломаются; пересборка зон обязательна |
 
-Это компромисс: горячие контракты (тик, мир, работы, данные) действительно
-морозятся, остальные остаются версионируемыми, чтобы не сжигать батчи на
-каждой правке.
+Уровень указан в шапке каждого заголовка. Это компромисс: горячие контракты
+(тик, мир, работы, данные) действительно морозятся, остальные остаются
+версионируемыми, чтобы не сжигать батчи на каждой правке.
 
 ---
 
-## 2. core.hpp
+## 2. core.hpp (frozen)
+
+Базовые типы, время, события, RNG, задачи, архив, доступы.
 
 ```cpp
-namespace nd {
+#if __has_include(<entt/entt.hpp>)   // EnTT пока не вендорен — см. T0.6
+using EntityId = entt::entity;       // иначе fallback uint32_t
+#else
+using EntityId = std::uint32_t;
+#endif
 
-using EntityId = entt::entity;
-using DefId = uint16_t;          // стабильный id из реестра
-using Tick = uint64_t;
-using JobId = uint32_t;
-using TagId = uint16_t;
-using BodyPlanId = uint16_t;
-using BodyPartId = uint16_t;
-using FactionId = uint16_t;
-using SkillId = uint16_t;
-using SignalId = uint16_t;
+using DefId = std::uint16_t;   // стабильный id внутри набора дефов
+using Tick = std::uint64_t;    // 20 Гц база
+using JobId = std::uint32_t;
+using TagId = std::uint16_t;
+using BodyPlanId = std::uint16_t;
+using BodyPartId = std::uint16_t;
+using FactionId = std::uint16_t;
+using SkillId = std::uint16_t;
+using SignalId = std::uint16_t;
 
-struct Vec3i { int16_t x, y, z; };
-struct Vec2f { float x, y; };
+inline constexpr std::uint32_t kBaseTickHz = 20;
+inline constexpr DefId kInvalidDef = 0;      // id 0 = «нет»
+inline constexpr EntityId kNoEntity = static_cast<EntityId>(0xFFFFFFFFu);
+
+struct Vec3i { std::int16_t x, y, z; };  // координаты тайла
+struct Vec2f { float x, y; };            // смещение в тайлах, 1.0 == тайл
 struct Vec3f { float x, y, z; };
 
-// Единый архив для сохранений и снимков. Каждый модуль сериализует себя сам.
+// Единственный способ сериализации. Владеет storage в обе стороны:
+// writing == true — растёт; writing == false — читает перемещённый буфер.
 struct Archive {
   bool writing;
-  void bytes(void* data, size_t size);
+  std::vector<std::byte> storage;
+  std::size_t position;
+  void bytes(void* data, std::size_t size);
   template <class T> void field(T& value) { bytes(&value, sizeof(T)); }
   void string(std::string& value);
 };
 
-struct Rng {
-  uint64_t state;
-  uint32_t next_u32();
-  float next_float();            // [0,1)
-  int range(int lo, int hi);     // включительно
+struct Rng {                    // не потокобезопасен, свой на систему
+  std::uint64_t state;
+  std::uint32_t next_u32();
+  float next_float();           // [0,1)
+  int range(int lo, int hi);    // включительно
 };
+
+enum class EventId : std::uint16_t {
+  None = 0, TickBegin = 1, TickEnd = 2, SaveRequested = 3, LoadCompleted = 4,
+};  // 1..999 — core; модули получают диапазоны с 1000
 
 struct EventBus {
-  // payload живёт в арене тика; lifetime = до барьера
-  void publish(EventId id, const void* payload, size_t size);
-  template <class T> void subscribe(EventId id, T* owner, void (*fn)(T*, const T&));
+  using Handler = void (*)(void* owner, const void* payload, std::size_t size);
+  void publish(EventId id, const void* payload, std::size_t size);
+  void subscribe(EventId id, void* owner, Handler fn);
+  void unsubscribe(EventId id, void* owner);
+  template <class T> void publish(EventId id, const T& payload);
 };
 
+enum class TaskPriority : std::uint8_t { High = 0, Normal = 1, Low = 2 };
+using TaskFn = void (*)(void* context);   // context не бывает null
+
 struct TaskPool {
-  void submit(Task fn, TaskPriority prio = TaskPriority::Normal);
+  void submit(TaskFn fn, TaskPriority prio = TaskPriority::Normal);
+  void submit(TaskFn fn, void* context, TaskPriority prio = TaskPriority::Normal);
   void wait_all();
+};
+
+enum class SystemRate : std::uint8_t { Hz20, Hz10, Hz4, Hz1, HzHalf };
+std::uint32_t system_rate_interval_ticks(SystemRate);  // в тиках 20 Гц
+float system_rate_hz(SystemRate);
+
+struct AccessSet {               // отсортированные уникальные component id
+  std::vector<std::uint32_t> components;
+  bool contains(std::uint32_t component) const noexcept;
 };
 
 struct Clock {
   Tick tick;
-  uint32_t tick_in_day;          // 0..1199
-  uint32_t day;                  // 1..28
-  uint32_t month;                // 1..12
-  uint32_t year;
+  std::uint32_t tick_in_day;   // 0..1199
+  std::uint32_t day;           // 1..28
+  std::uint32_t month;         // 1..12
+  std::uint32_t year;
 };
-
-} // namespace nd
 ```
 
 Правила:
 
-- `EntityId` никогда не хранится дольше, чем живёт сущность; для ссылок —
-  `entt::entity` + версия (EnTT делает это сам).
-- `DefId` стабилен только в пределах набора дефов; в сохранении пишется строка
+- `EntityId` не хранится дольше сущности; EnTT хранит version сам. В
+  долгоживущих структурах (пути, задания) хранится числовое значение и
+  проверяется через реестр перед использованием.
+- `DefId` стабилен только внутри набора дефов; в сохранении пишется строка
   `namespace:name` и хеш набора.
-- `Rng` — не потокобезопасен; у каждой системы свой экземпляр с сидом.
-- `Archive` — единственный способ сериализации; модуль пишет и читает свои
-  поля симметрично, версия формата — в `SaveHeader`.
-- События аллоцируются в per-thread арене и мержатся на барьере; указатели
-  на payload валидны только до конца тика.
-
-Вспомогательные типы (`EventId`, `TaskPriority`, `TaskFn`, `SystemRate`,
-`AccessSet`, `WoundType`, `ItemCategory`, `Diet`, `TraitId`, `ContractKind`,
-`PowerNodeKind`) объявляются в `core.hpp`/`data.hpp` при реализации контрактов
-v0; в примерах они опущены для краткости.
+- `Archive` не шарится между потоками; модуль пишет и читает поля симметрично,
+  версия формата — в `SaveHeader`.
+- Payload события живёт в арене тика до барьера; подписчик обязан снять копию,
+  если хранит данные дольше.
+- `Rng` — отдельный экземпляр на систему с явным сидом.
+- `TaskFn` не блокируется и не бросает; контекст выделяет планировщик.
 
 ---
 
-## 3. data.hpp
+## 3. data.hpp (frozen)
+
+Дефы и реестр. Все записи неизменяемы после загрузки; `key` — строка только на
+границе, в горячем коде — `DefId`.
+
+### 3.1. Вспомогательные перечисления
+
+```cpp
+using TraitId = std::uint16_t;
+
+enum class ItemCategory : std::uint8_t {
+  Misc, Weapon, Ammo, Tool, Food, Drink, Medicine, Material, Component,
+  Container, Clothing, Armor, Fuel, Electronics, Blueprint, Count
+};
+enum class WoundType : std::uint8_t {
+  Blunt, Cut, Stab, Gunshot, Burn, Frostbite, Crush, Explosive, Bite, Acid, Count
+};
+enum class NeedKind : std::uint8_t {
+  Hunger, Thirst, Sleep, Comfort, Hygiene, Social, Fun, Safety, Count
+};  // порядок ОБЯЗАН совпадать с полями sim::Needs
+enum class Diet : std::uint8_t { Herbivore, Carnivore, Omnivore };
+enum class BodyFunction : std::uint32_t {
+  Sight = 1u << 0, Hearing = 1u << 1, Breathing = 1u << 2,
+  Circulation = 1u << 3, Digestion = 1u << 4, Movement = 1u << 5,
+  Grip = 1u << 6, Standing = 1u << 7, Speech = 1u << 8
+};
+enum class ContractKind : std::uint8_t { Delivery, Escort, Purchase, Hunt, Recon, Count };
+enum class PowerNodeKind : std::uint8_t { Generator, Battery, Substation };
+
+struct NeedRate { NeedKind need; float per_game_hour; };  // пункты/игровой час
+```
+
+Значения перечислений входят в формат дефов: добавлять перед `Count`, не
+перенумеровывать.
+
+### 3.2. Записи
 
 ```cpp
 struct MaterialDef {
-  DefId id;
-  std::string key;               // "material:steel"
-  std::string name_key;
-  float density_kg_m3;
-  float hardness;
-  float tensile_yield_pa;
-  float compressive_yield_pa;
-  float shear_yield_pa;
+  DefId id; std::string key, name_key;
+  float density_kg_m3, hardness;
+  float tensile_yield_pa, compressive_yield_pa, shear_yield_pa;
   float elastic_modulus_pa;
-  float melting_k;
-  float boiling_k;
-  float ignition_k;
-  float conductivity_w_mk;
-  float electrical_conductivity;
-  float specific_heat_j_kgk;
-  float radioactivity_bq_kg;
-  float toxicity;
-  float value;
-  uint32_t color;
+  float melting_k, boiling_k, ignition_k;   // 0 = не воспламеняется
+  float conductivity_w_mk, electrical_conductivity, specific_heat_j_kgk;
+  float radioactivity_bq_kg, toxicity, value;
+  std::uint32_t color;                      // 0xRRGGBB
   std::vector<TagId> tags;
 };
 
-struct ItemStack {
-  DefId def = 0;
-  DefId material = 0;
-  uint8_t quality = 0;           // 0..4
-  uint8_t count = 0;
-  uint16_t durability = 0;
-  uint32_t record = 0;           // 0 = нет истории, иначе индекс ItemRecord
+struct ItemStack {                          // 12 байт, static_assert
+  DefId def, material;
+  std::uint8_t quality;       // 0..4
+  std::uint8_t count;         // 1..255
+  std::uint16_t durability;   // 0 = без износа
+  std::uint32_t record;       // 0 = без истории, иначе индекс ItemRecord
 };
-static_assert(sizeof(ItemStack) == 12);
+
+struct WeaponDef {            // std::optional<WeaponDef> в ItemDef
+  float damage, penetration, accuracy, range_m;
+  float fire_rate_per_s;      // выстрелов/с
+  std::uint16_t magazine;     // патронов
+  std::string ammo;           // ключ дефа, только граница
+};
+struct FoodDef   { float calories_kcal, water_ml, spoilage_s; };
+struct ToolDef   { SkillId skill; float efficiency; };
+struct ContainerDef { float capacity_l; std::uint16_t slots; };
 
 struct ItemDef {
-  DefId id;
-  std::string key;               // "item:rifle_ak"
-  std::string name_key;
+  DefId id; std::string key, name_key;
   ItemCategory category;
-  float mass_kg;
-  float volume_l;
-  uint16_t stack_max;
-  uint16_t max_durability;
+  float mass_kg, volume_l;
+  std::uint16_t stack_max, max_durability;
   std::vector<TagId> tags;
-  // оружие, еда, инструмент, контейнер — через optional-блоки
+  std::optional<WeaponDef> weapon;
+  std::optional<FoodDef> food;
+  std::optional<ToolDef> tool;
+  std::optional<ContainerDef> container;
 };
 
 struct CreatureDef {
-  DefId id;
+  DefId id; std::string key, name_key;
   BodyPlanId body;
-  float size;
+  float size;                       // относительный объём
   std::vector<NeedRate> need_rates;
   std::vector<TraitId> traits;
   Diet diet;
-  float move_speed;
+  float move_speed_m_s;
 };
 
 struct RecipeDef {
-  DefId id;
-  std::vector<ItemStack> inputs;
-  std::vector<ItemStack> outputs;
-  float work_seconds;
-  float power_w;
-  float heat_w;
-  SkillId skill;
-  uint8_t skill_level;
+  DefId id; std::string key, name_key;
+  std::vector<ItemStack> inputs, outputs;
+  float work_seconds, power_w, heat_w;
+  SkillId skill; std::uint8_t skill_level;
   std::vector<TagId> machine_tags;
 };
 
 struct MachineDef {
-  DefId id;
-  std::string name_key;
-  Vec3i size;
-  float power_demand_w;
-  float heat_w;
-  std::vector<TagId> recipe_tags;
-  std::vector<TagId> tags;
+  DefId id; std::string key, name_key;
+  Vec3i size;                       // тайлы, каждая ось >= 1
+  float power_demand_w, heat_w;
+  std::vector<TagId> recipe_tags, tags;
 };
 
 struct FactionDef {
-  DefId id;
-  std::string name_key;
+  DefId id; std::string key, name_key;
   std::string archetype;
-  float aggression;
-  float trade;
-  uint8_t tech_level;
+  float aggression, trade;          // 0..1
+  std::uint8_t tech_level;
   std::vector<TagId> tags;
 };
 
-struct Registry {
+struct BodyPartDef {
+  BodyPartId id, parent;            // parent 0 = корень
+  std::string name_key;
+  float size;
+  std::array<float, 6> tissue_thickness_m;  // кожа, жир, мышца, фасция, хрящ, кость
+  std::uint32_t functions;          // маска BodyFunction
+  bool vital;
+};
+struct BodyPlanDef {
+  BodyPlanId id; std::string key, name_key;
+  std::vector<BodyPartDef> parts;
+};
+
+struct Registry {                   // неизменяем, выдаёт borrowed const*
   const MaterialDef* material(DefId) const;
-  const ItemDef* item(DefId) const;
+  const ItemDef*     item(DefId) const;
   const CreatureDef* creature(DefId) const;
-  const RecipeDef* recipe(DefId) const;
-  const MachineDef* machine(DefId) const;
-  const FactionDef* faction(DefId) const;
-  DefId find(std::string_view key) const;
+  const RecipeDef*   recipe(DefId) const;
+  const MachineDef*  machine(DefId) const;
+  const FactionDef*  faction(DefId) const;
+  const BodyPlanDef* body_plan(BodyPlanId) const;
+  const TagId*       tag(std::string_view key) const;
+  DefId find(std::string_view key) const;   // "material:steel" -> id
 };
 ```
 
+`ItemStack`: `def/material` — 16-битные id, `quality` 0..4, `count` 1..255,
+`durability` 0 — без износа, `record` — индекс истории. `sizeof` и
+`alignof` зафиксированы `static_assert` (12/4).
+
 ---
 
-## 4. world.hpp
+## 4. world.hpp (frozen)
+
+Тайлы — плотные массивы, не сущности. Чанк 16×16×16.
 
 ```cpp
-struct Tile {
-  uint8_t type;
-  uint8_t liquid;               // FluidId, 0 = нет
-  uint8_t liquid_level;         // 0..7
-  uint8_t gas;                  // GasId, 0 = нет
-  uint8_t gas_conc;             // 0..255, концентрация
-  uint8_t light;                // 0..255
-  uint16_t flags;
-  uint16_t material;            // MaterialId, до 65535
-  uint16_t temperature_dk;      // деци-Кельвин, 0..6553.5 K
-  uint32_t reserved;
+struct Tile {                    // 16 байт, static_assert по размеру и offsetof
+  std::uint8_t type, liquid, liquid_level, gas, gas_conc, light;
+  std::uint16_t flags;
+  std::uint16_t material;        // MaterialId
+  std::uint16_t temperature_dk;  // деци-Кельвин, 0..6553.5 K
+  std::uint32_t reserved;
 };
-static_assert(sizeof(Tile) == 16);
 
-// Температура внутри — деци-Кельвин (temperature_dk), одна единица на весь
-// движок. JSON и UI используют K/°C и конвертируют на границе. Диффузия
-// считает float-аккумулятор на активный чанк, иначе приращения меньше
-// 1 деци-градуса «застревают» и тепло не доходит до соседа.
+// Единственная единица температуры в движке — деци-Кельвин.
+// Конвертация только на границе (JSON/UI):
+constexpr double dk_to_kelvin(std::uint16_t);
+constexpr std::uint16_t kelvin_to_dk(double);
 
-struct ChunkPos { int16_t x, y, z; };
-
+struct ChunkPos { std::int16_t x, y, z; };
 struct Chunk {
   static constexpr int SIZE = 16;
-  std::array<Tile, SIZE * SIZE * SIZE> tiles;
-  std::vector<uint16_t> fluid_active;   // локальные индексы
-  std::vector<uint16_t> temp_active;
-  std::vector<uint16_t> gas_active;
-  uint32_t version;
-  uint16_t flags;                        // dirty, sleeping, has_entities
+  static constexpr int TILE_COUNT = 4096;
+  std::array<Tile, TILE_COUNT> tiles;
+  std::vector<std::uint16_t> fluid_active, temp_active, gas_active;
+  std::uint32_t version;
+  std::uint16_t flags;           // kChunkFlagDirty/Sleeping/HasEntities
 };
 
 struct World {
   Vec3i size;
-  Tile& at(Vec3i p);
-  const Tile& at(Vec3i p) const;
-  Chunk* chunk(ChunkPos p);
-  bool in_bounds(Vec3i p) const;
-  void mark_dirty(Vec3i p);
+  Tile& at(Vec3i); const Tile& at(Vec3i) const;
+  Chunk* chunk(ChunkPos);
+  bool in_bounds(Vec3i) const;
+  void mark_dirty(Vec3i);
 };
 
-struct PathRequest {
+struct PathRequest {             // admission control
   Vec3i from, to;
-  uint32_t agent;
-  uint16_t max_cost;
-  uint8_t traffic_class;
-  uint8_t priority;              // 0 = высокий
-  uint32_t deadline_tick;        // после — отмена
-  uint32_t budget_nodes;         // квота на этот тик
+  std::uint32_t agent;           // числовое значение EntityId, проверить в реестре
+  std::uint16_t max_cost;
+  std::uint8_t traffic_class;
+  std::uint8_t priority;         // 0 = высокий
+  std::uint32_t deadline_tick;   // после — отмена
+  std::uint32_t budget_nodes;    // квота узлов на этот тик
 };
-
 struct PathResult {
-  std::vector<Vec3i> points;
-  uint32_t cost;
+  std::vector<Vec3i> points;     // во владении результата
+  std::uint32_t cost;
   bool found;
   bool partial;                  // time-sliced: продолжить на следующем тике
 };
 
 struct SpatialIndex {
-  void insert(EntityId e, Vec3i p);
-  void update(EntityId e, Vec3i p);
-  void remove(EntityId e);
-  void query_radius(Vec3i c, float r, std::vector<EntityId>& out) const;
+  void insert(EntityId, Vec3i);
+  void update(EntityId, Vec3i);
+  void remove(EntityId);
+  void query_radius(Vec3i center, float radius, std::vector<EntityId>& out) const;
 };
 ```
 
+Флаги чанка: `kChunkFlagDirty = 1<<0`, `kChunkFlagSleeping = 1<<1`,
+`kChunkFlagHasEntities = 1<<2`.
+
+Диффузия температуры считает `float`-аккумулятор на активный чанк, иначе
+приращения меньше 0.1 K «застревают». JSON и UI используют K/°C.
+
 ---
 
-## 4a. worldgen.hpp
+## 4a. worldgen.hpp (provisional)
 
 ```cpp
-struct SiteParams {
-  Vec3i size;                    // 256×256×192 по умолчанию
-  uint64_t seed;
-  int16_t surface_z;             // 160
-  uint32_t region_cell;          // клетка глобальной карты
-};
-
+struct SiteParams { Vec3i size; std::uint64_t seed; std::int16_t surface_z; std::uint32_t region_cell; };
 struct WorldCell {
-  uint8_t biome;
-  uint16_t elevation_m;
-  uint16_t moisture;
-  uint16_t temperature_dk;
-  uint16_t faction;
-  uint32_t site_flags;
+  std::uint8_t biome;
+  std::uint16_t elevation_m, moisture, temperature_dk;
+  FactionId faction;             // 0 = ничья
+  std::uint32_t site_flags;
 };
-
-struct WorldMap {
-  int width, height;             // 1024×1024 по умолчанию
-  std::vector<WorldCell> cells;
-};
-
+struct WorldMap { std::int32_t width, height; std::vector<WorldCell> cells; };
 struct HistoryEvent {
-  uint32_t year;
-  uint16_t kind;
-  FactionId a, b;
-  uint32_t site;
-  uint32_t payload;
+  std::uint32_t year; std::uint16_t kind; FactionId a, b;
+  std::uint32_t site, payload;
 };
 ```
 
-`worldgen` генерирует глобальную карту, историю-lite и локальный участок.
-Он не зависит от `sim` и `combat`; только от `core`, `data`, `world`.
+`worldgen` не зависит от `sim` и `combat`; только `core`, `data`, `world`.
 
 ---
 
-## 5. sim.hpp
+## 5. sim.hpp (frozen)
 
 ```cpp
-struct Needs {
-  uint8_t hunger, thirst, sleep, comfort, hygiene, social, fun, safety;
+struct Needs {                    // 8 байт; порядок = NeedKind
+  std::uint8_t hunger, thirst, sleep, comfort, hygiene, social, fun, safety;
 };
+struct Mood  { std::int16_t stress, mood; };            // 0..100, -100..100
+struct Personality { std::array<std::uint8_t,50> facets; std::array<std::uint8_t,12> values; };
+struct Thought { DefId id; std::int16_t weight; Tick expires_tick; EntityId about; };
 
-struct Mood {
-  int16_t stress;                // 0..100
-  int16_t mood;                  // -100..100
+enum class JobKind : std::uint16_t {
+  Dig, Chop, Build, Deconstruct, Smooth, Haul, Clean, Cook, Farm, Craft,
+  Repair, Medical, Train, Patrol, Guard, Study, Rest, Count
 };
-
-struct Personality {
-  std::array<uint8_t, 50> facets;
-  std::array<uint8_t, 12> values;
-};
-
-struct Thought {
-  DefId id;
-  int16_t weight;
-  Tick expires_tick;
-  EntityId about;
-};
-
 struct Job {
-  JobId id;
-  JobKind kind;
-  EntityId assignee;
-  Vec3i target;
-  uint32_t work_total;
-  uint32_t work_done;
-  uint8_t priority;              // 1..5
-  uint16_t filter;
+  JobId id; JobKind kind; EntityId assignee; Vec3i target;
+  std::uint32_t work_total, work_done;
+  std::uint8_t priority;          // 1..5
+  std::uint16_t filter;
 };
-
 struct JobBoard {
-  JobId create(JobKind kind, Vec3i target);
-  bool claim(JobId id, EntityId who);
-  void complete(JobId id);
-  void cancel(JobId id);
-  const Job* get(JobId id) const;
+  JobId create(JobKind, Vec3i);
+  bool claim(JobId, EntityId);
+  void complete(JobId);
+  void cancel(JobId);
+  const Job* get(JobId) const;
 };
 
 struct SystemDesc {
   const char* name;
-  SystemRate rate;               // 20/10/4/1/0.5 Гц
-  float budget_ms;               // wall-time на тик
-  float max_cpu_ms;              // суммарное CPU-время
-  AccessSet read, write;         // для проверки гонок и планирования
-  TaskFn fn;
+  SystemRate rate;
+  float budget_ms;                // wall-time на вызов
+  float max_cpu_ms;               // суммарный CPU на тик
+  AccessSet read, write;
+  TaskFn fn;                      // контекст выделяет Scheduler
 };
-
 struct Scheduler {
   void register_system(SystemDesc desc);
   void tick(World& world, const Clock& clock);
 };
 ```
 
+Система без `budget_ms`/`max_cpu_ms` не регистрируется (CI-проверка).
+
 ---
 
-## 6. entities.hpp
+## 6. entities.hpp (provisional)
 
 ```cpp
-struct Position { Vec3i tile; Vec2f sub; };
-struct Velocity { Vec2f v; };
+struct Position { Vec3i tile; Vec2f sub; };   // sub в тайлах
+struct Velocity { Vec2f v; };                 // тайлы/с
 
+struct TissueLayer { float thickness_m; float integrity; };  // integrity 0..1
 struct BodyPart {
-  BodyPartId id;
-  BodyPartId parent;
+  BodyPartId id, parent;
   float size;
-  std::array<TissueLayer, 6> tissues; // кожа, жир, мышца, фасция, хрящ, кость
-  uint32_t functions;            // битовая маска
+  std::array<TissueLayer, 6> tissues;   // кожа, жир, мышца, фасция, хрящ, кость
+  std::uint32_t functions;
   bool vital;
 };
-
-struct Body {
-  BodyPlanId plan;
-  std::vector<BodyPart> parts;
-};
+struct Body { BodyPlanId plan; std::vector<BodyPart> parts; };
 
 struct Wound {
-  WoundType type;
-  BodyPartId part;
-  float depth;
-  float size;
-  float bleeding;
-  float pain;
-  float infection;
-  uint32_t created_tick;
+  WoundType type; BodyPartId part;
+  float depth, size;            // метры
+  float bleeding, pain, infection;  // 0..1
+  std::uint32_t created_tick;
 };
-
-struct Condition {
-  DefId id;
-  float severity;
-  uint32_t expires_tick;
-};
-
+struct Condition { DefId id; float severity; std::uint32_t expires_tick; };
 struct Health {
-  float blood;                   // 0..1
-  float pain;                    // 0..1
-  float shock;                   // 0..1
-  float consciousness;           // 0..1
+  float blood, pain, shock, consciousness;  // 0..1
   std::vector<Wound> wounds;
   std::vector<Condition> conditions;
 };
 
-struct Item {
-  DefId def;
-  DefId material;
-  uint8_t quality;               // 0..4
-  uint16_t durability;
-  uint16_t stack;
-  float temperature_dc;
+struct Item {                   // предмет-сущность; лента использует ItemStack
+  DefId def, material;
+  std::uint8_t quality;
+  std::uint16_t durability, stack;
+  float temperature_dk;         // деци-Кельвин, как у Tile
   EntityId container;
 };
-
-struct Inventory { std::vector<EntityId> items; };
-struct Equipment { EntityId weapon, armor, helmet, backpack; };
-struct Relationship { EntityId other; int16_t opinion; uint8_t flags; };
+struct Inventory  { std::vector<EntityId> items; };
+struct Equipment  { EntityId weapon, armor, helmet, backpack; };
+struct Relationship { EntityId other; std::int16_t opinion; std::uint8_t flags; };
 ```
+
+Горячие контейнеры (`Wound`, `Condition`, `Thought`, `Inventory`) используют
+SBO 8–16 элементов с overflow-ареной (docs/ARCHITECTURE.md §3).
 
 ---
 
-## 7. industry.hpp
+## 7. industry.hpp (provisional)
 
 ```cpp
-struct PowerNode {
-  PowerNodeKind kind;            // generator, battery, substation
-  Vec3i pos;
-  float capacity_w;
-  float charge_j;
-  uint8_t priority;
-};
-
+struct PowerNode { PowerNodeKind kind; Vec3i pos; float capacity_w, charge_j; std::uint8_t priority; };
 struct PowerGrid {
-  void add_node(EntityId e);
-  void remove_node(EntityId e);
-  void rebuild_links();
-  void update(float dt);         // 4 Гц
-  float available_at(Vec3i pos) const;
+  void add_node(EntityId); void remove_node(EntityId);
+  void rebuild_links(); void update(float dt);      // 4 Гц
+  float available_at(Vec3i) const;
 };
 
 struct BeltSegment {
   static constexpr int MAX_LEN = 32;
-  Vec3i start;
-  uint8_t length;
-  uint8_t direction;
-  // 4 слота на тайл; ItemStack несёт качество, износ и record истории.
-  std::array<ItemStack, MAX_LEN * 4> slots;
+  static constexpr int SLOTS_PER_TILE = 4;
+  Vec3i start; std::uint8_t length, direction;
+  std::array<ItemStack, MAX_LEN * 4> slots;         // 128 стеков
   void update(float dt);
 };
 
 struct Inserter {
-  Vec3i pos;
-  uint8_t direction;
-  DefId filter_item;
-  uint64_t tag_mask;             // фильтр по тегам
-  float cooldown;
+  Vec3i pos; std::uint8_t direction;
+  DefId filter_item; std::uint64_t tag_mask; float cooldown;
 };
 
-struct HaulRequest {
-  DefId item;
-  uint16_t count;
-  EntityId machine;
-  Vec3i target;
-  uint8_t priority;
+struct HaulRequest {            // industry -> sim, не наоборот
+  DefId item; std::uint16_t count; EntityId machine; Vec3i target;
+  std::uint8_t priority;        // 1..5
 };
 
 struct Machine {
-  DefId def;
-  DefId recipe;
-  float progress;
-  float power_draw_w;
-  float heat_w;
-  uint8_t state;                 // idle, working, blocked, broken
-  std::vector<ItemStack> input;
-  std::vector<ItemStack> output;
-
-  // Гибридная логистика: industry сообщает потребность, sim создаёт Job.
+  DefId def, recipe;
+  float progress, power_draw_w, heat_w;
+  std::uint8_t state;           // 0 idle, 1 working, 2 blocked, 3 broken
+  std::vector<ItemStack> input, output;
   std::vector<HaulRequest> pending_inputs() const;
   bool consume(const ItemStack& stack);
 };
 
-struct PipeNetwork {
-  void add_pipe(Vec3i p);
-  void update(float dt);         // 10 Гц, давление и поток
-};
-
+struct PipeNetwork { void add_pipe(Vec3i); void update(float dt); };  // 10 Гц
 struct SignalNetwork {
-  SignalId intern(std::string_view name); // только на границе загрузки/UI
-  void set_signal(SignalId id, int32_t value);
-  int32_t get_signal(SignalId id) const;
-  void update(float dt);         // 4 Гц
+  SignalId intern(std::string_view name);       // только граница загрузки/UI
+  void set_signal(SignalId, std::int32_t);
+  std::int32_t get_signal(SignalId) const;
+  void update(float dt);                        // 4 Гц
 };
 ```
 
+Лента: 4 слота на тайл, сдвиг без физики каждого предмета. Вставки берут и
+кладут по одному предмету. `pending_inputs()` — гибридная логистика: industry
+объявляет потребность, `sim` создаёт `Job`.
+
 ---
 
-## 8. combat.hpp
+## 8. combat.hpp (provisional)
 
 ```cpp
 struct Projectile {
-  Vec3f pos;
-  Vec3f prev;
-  Vec3f vel;
-  float mass;
-  float energy_j;
-  float penetration;
-  EntityId shooter;
-  DefId ammo;
+  Vec3f pos, prev, vel;
+  float mass, energy_j, penetration;
+  EntityId shooter; DefId ammo;
 };
-
-struct Attack {
-  EntityId attacker;
-  EntityId target;
-  DefId weapon;
-  Vec3i aim;
-  uint8_t mode;                  // single, burst, melee, throw
-};
-
-struct DamageEvent {
-  EntityId target;
-  BodyPartId part;
-  WoundType type;
-  float energy_j;
-  float penetration;
-  Vec3i from;
-};
-
-struct Squad {
-  std::vector<EntityId> members;
-  SquadOrder order;
-  Vec3i order_pos;
-  uint8_t formation;
-};
+struct Attack { EntityId attacker, target; DefId weapon; Vec3i aim; std::uint8_t mode; };
+struct DamageEvent { EntityId target; BodyPartId part; WoundType type; float energy_j, penetration; Vec3i from; };
+enum class SquadOrder : std::uint8_t { Hold, Move, Guard, Attack, FocusFire, Retreat, Cover };
+struct Squad { std::vector<EntityId> members; SquadOrder order; Vec3i order_pos; std::uint8_t formation; };
 ```
+
+`mode`: 0 single, 1 burst, 2 melee, 3 throw.
 
 ---
 
-## 9. economy.hpp
+## 9. economy.hpp (provisional)
 
 ```cpp
+inline constexpr std::size_t kGoodCount = 64;   // слотов товарных категорий
 struct Market {
-  float price[GOOD_COUNT];
-  float supply[GOOD_COUNT];
-  float demand[GOOD_COUNT];
+  std::array<float, kGoodCount> price, supply, demand;
   void update_daily();
 };
-
-struct Caravan {
-  FactionId faction;
-  Vec3i world_pos;
-  std::vector<ItemStack> cargo;
-  uint32_t eta_tick;
-};
-
-struct Contract {
-  ContractKind kind;
-  FactionId faction;
-  ItemStack reward;
-  uint32_t deadline;
-  uint32_t progress;
-};
+struct Caravan { FactionId faction; Vec3i world_pos; std::vector<ItemStack> cargo; std::uint32_t eta_tick; };
+struct Contract { ContractKind kind; FactionId faction; ItemStack reward; std::uint32_t deadline, progress; };
 ```
 
 ---
 
-## 10. render.hpp
+## 10. render.hpp (provisional)
 
 ```cpp
-struct GlyphInstance {
-  uint16_t glyph;
-  uint8_t fg;
-  uint8_t bg;
-  uint8_t flags;
-};
-
+struct GlyphInstance { std::uint16_t glyph; std::uint8_t fg, bg, flags; };
 struct RenderSnapshot {
-  Vec3i camera_tile;
-  int16_t z;
-  std::vector<GlyphInstance> glyphs;
-  uint32_t version;
+  Vec3i camera_tile; std::int16_t z;
+  std::vector<GlyphInstance> glyphs;   // во владении снимка
+  std::uint32_t version;
 };
-
-struct Camera {
-  Vec2f center;
-  int16_t z;
-  float zoom;
-};
+struct Camera { Vec2f center; std::int16_t z; float zoom; };
 ```
 
-Рендер получает **копию** видимого среза. Он не читает `World` напрямую.
+Рендер получает **копию** видимого среза. Он не читает и не мутирует `World`
+(ADR-0004).
 
 ---
 
-## 11. ui_bridge.hpp
+## 11. ui_bridge.hpp (provisional)
+
+Контракт не зависит от godot-cpp, чтобы заголовок компилировался отдельно.
+Godot-адаптер — `godot::Node` `SimServer` в `src/ui_bridge`, реализует `SimApi`
+и переводит `Dictionary`/`Packed*Array` в `UiArgs`/`UiResult`.
 
 ```cpp
-class SimServer : public godot::Node {
-  void start_new_game(uint64_t seed, godot::Dictionary params);
-  void load_game(godot::String path);
-  void save_game(godot::String path);
-  void set_speed(int speed);
-  void pause(bool paused);
-  void issue_command(godot::Dictionary cmd);
-  godot::Dictionary query(godot::String what, godot::Dictionary args);
-  // сигналы: tick_done, event, alert, selection_changed
+enum class CommandCode : std::int32_t { Ok = 0, Invalid = 1, Denied = 2, NotReady = 3 };
+struct CommandResult { CommandCode code; std::string detail; };  // detail — ключ/диагностика
+struct UiArgs   { std::vector<std::int32_t> i32; std::vector<float> f32; std::string text; };
+struct UiResult { std::vector<std::int32_t> i32; std::vector<float> f32; std::string text; };
+enum class UiSignal : std::uint8_t { TickDone, Event, Alert, SelectionChanged };
+
+class UiSink {                   // реализует UI; указатель borrowed
+ public:
+  virtual ~UiSink() = default;
+  virtual void on_ui_signal(UiSignal, const UiResult&) = 0;
+};
+
+class SimApi {                   // реализует ui_bridge
+ public:
+  virtual ~SimApi() = default;
+  virtual void start_new_game(std::uint64_t seed, const UiArgs& params) = 0;
+  virtual CommandResult load_game(std::string_view path) = 0;
+  virtual CommandResult save_game(std::string_view path) = 0;
+  virtual void set_speed(std::int32_t speed) = 0;   // 1/2/4/8
+  virtual void pause(bool paused) = 0;
+  virtual CommandResult issue_command(std::string_view command, const UiArgs& args) = 0;
+  virtual UiResult query(std::string_view what, const UiArgs& args) = 0;
+  virtual void set_sink(UiSink* sink) = 0;
 };
 ```
 
 Правила моста:
 
-- Не более одного вызова на экран за кадр, кроме событий.
-- Данные — `PackedInt32Array`, `PackedFloat32Array`, `Dictionary`, не объекты
-  на каждый тайл.
-- Ошибки команд возвращаются кодом, а не исключением.
+- Все методы и колбэки — в главном потоке Godot.
+- Не более одного не-событийного вызова на экран за кадр; события могут
+  приходить чаще.
+- Команды ставятся в очередь и применяются в начале следующего тика.
+- Ошибки — кодом `CommandCode`, без исключений.
+- `UiSink*` живёт дольше `SimApi` (или снимается `set_sink(nullptr)`).
 
 ---
 
-## 12. ml.hpp
+## 12. ml.hpp (provisional)
 
 ```cpp
-enum class MlTask { CombatForecast, ActionForecast, EventText, DialogueText, EconomyHint };
+enum class MlTask : std::uint8_t {
+  CombatForecast, ActionForecast, EventText, DialogueText, EconomyHint
+};
+inline constexpr std::size_t kMlTaskCount = 5;
+std::size_t ml_task_index(MlTask);
 
 struct MlConfig {
-  bool enabled = false;
-  std::string base_url;
-  std::string model;
-  std::string api_key;
-  int timeout_ms = 4000;
-  int max_tokens = 300;
-  float temperature = 0.7f;
-  bool tasks[5] = {false, false, false, false, false};
+  bool enabled;
+  std::string base_url, model, api_key;
+  std::int32_t timeout_ms, max_tokens;
+  float temperature;                        // 0..2
+  std::array<bool, kMlTaskCount> tasks;     // индекс = ml_task_index()
 };
 
-struct MlRequest {
-  MlTask task;
-  std::string payload_json;      // вход по схеме
-  uint64_t created_tick;
-};
+struct MlRequest { MlTask task; std::string payload_json; Tick created_tick; };
+struct MlResult  { bool ok; std::string json; float confidence; std::string error; };
 
-struct MlResult {
-  bool ok;
-  std::string json;              // выход по схеме
-  float confidence;
-  std::string error;
-};
-
-class MlClient {
-  void configure(const MlConfig& cfg); // url, model, key, enabled tasks
-  void enqueue(MlRequest req);
-  bool poll(MlResult& out);            // неблокирующий
-  void cancel_stale(uint64_t tick);
+class MlClient {                            // реализует ml, IO-поток внутри
+ public:
+  virtual ~MlClient() = default;
+  virtual void configure(const MlConfig&) = 0;
+  virtual void enqueue(MlRequest req) = 0;
+  virtual bool poll(MlResult& out) = 0;     // неблокирующий
+  virtual void cancel_stale(Tick current_tick) = 0;
 };
 ```
 
+ML полностью выключен по умолчанию; на каждую задачу обязателен
+детерминированный fallback (`docs/ML.md`).
+
 ---
 
-## 13. modding.hpp / save.hpp (кратко)
+## 13. modding.hpp / save.hpp (provisional)
 
 ```cpp
-struct LuaValue;                       // variant: nil, bool, int, float, string
+struct LuaValue {                            // std::monostate == nil
+  using Scalar = std::variant<std::monostate, bool, std::int64_t, double, std::string>;
+  Scalar value;
+};
 using LuaArgs = std::vector<LuaValue>;
 
-struct LuaHost {
-  bool load_mod(std::string_view path);
-  void call_hook(std::string_view name, const LuaArgs& args);
-  void set_instruction_budget(uint64_t budget);
+class LuaHost {
+ public:
+  virtual ~LuaHost() = default;
+  virtual bool load_mod(std::string_view path) = 0;
+  virtual void call_hook(std::string_view name, const LuaArgs& args) = 0;
+  virtual void set_instruction_budget(std::uint64_t budget) = 0;  // инструкций/тик
 };
 
+inline constexpr std::uint32_t kSaveFormatVersion = 1;
 struct SaveHeader {
-  uint32_t version;
-  uint64_t seed;
-  std::string game_version;
-  std::string defs_hash;
+  std::uint32_t version; std::uint64_t seed;
+  std::string game_version, defs_hash;
   std::vector<std::string> mods;
-  uint64_t tick;
-  std::string date;              // игровая дата
-  uint32_t population;
+  Tick tick;
+  std::string date;                          // игровая дата, только граница
+  std::uint32_t population;
 };
 
-// Снимок собирается на барьере тика (инкрементально по чанкам/сущностям),
-// затем IO-поток только сжимает и пишет. Живой World из чужого потока не
-// читается.
-struct FrozenSnapshot {
-  std::vector<std::byte> data;
-  uint64_t tick;
-  uint32_t generation;
+struct FrozenSnapshot { std::vector<std::byte> data; Tick tick; std::uint32_t generation; };
+
+struct ModuleSerializer {                    // регистрируется в save-координаторе
+  const char* module_name;
+  void (*serialize)(Archive& archive, void* owner);
+  void* owner;                               // borrowed
 };
 
 struct SaveWriter {
@@ -733,166 +699,101 @@ struct SaveWriter {
 };
 ```
 
-`serialize(Archive&)` реализует каждый модуль в своей зоне: `World`,
-`Sim`, `Industry`, `Combat`, `Economy`, `Modding`. `save` не лезет в их
-приватные поля, а вызывает их сериализацию.
+`serialize(Archive&)` реализует каждый модуль в своей зоне. `save` не лезет в
+приватные поля. Снимок собирается на барьере тика, IO-поток только сжимает и
+пишет; файл заменяется атомарно.
 
 ---
 
 ## 14. JSON-схемы
 
+Файлы: `data/schema/<type>.schema.json` (material, item, recipe, machine,
+creature, faction, body, task, ml). Все — JSON Schema draft 2020-12.
+
 Соглашения:
 
 - `$id`: `https://neon-depths.local/schema/<type>.json`.
-- Все дефы имеют `schema_version` (целое) и `id` вида `namespace:name`.
-- Единицы — в имени поля: `_kg`, `_m`, `_s`, `_w`, `_j`, `_pa`, `_k`, `_c`.
-- Цвета — `#RRGGBB`.
-- Тексты — только ключи локализации (`name_key`, `desc_key`).
-- Теги — массив строк `tag:...`.
-- Неизвестные поля запрещены (`additionalProperties: false`) в v0, чтобы
-  ловить опечатки; расширение — через новую версию схемы.
+- Все корневые объекты имеют `schema_version` (целое, v0 = 1) и
+  `additionalProperties: false`; вложенные объекты — тоже.
+- `id` дефа: `namespace:name`, регулярное выражение по namespace.
+- Единицы — в имени поля: `_kg`, `_l`, `_m`, `_s`, `_w`, `_j`, `_pa`, `_k`,
+  `_dk`, `_per_s`, `_per_hour`, `_ms`, `_bq_kg`, `_kcal`, `_ml`.
+- Цвета — `#RRGGBB`; тексты — только ключи локализации (`name_key`,
+  `desc_key`); теги — массив строк `tag:...`.
+- Неизвестные поля запрещены; расширение — новая версия схемы.
 
 ### 14.1. Материал
 
-```json
-{
-  "schema_version": 1,
-  "id": "material:steel",
-  "name_key": "material.steel",
-  "density_kg_m3": 7850,
-  "hardness": 150,
-  "tensile_yield_pa": 250000000,
-  "compressive_yield_pa": 250000000,
-  "shear_yield_pa": 150000000,
-  "elastic_modulus_pa": 200000000000,
-  "melting_k": 1811,
-  "boiling_k": 3134,
-  "ignition_k": 0,
-  "conductivity_w_mk": 50,
-  "electrical_conductivity": 6000000,
-  "specific_heat_j_kgk": 490,
-  "radioactivity_bq_kg": 0,
-  "toxicity": 0,
-  "value": 12,
-  "color": "#9aa4ad",
-  "tags": ["tag:metal", "tag:conductive"]
-}
-```
+`data/schema/material.schema.json`; обязательны все физические поля. Пример —
+`data/materials/steel.json`.
 
 ### 14.2. Предмет
 
-```json
-{
-  "schema_version": 1,
-  "id": "item:rifle_ak",
-  "name_key": "item.rifle_ak",
-  "category": "weapon",
-  "mass_kg": 3.8,
-  "volume_l": 6.0,
-  "stack_max": 1,
-  "max_durability": 1200,
-  "tags": ["tag:firearm", "tag:rifle"],
-  "weapon": {
-    "damage": 34,
-    "penetration": 0.62,
-    "accuracy": 0.78,
-    "range_m": 350,
-    "fire_rate": 10,
-    "magazine": 30,
-    "ammo": "ammo:762x39"
-  }
-}
-```
+`data/schema/item.schema.json`. Обязательны `schema_version`, `id`,
+`name_key`, `category`, `mass_kg`, `volume_l`, `stack_max`, `tags`.
+Опциональны блоки `weapon`, `food`, `tool`, `container`.
+
+Оружие: `damage`, `penetration` (0..1), `accuracy` (0..1), `range_m`,
+`fire_rate_per_s`, `magazine`, `ammo`. Для данных, записанных до T0.8,
+принимается legacy-имя `fire_rate` (одно из двух обязательно, оба сразу —
+ошибка).
 
 ### 14.3. Рецепт
 
-```json
-{
-  "schema_version": 1,
-  "id": "recipe:smelt_steel",
-  "name_key": "recipe.smelt_steel",
-  "inputs": [
-    { "item": "item:iron_ore", "count": 2 },
-    { "item": "item:coal", "count": 1 }
-  ],
-  "outputs": [
-    { "item": "item:steel_bar", "count": 1 }
-  ],
-  "work_seconds": 8,
-  "power_w": 4000,
-  "heat_w": 1200,
-  "skill": "skill:metallurgy",
-  "skill_level": 0,
-  "machine_tags": ["tag:smelter"]
-}
-```
+`data/schema/recipe.schema.json`; `inputs`/`outputs` — массивы
+`{item, count}`, `work_seconds`, `power_w`, `heat_w` (отрицательный — холод),
+`skill`, `skill_level`, `machine_tags`.
 
 ### 14.4. Станок
 
-```json
-{
-  "schema_version": 1,
-  "id": "machine:smelter",
-  "name_key": "machine.smelter",
-  "size": [2, 2, 1],
-  "power_demand_w": 4000,
-  "heat_w": 1200,
-  "recipe_tags": ["tag:smelting"],
-  "tags": ["tag:industry", "tag:hot"]
-}
-```
+`data/schema/machine.schema.json`; `size` — ровно три целых (тайлы),
+`power_demand_w`, `heat_w`, `recipe_tags`, `tags`.
 
 ### 14.5. Существо
 
-```json
-{
-  "schema_version": 1,
-  "id": "creature:human",
-  "name_key": "creature.human",
-  "body": "body:humanoid",
-  "size": 1.0,
-  "move_speed": 1.4,
-  "diet": "omnivore",
-  "need_rates": {
-    "hunger_per_hour": 4,
-    "thirst_per_hour": 8,
-    "sleep_per_hour": 3
-  },
-  "tags": ["tag:humanoid", "tag:sapient"]
-}
-```
+`data/schema/creature.schema.json`; `body` — ссылка `body:...`, `size` —
+относительный объём, `move_speed_m_s`, `diet`, `need_rates` с обязательными
+`hunger_per_hour`, `thirst_per_hour`, `sleep_per_hour`.
 
 ### 14.6. Фракция
 
-```json
-{
-  "schema_version": 1,
-  "id": "faction:raiders",
-  "name_key": "faction.raiders",
-  "archetype": "raider_gang",
-  "aggression": 0.8,
-  "trade": 0.1,
-  "tech_level": 3,
-  "tags": ["tag:hostile", "tag:human"]
-}
-```
+`data/schema/faction.schema.json`; `archetype`, `aggression` и `trade` (0..1),
+`tech_level` (0..10), `tags`.
+
+### 14.7. Тело
+
+`data/schema/body.schema.json`; `parts[]` с `id`, `parent` (0 = корень),
+`name_key`, `size`, `tissue_thickness_m` (ровно 6 значений в фиксированном
+порядке), `functions[]`, `vital`.
+
+### 14.8. Задача
+
+`data/schema/task.schema.json` — JSON-зеркало `tasks/schema.yaml` (единый
+`$id`). Канонический источник для M0 — `tasks/schema.yaml`; `schema_version`
+в задачах необязателен, чтобы не ломать существующие YAML-файлы.
+
+### 14.9. ML
+
+`data/schema/ml.schema.json` — настройки `user://settings.json`. `tasks` —
+объект из пяти независимых булевых переключателей, соответствующих
+`MlTask`; `timeout_ms`, `max_tokens`, `temperature`. Ключ `api_key` никогда не
+попадает в git и сохранения.
 
 ---
 
 ## 15. Схема задачи
+
+Каноническая схема — `tasks/schema.yaml`; JSON-зеркало —
+`data/schema/task.schema.json`.
 
 ```yaml
 id: M4-PATH-01
 milestone: M4
 title: "Иерархический A*: макро-граф и локальный поиск"
 goal: "Путь до 512 тайлов за <= 2 мс в среднем"
-zone:
-  - src/world/path/**
-  - tests/world/path/**
-contracts:
-  - include/contracts/world.hpp
-depends_on:
-  - M4-CHUNK-01
+zone: [src/world/path/**, tests/world/path/**]
+contracts: [include/contracts/world.hpp]
+depends_on: [M4-CHUNK-01]
 parallel_safe: false
 reason: "Нужен готовый ChunkGrid из M4-CHUNK-01"
 checks:
@@ -901,8 +802,6 @@ checks:
   bench: "./tools/bench --scene path_512 --budget-ms 2"
 acceptance:
   - "Средняя цена пути 512 тайлов <= 2 мс"
-  - "Нет утечек под ASan"
-  - "Отмена устаревших запросов работает"
 report: "AGENTS.md §10"
 ```
 
@@ -916,17 +815,60 @@ report: "AGENTS.md §10"
 4. `integrator` мержит и обновляет заглушки.
 5. Только после этого кодеры получают новую версию.
 6. Все активные задачи, затронутые изменением, перезапускаются с новым
-   baseline.
+   baseline (для `frozen`; для `provisional` — пересборка зон).
 
 ---
 
-## 17. Что должно быть создано в Этапе 0
+## 17. Что создано в Этапе 0 (T0.8) и решения заморозки
 
-- `include/contracts/core.hpp`, `data.hpp`, `world.hpp`, `worldgen.hpp`,
-  `sim.hpp`, `entities.hpp`, `industry.hpp`, `combat.hpp`, `economy.hpp`,
-  `render.hpp`, `ui_bridge.hpp`, `ml.hpp`, `modding.hpp`, `save.hpp`.
-- `data/schema/*.schema.json` для material, item, recipe, machine, creature,
-  faction, body, task, ml.
-- Заглушки реализаций, чтобы каждая зона собиралась отдельно.
-- Тесты-заглушки, которые компилируются и падают с `TODO`.
-- `docs/CONTRACTS.md` версии v0 с датой заморозки.
+Создано:
+
+- 14 заголовков `include/contracts/*.hpp`: core, data, world, worldgen, sim,
+  entities, industry, combat, economy, render, ui_bridge, ml, modding, save;
+- 9 схем `data/schema/*.schema.json`: material, item, recipe, machine,
+  creature, faction, body, task, ml;
+- каждый заголовок компилируется отдельно (`#pragma once`, `namespace nd`,
+  C++20); `static_assert(sizeof(Tile) == 16)` и
+  `static_assert(sizeof(ItemStack) == 12)` проходят.
+
+Решения и уточнения v0 (влияние — на все зоны, использующие контракт):
+
+- `EntityId`: пока EnTT не вендорен (T0.6), заголовок использует
+  `uint32_t`-fallback; при появлении `<entt/entt.hpp>` тип автоматически
+  становится `entt::entity`. Все TU обязаны использовать один вариант.
+- `Archive` получил явное владение (`storage`, `position`).
+- `EventBus` использует type-erased `Handler` и `unsubscribe()`; шаблонный
+  `publish<T>` — удобство. Это заменяет набросок `subscribe<T>` из v0-проекта,
+  который не компилировался для пары «владелец ≠ payload».
+- `TaskPool::submit` имеет перегрузку с `void* context`; `TaskFn` —
+  `void(*)(void*)`.
+- Вспомогательные типы объявлены: `EventId`, `TaskPriority`, `TaskFn`,
+  `SystemRate`, `AccessSet` (core); `TraitId`, `ItemCategory`, `WoundType`,
+  `NeedKind`, `NeedRate`, `Diet`, `BodyFunction`, `ContractKind`,
+  `PowerNodeKind` (data).
+- В `data.hpp` добавлены `key` всем дефам, опциональные блоки предмета и
+  `BodyPlanDef`/`BodyPartDef` (нужны схемам body/item).
+- `Item::temperature_dc` из v0-проекта заменён на `temperature_dk`: движок
+  использует одну единицу температуры — деци-Кельвин. JSON/UI конвертируют.
+- `BeltSegment::SLOTS_PER_TILE = 4`, `slots` — `std::array<ItemStack, MAX_LEN*4>`
+  (128 стеков, 1536 байт).
+- `Market` использует `kGoodCount = 64` вместо неопределённого `GOOD_COUNT`.
+- `ui_bridge` не включает godot-cpp: контракт — `SimApi`/`UiSink`/`UiArgs`,
+  Godot-адаптер `SimServer` реализует его в `src/ui_bridge`.
+- `MlClient` и `LuaHost` — интерфейсы (чистые виртуальные методы) для
+  тестовых моков; `MlConfig::tasks` — `std::array<bool, 5>`.
+- `save` добавлен `ModuleSerializer` для регистрации `serialize(Archive&)`
+  без доступа к приватным полям модулей.
+- JSON: канонический `fire_rate_per_s` (+ legacy `fire_rate` в v1-данных),
+  `move_speed_m_s`, `need_rates.*_per_hour`; схемы лежат в
+  `data/schema/<type>.schema.json`.
+
+Открытые вопросы:
+
+- `data/items/rifle_ak.json` пока использует legacy `fire_rate`: файл вне
+  прав записи архитектора в этой сессии. После переименования контент-задачей
+  legacy-алиас удаляется новой версией схемы.
+- `tasks/schema.yaml` и `data/schema/task.schema.json` дублируют друг друга;
+  интегратор может свести их к одному источнику.
+- `ops/`-настройки ML (`cache`, `show_indicator` из `docs/ML.md`) не входят в
+  `MlConfig`; при необходимости — отдельная схема UI-настроек.

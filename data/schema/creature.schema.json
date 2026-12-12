@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/creature.json",
+  "title": "CreatureDef",
+  "description": "Creature definition (data/creatures/*.json). size is a relative volume multiplier, move_speed_m_s is metres per second, need rates are points per GAME hour.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "body",
+    "size",
+    "move_speed_m_s",
+    "diet",
+    "need_rates"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^creature:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "body": {
+      "type": "string",
+      "pattern": "^body:[a-z0-9_]+$"
+    },
+    "size": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "move_speed_m_s": {
+      "type": "number",
+      "minimum": 0
+    },
+    "diet": {
+      "type": "string",
+      "enum": ["herbivore", "carnivore", "omnivore"]
+    },
+    "need_rates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hunger_per_hour",
+        "thirst_per_hour",
+        "sleep_per_hour"
+      ],
+      "properties": {
+        "hunger_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "thirst_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sleep_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "comfort_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "hygiene_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "social_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "fun_per_hour": {
+          "type": "number",
+          "minimum": 0
+        },
+        "safety_per_hour": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    }
+  }
+}

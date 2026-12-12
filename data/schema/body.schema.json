@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/body.json",
+  "title": "BodyPlanDef",
+  "description": "Body plan definition (data/bodies/*.json). tissue_thickness_m is exactly six values in the fixed order: skin, fat, muscle, fascia, cartilage, bone. Part id 0 is reserved; parent 0 means the root part.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "parts"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^body:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "parts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "parent",
+          "name_key",
+          "size",
+          "tissue_thickness_m"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "parent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "name_key": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_.]*$"
+          },
+          "size": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "tissue_thickness_m": {
+            "type": "array",
+            "minItems": 6,
+            "maxItems": 6,
+            "items": {
+              "type": "number",
+              "minimum": 0
+            }
+          },
+          "functions": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "sight",
+                "hearing",
+                "breathing",
+                "circulation",
+                "digestion",
+                "movement",
+                "grip",
+                "standing",
+                "speech"
+              ]
+            }
+          },
+          "vital": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

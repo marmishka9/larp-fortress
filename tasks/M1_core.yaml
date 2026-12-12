@@ -1,0 +1,173 @@
+# Этап 1 — Скелет ядра.
+# Воли: 1) ecs/tasks/time, 2) events/rng/prof/tests.
+# Все задачи зависят от T0.9 (заглушки/цели) и T0.11 (тестовый каркас).
+
+milestone: M1
+name: "Скелет ядра"
+gate:
+  - "пустой тик < 1 мс"
+  - "1000 dummy-сущностей обновляются < 2 мс"
+  - "ASan и TSan чистые"
+  - "golden-схема --workers=1 --fixed-rng воспроизводима"
+
+waves:
+  - name: "m1-wave-1"
+    parallel: 3
+    tasks: [M1-ECS-01, M1-TASKS-01, M1-TIME-01]
+  - name: "m1-wave-2"
+    parallel: 4
+    tasks: [M1-EVENTS-01, M1-RNG-01, M1-PROF-01, M1-TESTS-01]
+
+tasks:
+  - id: M1-ECS-01
+    milestone: M1
+    owner: coder
+    title: "ECS-обёртки и горячие пулы"
+    goal: "Обёртка EnTT, базовые компоненты, SoA-пулы для позиций/потребностей, итерация 1000 сущностей"
+    zone:
+      - "src/core/ecs/**"
+      - "tests/core/ecs/**"
+    contracts:
+      - "include/contracts/core.hpp"
+      - "include/contracts/entities.hpp"
+    depends_on: [T0.9, T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-ECS-01 --target core_ecs"
+      test: "ctest --test-dir build/tasks/M1-ECS-01 -R core_ecs"
+      bench: "build/tasks/M1-ECS-01/bin/bench --scene ecs_1000 --budget-ms 2"
+    acceptance:
+      - "1000 сущностей создаются/удаляются без утечек"
+      - "итерация 1000 сущностей < 2 мс"
+      - "ASan чистый"
+    report: "AGENTS.md §10"
+
+  - id: M1-TASKS-01
+    milestone: M1
+    owner: coder
+    title: "Пул потоков и граф задач"
+    goal: "TaskPool с work-stealing, граф зависимостей, барьер тика, Tracy-зоны"
+    zone:
+      - "src/core/tasks/**"
+      - "tests/core/tasks/**"
+    contracts:
+      - "include/contracts/core.hpp"
+      - "include/contracts/sim.hpp"
+    depends_on: [T0.9, T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-TASKS-01 --target core_tasks"
+      test: "ctest --test-dir build/tasks/M1-TASKS-01 -R core_tasks"
+    acceptance:
+      - "граф из 100 задач выполняется с учётом зависимостей"
+      - "нет гонок под TSan"
+      - "пустой тик < 1 мс"
+    report: "AGENTS.md §10"
+
+  - id: M1-TIME-01
+    milestone: M1
+    owner: coder
+    title: "Тик, календарь, скорости"
+    goal: "Clock 20 Гц, 1200 тиков/день, 28 дней/месяц, 12 месяцев, пауза и x1/x2/x4/x8"
+    zone:
+      - "src/core/time/**"
+      - "tests/core/time/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.9, T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-TIME-01 --target core_time"
+      test: "ctest --test-dir build/tasks/M1-TIME-01 -R core_time"
+    acceptance:
+      - "1 день = 1200 тиков"
+      - "скорости не теряют тики"
+      - "календарь корректен на 10 годах"
+    report: "AGENTS.md §10"
+
+  - id: M1-EVENTS-01
+    milestone: M1
+    owner: coder
+    title: "Шина событий и арены"
+    goal: "Per-thread арены событий, merge на барьере, lifetime = тик, подписки"
+    zone:
+      - "src/core/events/**"
+      - "tests/core/events/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [M1-TASKS-01]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-EVENTS-01 --target core_events"
+      test: "ctest --test-dir build/tasks/M1-EVENTS-01 -R core_events"
+    acceptance:
+      - "100k событий/тик без аллокаций в горячем пути"
+      - "нет висячих payload после барьера"
+      - "TSan чистый"
+    report: "AGENTS.md §10"
+
+  - id: M1-RNG-01
+    milestone: M1
+    owner: coder
+    title: "Быстрый RNG и фазы"
+    goal: "PCG/xoshiro, per-system seeds, воспроизводимость в --fixed-rng"
+    zone:
+      - "src/core/rng/**"
+      - "tests/core/rng/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.9, T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-RNG-01 --target core_rng"
+      test: "ctest --test-dir build/tasks/M1-RNG-01 -R core_rng"
+    acceptance:
+      - "fixed seed воспроизводим"
+      - "разные системы не делят состояние"
+      - "скорость > 500M чисел/с"
+    report: "AGENTS.md §10"
+
+  - id: M1-PROF-01
+    milestone: M1
+    owner: coder
+    title: "Профилирование и бюджеты"
+    goal: "Tracy-обёртки, счётчики систем, budget_ms/max_cpu_ms, отчёт bench"
+    zone:
+      - "src/core/prof/**"
+      - "tests/core/prof/**"
+    contracts:
+      - "include/contracts/core.hpp"
+      - "include/contracts/sim.hpp"
+    depends_on: [M1-TASKS-01]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-PROF-01 --target core_prof"
+      test: "ctest --test-dir build/tasks/M1-PROF-01 -R core_prof"
+    acceptance:
+      - "система без бюджета даёт ошибку"
+      - "CSV с p50/p95/p99 и RSS"
+      - "Tracy-зоны видны"
+    report: "AGENTS.md §10"
+
+  - id: M1-TESTS-01
+    milestone: M1
+    owner: tester
+    title: "Интеграционные и стресс-тесты ядра"
+    goal: "1000 dummy-сущностей, пустой тик, TSan/ASan сценарии, golden-схема"
+    zone:
+      - "tests/integration/core/**"
+      - "tests/golden/core/**"
+      - "tests/tools/core/**"
+    contracts:
+      - "include/contracts/core.hpp"
+      - "include/contracts/sim.hpp"
+    depends_on: [M1-ECS-01, M1-TASKS-01, M1-TIME-01, M1-EVENTS-01, M1-RNG-01, M1-PROF-01]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/M1-TESTS-01 --target tests_core_integration"
+      test: "ctest --test-dir build/tasks/M1-TESTS-01 -R core_integration"
+    acceptance:
+      - "1000 dummy-сущностей проходят 1000 тиков"
+      - "TSan и ASan чистые"
+      - "golden-схема работает в --workers=1 --fixed-rng"
+    report: "AGENTS.md §10"

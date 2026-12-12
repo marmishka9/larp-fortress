@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/ml.json",
+  "title": "MlConfig",
+  "description": "ML settings (user://settings.json, never in the repository). Mirrors MlConfig in contracts/ml.hpp: the tasks object maps ml_task_index() slots by name. timeout_ms is milliseconds, max_tokens is a token count, temperature is 0..2.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "enabled",
+    "base_url",
+    "model",
+    "timeout_ms",
+    "max_tokens",
+    "temperature",
+    "tasks"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "base_url": {
+      "type": "string",
+      "minLength": 1
+    },
+    "model": {
+      "type": "string",
+      "minLength": 1
+    },
+    "api_key": {
+      "type": "string",
+      "description": "Secret; local models may leave it empty. Never written to saves or git."
+    },
+    "timeout_ms": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60000
+    },
+    "max_tokens": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100000
+    },
+    "temperature": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 2
+    },
+    "tasks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "combat_forecast",
+        "action_forecast",
+        "event_text",
+        "dialogue_text",
+        "economy_hint"
+      ],
+      "properties": {
+        "combat_forecast": {
+          "type": "boolean"
+        },
+        "action_forecast": {
+          "type": "boolean"
+        },
+        "event_text": {
+          "type": "boolean"
+        },
+        "dialogue_text": {
+          "type": "boolean"
+        },
+        "economy_hint": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

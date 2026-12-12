@@ -153,7 +153,8 @@ tasks:
       - "CMakePresets.json"
       - "cmake/**"
       - "src/main.cpp"
-      - "godot/project.godot"
+      - "godot/**"
+      - "third_party/**"
     contracts: []
     depends_on: [T0.1]
     parallel_safe: true

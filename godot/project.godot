@@ -1,0 +1,16 @@
+; Engine configuration file.
+; «Глубина» — проект-хост GDExtension.
+; Правится вручную аккуратно: это общий файл зоны integrator.
+
+config_version=5
+
+[application]
+
+config/name="Neon Depths"
+config/description="«Глубина» — GDExtension host (T0.6 hello-world)."
+run/main_scene="res://main.tscn"
+config/features=PackedStringArray("4.7", "Forward Plus")
+
+[debug]
+
+settings/stdout/print_fps=false
