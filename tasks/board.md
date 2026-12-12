@@ -94,3 +94,4 @@ WIP: один агент — одна задача. Батч — не больш
 | M6-BELT-01 | Конвейеры | done | m6-wave-1 | `src/industry/belts/**` |
 | M6-POWER-01 | Энергосеть | done | m6-wave-1 | `src/industry/power/**` |
 | M6-FLUIDS-01 | Трубы | done | m6-wave-1 | `src/industry/fluids/**` |
+
