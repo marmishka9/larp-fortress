@@ -192,7 +192,7 @@ tasks:
     milestone: M0
     owner: architect
     title: "Контракты v0 и JSON-схемы"
-    goal: "14 заголовков контрактов и схемы material/item/recipe/machine/creature/faction/body/task/ml"
+    goal: "14 заголовков; core/data/world/sim — frozen, остальные provisional; JSON-схемы"
     zone:
       - "include/contracts/**"
       - "data/schema/**"
