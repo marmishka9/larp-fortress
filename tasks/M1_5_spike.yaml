@@ -1,0 +1,63 @@
+# Этап 1.5 — Тонкий сквозной срез.
+# 32×32×32, 3 жителя, один тайл копается, ASCII-рендер, save/load.
+# Спайк можно выбросить или влить в модули; он не трогает src/<module>.
+
+milestone: M1.5
+name: "Тонкий сквозной срез"
+gate:
+  - "spike --headless --ticks 100 --dig 10,10,10 проходит"
+  - "рендер печатает изменённый тайл"
+  - "save/load возвращает то же состояние"
+  - "20 Гц тик и 60 fps-цикл (headless: без сна)"
+  - "ctest spike/e2e зелёный"
+
+waves:
+  - name: "spike-core"
+    parallel: 1
+    tasks: [SPK-CORE-01]
+  - name: "spike-e2e"
+    parallel: 1
+    tasks: [SPK-E2E-01]
+
+tasks:
+  - id: SPK-CORE-01
+    milestone: M1.5
+    owner: coder
+    title: "Спайк: 32³, копание, ASCII, save/load"
+    goal: "Один бинарь spike: сетка 32×32×32, 3 сущности, команда копания, ASCII-вывод, бинарный save/load"
+    zone:
+      - "src/spike/**"
+      - "tests/spike/core/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [M1-ECS-01, M1-TASKS-01, M1-TIME-01]
+    parallel_safe: true
+    checks:
+      build: "scripts/configure-task.sh SPK-CORE-01 && cmake --build build/tasks/SPK-CORE-01 --target spike"
+      test: "ctest --test-dir build/tasks/SPK-CORE-01 -R spike_core --output-on-failure"
+    acceptance:
+      - "spike --headless --ticks 100 --dig 10,10,10 завершается 0"
+      - "ASCII-кадр содержит изменённый тайл"
+      - "save/load round-trip идентичен"
+      - "3 сущности двигаются/копают без аллокаций в тике"
+    report: "AGENTS.md §10"
+
+  - id: SPK-E2E-01
+    milestone: M1.5
+    owner: tester
+    title: "Спайк: e2e и инварианты"
+    goal: "E2E: копание меняет мир, save/load, кадр, 100 тиков; ASan-смоук"
+    zone:
+      - "tests/spike/e2e/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [SPK-CORE-01]
+    parallel_safe: true
+    checks:
+      build: "scripts/configure-task.sh SPK-E2E-01 && cmake --build build/tasks/SPK-E2E-01 --target spike_e2e"
+      test: "ctest --test-dir build/tasks/SPK-E2E-01 -R spike_e2e --output-on-failure"
+    acceptance:
+      - "e2e запускает spike, парсит кадр и save"
+      - "повторный load даёт тот же кадр"
+      - "ASan-смоук без отчётов"
+    report: "AGENTS.md §10"

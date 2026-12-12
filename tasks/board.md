@@ -38,5 +38,12 @@ WIP: один агент — одна задача. Батч — не больш
 | M1-TIME-01 | Тик и календарь | done | m1-wave-1 | `src/core/time/**` |
 | M1-EVENTS-01 | Шина событий | in_progress | m1-wave-2 | `src/core/events/**` |
 | M1-RNG-01 | RNG и фазы | done | m1-wave-2 | `src/core/rng/**` |
-| M1-PROF-01 | Профилирование | in_progress | m1-wave-2 | `src/core/prof/**` |
+| M1-PROF-01 | Профилирование | done | m1-wave-2 | `src/core/prof/**` |
 | M1-TESTS-01 | Интеграция ядра | draft | m1-wave-3 | `tests/integration/core/**` |
+
+## Этап 1.5 — Тонкий срез
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| SPK-CORE-01 | 32³, копание, ASCII, save/load | draft | spike-core | `src/spike/**` |
+| SPK-E2E-01 | E2E и инварианты | draft | spike-e2e | `tests/spike/e2e/**` |
