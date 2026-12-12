@@ -512,6 +512,8 @@ struct Machine {
   float power_draw_w;
   float heat_w;
   uint8_t state;                 // idle, working, blocked, broken
+  std::vector<ItemStack> input;
+  std::vector<ItemStack> output;
 
   // Гибридная логистика: industry сообщает потребность, sim создаёт Job.
   std::vector<HaulRequest> pending_inputs() const;
@@ -667,7 +669,7 @@ struct MlConfig {
   int timeout_ms = 4000;
   int max_tokens = 300;
   float temperature = 0.7f;
-  bool tasks[4] = {false, false, false, false};
+  bool tasks[5] = {false, false, false, false, false};
 };
 
 struct MlRequest {
