@@ -25,6 +25,11 @@ var _frame_requested: bool = true
 
 
 func _ready() -> void:
+	# Витрина должна быть видна сразу: окно часто открывается позади браузера.
+	var window := get_window()
+	window.title = "Глубина — showcase 128×128×96"
+	DisplayServer.window_move_to_foreground()
+	window.grab_focus()
 	sim.start_demo(SEED)
 	view.setup(sim, self)
 	var status: Dictionary = sim.get_status()
