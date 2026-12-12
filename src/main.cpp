@@ -38,6 +38,7 @@
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
+#include "industry/belts/belts.hpp"
 #include "industry/mining/mining.hpp"
 #include "industry/power/power_system.hpp"
 #include "render/glyph/glyph_renderer.hpp"
@@ -264,6 +265,7 @@ private:
   entt::registry power_registry_;
   std::unique_ptr<PowerSystem> power_system_;
   std::unique_ptr<mining::MiningSystem> mining_system_;
+  std::unique_ptr<belts::BeltSystem> belts_;
   std::vector<Resident> raiders_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
@@ -585,6 +587,12 @@ void NeonDepths::advance_clock() {
   if (mining_system_) {
     mining_system_->tick(1.0f / static_cast<float>(kTickHz));
   }
+  if (belts_) {
+    belts_->tick(1.0f / static_cast<float>(kTickHz));
+    if (clock_.tick % 40u == 0u) {
+      belts::insert_front(*belts_->segment(0), belts::make_stack(1, 1, 1));
+    }
+  }
   if (clock_.tick % 20u == 0u) {
     for (Resident& resident : residents_) {
       needs_system_.tick(resident.needs, 0.4f); // 1 с = 0.4 игрового часа
@@ -783,6 +791,9 @@ godot::Dictionary NeonDepths::get_status() const {
     status["sc_mined_litres"] = static_cast<double>(mined.produced_litres);
     status["sc_mining_working"] = static_cast<std::int64_t>(mined.working);
   }
+  if (belts_) {
+    status["sc_belt_items"] = static_cast<std::int64_t>(belts_->stats().units);
+  }
 
   godot::Array positions;
   for (const Resident& resident : residents_) {
@@ -886,7 +897,41 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     break;
   }
 
-  // 2) Жители: 0 — игрок '@', остальные 'd'.
+  // 2) Предметы на живой ленте: '*' поверх terrain/props.
+  if (self->belts_) {
+    for (std::size_t s = 0; s < self->belts_->segment_count(); ++s) {
+      const BeltSegment* segment = self->belts_->segment(static_cast<std::uint32_t>(s));
+      if (segment == nullptr) {
+        continue;
+      }
+      for (int slot = 0; slot < belts::segment_slots(*segment); ++slot) {
+        const ItemStack& stack = segment->slots[static_cast<std::size_t>(slot)];
+        if (!belts::occupied(stack)) {
+          continue;
+        }
+        const int tile_step = slot / belts::kSlotsPerTile;
+        Vec3i pos = segment->start;
+        if (segment->direction == 0) {
+          pos.x = static_cast<std::int16_t>(pos.x + tile_step);
+        } else if (segment->direction == 1) {
+          pos.y = static_cast<std::int16_t>(pos.y + tile_step);
+        } else if (segment->direction == 2) {
+          pos.x = static_cast<std::int16_t>(pos.x - tile_step);
+        } else {
+          pos.y = static_cast<std::int16_t>(pos.y - tile_step);
+        }
+        if (pos.x == tile.x && pos.y == tile.y && pos.z == tile.z) {
+          glyph.glyph = '*';
+          glyph.fg = static_cast<std::uint8_t>(DfColor::Brown);
+          glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+          glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+          break;
+        }
+      }
+    }
+  }
+
+  // 3) Жители: 0 — игрок '@', остальные 'd'.
   for (std::size_t i = 0; i < self->residents_.size(); ++i) {
     const Vec3i& pos = self->residents_[i].pos;
     if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
