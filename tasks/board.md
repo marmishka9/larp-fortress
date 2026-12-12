@@ -117,3 +117,4 @@ WIP: один агент — одна задача. Батч — не больш
 | M8-MARKET-01 | Рынок | done | m8-wave-1 | `src/economy/market/**` |
 
 
+
