@@ -48,7 +48,7 @@ ctest --test-dir build/check --output-on-failure
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` уже вынесены в субмодули,
    но `BeltSegment::update` остался no-op; подсистемы используют свои функции.
-5. **Save-формат**: WorldSerializer v1; entities/sim/industry save ещё не подключены.
+5. **Save-формат**: WorldSerializer v1 + sidecar витрины (часы, жители, рейдеры, props); power/mining/belts после load пересоздаются пустыми.
 6. **UI**: только demo-экран (карта + статус); списки/торговля/здоровье — нет.
 7. **История-lite/легенды**, глобальная симуляция фракций на карте — базовые заготовки.
 8. **Звук** не подключён.

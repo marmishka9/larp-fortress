@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -257,6 +258,8 @@ private:
   void step_raiders();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
+  bool save_demo_state(const std::filesystem::path& path);
+  bool load_demo_state(const std::filesystem::path& path);
   static void highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph);
 
   World world_;
@@ -868,8 +871,15 @@ bool NeonDepths::save(godot::String path) {
   }
   const std::string path_utf8 = to_std_string(path);
   std::string error;
-  if (!save_world_file(std::filesystem::path(path_utf8), world_, &error)) {
+  const std::filesystem::path world_path(path_utf8);
+  if (!save_world_file(world_path, world_, &error)) {
     set_io_message("save failed: " + (error.empty() ? path_utf8 : error));
+    return false;
+  }
+  std::filesystem::path state_path = world_path;
+  state_path += ".state";
+  if (!save_demo_state(state_path)) {
+    set_io_message("save: world ok, state failed");
     return false;
   }
   set_io_message("saved " + path_utf8);
@@ -898,14 +908,159 @@ bool NeonDepths::load(godot::String path) {
   camera_.z = site_surface_z(params_);
   camera_.zoom = 1.0f;
 
-  // Загруженный мир не содержит RuinsLayout, поэтому витрину не восстанавливаем:
-  // убираем маркеры прошлого мира и счётчики, жителей ставим заново.
-  props_.clear();
-  raiders_.clear();
-  reset_scene_counters();
-  place_residents();
+  power_system_.reset();
+  mining_system_.reset();
+  belts_.reset();
+  std::filesystem::path state_path(path_utf8);
+  state_path += ".state";
+  if (!load_demo_state(state_path)) {
+    // Старый сейв без sidecar: восстанавливаем демо-сцену как раньше.
+    props_.clear();
+    raiders_.clear();
+    reset_scene_counters();
+    place_residents();
+    set_io_message("loaded world (no state sidecar)");
+    return true;
+  }
   set_io_message("loaded " + path_utf8);
   return true;
+}
+
+bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  if (!out) {
+    return false;
+  }
+  const auto put = [&out](const void* data, std::size_t size) {
+    out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
+  };
+  char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
+  put(magic, sizeof(magic));
+  std::uint32_t version = 1;
+  put(&version, sizeof(version));
+  put(&clock_.tick, sizeof(clock_.tick));
+  put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
+  put(&clock_.day, sizeof(clock_.day));
+  put(&clock_.month, sizeof(clock_.month));
+  put(&clock_.year, sizeof(clock_.year));
+  put(&seed_, sizeof(seed_));
+  const std::int16_t surface = params_.surface_z;
+  put(&surface, sizeof(surface));
+  put(&dig_count_, sizeof(dig_count_));
+  std::uint8_t raid = raid_active_ ? 1 : 0;
+  put(&raid, sizeof(raid));
+
+  const auto put_residents = [&put](const std::vector<Resident>& list) {
+    std::uint32_t count = static_cast<std::uint32_t>(list.size());
+    put(&count, sizeof(count));
+    for (const Resident& resident : list) {
+      put(&resident.pos, sizeof(resident.pos));
+      put(&resident.needs, sizeof(resident.needs));
+      put(&resident.mood, sizeof(resident.mood));
+    }
+  };
+  put_residents(residents_);
+  put_residents(raiders_);
+
+  std::uint32_t prop_count = static_cast<std::uint32_t>(props_.size());
+  put(&prop_count, sizeof(prop_count));
+  for (const DemoProp& prop : props_) {
+    put(&prop.pos, sizeof(prop.pos));
+    put(&prop.glyph, sizeof(prop.glyph));
+    std::uint8_t fg = static_cast<std::uint8_t>(prop.fg);
+    put(&fg, sizeof(fg));
+    std::uint16_t label_size = static_cast<std::uint16_t>(prop.label.size());
+    put(&label_size, sizeof(label_size));
+    put(prop.label.data(), label_size);
+  }
+  const std::int32_t counters[7] = {sc_ore_,   sc_water_,    sc_ruins_, sc_loot_,
+                                    sc_power_, sc_machines_, sc_belts_};
+  put(counters, sizeof(counters));
+  return out.good();
+}
+
+bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return false;
+  }
+  const auto get = [&in](void* data, std::size_t size) {
+    in.read(static_cast<char*>(data), static_cast<std::streamsize>(size));
+  };
+  char magic[8] = {};
+  get(magic, sizeof(magic));
+  if (std::string(magic, sizeof(magic)) != "NDDEMO01") {
+    return false;
+  }
+  std::uint32_t version = 0;
+  get(&version, sizeof(version));
+  if (version != 1) {
+    return false;
+  }
+  get(&clock_.tick, sizeof(clock_.tick));
+  get(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
+  get(&clock_.day, sizeof(clock_.day));
+  get(&clock_.month, sizeof(clock_.month));
+  get(&clock_.year, sizeof(clock_.year));
+  get(&seed_, sizeof(seed_));
+  std::int16_t surface = kDemoSurfaceZ;
+  get(&surface, sizeof(surface));
+  params_.surface_z = surface;
+  get(&dig_count_, sizeof(dig_count_));
+  std::uint8_t raid = 0;
+  get(&raid, sizeof(raid));
+  raid_active_ = raid != 0;
+
+  const auto get_residents = [&get](std::vector<Resident>& list) {
+    list.clear();
+    std::uint32_t count = 0;
+    get(&count, sizeof(count));
+    if (count > 4096) {
+      return false;
+    }
+    list.resize(count);
+    for (Resident& resident : list) {
+      get(&resident.pos, sizeof(resident.pos));
+      get(&resident.needs, sizeof(resident.needs));
+      get(&resident.mood, sizeof(resident.mood));
+      resident.thoughts.clear();
+    }
+    return true;
+  };
+  if (!get_residents(residents_) || !get_residents(raiders_)) {
+    return false;
+  }
+
+  props_.clear();
+  std::uint32_t prop_count = 0;
+  get(&prop_count, sizeof(prop_count));
+  if (prop_count > 100000) {
+    return false;
+  }
+  props_.resize(prop_count);
+  for (DemoProp& prop : props_) {
+    get(&prop.pos, sizeof(prop.pos));
+    get(&prop.glyph, sizeof(prop.glyph));
+    std::uint8_t fg = 0;
+    get(&fg, sizeof(fg));
+    prop.fg = static_cast<DfColor>(fg);
+    std::uint16_t label_size = 0;
+    get(&label_size, sizeof(label_size));
+    prop.label.resize(label_size);
+    if (label_size != 0) {
+      get(prop.label.data(), label_size);
+    }
+  }
+  std::int32_t counters[7] = {};
+  get(counters, sizeof(counters));
+  sc_ore_ = counters[0];
+  sc_water_ = counters[1];
+  sc_ruins_ = counters[2];
+  sc_loot_ = counters[3];
+  sc_power_ = counters[4];
+  sc_machines_ = counters[5];
+  sc_belts_ = counters[6];
+  return in.good() || in.eof();
 }
 
 void NeonDepths::set_io_message(std::string message) {
