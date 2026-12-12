@@ -129,6 +129,8 @@ public:
   // Копает тайл: стена/жила/жидкость превращается в пустоту. false — если
   // координата вне мира или там уже пусто.
   bool dig(int x, int y, int z);
+  // Сдвигает камеру на dx/dy тайлов (клампится по миру).
+  void move_camera(int dx, int dy);
   std::int64_t get_tick() const;
   // Кадр среза z: `height` строк по `width` символов, строки через '\n'.
   godot::String get_frame(int width, int height, int z);
@@ -172,6 +174,8 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("start_demo", "seed"), &NeonDepths::start_demo);
   godot::ClassDB::bind_method(godot::D_METHOD("tick", "count"), &NeonDepths::tick);
   godot::ClassDB::bind_method(godot::D_METHOD("dig", "x", "y", "z"), &NeonDepths::dig);
+  godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"),
+                              &NeonDepths::move_camera);
   godot::ClassDB::bind_method(godot::D_METHOD("get_tick"), &NeonDepths::get_tick);
   godot::ClassDB::bind_method(godot::D_METHOD("get_frame", "width", "height", "z"),
                               &NeonDepths::get_frame);
@@ -359,6 +363,16 @@ bool NeonDepths::dig(int x, int y, int z) {
   set_io_message("dug " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) +
                  " #" + std::to_string(dig_count_));
   return true;
+}
+
+void NeonDepths::move_camera(int dx, int dy) {
+  if (!demo_started_) {
+    return;
+  }
+  const int cx = std::clamp(static_cast<int>(camera_.center.x) + dx, 0, world_.size.x - 1);
+  const int cy = std::clamp(static_cast<int>(camera_.center.y) + dy, 0, world_.size.y - 1);
+  camera_.center = Vec2f{static_cast<float>(cx), static_cast<float>(cy)};
+  set_io_message("camera " + std::to_string(cx) + "," + std::to_string(cy));
 }
 
 std::int64_t NeonDepths::get_tick() const {

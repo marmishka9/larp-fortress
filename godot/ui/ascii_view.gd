@@ -29,6 +29,8 @@ var _host: Node = null
 var _frame_label: RichTextLabel = null
 var _status_label: Label = null
 var _mono_font: SystemFont = null
+var _advance: float = 0.0
+var _line_height: float = 0.0
 
 
 func _ready() -> void:
@@ -80,18 +82,18 @@ func _on_resized() -> void:
 func _recompute_grid() -> void:
 	if _frame_label == null or _mono_font == null:
 		return
-	var advance: float = _mono_font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
-	var line_height: float = _mono_font.get_height(FONT_SIZE)
+	_advance = _mono_font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	_line_height = _mono_font.get_height(FONT_SIZE)
 	var area: Vector2 = _frame_label.size
-	if advance <= 0.0 or line_height <= 0.0 or area.x <= 0.0 or area.y <= 0.0:
+	if _advance <= 0.0 or _line_height <= 0.0 or area.x <= 0.0 or area.y <= 0.0:
 		return
 	# Один столбец про запас: RichTextLabel добавляет внутренние отступы и
 	# перенос последнего символа строки ломает сетку.
-	columns = clampi(int(floor(area.x / advance)) - 1, MIN_COLUMNS, MAX_COLUMNS)
-	rows = clampi(int(floor(area.y / line_height)), MIN_ROWS, MAX_ROWS)
+	columns = clampi(int(floor(area.x / _advance)) - 1, MIN_COLUMNS, MAX_COLUMNS)
+	rows = clampi(int(floor(area.y / _line_height)), MIN_ROWS, MAX_ROWS)
 
 
-func _unhandled_input(event: InputEvent) -> void:
+func _input(event: InputEvent) -> void:
 	if _sim == null or _host == null or not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
@@ -114,6 +116,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			_shift_slice(-1)
 		KEY_BRACKETRIGHT:
 			_shift_slice(1)
+		KEY_LEFT:
+			_pan(-1, 0)
+		KEY_RIGHT:
+			_pan(1, 0)
+		KEY_UP:
+			_pan(0, -1)
+		KEY_DOWN:
+			_pan(0, 1)
 
 
 func _dig() -> void:
@@ -126,4 +136,33 @@ func _dig() -> void:
 
 func _shift_slice(step: int) -> void:
 	slice_z = max(0, slice_z + step)
+	_host.request_frame()
+
+
+## Сдвиг камеры стрелками.
+func _pan(dx: int, dy: int) -> void:
+	_sim.move_camera(dx, dy)
+	_host.request_frame()
+
+
+## ЛКМ по карте: копать тайл под курсором.
+func _gui_input(event: InputEvent) -> void:
+	if _sim == null or _host == null:
+		return
+	if not (event is InputEventMouseButton):
+		return
+	var mouse := event as InputEventMouseButton
+	if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if _advance <= 0.0 or _line_height <= 0.0:
+		return
+	var local: Vector2 = _frame_label.get_local_mouse_position()
+	var col: int = int(local.x / _advance)
+	var row: int = int(local.y / _line_height)
+	if col < 0 or row < 0 or col >= columns or row >= rows:
+		return
+	var status: Dictionary = _sim.get_status()
+	var x: int = int(status["camera_x"]) + col - columns / 2
+	var y: int = int(status["camera_y"]) + row - rows / 2
+	_sim.dig(x, y, slice_z)
 	_host.request_frame()

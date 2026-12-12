@@ -33,7 +33,7 @@ func _ready() -> void:
 		int(status["world_x"]), int(status["world_y"]), int(status["world_z"]),
 		int(status["seed"]), int(status["surface_z"]),
 	])
-	print("[demo] controls: D dig · Space pause · +/- speed · S/L save/load · [ ] z-slice")
+	print("[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · [ ] z-slice")
 	_refresh(true)
 
 
@@ -70,7 +70,7 @@ func _status_text(status: Dictionary) -> String:
 	var total_minutes: int = int(float(tick_in_day) / 1200.0 * 1440.0)
 	var clock := "%02d:%02d" % [total_minutes / 60, total_minutes % 60]
 	var speed_text := "paused" if paused else ("x%s" % str(speed))
-	return "tick %d · %d Hz %s · day %d %s · z=%d · FPS %d · seed %d · %s" % [
+	return "tick %d · %d Hz %s · day %d %s · z=%d · FPS %d · seed %d · LMB/D dig · arrows pan · %s" % [
 		int(status["tick"]), int(status["tick_hz"]), speed_text,
 		int(status["day"]), clock, view.slice_z,
 		Engine.get_frames_per_second(), int(status["seed"]), str(status["io"]),
