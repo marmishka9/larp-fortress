@@ -65,7 +65,7 @@ WIP: один агент — одна задача. Батч — не больш
 |---|---|---|---|---|
 | M3-TILE-01 | Тайлы и чанки | done | m3-wave-1 | `src/world/tile/**` |
 | M3-GEN-01 | Генерация участка | done | m3-wave-2 | `src/worldgen/site/**` |
-| M3-GLOBAL-01 | Глобальная карта | in_progress | m3-wave-2 | `src/worldgen/global/**` |
+| M3-GLOBAL-01 | Глобальная карта | done | m3-wave-2 | `src/worldgen/global/**` |
 | M3-RENDER-01 | ASCII-буфер | done | m3-wave-2 | `src/render/glyph/**` |
 | M3-SAVE-01 | Сохранение мира | done | m3-wave-3 | `src/save/world/**` |
 
@@ -74,3 +74,4 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M4-PATH-01 | A* и PathSearch | in_progress | m4-wave-1 | `src/world/path/**` |
+| M4-JOBS-01 | Доска работ | done | m4-wave-1 | `src/sim/jobs/**` |
