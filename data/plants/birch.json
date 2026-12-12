@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "plant:birch",
+  "name_key": "plant.birch",
+  "desc_key": "plant.birch.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 1296000, "material": "material:wood" },
+    { "stage": 2, "grow_ticks": 3888000, "item": "item:wood_log" }
+  ],
+  "seasons": ["spring", "summer", "autumn"],
+  "byproducts": [
+    { "kind": "material", "def": "material:wood", "count": 1 }
+  ],
+  "tags": ["tag:tree", "tag:deciduous", "tag:wild"]
+}

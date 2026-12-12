@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:berry_bush",
+  "name_key": "plant.berry_bush",
+  "desc_key": "plant.berry_bush.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 172800 },
+    { "stage": 2, "grow_ticks": 518400, "item": "item:berry" }
+  ],
+  "seasons": ["summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:berry", "count": 1 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:shrub", "tag:food", "tag:wild"]
+}

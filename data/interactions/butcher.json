@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "interaction:butcher",
+  "name_key": "interaction.butcher",
+  "desc_key": "interaction.butcher.desc",
+  "source": "creature_action",
+  "targets": [
+    { "role": "ACTOR", "kind": "creature" },
+    { "role": "CORPSE", "kind": "creature" }
+  ],
+  "effect": "material_emission",
+  "tags": ["tag:labour", "tag:food"]
+}

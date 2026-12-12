@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:crop",
+  "name_key": "plant.crop",
+  "desc_key": "plant.crop.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 172800 },
+    { "stage": 2, "grow_ticks": 1728000, "item": "item:grain" }
+  ],
+  "seasons": ["spring", "summer", "autumn"],
+  "byproducts": [
+    { "kind": "material", "def": "material:fiber", "count": 1 },
+    { "kind": "item", "def": "item:grain", "count": 1 }
+  ],
+  "tags": ["tag:crop", "tag:food", "tag:farm"]
+}

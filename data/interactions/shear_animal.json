@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "interaction:shear_animal",
+  "name_key": "interaction.shear_animal",
+  "desc_key": "interaction.shear_animal.desc",
+  "source": "creature_action",
+  "targets": [
+    { "role": "ACTOR", "kind": "creature" },
+    { "role": "ANIMAL", "kind": "creature", "manual_input": true }
+  ],
+  "effect": "material_emission",
+  "tags": ["tag:livestock", "tag:labour"]
+}

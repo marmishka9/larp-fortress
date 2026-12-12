@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "thought:good_meal",
+  "name_key": "thought.good_meal",
+  "desc_key": "thought.good_meal.desc",
+  "weight": 8,
+  "decay_per_day": 2,
+  "duration_ticks": 432000,
+  "need": "hunger",
+  "tags": ["tag:mood", "tag:food"]
+}

@@ -37,6 +37,16 @@ EXAMPLE_SCHEMAS = {
     "creatures": "creature.schema.json",
     "factions": "faction.schema.json",
     "bodies": "body.schema.json",
+    "conditions": "condition.schema.json",
+    "thoughts": "thought.schema.json",
+    "skills": "skill.schema.json",
+    "fluids": "fluid.schema.json",
+    "gases": "gas.schema.json",
+    "tools": "tool.schema.json",
+    "events": "event.schema.json",
+    "syndromes": "syndrome.schema.json",
+    "interactions": "interaction.schema.json",
+    "plants": "plant.schema.json",
 }
 
 

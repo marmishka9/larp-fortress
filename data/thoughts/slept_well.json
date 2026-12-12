@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "thought:slept_well",
+  "name_key": "thought.slept_well",
+  "desc_key": "thought.slept_well.desc",
+  "weight": 6,
+  "decay_per_day": 1,
+  "duration_ticks": 1728000,
+  "need": "sleep",
+  "tags": ["tag:mood", "tag:sleep"]
+}

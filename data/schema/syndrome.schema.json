@@ -39,9 +39,9 @@
           "condition": { "type": "string", "pattern": "^condition:[a-z0-9_]+$" },
           "severity": { "type": "integer", "minimum": 0, "maximum": 100 },
           "probability_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
-          "start_ticks": { "type": "integer", "minimum": 0, "maximum": 65535 },
-          "peak_ticks": { "type": "integer", "minimum": 0, "maximum": 65535 },
-          "end_ticks": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "start_ticks": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          "peak_ticks": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+          "end_ticks": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
           "resistable": { "type": "boolean" },
           "size_dilutes": { "type": "boolean" },
           "body_selector": {

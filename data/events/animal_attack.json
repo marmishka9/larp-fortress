@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:animal_attack",
+  "name_key": "event.animal_attack",
+  "desc_key": "event.animal_attack.desc",
+  "category": "local",
+  "weight": 4,
+  "cooldown_days": 5,
+  "tags": ["tag:wildlife", "tag:threat"]
+}

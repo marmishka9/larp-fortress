@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:raider_raid",
+  "name_key": "event.raider_raid",
+  "desc_key": "event.raider_raid.desc",
+  "category": "local",
+  "weight": 5,
+  "cooldown_days": 20,
+  "tags": ["tag:hostile", "tag:raid"]
+}

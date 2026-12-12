@@ -952,9 +952,9 @@ struct SyndromeEffect {
   DefId condition = 0;          // ConditionDef id
   std::uint8_t severity = 0;    // 0..100
   std::uint8_t probability_pct = 100;
-  std::uint16_t start_ticks = 0;
-  std::uint16_t peak_ticks = 0;
-  std::uint16_t end_ticks = 0; // 0 = never ends
+  std::uint32_t start_ticks = 0;
+  std::uint32_t peak_ticks = 0;
+  std::uint32_t end_ticks = 0; // 0 = never ends
   bool resistable = false;
   bool size_dilutes = false;
   BodyPartSelector body_selector;

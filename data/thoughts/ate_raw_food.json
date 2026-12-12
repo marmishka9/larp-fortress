@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "thought:ate_raw_food",
+  "name_key": "thought.ate_raw_food",
+  "desc_key": "thought.ate_raw_food.desc",
+  "weight": -5,
+  "decay_per_day": 2,
+  "duration_ticks": 432000,
+  "need": "hunger",
+  "tags": ["tag:mood", "tag:food"]
+}

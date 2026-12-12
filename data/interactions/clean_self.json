@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "interaction:clean_self",
+  "name_key": "interaction.clean_self",
+  "desc_key": "interaction.clean_self.desc",
+  "source": "creature_action",
+  "targets": [
+    { "role": "ACTOR", "kind": "creature" },
+    { "role": "TARGET", "kind": "location", "location": "context:water" }
+  ],
+  "effect": "clean",
+  "tags": ["tag:hygiene"]
+}

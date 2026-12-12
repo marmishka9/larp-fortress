@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:fire",
+  "name_key": "event.fire",
+  "desc_key": "event.fire.desc",
+  "category": "local",
+  "weight": 3,
+  "cooldown_days": 15,
+  "tags": ["tag:hazard", "tag:fire"]
+}

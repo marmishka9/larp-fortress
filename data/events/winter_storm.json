@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:winter_storm",
+  "name_key": "event.winter_storm",
+  "desc_key": "event.winter_storm.desc",
+  "category": "regional",
+  "weight": 2,
+  "cooldown_days": 30,
+  "tags": ["tag:weather", "tag:cold"]
+}

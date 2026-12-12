@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "interaction:tend_wound",
+  "name_key": "interaction.tend_wound",
+  "desc_key": "interaction.tend_wound.desc",
+  "source": "creature_action",
+  "targets": [
+    { "role": "ACTOR", "kind": "creature" },
+    { "role": "PATIENT", "kind": "creature" }
+  ],
+  "effect": "contact",
+  "tags": ["tag:medicine", "tag:care"]
+}

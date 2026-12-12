@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "thought:wounded",
+  "name_key": "thought.wounded",
+  "desc_key": "thought.wounded.desc",
+  "weight": -10,
+  "decay_per_day": 0.5,
+  "duration_ticks": 0,
+  "need": "safety",
+  "tags": ["tag:mood", "tag:wound"]
+}

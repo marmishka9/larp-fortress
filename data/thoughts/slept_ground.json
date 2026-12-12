@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "thought:slept_ground",
+  "name_key": "thought.slept_ground",
+  "desc_key": "thought.slept_ground.desc",
+  "weight": -4,
+  "decay_per_day": 1,
+  "duration_ticks": 864000,
+  "need": "comfort",
+  "tags": ["tag:mood", "tag:sleep"]
+}
