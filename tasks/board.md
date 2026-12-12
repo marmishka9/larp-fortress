@@ -75,7 +75,7 @@ WIP: один агент — одна задача. Батч — не больш
 |---|---|---|---|---|
 | M4-PATH-01 | A* и PathSearch | done | m4-wave-1 | `src/world/path/**` |
 | M4-JOBS-01 | Доска работ | done | m4-wave-1 | `src/sim/jobs/**` |
-| M4-WORK-01 | Работы/стройка/переноска | in_progress | m4-wave-2 | `src/sim/work/**` |
+| M4-WORK-01 | Работы/стройка/переноска | done | m4-wave-2 | `src/sim/work/**` |
 
 ## Этап 5 — Жители (начало)
 
