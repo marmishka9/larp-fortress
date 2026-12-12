@@ -114,8 +114,9 @@ func _sidebar_text(status: Dictionary) -> String:
 		_safe_int(status, "sc_ore"), _safe_int(status, "sc_water"), _safe_int(status, "sc_ruins"),
 		_safe_int(status, "sc_loot"), _safe_int(status, "sc_power"),
 	])
-	lines.append("machines %d · belts %d" % [
+	lines.append("machines %d · belts %d · raid %s" % [
 		_safe_int(status, "sc_machines"), _safe_int(status, "sc_belts"),
+		"YES" if bool(status.get("sc_raid", false)) else "no",
 	])
 	lines.append("hunger %d · thirst %d · sleep %d · stress %d" % [
 		_safe_int(status, "sc_hunger"), _safe_int(status, "sc_thirst"),
@@ -131,7 +132,7 @@ func _sidebar_text(status: Dictionary) -> String:
 	])
 	lines.append("belt items %d" % _safe_int(status, "sc_belt_items"))
 	lines.append("")
-	lines.append("LMB/D dig · arrows pan")
+	lines.append("LMB/D dig · arrows pan · R raid")
 	lines.append("Space pause · +/- speed")
 	lines.append("S/L save/load · [ ] z")
 	lines.append("")

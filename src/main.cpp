@@ -225,6 +225,8 @@ public:
   bool dig(int x, int y, int z);
   // Сдвигает камеру на dx/dy тайлов (клампится по миру).
   void move_camera(int dx, int dy);
+  // Включает/выключает налёт рейдеров (демо-событие).
+  void toggle_raid();
   std::int64_t get_tick() const;
   // Кадр среза z: `height` строк по `width` символов, строки через '\n'.
   godot::String get_frame(int width, int height, int z);
@@ -252,6 +254,7 @@ private:
   void add_prop(int x, int y, int z, char glyph, DfColor fg, std::string label);
   void advance_clock();
   void step_residents();
+  void step_raiders();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   static void highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph);
@@ -274,6 +277,7 @@ private:
   std::uint64_t seed_ = kDefaultSeed;
   std::int64_t dig_count_ = 0;
   bool demo_started_ = false;
+  bool raid_active_ = false;
   std::string io_message_ = "demo not started";
   // Счётчики витрины считаются один раз при rebuild_world, а не в каждом кадре
   // или вызове get_status.
@@ -605,6 +609,31 @@ void NeonDepths::advance_clock() {
     }
   }
   step_residents();
+  step_raiders();
+}
+
+void NeonDepths::step_raiders() {
+  if (!raid_active_ || world_.size.x <= 0 || world_.size.y <= 0) {
+    return;
+  }
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  for (std::size_t i = 0; i < raiders_.size(); ++i) {
+    if ((clock_.tick + i) % 8u != 0u) {
+      continue;
+    }
+    Vec3i& pos = raiders_[i].pos;
+    if (pos.x < cx) {
+      ++pos.x;
+    } else if (pos.x > cx) {
+      --pos.x;
+    }
+    if (pos.y < cy) {
+      ++pos.y;
+    } else if (pos.y > cy) {
+      --pos.y;
+    }
+  }
 }
 
 void NeonDepths::step_residents() {
@@ -680,6 +709,11 @@ void NeonDepths::move_camera(int dx, int dy) {
   const int cy = std::clamp(static_cast<int>(camera_.center.y) + dy, 0, world_.size.y - 1);
   camera_.center = Vec2f{static_cast<float>(cx), static_cast<float>(cy)};
   set_io_message("camera " + std::to_string(cx) + "," + std::to_string(cy));
+}
+
+void NeonDepths::toggle_raid() {
+  raid_active_ = !raid_active_;
+  set_io_message(raid_active_ ? "raid started" : "raid cancelled");
 }
 
 std::int64_t NeonDepths::get_tick() const {
@@ -811,6 +845,7 @@ godot::Dictionary NeonDepths::get_status() const {
   // остальные — один раз при rebuild_world.
   status["sc_residents"] = static_cast<std::int64_t>(residents_.size());
   status["sc_raiders"] = static_cast<std::int64_t>(raiders_.size());
+  status["sc_raid"] = raid_active_;
   status["sc_props"] = static_cast<std::int64_t>(props_.size());
   status["sc_ore"] = static_cast<std::int64_t>(sc_ore_);
   status["sc_water"] = static_cast<std::int64_t>(sc_water_);

@@ -154,6 +154,9 @@ func _input(event: InputEvent) -> void:
 			_shift_slice(-1)
 		KEY_BRACKETRIGHT:
 			_shift_slice(1)
+		KEY_R:
+			_sim.toggle_raid()
+			_host.request_frame()
 		KEY_LEFT:
 			_pan(-1, 0)
 		KEY_RIGHT:
