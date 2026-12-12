@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "machine:assembler",
+  "name_key": "machine.assembler",
+  "size": [1, 1, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:widget", "count": 2 }
+  ],
+  "build_labor": 10,
+  "build_skill": "skill:smithing",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 10,
+  "heat_w": 0,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 4, "filter_tags": ["tag:metal"] }
+  ],
+  "allowed_skills": ["skill:smithing"],
+  "queue": 2,
+  "recipe_tags": ["tag:assembler"],
+  "tags": ["tag:production"]
+}

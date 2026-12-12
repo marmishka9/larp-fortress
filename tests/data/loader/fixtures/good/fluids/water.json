@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "fluid:water",
+  "name_key": "fluid.water",
+  "density_kg_m3": 1000,
+  "viscosity_mpa_s": 1,
+  "specific_heat_j_kgk": 4186,
+  "thermal_conductivity_w_mk": 0.6,
+  "freezing_k": 273,
+  "boiling_k": 373,
+  "toxicity": 0,
+  "flammability": 0,
+  "color": "#3f6fa0",
+  "tags": ["tag:water"]
+}

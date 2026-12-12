@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_widget",
+  "name_key": "recipe.make_widget",
+  "inputs": [
+    { "kind": "item", "def": "item:berry", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:widget", "count": 1 }
+  ],
+  "tools": ["tool:hammer"],
+  "work_seconds": 5,
+  "skill": "skill:smithing",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production"]
+}

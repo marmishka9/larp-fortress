@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "faction:raiders",
+  "name_key": "faction.raiders",
+  "archetype": "raider_gang",
+  "aggression": 0.8,
+  "trade": 0.1,
+  "tech_level": 3,
+  "positions": [
+    {
+      "number": 1,
+      "succession": "appointment",
+      "responsibilities": ["leadership", "military"],
+      "squad": true,
+      "requirements": ["tag:combat"]
+    }
+  ],
+  "currencies": ["item:widget"],
+  "permitted_jobs": ["job:guard"],
+  "equipment": [
+    { "kind": "item", "def": "item:widget", "count": 1 }
+  ],
+  "sites": [1],
+  "biomes": ["biome:desert"],
+  "religions": ["religion:cult"],
+  "max_pop": 200,
+  "tags": ["tag:hostile"]
+}

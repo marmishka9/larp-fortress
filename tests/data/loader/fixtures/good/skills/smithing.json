@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:smithing",
+  "name_key": "skill.smithing",
+  "desc_key": "skill.smithing.desc",
+  "max_level": 20,
+  "tags": ["tag:labour"]
+}

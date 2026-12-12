@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "interaction:pet_item",
+  "name_key": "interaction.pet_item",
+  "source": "creature_action",
+  "targets": [
+    { "role": "A", "kind": "creature" },
+    { "role": "B", "kind": "item", "manual_input": true }
+  ],
+  "effect": "contact",
+  "tags": ["tag:social"]
+}

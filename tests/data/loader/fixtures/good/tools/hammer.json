@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "tool:hammer",
+  "name_key": "tool.hammer",
+  "skill": "skill:smithing",
+  "efficiency": 1.2,
+  "tags": ["tag:tool"]
+}

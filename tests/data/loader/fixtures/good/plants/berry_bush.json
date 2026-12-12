@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:berry_bush",
+  "name_key": "plant.berry_bush",
+  "growths": [
+    { "stage": 0, "grow_ticks": 100, "item": "item:berry", "material": "material:steel" }
+  ],
+  "seasons": ["spring", "summer"],
+  "biomes": ["biome:forest"],
+  "seeds": [
+    { "item": "item:berry", "amount": 2, "skill": "skill:smithing" }
+  ],
+  "byproducts": [
+    { "kind": "item", "def": "item:berry", "count": 1 }
+  ],
+  "tags": ["tag:plant"]
+}

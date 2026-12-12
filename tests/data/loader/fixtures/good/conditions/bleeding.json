@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "condition:bleeding",
+  "name_key": "condition.bleeding",
+  "kind": "bleeding",
+  "max_severity": 1,
+  "decay_per_hour": 0.1,
+  "lethal": false,
+  "tags": ["tag:wound"]
+}

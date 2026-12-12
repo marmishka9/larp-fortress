@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "gas:steam",
+  "name_key": "gas.steam",
+  "molar_mass_g_mol": 18.02,
+  "density_kg_m3": 0.6,
+  "ignition_k": 0,
+  "toxicity": 0,
+  "asphyxiant": false,
+  "color": "#d8e8f0",
+  "tags": ["tag:gas"]
+}

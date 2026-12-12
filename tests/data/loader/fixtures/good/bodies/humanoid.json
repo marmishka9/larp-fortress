@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "body:humanoid",
+  "name_key": "body.humanoid",
+  "parts": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name_key": "body.humanoid.head",
+      "category": "head",
+      "type": "head",
+      "side": "center",
+      "position": "none",
+      "relations": ["connects_parent"],
+      "relative_size": 0.1,
+      "functions": ["sight", "speech"],
+      "vital": true
+    }
+  ]
+}

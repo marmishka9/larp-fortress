@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "thought:ate_berry",
+  "name_key": "thought.ate_berry",
+  "weight": 4,
+  "decay_per_day": 1,
+  "duration_ticks": 0,
+  "need": "hunger",
+  "tags": ["tag:food"]
+}

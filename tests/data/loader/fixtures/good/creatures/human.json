@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "creature:human",
+  "name_key": "creature.human",
+  "body": "body:humanoid",
+  "size": 1,
+  "move_speed_m_s": 1.4,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 1.0,
+    "thirst_per_hour": 1.5,
+    "sleep_per_hour": 0.5
+  },
+  "vision": { "range_m": 30, "low_light_m": 5 },
+  "breath": { "medium": "air", "capacity_l": 6 },
+  "abilities": ["climb"],
+  "traits": ["trait:tool_user"],
+  "tags": ["tag:humanoid"]
+}

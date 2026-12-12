@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:berry",
+  "name_key": "item.berry",
+  "category": "food",
+  "mass_kg": 0.01,
+  "volume_l": 0.01,
+  "stack_max": 100,
+  "food": { "calories_kcal": 20, "water_ml": 80, "spoilage_s": 3600 },
+  "tags": ["tag:food"]
+}
