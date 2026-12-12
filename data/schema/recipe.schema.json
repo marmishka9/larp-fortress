@@ -2,138 +2,90 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://neon-depths.local/schema/recipe.json",
   "title": "RecipeDef",
-  "description": "Recipe definition (data/recipes/*.json). work_seconds is wall-clock at x1, power_w is watts, heat_w is watts (negative means cooling). Each input/output is a RecipeStack: kind selects the registry namespace (item/fluid/gas), def is a full def key, material is an optional item material override, count is a unit count (not stacks).",
+  "description": "Recipe definition (data/recipes/*.json). Inputs are ReagentSelectors (kind/def/material/tag/reaction_class/body_component/contains/empty/unrotten/has_edge/preserve); outputs and byproducts are ProductDefs (probability, count, kind, def, material, from_reagent, to_container, units). work_seconds is wall-clock at x1, power_w/heat_w are watts, heat_required_k is kelvin.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "id",
-    "name_key",
-    "inputs",
-    "outputs",
-    "work_seconds"
-  ],
+  "required": ["schema_version", "id", "name_key", "inputs", "outputs", "work_seconds"],
   "properties": {
-    "schema_version": {
-      "type": "integer",
-      "const": 1
-    },
-    "id": {
-      "type": "string",
-      "pattern": "^recipe:[a-z0-9_]+$"
-    },
-    "name_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
-    },
-    "desc_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
-    },
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^recipe:[a-z0-9_]+$" },
+    "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "desc_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
     "inputs": {
       "type": "array",
-      "items": {
-        "$ref": "#/$defs/stack"
-      }
+      "items": { "$ref": "#/$defs/reagent" }
     },
     "outputs": {
       "type": "array",
       "minItems": 1,
-      "items": {
-        "$ref": "#/$defs/stack"
-      }
+      "items": { "$ref": "#/$defs/product" }
     },
-    "work_seconds": {
-      "type": "number",
-      "minimum": 0
+    "byproducts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/product" }
     },
-    "power_w": {
-      "type": "number",
-      "minimum": 0
+    "fuel": { "type": "boolean" },
+    "tools": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^tool:[a-z0-9_]+$" }
     },
-    "heat_w": {
-      "type": "number",
-      "description": "Positive heats the machine, negative cools it."
+    "heat_required_k": { "type": "number", "minimum": 0 },
+    "categories": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
     },
-    "skill": {
-      "type": "string",
-      "pattern": "^skill:[a-z0-9_]+$"
-    },
-    "skill_level": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 100
-    },
+    "work_seconds": { "type": "number", "minimum": 0 },
+    "power_w": { "type": "number", "minimum": 0 },
+    "heat_w": { "type": "number", "description": "Positive heats the machine, negative cools it." },
+    "skill": { "type": "string", "pattern": "^skill:[a-z0-9_]+$" },
+    "skill_level": { "type": "integer", "minimum": 0, "maximum": 100 },
     "machine_tags": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^tag:[a-z0-9_]+$"
-      }
+      "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
     }
   },
   "$defs": {
-    "stack": {
+    "reagent": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["kind", "def", "count"],
+      "required": ["count"],
       "properties": {
-        "kind": {
-          "type": "string",
-          "enum": ["item", "fluid", "gas"]
-        },
-        "def": {
-          "type": "string",
-          "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$"
-        },
-        "material": {
-          "type": "string",
-          "pattern": "^material:[a-z0-9_]+$"
-        },
-        "count": {
+        "kind": { "type": "string", "enum": ["item", "fluid", "gas", "material"] },
+        "def": { "type": "string", "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$" },
+        "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+        "tag": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" },
+        "reaction_class": { "type": "string", "pattern": "^reaction_class:[a-z0-9_]+$" },
+        "body_component": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "contains": { "type": "string", "pattern": "^(item|material|fluid|gas):[a-z0-9_]+$" },
+        "empty": { "type": "boolean" },
+        "unrotten": { "type": "boolean" },
+        "has_edge": { "type": "boolean" },
+        "preserve": { "type": "boolean" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "product": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "kind", "def"],
+      "properties": {
+        "probability_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "kind": { "type": "string", "enum": ["item", "fluid", "gas", "material"] },
+        "def": { "type": "string", "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$" },
+        "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+        "from_reagent": {
           "type": "integer",
-          "minimum": 1,
-          "maximum": 65535
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": { "kind": { "const": "item" } },
-            "required": ["kind"]
-          },
-          "then": {
-            "properties": {
-              "def": { "pattern": "^item:[a-z0-9_]+$" }
-            }
-          }
+          "minimum": 0,
+          "maximum": 255,
+          "description": "1-based input index; 0 means the product is not tied to an input."
         },
-        {
-          "if": {
-            "properties": { "kind": { "const": "fluid" } },
-            "required": ["kind"]
-          },
-          "then": {
-            "properties": {
-              "def": { "pattern": "^fluid:[a-z0-9_]+$" },
-              "material": false
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": { "kind": { "const": "gas" } },
-            "required": ["kind"]
-          },
-          "then": {
-            "properties": {
-              "def": { "pattern": "^gas:[a-z0-9_]+$" },
-              "material": false
-            }
-          }
-        }
-      ]
+        "to_container": { "type": "boolean" },
+        "units": { "type": "string", "enum": ["count", "milliliters", "liters", "grams"] }
+      }
     }
   }
 }

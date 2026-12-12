@@ -15,8 +15,11 @@ waves:
     parallel: 3
     tasks: [M1-ECS-01, M1-TASKS-01, M1-TIME-01]
   - name: "m1-wave-2"
-    parallel: 4
-    tasks: [M1-EVENTS-01, M1-RNG-01, M1-PROF-01, M1-TESTS-01]
+    parallel: 3
+    tasks: [M1-EVENTS-01, M1-RNG-01, M1-PROF-01]
+  - name: "m1-wave-3"
+    parallel: 1
+    tasks: [M1-TESTS-01]
 
 tasks:
   - id: M1-ECS-01
@@ -33,7 +36,7 @@ tasks:
     depends_on: [T0.9, T0.11]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-ECS-01 --target core_ecs"
+      build: "scripts/configure-task.sh M1-ECS-01 && cmake --build build/tasks/M1-ECS-01 --target core_ecs"
       test: "ctest --test-dir build/tasks/M1-ECS-01 -R core_ecs"
       bench: "build/tasks/M1-ECS-01/bin/bench --scene ecs_1000 --budget-ms 2"
     acceptance:
@@ -56,7 +59,7 @@ tasks:
     depends_on: [T0.9, T0.11]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-TASKS-01 --target core_tasks"
+      build: "scripts/configure-task.sh M1-TASKS-01 && cmake --build build/tasks/M1-TASKS-01 --target core_tasks"
       test: "ctest --test-dir build/tasks/M1-TASKS-01 -R core_tasks"
     acceptance:
       - "граф из 100 задач выполняется с учётом зависимостей"
@@ -77,7 +80,7 @@ tasks:
     depends_on: [T0.9, T0.11]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-TIME-01 --target core_time"
+      build: "scripts/configure-task.sh M1-TIME-01 && cmake --build build/tasks/M1-TIME-01 --target core_time"
       test: "ctest --test-dir build/tasks/M1-TIME-01 -R core_time"
     acceptance:
       - "1 день = 1200 тиков"
@@ -98,7 +101,7 @@ tasks:
     depends_on: [M1-TASKS-01]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-EVENTS-01 --target core_events"
+      build: "scripts/configure-task.sh M1-EVENTS-01 && cmake --build build/tasks/M1-EVENTS-01 --target core_events"
       test: "ctest --test-dir build/tasks/M1-EVENTS-01 -R core_events"
     acceptance:
       - "100k событий/тик без аллокаций в горячем пути"
@@ -119,7 +122,7 @@ tasks:
     depends_on: [T0.9, T0.11]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-RNG-01 --target core_rng"
+      build: "scripts/configure-task.sh M1-RNG-01 && cmake --build build/tasks/M1-RNG-01 --target core_rng"
       test: "ctest --test-dir build/tasks/M1-RNG-01 -R core_rng"
     acceptance:
       - "fixed seed воспроизводим"
@@ -141,7 +144,7 @@ tasks:
     depends_on: [M1-TASKS-01]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-PROF-01 --target core_prof"
+      build: "scripts/configure-task.sh M1-PROF-01 && cmake --build build/tasks/M1-PROF-01 --target core_prof"
       test: "ctest --test-dir build/tasks/M1-PROF-01 -R core_prof"
     acceptance:
       - "система без бюджета даёт ошибку"
@@ -164,7 +167,7 @@ tasks:
     depends_on: [M1-ECS-01, M1-TASKS-01, M1-TIME-01, M1-EVENTS-01, M1-RNG-01, M1-PROF-01]
     parallel_safe: true
     checks:
-      build: "cmake --build build/tasks/M1-TESTS-01 --target tests_core_integration"
+      build: "scripts/configure-task.sh M1-TESTS-01 && cmake --build build/tasks/M1-TESTS-01 --target tests_core_integration"
       test: "ctest --test-dir build/tasks/M1-TESTS-01 -R core_integration"
     acceptance:
       - "1000 dummy-сущностей проходят 1000 тиков"

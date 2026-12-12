@@ -2,61 +2,102 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://neon-depths.local/schema/faction.json",
   "title": "FactionDef",
-  "description": "Faction definition (data/factions/*.json). aggression and trade are dimensionless 0..1 weights; tech_level is 0..10.",
+  "description": "Faction definition (data/factions/*.json). aggression and trade are dimensionless 0..1 weights; tech_level is 0..10. ethics/values/biomes/religions are registry keys; permitted_jobs are job keys; equipment uses recipe stacks.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "id",
-    "name_key",
-    "archetype",
-    "aggression",
-    "trade",
-    "tech_level",
-    "tags"
-  ],
+  "required": ["schema_version", "id", "name_key", "archetype", "aggression", "trade", "tech_level", "tags"],
   "properties": {
-    "schema_version": {
-      "type": "integer",
-      "const": 1
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^faction:[a-z0-9_]+$" },
+    "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "desc_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "archetype": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "aggression": { "type": "number", "minimum": 0, "maximum": 1 },
+    "trade": { "type": "number", "minimum": 0, "maximum": 1 },
+    "tech_level": { "type": "integer", "minimum": 0, "maximum": 10 },
+    "ethics": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^ethic:[a-z0-9_]+$" }
     },
-    "id": {
-      "type": "string",
-      "pattern": "^faction:[a-z0-9_]+$"
+    "values": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^value:[a-z0-9_]+$" }
     },
-    "name_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
+    "positions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["number", "succession"],
+        "properties": {
+          "number": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "succession": { "type": "string", "enum": ["appointment", "inheritance", "election", "trial"] },
+          "responsibilities": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": ["leadership", "military", "trade", "justice", "diplomacy", "religion", "labor", "research"]
+            }
+          },
+          "appointed_by": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "squad": { "type": "boolean" },
+          "requirements": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
+          }
+        }
+      }
     },
-    "desc_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
+    "currencies": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^item:[a-z0-9_]+$" }
     },
-    "archetype": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_]*$"
+    "permitted_jobs": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^job:[a-z0-9_]+$" }
     },
-    "aggression": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 1
+    "equipment": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/stack" }
     },
-    "trade": {
-      "type": "number",
-      "minimum": 0,
-      "maximum": 1
+    "sites": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 0, "maximum": 65535 }
     },
-    "tech_level": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 10
+    "biomes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^biome:[a-z0-9_]+$" }
     },
+    "religions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^religion:[a-z0-9_]+$" }
+    },
+    "max_pop": { "type": "integer", "minimum": 0 },
     "tags": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^tag:[a-z0-9_]+$"
+      "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
+    }
+  },
+  "$defs": {
+    "stack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "def", "count"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["item", "fluid", "gas", "material"] },
+        "def": { "type": "string", "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$" },
+        "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 65535 }
       }
     }
   }

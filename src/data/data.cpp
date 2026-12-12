@@ -53,6 +53,15 @@ const ToolDef* Registry::tool(DefId) const {
 const EventDef* Registry::event(DefId) const {
   return nullptr;
 }
+const SyndromeDef* Registry::syndrome(DefId) const {
+  return nullptr;
+}
+const InteractionDef* Registry::interaction(DefId) const {
+  return nullptr;
+}
+const PlantDef* Registry::plant(DefId) const {
+  return nullptr;
+}
 
 const TagId* Registry::tag(std::string_view) const {
   return nullptr;

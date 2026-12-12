@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/plant.json",
+  "title": "PlantDef",
+  "description": "Plant definition (data/plants/*.json). growths are ordered growth stages; seasons is a set; seeds and byproducts describe propagation/harvest yields.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "name_key"],
+  "properties": {
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^plant:[a-z0-9_]+$" },
+    "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "desc_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "growths": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "grow_ticks"],
+        "properties": {
+          "stage": { "type": "integer", "minimum": 0, "maximum": 255 },
+          "grow_ticks": { "type": "integer", "minimum": 0 },
+          "item": { "type": "string", "pattern": "^item:[a-z0-9_]+$" },
+          "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" }
+        }
+      }
+    },
+    "seasons": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["spring", "summer", "autumn", "winter"] }
+    },
+    "biomes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^biome:[a-z0-9_]+$" }
+    },
+    "seeds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "amount"],
+        "properties": {
+          "item": { "type": "string", "pattern": "^item:[a-z0-9_]+$" },
+          "amount": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "skill": { "type": "string", "pattern": "^skill:[a-z0-9_]+$" }
+        }
+      }
+    },
+    "byproducts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/stack" }
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
+    }
+  },
+  "$defs": {
+    "stack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "def", "count"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["item", "fluid", "gas", "material"] },
+        "def": { "type": "string", "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$" },
+        "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+        "count": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    }
+  }
+}

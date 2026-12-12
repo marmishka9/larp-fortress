@@ -55,7 +55,8 @@
 (тик, мир, работы, данные) станут frozen на гейте M2, остальные остаются
 версионируемыми, чтобы не сжигать батчи на каждой правке. До M2 ни один
 контракт не считается frozen: заглушки T0.9 ещё не покрывают поведение, а
-`data`/`industry` получают `Impl` отдельными задачами (зона B).
+`data`/`industry` уже получили borrowed `Impl` (зона B) и могут меняться без
+перезапуска задач.
 
 ---
 
@@ -194,148 +195,149 @@ struct Clock {
   дольше тика. `subscribe`/`unsubscribe` — только до тика или на барьере.
 - `Rng` — отдельный экземпляр на систему с явным сидом.
 - `TaskFn` не блокируется и не бросает; контекст выделяет планировщик.
-- Stateful-подсистемы (`EventBus`, `TaskPool`, `World`, `SpatialIndex`,
-  `JobBoard`, `Scheduler`, `SaveWriter`, а в зоне B — `Registry`, `PowerGrid`,
-  `PipeNetwork`, `SignalNetwork`) держат состояние за `struct Impl` и владеют
-  им; копирование запрещено, перемещение разрешено. `Impl` объявлен, но не
-  определён в контракте — реализация живёт в `src/<module>`.
+- Stateful-подсистемы делятся на два вида владения:
+  * **владеющие** (`EventBus`, `TaskPool`, `World`, `SpatialIndex`,
+    `PathSearch`, `JobBoard`, `Scheduler`, `SaveWriter`): `struct Impl;
+    Impl* impl`; создаёт/освобождает модуль-владелец; копирование запрещено,
+    перемещение разрешено;
+  * **borrowed view** (`data::Registry`, `industry::PowerGrid`/`PipeNetwork`/
+    `SignalNetwork`): приватный `Impl*`/`const Impl*`, handle копируется, но
+    состояние принадлежит модулю и контрактом не освобождается.
+  `Impl` объявлен, но не определён в контракте — реализация живёт в
+  `src/<module>`.
 
 ---
 
 ## 3. data.hpp (provisional до M2; заголовок правит зона B)
 
+> Шапка `data.hpp` пока помечена `FROZEN`; зона B должна синхронизировать её с
+> политикой §1.1 (`provisional` до M2). Остальное содержимое уже v0.1.
+
 Дефы и реестр. Все записи неизменяемы после загрузки; `key` — строка только на
-границе, в горячем коде — `DefId`.
+границе, в горячем коде — `(DefKind, DefId)`. `DefId` стабилен только внутри
+своего namespace; полный ключ — `namespace:name`. `Registry` — borrowed-вид на
+состояние, которым владеет data-модуль (`const Impl*`): handle копируется, но
+дефы и таблицы контракт не освобождает.
 
 ### 3.1. Вспомогательные перечисления
 
 ```cpp
 using TraitId = std::uint16_t;
 
-enum class ItemCategory : std::uint8_t {
-  Misc, Weapon, Ammo, Tool, Food, Drink, Medicine, Material, Component,
-  Container, Clothing, Armor, Fuel, Electronics, Blueprint, Count
+enum class DefKind : std::uint8_t {   // один DefId-space на namespace
+  Material, Item, Creature, Recipe, Machine, Faction, BodyPlan,
+  Condition, Thought, Skill, Fluid, Gas, Tool, Event, Count
 };
-enum class WoundType : std::uint8_t {
-  Blunt, Cut, Stab, Gunshot, Burn, Frostbite, Crush, Explosive, Bite, Acid, Count
-};
-enum class NeedKind : std::uint8_t {
-  Hunger, Thirst, Sleep, Comfort, Hygiene, Social, Fun, Safety, Count
-};  // порядок ОБЯЗАН совпадать с полями sim::Needs
+constexpr bool is_valid_def_kind(DefKind) noexcept;
+constexpr const char* def_kind_prefix(DefKind) noexcept;  // "material", ...
+
+enum class ItemCategory : std::uint8_t { Misc, Weapon, Ammo, Tool, Food, Drink,
+  Medicine, Material, Component, Container, Clothing, Armor, Fuel, Electronics,
+  Blueprint, Count };
+enum class WoundType : std::uint8_t { Blunt, Cut, Stab, Gunshot, Burn, Frostbite,
+  Crush, Explosive, Bite, Acid, Count };
+enum class NeedKind : std::uint8_t { Hunger, Thirst, Sleep, Comfort, Hygiene,
+  Social, Fun, Safety, Count };  // порядок ОБЯЗАН совпадать с полями sim::Needs
 enum class Diet : std::uint8_t { Herbivore, Carnivore, Omnivore };
-enum class BodyFunction : std::uint32_t {
-  Sight = 1u << 0, Hearing = 1u << 1, Breathing = 1u << 2,
-  Circulation = 1u << 3, Digestion = 1u << 4, Movement = 1u << 5,
-  Grip = 1u << 6, Standing = 1u << 7, Speech = 1u << 8
-};
+enum class BodyFunction : std::uint32_t { /* 9 битов, см. data.hpp */ };
 enum class ContractKind : std::uint8_t { Delivery, Escort, Purchase, Hunt, Recon, Count };
 enum class PowerNodeKind : std::uint8_t { Generator, Battery, Substation };
+enum class ConditionKind : std::uint8_t { Bleeding, Pain, Shock, Infection,
+  Necrosis, Sepsis, Fracture, Dislocation, Concussion, Edema, Dehydration,
+  Starvation, Hypothermia, Hyperthermia, Poisoning, Radiation, Addiction,
+  MentalBreak, Count };                              // SPEC §5.2
+enum class EventCategory : std::uint8_t { Local, Settlement, Regional, Count };
 
 struct NeedRate { NeedKind need; float per_game_hour; };  // пункты/игровой час
 ```
 
 Значения перечислений входят в формат дефов: добавлять перед `Count`, не
-перенумеровывать.
+перенумеровывать. `NeedKind::Count` также значит «мысль не привязана к
+потребности» в `ThoughtDef::need`.
 
 ### 3.2. Записи
 
+Все «крупные» дефы (`MaterialDef`, `ItemDef`, `CreatureDef`, `RecipeDef`,
+`MachineDef`, `FactionDef`, `BodyPlanDef`, `ConditionDef`, `ThoughtDef`,
+`SkillDef`, `FluidDef`, `GasDef`, `ToolDef`, `EventDef`) имеют `DefId id`,
+`key` и `name_key`; у большинства есть опциональный `desc_key`. Полные поля —
+в `data.hpp`, здесь — контрактные акценты.
+
 ```cpp
-struct MaterialDef {
-  DefId id; std::string key, name_key;
-  float density_kg_m3, hardness;
-  float tensile_yield_pa, compressive_yield_pa, shear_yield_pa;
-  float elastic_modulus_pa;
-  float melting_k, boiling_k, ignition_k;   // 0 = не воспламеняется
-  float conductivity_w_mk, electrical_conductivity, specific_heat_j_kgk;
-  float radioactivity_bq_kg, toxicity, value;
-  std::uint32_t color;                      // 0xRRGGBB
-  std::vector<TagId> tags;
-};
+struct MaterialDef { /* физика: density_kg_m3, hardness, *_pa, melting_k,
+                        boiling_k, ignition_k, conductivity_w_mk,
+                        electrical_conductivity, specific_heat_j_kgk,
+                        radioactivity_bq_kg, toxicity, value, color, tags */ };
 
 struct ItemStack {                          // 12 байт, static_assert
   DefId def, material;
   std::uint8_t quality;       // 0..4
   std::uint8_t count;         // 1..255
   std::uint16_t durability;   // 0 = без износа
-  std::uint32_t record;       // 0 = без истории, иначе индекс ItemRecord
+  std::uint32_t record;       // 0 = без истории, иначе 1-based ItemRecord
+};
+static_assert(sizeof(ItemStack) == 12);     // alignof == 4
+
+// Побочная таблица истории, владеет items-модуль. Копии ItemStack делят запись.
+struct ItemRecord {
+  DefId recipe; EntityId maker; Tick created_tick; std::uint16_t origin_site;
 };
 
-struct WeaponDef {            // std::optional<WeaponDef> в ItemDef
-  float damage, penetration, accuracy, range_m;
-  float fire_rate_per_s;      // выстрелов/с
-  std::uint16_t magazine;     // патронов
-  std::string ammo;           // ключ дефа, только граница
+// Строка рецепта: item/fluid/gas + опциональный material-override item'а.
+struct RecipeStack {
+  DefKind kind;        // Item | Fluid | Gas (проверяет загрузчик)
+  DefId def;           // id в namespace kind
+  DefId material;      // 0 = материал дефа
+  std::uint16_t count; // единицы, не стеки
 };
-struct FoodDef   { float calories_kcal, water_ml, spoilage_s; };
-struct ToolDef   { SkillId skill; float efficiency; };
+static_assert(sizeof(RecipeStack) == 8);    // alignof == 2
+
+struct WeaponDef { float damage, penetration, accuracy, range_m,
+                   fire_rate_per_s; std::uint16_t magazine; std::string ammo; };
+struct FoodDef { float calories_kcal, water_ml, spoilage_s; };
+struct ToolStats { SkillId skill; float efficiency; };  // per-item, в ItemDef
 struct ContainerDef { float capacity_l; std::uint16_t slots; };
 
-struct ItemDef {
-  DefId id; std::string key, name_key;
-  ItemCategory category;
-  float mass_kg, volume_l;
-  std::uint16_t stack_max, max_durability;
-  std::vector<TagId> tags;
-  std::optional<WeaponDef> weapon;
-  std::optional<FoodDef> food;
-  std::optional<ToolDef> tool;
-  std::optional<ContainerDef> container;
-};
+struct ItemDef { /* category, mass_kg, volume_l, stack_max, max_durability,
+                    color, tags; optional weapon/food/tool/container.
+                    tool == ToolStats, не ToolDef */ };
 
-struct CreatureDef {
-  DefId id; std::string key, name_key;
-  BodyPlanId body;
-  float size;                       // относительный объём
-  std::vector<NeedRate> need_rates;
-  std::vector<TraitId> traits;
-  Diet diet;
-  float move_speed_m_s;
-};
+struct CreatureDef { /* body, size, need_rates, traits, diet, move_speed_m_s */ };
 
-struct RecipeDef {
-  DefId id; std::string key, name_key;
-  std::vector<ItemStack> inputs, outputs;
-  float work_seconds, power_w, heat_w;
-  SkillId skill; std::uint8_t skill_level;
-  std::vector<TagId> machine_tags;
-};
+struct RecipeDef { /* inputs/outputs: std::vector<RecipeStack>; work_seconds,
+                      power_w, heat_w, skill, skill_level, machine_tags */ };
 
-struct MachineDef {
-  DefId id; std::string key, name_key;
-  Vec3i size;                       // тайлы, каждая ось >= 1
-  float power_demand_w, heat_w;
-  std::vector<TagId> recipe_tags, tags;
-};
+struct MachineDef { /* size (тайлы), power_demand_w, heat_w, recipe_tags, tags */ };
+struct FactionDef { /* archetype, aggression, trade, tech_level, tags */ };
+struct BodyPartDef { /* id, parent, name_key, size, tissue_thickness_m[6],
+                        functions, vital */ };
+struct BodyPlanDef { /* parts */ };
 
-struct FactionDef {
-  DefId id; std::string key, name_key;
-  std::string archetype;
-  float aggression, trade;          // 0..1
-  std::uint8_t tech_level;
-  std::vector<TagId> tags;
-};
+// Новые реестры v0.1 (зона B).
+struct ConditionDef { /* ConditionKind kind, max_severity, decay_per_hour,
+                         lethal, tags */ };
+struct ThoughtDef   { /* int16 weight, decay_per_day, duration_ticks,
+                         NeedKind need (Count = нет), tags */ };
+struct SkillDef     { /* SkillId id, max_level, tags */ };
+struct FluidDef     { /* density_kg_m3, viscosity_mpa_s, specific_heat_j_kgk,
+                         thermal_conductivity_w_mk, freezing_k, boiling_k,
+                         toxicity, flammability, color, tags */ };
+struct GasDef       { /* molar_mass_g_mol, density_kg_m3, ignition_k,
+                         toxicity, asphyxiant, color, tags */ };
+struct ToolDef      { /* DefId id, key, SkillId skill, float efficiency, tags:
+                         registry-level tool kind (work requirements,
+                         recipe tool filters), а НЕ per-item stats */ };
+struct EventDef     { /* EventCategory category, float weight,
+                         uint32 cooldown_days, tags */ };
 
-struct BodyPartDef {
-  BodyPartId id, parent;            // parent 0 = корень
-  std::string name_key;
-  float size;
-  std::array<float, 6> tissue_thickness_m;  // кожа, жир, мышца, фасция, хрящ, кость
-  std::uint32_t functions;          // маска BodyFunction
-  bool vital;
-};
-struct BodyPlanDef {
-  BodyPlanId id; std::string key, name_key;
-  std::vector<BodyPartDef> parts;
-};
+using DefRef = std::variant<const MaterialDef*, const ItemDef*, /* ... */
+                            const EventDef*>;   // 14 альтернатив
 
-struct Registry {                   // неизменяем, выдаёт borrowed const*; state за Impl
-  struct Impl; Impl* impl = nullptr;
+class Registry {                              // borrowed view над data-модулем
+ public:
+  struct Impl;                               // opaque, определён в data
   Registry() noexcept = default;
-  ~Registry();
-  Registry(const Registry&) = delete;
-  Registry& operator=(const Registry&) = delete;
-  Registry(Registry&&) noexcept;
-  Registry& operator=(Registry&&) noexcept;
+  explicit constexpr Registry(const Impl* impl) noexcept; // handle копируется
 
   const MaterialDef* material(DefId) const;
   const ItemDef*     item(DefId) const;
@@ -344,14 +346,28 @@ struct Registry {                   // неизменяем, выдаёт borrow
   const MachineDef*  machine(DefId) const;
   const FactionDef*  faction(DefId) const;
   const BodyPlanDef* body_plan(BodyPlanId) const;
+  const ConditionDef* condition(DefId) const;
+  const ThoughtDef*  thought(DefId) const;
+  const SkillDef*    skill(SkillId) const;
+  const FluidDef*    fluid(DefId) const;
+  const GasDef*      gas(DefId) const;
+  const ToolDef*     tool(DefId) const;
+  const EventDef*    event(DefId) const;
   const TagId*       tag(std::string_view key) const;
-  DefId find(std::string_view key) const;   // "material:steel" -> id
+
+  // Generic access для tooling/save/mod-validation; пусто, если id чужой kind.
+  std::optional<DefRef> def(DefKind kind, DefId id) const;
+
+  // Границы: полный ключ или голое имя в namespace; kInvalidDef если нет.
+  DefId find(std::string_view key) const;             // "material:steel"
+  DefId find(DefKind kind, std::string_view name) const;
 };
 ```
 
 `ItemStack`: `def/material` — 16-битные id, `quality` 0..4, `count` 1..255,
-`durability` 0 — без износа, `record` — индекс истории. `sizeof` и
-`alignof` зафиксированы `static_assert` (12/4).
+`durability` 0 — без износа, `record` — 1-based индекс `ItemRecord` (0 = нет).
+`sizeof`/`alignof` зафиксированы `static_assert` (12/4). `RecipeStack` —
+8 байт, `kind` выбирает namespace, `material` допустим только для item.
 
 ---
 
@@ -624,14 +640,21 @@ SBO 8–16 элементов с overflow-ареной (docs/ARCHITECTURE.md §3
 ## 7. industry.hpp (provisional)
 
 ```cpp
-struct PowerNode { PowerNodeKind kind; Vec3i pos; float capacity_w, charge_j; std::uint8_t priority; };
-struct PowerGrid {                // stateful: граф/union-find за Impl (зона B)
-  struct Impl; Impl* impl = nullptr;
-  PowerGrid() noexcept = default; ~PowerGrid(); PowerGrid(const PowerGrid&) = delete;
-  PowerGrid& operator=(const PowerGrid&) = delete;
-  PowerGrid(PowerGrid&&) noexcept; PowerGrid& operator=(PowerGrid&&) noexcept;
+struct PowerNode {
+  PowerNodeKind kind; Vec3i pos;
+  float capacity_j;       // батарея: ёмкость энергии (Дж)
+  float max_charge_w;     // батарея: лимит входа
+  float max_discharge_w;  // генератор/батарея/подстанция: лимит выхода
+  float charge_j;         // батарея: текущий заряд (0..capacity_j)
+  std::uint8_t priority;  // 1..5
+};
+class PowerGrid {                 // borrowed Impl: состояние у industry-модуля
+ public:
+  struct Impl;
+  PowerGrid() noexcept = default;
+  explicit PowerGrid(Impl* impl) noexcept;      // handle копируется
   void add_node(EntityId); void remove_node(EntityId);
-  void rebuild_links(); void update(float dt);      // 4 Гц
+  void rebuild_links(); void update(float dt);  // 4 Гц
   float available_at(Vec3i) const;
 };
 
@@ -662,18 +685,18 @@ struct Machine {
   bool consume(const ItemStack& stack);
 };
 
-struct PipeNetwork {              // stateful: узлы/потоки за Impl (зона B)
-  struct Impl; Impl* impl = nullptr;
-  PipeNetwork() noexcept = default; ~PipeNetwork(); PipeNetwork(const PipeNetwork&) = delete;
-  PipeNetwork& operator=(const PipeNetwork&) = delete;
-  PipeNetwork(PipeNetwork&&) noexcept; PipeNetwork& operator=(PipeNetwork&&) noexcept;
+class PipeNetwork {               // borrowed Impl: узлы/потоки у industry
+ public:
+  struct Impl;
+  PipeNetwork() noexcept = default;
+  explicit PipeNetwork(Impl* impl) noexcept;
   void add_pipe(Vec3i); void update(float dt);      // 10 Гц
 };
-struct SignalNetwork {            // stateful: интерн/граф за Impl (зона B)
-  struct Impl; Impl* impl = nullptr;
-  SignalNetwork() noexcept = default; ~SignalNetwork(); SignalNetwork(const SignalNetwork&) = delete;
-  SignalNetwork& operator=(const SignalNetwork&) = delete;
-  SignalNetwork(SignalNetwork&&) noexcept; SignalNetwork& operator=(SignalNetwork&&) noexcept;
+class SignalNetwork {             // borrowed Impl: интерн/граф у industry
+ public:
+  struct Impl;
+  SignalNetwork() noexcept = default;
+  explicit SignalNetwork(Impl* impl) noexcept;
   SignalId intern(std::string_view name);       // только граница загрузки/UI
   void set_signal(SignalId, std::int32_t);
   std::int32_t get_signal(SignalId) const;
@@ -684,6 +707,12 @@ struct SignalNetwork {            // stateful: интерн/граф за Impl (
 Лента: 4 слота на тайл, сдвиг без физики каждого предмета. Вставки берут и
 кладут по одному предмету. `pending_inputs()` — гибридная логистика: industry
 объявляет потребность, `sim` создаёт `Job`.
+
+`PowerGrid`/`PipeNetwork`/`SignalNetwork` — borrowed-handle над состоянием,
+которым владеет `industry` (или `SystemContext`): контракт не освобождает
+`Impl`, владелец должен жить дольше handle. `PowerNode` разделяет энергию
+(`capacity_j`/`charge_j`) и мощности (`max_charge_w`/`max_discharge_w`);
+`capacity_w` из v0 удалён как неоднозначный.
 
 ---
 
@@ -787,6 +816,9 @@ class SimApi {                   // реализует ui_bridge
 - Команды ставятся в очередь и применяются в начале следующего тика.
 - Ошибки — кодом `CommandCode`, без исключений.
 - `UiSink*` живёт дольше `SimApi` (или снимается `set_sink(nullptr)`).
+- `SimApi`/`UiSink` — чистые интерфейсы: реализация владеет всем изменяемым
+  состоянием приватно (opaque `Impl` в `src/ui_bridge`); контракт состояния не
+  несёт и остаётся godot-cpp-free.
 
 ---
 
@@ -805,6 +837,8 @@ struct MlConfig {
   std::int32_t timeout_ms, max_tokens;
   float temperature;                        // 0..2
   std::array<bool, kMlTaskCount> tasks;     // индекс = ml_task_index()
+  bool cache;                               // session TTL cache
+  bool show_indicator;                      // UI-индикатор запроса
 };
 
 struct MlRequest { MlTask task; std::string payload_json; Tick created_tick; };
@@ -821,7 +855,9 @@ class MlClient {                            // реализует ml, IO-пот�
 ```
 
 ML полностью выключен по умолчанию; на каждую задачу обязателен
-детерминированный fallback (`docs/ML.md`).
+детерминированный fallback (`docs/ML.md`). `cache` и `show_indicator` входят в
+`MlConfig` и `data/schema/ml.schema.json`; ключ `api_key` не пишется в сейвы и
+git.
 
 ---
 
@@ -888,12 +924,17 @@ struct SaveWriter {                          // stateful: очередь/IO-по
 пишет; файл заменяется атомарно. `write()` возвращает `SaveStatus`; второй
 вызов во время записи даёт `Busy`, состояние опрашивается через `busy()`.
 
+`LuaHost` — чистый интерфейс: реализация владеет VM, списком модов, таблицей
+хуков и бюджетом инструкций приватно (opaque `Impl` в `src/modding`); контракт
+не несёт состояния и не включает Lua-заголовки.
+
 ---
 
 ## 14. JSON-схемы
 
-Файлы: `data/schema/<type>.schema.json` (material, item, recipe, machine,
-creature, faction, body, task, ml). Все — JSON Schema draft 2020-12.
+Файлы: `data/schema/<type>.schema.json` — material, item, recipe, machine,
+creature, faction, body, condition, thought, skill, fluid, gas, tool, event,
+task, ml. Все — JSON Schema draft 2020-12.
 
 Соглашения:
 
@@ -916,7 +957,9 @@ creature, faction, body, task, ml). Все — JSON Schema draft 2020-12.
 
 `data/schema/item.schema.json`. Обязательны `schema_version`, `id`,
 `name_key`, `category`, `mass_kg`, `volume_l`, `stack_max`, `tags`.
-Опциональны блоки `weapon`, `food`, `tool`, `container`.
+Опциональны `desc_key`, `max_durability`, `color` и блоки `weapon`, `food`,
+`tool`, `container`. Блок `tool` — per-item `ToolStats`
+(`skill`, `efficiency`), а не registry-level `ToolDef`.
 
 Оружие: `damage`, `penetration` (0..1), `accuracy` (0..1), `range_m`,
 `fire_rate_per_s`, `magazine`, `ammo`. Для данных, записанных до T0.8,
@@ -925,9 +968,11 @@ creature, faction, body, task, ml). Все — JSON Schema draft 2020-12.
 
 ### 14.3. Рецепт
 
-`data/schema/recipe.schema.json`; `inputs`/`outputs` — массивы
-`{item, count}`, `work_seconds`, `power_w`, `heat_w` (отрицательный — холод),
-`skill`, `skill_level`, `machine_tags`.
+`data/schema/recipe.schema.json`; `inputs`/`outputs` — массивы `RecipeStack`:
+`{kind: item|fluid|gas, def, material?, count}`, где `def` — полный ключ
+соответствующего namespace, `material` допустим только для `kind=item`,
+`count` — единицы (не стеки). Поля: `work_seconds`, `power_w`, `heat_w`
+(отрицательный — холод), `skill`, `skill_level`, `machine_tags`.
 
 ### 14.4. Станок
 
@@ -961,8 +1006,50 @@ creature, faction, body, task, ml). Все — JSON Schema draft 2020-12.
 
 `data/schema/ml.schema.json` — настройки `user://settings.json`. `tasks` —
 объект из пяти независимых булевых переключателей, соответствующих
-`MlTask`; `timeout_ms`, `max_tokens`, `temperature`. Ключ `api_key` никогда не
-попадает в git и сохранения.
+`MlTask`; `timeout_ms`, `max_tokens`, `temperature`, `cache`,
+`show_indicator`. Ключ `api_key` никогда не попадает в git и сохранения.
+
+### 14.10. Состояние
+
+`data/schema/condition.schema.json`; `kind` (`ConditionKind`), `max_severity`
+(> 0), `decay_per_hour` (>= 0), `lethal`, `tags`. Нормализует runtime
+`entities::Condition::severity`.
+
+### 14.11. Мысль
+
+`data/schema/thought.schema.json`; `weight` (-100..100), `decay_per_day`
+(>= 0), `duration_ticks` (0 = задаёт событие), `need` (`NeedKind` или
+`none`), `tags`.
+
+### 14.12. Навык
+
+`data/schema/skill.schema.json`; `id` вида `skill:...`, `max_level`
+(1..100), `tags`. `SkillDef` живёт в своём `DefId`-пространстве (`SkillId`).
+
+### 14.13. Жидкость
+
+`data/schema/fluid.schema.json`; `density_kg_m3`, `viscosity_mpa_s`,
+`specific_heat_j_kgk`, `thermal_conductivity_w_mk`, `freezing_k`,
+`boiling_k`, `toxicity` (0..1), `flammability` (0..1), `color`, `tags`.
+
+### 14.14. Газ
+
+`data/schema/gas.schema.json`; `molar_mass_g_mol`, `density_kg_m3`,
+`ignition_k` (0 = не воспламеняется), `toxicity` (0..1), `asphyxiant`,
+`color`, `tags`.
+
+### 14.15. Инструмент
+
+`data/schema/tool.schema.json`; registry-level `ToolDef`: `id` вида
+`tool:...`, `skill` — ссылка `skill:...` (в C++ `SkillId 0` = общего
+назначения), `efficiency` (> 0), `tags`. Не путать с per-item `ToolStats` в
+`item.tool`.
+
+### 14.16. Событие
+
+`data/schema/event.schema.json`; `category` (`local|settlement|regional`),
+`weight` (>= 0), `cooldown_days` (0 = без кулдауна), `tags`. Шаблон
+летописи/истории, не runtime-событие `EventBus`.
 
 ---
 
@@ -1004,56 +1091,91 @@ report: "AGENTS.md §10"
 
 ---
 
-## 17. Что создано в Этапе 0 (T0.8) и решения заморозки
+## 17. Что создано в Этапе 0 и решения v0.1
 
 Создано:
 
 - 14 заголовков `include/contracts/*.hpp`: core, data, world, worldgen, sim,
   entities, industry, combat, economy, render, ui_bridge, ml, modding, save;
-- 9 схем `data/schema/*.schema.json`: material, item, recipe, machine,
-  creature, faction, body, task, ml;
+- 16 схем `data/schema/*.schema.json`: material, item, recipe, machine,
+  creature, faction, body, condition, thought, skill, fluid, gas, tool, event,
+  task, ml;
 - каждый заголовок компилируется отдельно (`#pragma once`, `namespace nd`,
-  C++20); `static_assert(sizeof(Tile) == 16)` и
-  `static_assert(sizeof(ItemStack) == 12)` проходят.
+  C++20); layout-ассерты `Tile` (16), `ItemStack` (12), `RecipeStack` (8),
+  `GlyphInstance` (6) проходят.
 
-Решения и уточнения v0 (влияние — на все зоны, использующие контракт):
+### 17.1. Решения v0.1 (зона A: core/world/sim/entities/combat/render/save)
 
-- `EntityId`: пока EnTT не вендорен (T0.6), заголовок использует
-  `uint32_t`-fallback; при появлении `<entt/entt.hpp>` тип автоматически
-  становится `entt::entity`. Все TU обязаны использовать один вариант.
-- `Archive` получил явное владение (`storage`, `position`).
-- `EventBus` использует type-erased `Handler` и `unsubscribe()`; шаблонный
-  `publish<T>` — удобство. Это заменяет набросок `subscribe<T>` из v0-проекта,
-  который не компилировался для пары «владелец ≠ payload».
-- `TaskPool::submit` имеет перегрузку с `void* context`; `TaskFn` —
-  `void(*)(void*)`.
-- Вспомогательные типы объявлены: `EventId`, `TaskPriority`, `TaskFn`,
-  `SystemRate`, `AccessSet` (core); `TraitId`, `ItemCategory`, `WoundType`,
-  `NeedKind`, `NeedRate`, `Diet`, `BodyFunction`, `ContractKind`,
-  `PowerNodeKind` (data).
-- В `data.hpp` добавлены `key` всем дефам, опциональные блоки предмета и
-  `BodyPlanDef`/`BodyPartDef` (нужны схемам body/item).
-- `Item::temperature_dc` из v0-проекта заменён на `temperature_dk`: движок
-  использует одну единицу температуры — деци-Кельвин. JSON/UI конвертируют.
-- `BeltSegment::SLOTS_PER_TILE = 4`, `slots` — `std::array<ItemStack, MAX_LEN*4>`
-  (128 стеков, 1536 байт).
-- `Market` использует `kGoodCount = 64` вместо неопределённого `GOOD_COUNT`.
-- `ui_bridge` не включает godot-cpp: контракт — `SimApi`/`UiSink`/`UiArgs`,
-  Godot-адаптер `SimServer` реализует его в `src/ui_bridge`.
-- `MlClient` и `LuaHost` — интерфейсы (чистые виртуальные методы) для
-  тестовых моков; `MlConfig::tasks` — `std::array<bool, 5>`.
-- `save` добавлен `ModuleSerializer` для регистрации `serialize(Archive&)`
-  без доступа к приватным полям модулей.
-- JSON: канонический `fire_rate_per_s` (+ legacy `fire_rate` в v1-данных),
-  `move_speed_m_s`, `need_rates.*_per_hour`; схемы лежат в
-  `data/schema/<type>.schema.json`.
+- `EntityId` — **безусловно** `entt::entity`; `#include <entt/entt.hpp>`;
+  условная ветка и `ND_CONTRACTS_*` макросы удалены. `kNoEntity ==
+  entt::null`. Причина и последствия — ADR-0012.
+- **Статус**: `core`, `data`, `world`, `sim` — `provisional` до M2-гейта, а не
+  `frozen`. После гейта морозятся; до него ломающие правки допустимы отдельной
+  задачей архитектора с пересборкой зон.
+- **Владение состоянием**: у stateful-подсистем появился `Impl`:
+  - владеющие (`EventBus`, `TaskPool`, `World`, `SpatialIndex`, `PathSearch`,
+    `JobBoard`, `Scheduler`, `SaveWriter`) — non-copyable, movable; `Impl`
+    создаёт и освобождает модуль;
+  - borrowed view (`Registry`, `PowerGrid`, `PipeNetwork`, `SignalNetwork`) —
+    handle копируется, состояние принадлежит модулю.
+- `Archive`: `failed`/`ok()`/`bounds(size_t)` + `kArchiveEndianTag`; выход за
+  границы больше не «тихий».
+- `EventBus`: per-thread арены, `dispatch()` на барьере; хендлеры выполняются
+  на потоке-диспетчере, а не на потоке-публикаторе. Противоречие v0 устранено.
+- `TaskPool`: состояние (потоки/очереди/приоритеты) за `Impl`.
+- `SystemRate`: добавлены `Hz2` (10 тиков) и `HzTenth` (200 тиков); покрыты
+  все частоты `docs/SPEC.md` §3.
+- `Scheduler`: `SystemContext` (`World*, Registry*, EventBus*, TaskPool*, Rng*,
+  Clock, dt, speed`), `SystemFn(SystemContext&, void* user)`, `SystemDesc.user`,
+  `tick(SystemContext&)`. `TaskPool` сохранил сигнатуру `void (*)(void*)`;
+  `SystemDesc` использует `SystemFn`.
+- `JobBoard`: `query(kind, filter, region, out)` и `release(id)`; lifecycle
+  `create -> claim -> complete | release | cancel` зафиксирован.
+- `PathSearch`: resumable-объект с `search_id`, `done` и
+  `step(budget_nodes)`; `PathResult`/`PathRequest` несут `search_id`, прогресс
+  не теряется между тиками.
+- Температура: единый источник в `core.hpp` — `kInvalidTemperatureDk=0xFFFF`,
+  `kMaxTemperatureDk=0xFFFE`, `kRoomTemperatureDk=2932` (20.0 °C),
+  `dk_to_kelvin`/`kelvin_to_dk`; `Tile` по умолчанию комнатной температуры,
+  `Item::temperature_dk` — `uint16_t`.
+- Единицы: `kTileSizeX/Y/Z = 2.0/2.0/2.5 м`; `Vec3f` — метры (физика),
+  `Velocity` и `Projectile` — метры/с; `Position`/`Vec3i` — тайлы. Хранение в
+  тайлах, физика в метрах, конвертация на границе.
+- `GlyphInstance`: ABI 6 байт (5 payload + padding), offsets закреплены
+  `static_assert`.
+- `save`: `SaveStatus` + `SaveWriter::write(...) -> SaveStatus` + `busy()`;
+  `ModuleSerializer {name, version, serialize, payload}`.
 
-Открытые вопросы:
+### 17.2. Решения v0.1 (зона B: data/industry/ml/ui_bridge/modding)
 
-- `data/items/rifle_ak.json` пока использует legacy `fire_rate`: файл вне
-  прав записи архитектора в этой сессии. После переименования контент-задачей
-  legacy-алиас удаляется новой версией схемы.
+- `data.hpp`: `DefKind` (Material…Event) и generic
+  `Registry::def(DefKind, DefId)`; typed accessors сохранены. `Registry::find`
+  работает по полному ключу и по `(DefKind, name)`.
+- Новые реестры: `ConditionDef`, `ThoughtDef`, `SkillDef`, `FluidDef`,
+  `GasDef`, `ToolDef`, `EventDef` (+ `ConditionKind`, `EventCategory`).
+- `ToolStats` — per-item стат-блок в `ItemDef::tool`; `ToolDef` — registry-level
+  вид инструмента (work requirements, recipe tool filters). Имена разведены.
+- `RecipeDef::inputs/outputs` — `std::vector<RecipeStack>`:
+  `{kind, def, material?, count}` (item/fluid/gas), 8 байт.
+- `ItemRecord` — явная side-table за `ItemStack::record` (1-based; 0 = нет).
+- `PowerNode`: `capacity_j`/`charge_j` (энергия) отделены от
+  `max_charge_w`/`max_discharge_w` (мощности); `capacity_w` удалён.
+- `PowerGrid`/`PipeNetwork`/`SignalNetwork` — borrowed `Impl` (handle
+  копируется; освобождает industry-модуль).
+- `MlConfig`: добавлены `cache` и `show_indicator`; отражены в
+  `ml.schema.json`.
+- `ui_bridge`/`modding`: контракты — чистые интерфейсы; реализация владеет
+  состоянием приватно (opaque `Impl` в `src/ui_bridge` / `src/modding`).
+- Схемы: добавлены `condition`, `thought`, `skill`, `fluid`, `gas`, `tool`,
+  `event`; `recipe` описывает `RecipeStack`, `item.tool` — `ToolStats`,
+  `ml` — `cache`/`show_indicator`.
+
+### 17.3. Открытые вопросы
+
+- `data/items/rifle_ak.json` пока использует legacy `fire_rate`; после
+  переименования контент-задачей legacy-алиас удаляется новой версией схемы.
 - `tasks/schema.yaml` и `data/schema/task.schema.json` дублируют друг друга;
   интегратор может свести их к одному источнику.
-- `ops/`-настройки ML (`cache`, `show_indicator` из `docs/ML.md`) не входят в
-  `MlConfig`; при необходимости — отдельная схема UI-настроек.
+- `EntityId` в `ItemRecord`/`PathRequest` хранится как числовое значение;
+  перед использованием обязательна проверка по реестру сущностей.
+- Детали и влияние на M1–M8 — `docs/adr/0012-contract-v0.1-state-units.md`.

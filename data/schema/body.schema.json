@@ -2,31 +2,19 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://neon-depths.local/schema/body.json",
   "title": "BodyPlanDef",
-  "description": "Body plan definition (data/bodies/*.json). tissue_thickness_m is exactly six values in the fixed order: skin, fat, muscle, fascia, cartilage, bone. Part id 0 is reserved; parent 0 means the root part.",
+  "description": "Body plan definition (data/bodies/*.json). Plans may include other plans. A part has a category/type/side/position, relations mask, relative_size and an ordered tissue stack. The legacy tissue_thickness_m six-value array is accepted and maps to the humanoid fast path.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "schema_version",
-    "id",
-    "name_key",
-    "parts"
-  ],
+  "required": ["schema_version", "id", "name_key", "parts"],
   "properties": {
-    "schema_version": {
-      "type": "integer",
-      "const": 1
-    },
-    "id": {
-      "type": "string",
-      "pattern": "^body:[a-z0-9_]+$"
-    },
-    "name_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
-    },
-    "desc_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^body:[a-z0-9_]+$" },
+    "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "desc_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "includes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^body:[a-z0-9_]+$" }
     },
     "parts": {
       "type": "array",
@@ -34,62 +22,87 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": [
-          "id",
-          "parent",
-          "name_key",
-          "size",
-          "tissue_thickness_m"
-        ],
+        "required": ["id", "parent", "name_key"],
         "properties": {
-          "id": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 65535
-          },
-          "parent": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 65535
-          },
-          "name_key": {
+          "id": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "parent": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+          "category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "side": { "type": "string", "enum": ["none", "left", "right", "center"] },
+          "position": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_.]*$"
+            "enum": ["none", "above", "below", "front", "back", "embedded", "internal", "socket", "aperture"]
           },
+          "relations": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": [
+                "connects_parent",
+                "connects_category",
+                "contains",
+                "attached_to",
+                "grasp",
+                "stance",
+                "thought",
+                "sight",
+                "smell",
+                "breathe",
+                "circulation",
+                "nervous",
+                "skeleton",
+                "digit",
+                "small"
+              ]
+            }
+          },
+          "relative_size": { "type": "number", "exclusiveMinimum": 0 },
           "size": {
             "type": "number",
-            "exclusiveMinimum": 0
+            "exclusiveMinimum": 0,
+            "description": "Legacy alias for relative_size."
+          },
+          "tissues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["template"],
+              "properties": {
+                "template": { "type": "string", "pattern": "^tissue:[a-z0-9_]+$" },
+                "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+                "thickness_relative": { "type": "number", "exclusiveMinimum": 0 },
+                "order": { "type": "integer", "minimum": 0, "maximum": 255 },
+                "shape": { "type": "string", "enum": ["layer", "strands", "scales", "feathers"] },
+                "flags": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "items": {
+                    "type": "string",
+                    "enum": ["vascular", "pain", "insulation", "structural", "functional", "connects", "cosmetic", "settable", "splintable"]
+                  }
+                }
+              }
+            }
           },
           "tissue_thickness_m": {
             "type": "array",
             "minItems": 6,
             "maxItems": 6,
-            "items": {
-              "type": "number",
-              "minimum": 0
-            }
+            "description": "Legacy humanoid fast path: skin, fat, muscle, fascia, cartilage, bone.",
+            "items": { "type": "number", "minimum": 0 }
           },
           "functions": {
             "type": "array",
             "uniqueItems": true,
             "items": {
               "type": "string",
-              "enum": [
-                "sight",
-                "hearing",
-                "breathing",
-                "circulation",
-                "digestion",
-                "movement",
-                "grip",
-                "standing",
-                "speech"
-              ]
+              "enum": ["sight", "hearing", "breathing", "circulation", "digestion", "movement", "grip", "standing", "speech"]
             }
           },
-          "vital": {
-            "type": "boolean"
-          }
+          "vital": { "type": "boolean" }
         }
       }
     }

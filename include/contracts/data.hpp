@@ -2,23 +2,32 @@
 
 // ---------------------------------------------------------------------------
 // contracts/data.hpp
-// Stability: FROZEN (docs/CONTRACTS.md §1.1).
+// Stability: PROVISIONAL until the M2 gate (docs/CONTRACTS.md §1.1).
+// Before M2 breaking changes are allowed with an architect task + zone rebuild;
+// after the M2 gate `data` becomes frozen.
 //
 // Definition records loaded from data/*.json (validated by data/schema/*) and
 // stored in immutable registries. `key` strings exist only at the loading/UI
 // boundary; hot code uses the stable DefId. DefId 0 is "none".
 //
-// v0.1 additions (architect task, see docs/CONTRACTS.md):
-//   * DefKind + a single generic Registry::def()/find(DefKind, ...) surface;
-//   * registry tables for Condition, Thought, Skill, Fluid, Gas, Tool, Event;
-//   * RecipeStack so recipes can express items, fluids, gases and materials;
-//   * ItemRecord as the explicit side-table type behind ItemStack::record.
+// v0.2 additions (DF-grounded):
+//   * DefKind::Syndrome / Interaction / Plant;
+//   * composed body plans (includes[], body-part selectors, tissue templates)
+//     with a fast path retained for the standard humanoid plan;
+//   * creature attacks/gaits/body-size curve/castes/thermoregulation/abilities;
+//   * material phase states, full stress set, reaction classes/products and
+//     fluid/gas phase links;
+//   * recipes expressed as reagent selectors and probabilistic products;
+//   * machine build cost, work location, ports, power/fuel/tool slots;
+//   * faction ethics/values/positions/currencies/equipment/sites/religions;
+//   * minimal Syndrome/Interaction/Plant defs.
 // Memory ownership: Registry is a borrowed view over state owned by the data
 // module (impl_ never owned by Registry). All def pointers are borrowed const
 // pointers valid until the def set is reloaded (never during a tick).
 // ---------------------------------------------------------------------------
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -32,8 +41,7 @@
 namespace nd {
 
 // ---------------------------------------------------------------------------
-// Shared enumerations and auxiliary ids (declared here per docs/CONTRACTS.md
-// §2, "вспомогательные типы").
+// Shared enumerations and auxiliary ids.
 // ---------------------------------------------------------------------------
 
 using TraitId = std::uint16_t; // stable trait id, registry-assigned
@@ -55,7 +63,10 @@ enum class DefKind : std::uint8_t {
   Gas = 11,
   Tool = 12,
   Event = 13,
-  Count = 14,
+  Syndrome = 14,
+  Interaction = 15,
+  Plant = 16,
+  Count = 17,
 };
 
 constexpr bool is_valid_def_kind(DefKind kind) noexcept {
@@ -94,6 +105,12 @@ constexpr const char* def_kind_prefix(DefKind kind) noexcept {
     return "tool";
   case DefKind::Event:
     return "event";
+  case DefKind::Syndrome:
+    return "syndrome";
+  case DefKind::Interaction:
+    return "interaction";
+  case DefKind::Plant:
+    return "plant";
   case DefKind::Count:
     break;
   }
@@ -223,6 +240,51 @@ enum class EventCategory : std::uint8_t {
   Count = 3,
 };
 
+// Physical phase of a material. MaterialDef::phases is indexed by this enum.
+enum class MaterialState : std::uint8_t {
+  Solid = 0,
+  Liquid = 1,
+  Gas = 2,
+  Powder = 3,
+  Count = 4,
+};
+
+// One display/density record per phase. `name_key` is a localization key;
+// `color` is 0xRRGGBB (JSON "#RRGGBB"); density is kg/m3.
+struct MaterialPhase {
+  std::string name_key;
+  std::uint32_t color = 0;
+  float density_kg_m3 = 0.0f;
+};
+
+// One stress family (tensile/compressive/shear/torsion/bending/impact).
+// Values are Pa for yield/fracture and a relative strain for strain_at_yield.
+struct StressProps {
+  float yield_pa = 0.0f;
+  float fracture_pa = 0.0f;
+  float strain_at_yield = 0.0f;
+};
+
+// A reaction class is a registry-assigned uint16 (the data module owns the
+// mapping from JSON strings like "reaction_class:flux").
+struct ReactionProduct {
+  std::uint16_t reaction_class = 0;
+  DefId material = 0;
+};
+
+// Links from a material to the fluid/gas defs used when it melts/boils.
+struct PhaseLinks {
+  DefId liquid_fluid = 0;
+  DefId gas_fluid = 0;
+};
+
+enum class EdibleFlag : std::uint8_t {
+  Raw = 1u << 0,
+  Cooked = 1u << 1,
+  Vermin = 1u << 2,
+};
+using EdibleMask = std::uint8_t;
+
 // ---------------------------------------------------------------------------
 // Defs
 // ---------------------------------------------------------------------------
@@ -233,11 +295,8 @@ struct MaterialDef {
   std::string name_key; // localization key
   std::string desc_key; // localization key; empty = no description
 
-  float density_kg_m3 = 0.0f;
-  float hardness = 0.0f; // dimensionless, 0..~1000
-  float tensile_yield_pa = 0.0f;
-  float compressive_yield_pa = 0.0f;
-  float shear_yield_pa = 0.0f;
+  float density_kg_m3 = 0.0f; // ambient/solid density; see also phases[]
+  float hardness = 0.0f;      // dimensionless, 0..~1000
   float elastic_modulus_pa = 0.0f;
   float melting_k = 0.0f;
   float boiling_k = 0.0f;
@@ -246,9 +305,40 @@ struct MaterialDef {
   float electrical_conductivity = 0.0f; // S/m
   float specific_heat_j_kgk = 0.0f;
   float radioactivity_bq_kg = 0.0f;
-  float toxicity = 0.0f;   // dimensionless index
-  float value = 0.0f;      // abstract trade value per unit
+  float toxicity = 0.0f; // dimensionless index
+  float value = 0.0f;    // abstract trade value per unit
   std::uint32_t color = 0; // 0xRRGGBB (JSON: "#RRGGBB")
+
+  // Stress family. The three yield fields are kept as the required v0.1
+  // subset; fracture/strain and the other families are optional and default
+  // to zero until content fills them.
+  float tensile_yield_pa = 0.0f;
+  float compressive_yield_pa = 0.0f;
+  float shear_yield_pa = 0.0f;
+  float tensile_fracture_pa = 0.0f;
+  float compressive_fracture_pa = 0.0f;
+  float shear_fracture_pa = 0.0f;
+  float tensile_strain_at_yield = 0.0f;
+  float compressive_strain_at_yield = 0.0f;
+  float shear_strain_at_yield = 0.0f;
+  StressProps torsion;
+  StressProps bending;
+  StressProps impact;
+
+  float max_edge = 0.0f;     // unitless edge sharpness
+  float absorption = 0.0f;   // 0..1 liquid absorption
+  float heat_damage_k = 0.0f; // 0 = no heat damage threshold
+  float cold_damage_k = 0.0f; // 0 = no cold damage threshold
+  float fixed_temp_k = 0.0f;  // 0 = natural; otherwise constant temperature
+
+  std::array<MaterialPhase, static_cast<std::size_t>(MaterialState::Count)> phases{};
+  std::vector<std::uint16_t> reaction_classes;
+  std::vector<ReactionProduct> reaction_products;
+  bool rots = false;
+  bool miasma = false;
+  EdibleMask edible = 0; // mask of EdibleFlag
+  PhaseLinks phase_links;
+
   std::vector<TagId> tags;
 };
 
@@ -275,16 +365,14 @@ static_assert(std::is_trivially_copyable_v<ItemStack>,
 // of the stack (belts copy ItemStack by value, not the record payload).
 // EntityId is numeric here; validate it against the entity registry before use.
 struct ItemRecord {
-  DefId recipe = 0;           // producing recipe, 0 = natural/unknown
-  EntityId maker = kNoEntity; // crafter/builder, validated before use
+  DefId recipe = 0;              // producing recipe, 0 = natural/unknown
+  EntityId maker = kNoEntity;    // crafter/builder, validated before use
   Tick created_tick = 0;
   std::uint16_t origin_site = 0; // worldgen site id, 0 = unknown
 };
 
-// One recipe input/output line. Unlike ItemStack this is a definition-time
-// structure: it may name items, fluids or gases, and an item may carry a
-// material override. `count` is a unit count (not a stack); the loader maps
-// JSON `def`/`material` keys to stable ids.
+// One simple input/output line. Kept for build costs and economy; recipes
+// themselves use ReagentSelector/ProductDef below.
 struct RecipeStack {
   DefKind kind = DefKind::Item; // Item, Fluid or Gas (loader-validated)
   DefId def = 0;                // id in the namespace selected by kind
@@ -344,6 +432,238 @@ struct ItemDef {
   std::optional<ContainerDef> container;
 };
 
+// ---------------------------------------------------------------------------
+// Body plans (DF-like composition + tissue templates)
+// ---------------------------------------------------------------------------
+
+using BodyPartCategoryId = std::uint16_t; // registry-assigned; 0 = none
+using BodyPartTypeId = std::uint16_t;     // registry-assigned; 0 = none
+
+enum class BodyPartSide : std::uint8_t {
+  None = 0,
+  Left = 1,
+  Right = 2,
+  Center = 3,
+};
+
+enum class BodyPartPosition : std::uint8_t {
+  None = 0,
+  Above = 1,
+  Below = 2,
+  Front = 3,
+  Back = 4,
+  Embedded = 5,
+  Internal = 6,
+  Socket = 7,
+  Aperture = 8,
+};
+
+enum class BodyPartRelation : std::uint16_t {
+  None = 0,
+  ConnectsToParent = 1u << 0,
+  ConnectsToCategory = 1u << 1,
+  Contains = 1u << 2,
+  AttachedTo = 1u << 3,
+  Grasp = 1u << 4,
+  Stance = 1u << 5,
+  Thought = 1u << 6,
+  Sight = 1u << 7,
+  Smell = 1u << 8,
+  Breathe = 1u << 9,
+  Circulation = 1u << 10,
+  Nervous = 1u << 11,
+  Skeleton = 1u << 12,
+  Digit = 1u << 13,
+  Small = 1u << 14,
+};
+using BodyPartRelationMask = std::uint16_t;
+
+enum class TissueShape : std::uint8_t {
+  Layer = 0,
+  Strands = 1,
+  Scales = 2,
+  Feathers = 3,
+  Count = 4,
+};
+
+enum class TissueFlag : std::uint16_t {
+  Vascular = 1u << 0,
+  Pain = 1u << 1,
+  Insulation = 1u << 2,
+  Structural = 1u << 3,
+  Functional = 1u << 4,
+  Connects = 1u << 5,
+  Cosmetic = 1u << 6,
+  Settable = 1u << 7,
+  Splintable = 1u << 8,
+};
+using TissueFlagMask = std::uint16_t;
+
+// One tissue layer of a body part. `tissue_template` is a registry-assigned
+// tissue-template id (0 = anonymous layer); `material` overrides the template
+// material; `thickness_relative` is relative to the part's relative_size.
+struct TissueTemplateRef {
+  DefId tissue_template = 0;
+  DefId material = 0;
+  float thickness_relative = 1.0f;
+  std::uint8_t order = 0;
+  TissueShape shape = TissueShape::Layer;
+  TissueFlagMask flags = 0;
+};
+
+struct BodyPartDef {
+  BodyPartId id = 0;
+  BodyPartId parent = 0; // 0 = root
+  std::string name_key;
+  BodyPartCategoryId category = 0;
+  BodyPartTypeId type = 0;
+  BodyPartSide side = BodyPartSide::None;
+  BodyPartPosition position = BodyPartPosition::None;
+  BodyPartRelationMask relations = 0;
+  float relative_size = 1.0f;
+  std::vector<TissueTemplateRef> tissues;
+
+  // Fast path for the standard humanoid plan: when has_fast_tissues is true,
+  // the six thicknesses are skin, fat, muscle, fascia, cartilage, bone and the
+  // builder may use this array instead of walking `tissues`.
+  std::array<float, 6> fast_tissue_thickness_m{};
+  bool has_fast_tissues = false;
+
+  std::uint32_t functions = 0; // mask of BodyFunction values
+  bool vital = false;
+};
+
+struct BodyPlanDef {
+  BodyPlanId id = 0;
+  std::string key; // "body:humanoid"
+  std::string name_key;
+  std::string desc_key;
+  std::vector<BodyPlanId> includes; // composed plans, loaded before this one
+  std::vector<BodyPartDef> parts;
+};
+
+// ---------------------------------------------------------------------------
+// Creatures
+// ---------------------------------------------------------------------------
+
+enum class BodySelectorBy : std::uint8_t {
+  Part = 0,
+  Category = 1,
+  Type = 2,
+};
+
+// Selects the target body part(s) of an attack/syndrome effect.
+struct BodyPartSelector {
+  BodySelectorBy by = BodySelectorBy::Category;
+  BodyPartId part = 0;
+  BodyPartCategoryId category = 0;
+  BodyPartTypeId type = 0;
+};
+
+enum class AttackPriority : std::uint8_t {
+  Main = 0,
+  Second = 1,
+  Third = 2,
+};
+
+enum class AttackFlag : std::uint16_t {
+  Edge = 1u << 0,
+  Latch = 1u << 1,
+  NoMulti = 1u << 2,
+};
+using AttackFlagMask = std::uint16_t;
+
+struct AttackInject {
+  DefId material = 0;
+  MaterialState state = MaterialState::Liquid;
+  std::uint16_t amount = 0; // units, interpretation by the material
+  std::uint8_t pct = 0;     // 0..100 chance to inject on hit
+};
+
+struct CreatureAttack {
+  std::string verb;        // "bite" — boundary localization fallback
+  std::string verb_plural; // "bites"
+  SkillId skill = 0;
+  BodyPartSelector selector;
+  std::uint8_t contact_pct = 100;
+  std::uint8_t penetration_pct = 100;
+  std::uint8_t prepare_ticks = 0;
+  std::uint8_t recover_ticks = 0;
+  AttackPriority priority = AttackPriority::Main;
+  AttackFlagMask flags = 0;
+  float velocity_mod = 1.0f;
+  std::optional<AttackInject> inject;
+};
+
+enum class GaitKind : std::uint8_t {
+  Walk = 0,
+  Run = 1,
+  Sprint = 2,
+  Crawl = 3,
+  Climb = 4,
+  Swim = 5,
+  Fly = 6,
+  Count = 7,
+};
+
+// Six speeds (m/s) in DF-like order: walk, run, sprint, crawl, climb, swim.
+// Unused entries are 0; flyers use walk/run/sprint for flight.
+struct GaitDef {
+  GaitKind kind = GaitKind::Walk;
+  std::array<float, 6> speed_m_s{};
+};
+
+struct BodySizePoint {
+  std::uint16_t year = 0;
+  std::uint16_t day = 0;
+  float size = 1.0f; // relative body volume
+};
+
+struct CasteDef {
+  DefId id = 0; // registry-assigned caste id, 0 = default
+  std::string key;
+  std::string name_key;
+  bool male = false;
+  bool female = false;
+  float size_multiplier = 1.0f;
+  std::vector<TraitId> traits;
+};
+
+// Named creature abilities. These are explicit enum values, not TagIds, so
+// hot code can branch on them without registry lookups.
+enum class CreatureAbility : std::uint8_t {
+  Fly = 0,
+  Swim = 1,
+  Amphibious = 2,
+  Climb = 3,
+  Web = 4,
+  FireImmune = 5,
+  Venom = 6,
+  Echolocation = 7,
+  Count = 8,
+};
+
+// Deci-kelvin comfort band; min <= max. 0/0 = not specified.
+struct TemperatureBand {
+  std::uint16_t min_dk = 0;
+  std::uint16_t max_dk = 0;
+};
+
+struct VisionDef {
+  float range_m = 0.0f;
+  float low_light_m = 0.0f; // 0 = no low-light vision
+};
+
+enum class BreathMedium : std::uint8_t {
+  Air = 0,
+  Water = 1,
+};
+
+struct BreathDef {
+  BreathMedium medium = BreathMedium::Air;
+  float capacity_l = 0.0f;
+};
+
 struct CreatureDef {
   DefId id = 0;
   std::string key; // "creature:human"
@@ -355,7 +675,57 @@ struct CreatureDef {
   std::vector<TraitId> traits;
   Diet diet = Diet::Omnivore;
   float move_speed_m_s = 0.0f;
+
+  std::vector<CreatureAttack> attacks;
+  std::vector<GaitDef> gaits;
+  std::vector<BodySizePoint> body_size_curve;
+  std::uint16_t max_age = 0; // years
+  std::vector<CasteDef> castes;
+  std::uint16_t homeotherm_dk = 0; // 0 = ectotherm
+  TemperatureBand comfort_band_dk;
+  VisionDef vision;
+  BreathDef breath;
+  std::vector<CreatureAbility> abilities;
   std::vector<TagId> tags;
+};
+
+// ---------------------------------------------------------------------------
+// Recipes
+// ---------------------------------------------------------------------------
+
+// Reagent selector. `count` is a unit count. At most one of the narrow
+// selectors is set; the loader validates and normalizes them.
+struct ReagentSelector {
+  DefKind kind = DefKind::Item; // Item, Fluid, Gas, Material
+  DefId def = 0;
+  DefId material = 0;
+  TagId tag = 0;
+  std::uint16_t reaction_class = 0;
+  std::uint16_t body_component = 0; // BodyPartCategoryId/TypeId
+  DefId contains = 0;               // required contained item/material
+  std::uint16_t count = 1;
+  bool empty = false;
+  bool unrotten = false;
+  bool has_edge = false;
+  bool preserve = false;
+};
+
+enum class ProductUnits : std::uint8_t {
+  Count = 0,
+  Milliliters = 1,
+  Liters = 2,
+  Grams = 3,
+};
+
+struct ProductDef {
+  std::uint8_t probability_pct = 100; // 0..100
+  std::uint16_t count = 1;
+  DefKind kind = DefKind::Item;
+  DefId def = 0;
+  DefId material = 0;
+  std::uint8_t from_reagent = 0; // 1-based input index; 0 = not from input
+  bool to_container = false;
+  ProductUnits units = ProductUnits::Count;
 };
 
 struct RecipeDef {
@@ -363,8 +733,13 @@ struct RecipeDef {
   std::string key; // "recipe:smelt_steel"
   std::string name_key;
   std::string desc_key;
-  std::vector<RecipeStack> inputs;
-  std::vector<RecipeStack> outputs;
+  std::vector<ReagentSelector> inputs;
+  std::vector<ProductDef> outputs;
+  std::vector<ProductDef> byproducts;
+  bool fuel = false;
+  std::vector<DefId> tools; // required ToolDef ids
+  float heat_required_k = 0.0f;
+  std::vector<TagId> categories;
   float work_seconds = 0.0f;
   float power_w = 0.0f;
   float heat_w = 0.0f;
@@ -373,16 +748,78 @@ struct RecipeDef {
   std::vector<TagId> machine_tags;
 };
 
+// ---------------------------------------------------------------------------
+// Machines
+// ---------------------------------------------------------------------------
+
+enum class MachinePortKind : std::uint8_t {
+  Item = 0,
+  Fluid = 1,
+  Gas = 2,
+};
+
+struct MachinePort {
+  Vec3i direction{}; // relative tile offset from the machine origin
+  MachinePortKind kind = MachinePortKind::Item;
+  float capacity = 0.0f; // items/units or litres, by kind
+  std::vector<TagId> filter_tags;
+};
+
 struct MachineDef {
   DefId id = 0;
   std::string key; // "machine:smelter"
   std::string name_key;
   std::string desc_key;
   Vec3i size{}; // tiles, each axis >= 1
+  std::vector<RecipeStack> build_cost;
+  std::uint32_t build_labor = 0; // work units at the base work rate
+  SkillId build_skill = 0;
+  Vec3i work_location{}; // relative tile offset of the worker spot
+  float power_produce_w = 0.0f;
   float power_demand_w = 0.0f;
   float heat_w = 0.0f;
+  std::uint16_t operating_temp_dk = 0; // 0 = ambient
+  std::int16_t fuel_slot = -1;         // -1 = no fuel slot
+  std::uint8_t tool_slots = 0;
+  std::vector<MachinePort> ports;
+  std::vector<SkillId> allowed_skills;
+  std::uint16_t queue = 0; // max queued orders, 0 = unlimited
   std::vector<TagId> recipe_tags;
   std::vector<TagId> tags;
+};
+
+// ---------------------------------------------------------------------------
+// Factions
+// ---------------------------------------------------------------------------
+
+enum class FactionSuccession : std::uint8_t {
+  Appointment = 0,
+  Inheritance = 1,
+  Election = 2,
+  Trial = 3,
+  Count = 4,
+};
+
+enum class FactionResponsibility : std::uint16_t {
+  None = 0,
+  Leadership = 1u << 0,
+  Military = 1u << 1,
+  Trade = 1u << 2,
+  Justice = 1u << 3,
+  Diplomacy = 1u << 4,
+  Religion = 1u << 5,
+  Labor = 1u << 6,
+  Research = 1u << 7,
+};
+using FactionResponsibilityMask = std::uint16_t;
+
+struct FactionPosition {
+  std::uint16_t number = 1; // how many holders
+  FactionSuccession succession = FactionSuccession::Appointment;
+  FactionResponsibilityMask responsibilities = 0;
+  std::uint16_t appointed_by = 0; // position index, 0 = none
+  bool squad = false;             // position also defines a squad slot
+  std::vector<TagId> requirements;
 };
 
 struct FactionDef {
@@ -394,34 +831,26 @@ struct FactionDef {
   float aggression = 0.0f; // 0..1
   float trade = 0.0f;      // 0..1
   std::uint8_t tech_level = 0;
+
+  std::vector<std::uint16_t> ethics; // registry-assigned ethic ids
+  std::vector<std::uint16_t> values; // registry-assigned value ids
+  std::vector<FactionPosition> positions;
+  std::vector<DefId> currencies;     // ItemDef ids
+  // JobKind values from sim.hpp, kept as uint16 to avoid a data -> sim
+  // dependency. 0 = none.
+  std::vector<std::uint16_t> permitted_jobs;
+  std::vector<RecipeStack> equipment;
+  std::vector<std::uint16_t> sites;     // worldgen site ids
+  std::vector<std::uint16_t> biomes;    // registry-assigned biome ids
+  std::vector<std::uint16_t> religions; // registry-assigned religion ids
+  std::uint32_t max_pop = 1000;
   std::vector<TagId> tags;
 };
 
-// Body plan definition ("body:humanoid"). Runtime Body is built from it in
-// entities; `id` 0 is reserved and `parent` 0 means the root part.
-struct BodyPartDef {
-  BodyPartId id = 0;
-  BodyPartId parent = 0;
-  std::string name_key;
-  float size = 1.0f;
-  // skin, fat, muscle, fascia, cartilage, bone — order is fixed.
-  std::array<float, 6> tissue_thickness_m{};
-  std::uint32_t functions = 0; // mask of BodyFunction values
-  bool vital = false;
-};
+// ---------------------------------------------------------------------------
+// Conditions, thoughts, skills, fluids, gases, tools, events
+// ---------------------------------------------------------------------------
 
-struct BodyPlanDef {
-  BodyPlanId id = 0;
-  std::string key; // "body:humanoid"
-  std::string name_key;
-  std::string desc_key;
-  std::vector<BodyPartDef> parts;
-};
-
-// Persistent physical/mental condition. `max_severity` normalizes the runtime
-// entities::Condition::severity; `decay_per_hour` is severity units per GAME
-// hour (0 = only treatment removes it). `lethal` is a hint for AI/UI; the
-// actual death check stays in sim.
 struct ConditionDef {
   DefId id = 0;
   std::string key; // "condition:bleeding"
@@ -434,9 +863,6 @@ struct ConditionDef {
   std::vector<TagId> tags;
 };
 
-// Short/long-term thought template. `weight` is the mood delta applied to
-// sim::Thought::weight; `decay_per_day` is weight points lost per game day.
-// `duration_ticks` seeds sim::Thought::expires_tick (0 = event-scoped).
 struct ThoughtDef {
   DefId id = 0;
   std::string key; // "thought:ate_hot_meal"
@@ -449,8 +875,6 @@ struct ThoughtDef {
   std::vector<TagId> tags;
 };
 
-// Skill definition (38 skills, docs/SPEC.md §7.1). `id` is a SkillId; the
-// registry indexes skills in their own DefId space (same underlying type).
 struct SkillDef {
   SkillId id = 0;
   std::string key; // "skill:mining"
@@ -460,9 +884,6 @@ struct SkillDef {
   std::vector<TagId> tags;
 };
 
-// Liquid definition (10 fluids). Runtime world tiles store a dense per-save
-// liquid index (world::Tile::liquid); the data module owns the index <-> DefId
-// mapping. All thermal values are SI; viscosity is millipascal-second.
 struct FluidDef {
   DefId id = 0;
   std::string key; // "fluid:water"
@@ -480,9 +901,6 @@ struct FluidDef {
   std::vector<TagId> tags;
 };
 
-// Gas definition (5 gases). Runtime world tiles store a dense per-save gas
-// index (world::Tile::gas); the data module owns the mapping. Density is at
-// reference conditions (1 atm, 293.15 K). `ignition_k` 0 = not flammable.
 struct GasDef {
   DefId id = 0;
   std::string key; // "gas:methane"
@@ -497,8 +915,6 @@ struct GasDef {
   std::vector<TagId> tags;
 };
 
-// Registry-level tool kind. Items may carry per-item ToolStats; ToolDef is the
-// shared kind used by work requirements and recipe tool filters.
 struct ToolDef {
   DefId id = 0;
   std::string key; // "tool:pickaxe"
@@ -509,28 +925,128 @@ struct ToolDef {
   std::vector<TagId> tags;
 };
 
-// History/chronicle event template (200 events). `weight` is the selection
-// weight relative to other events of the same category; `cooldown_days` is a
-// game-day hint used by the event picker.
 struct EventDef {
   DefId id = 0;
   std::string key; // "event:raid"
   std::string name_key;
   std::string desc_key;
   EventCategory category = EventCategory::Local;
-  float weight = 1.0f;             // >= 0
+  float weight = 1.0f;            // >= 0
   std::uint32_t cooldown_days = 0; // 0 = no cooldown
+  std::vector<TagId> tags;
+};
+
+// ---------------------------------------------------------------------------
+// Syndrome / interaction / plant (DF-grounded, minimal)
+// ---------------------------------------------------------------------------
+
+enum class SyndromeRoute : std::uint8_t {
+  Injected = 1u << 0,
+  Inhaled = 1u << 1,
+  Ingested = 1u << 2,
+  Contact = 1u << 3,
+};
+using SyndromeRouteMask = std::uint8_t;
+
+struct SyndromeEffect {
+  DefId condition = 0;          // ConditionDef id
+  std::uint8_t severity = 0;    // 0..100
+  std::uint8_t probability_pct = 100;
+  std::uint16_t start_ticks = 0;
+  std::uint16_t peak_ticks = 0;
+  std::uint16_t end_ticks = 0; // 0 = never ends
+  bool resistable = false;
+  bool size_dilutes = false;
+  BodyPartSelector body_selector;
+};
+
+struct SyndromeDef {
+  DefId id = 0;
+  std::string key; // "syndrome:spider_bite"
+  std::string name_key;
+  std::string desc_key;
+  SyndromeRouteMask routes = 0;
+  std::vector<DefId> immune_creatures;
+  std::vector<std::uint16_t> immune_classes; // registry-assigned class ids
+  std::uint32_t dose = 0;
+  std::vector<SyndromeEffect> effects;
+  std::vector<TagId> tags;
+};
+
+enum class InteractionSource : std::uint8_t {
+  CreatureAction = 0,
+  Count = 1,
+};
+
+enum class InteractionEffect : std::uint8_t {
+  Clean = 0,
+  Contact = 1,
+  MaterialEmission = 2,
+  Hide = 3,
+  Count = 4,
+};
+
+struct InteractionTarget {
+  std::uint8_t role = 0; // 0 = A, 1 = B, ...
+  DefKind kind = DefKind::Creature;
+  std::uint16_t location = 0; // registry-assigned location/context id
+  bool manual_input = false;
+};
+
+struct InteractionDef {
+  DefId id = 0;
+  std::string key; // "interaction:pet_animal"
+  std::string name_key;
+  std::string desc_key;
+  InteractionSource source = InteractionSource::CreatureAction;
+  std::vector<InteractionTarget> targets;
+  InteractionEffect effect = InteractionEffect::Contact;
+  std::vector<TagId> tags;
+};
+
+enum class SeasonFlag : std::uint8_t {
+  Spring = 1u << 0,
+  Summer = 1u << 1,
+  Autumn = 1u << 2,
+  Winter = 1u << 3,
+};
+using SeasonMask = std::uint8_t;
+
+struct PlantGrowth {
+  std::uint8_t stage = 0;
+  std::uint32_t grow_ticks = 0;
+  DefId item = 0;     // harvest item, 0 = none
+  DefId material = 0; // plant material for this stage, 0 = default
+};
+
+struct PlantSeed {
+  DefId item = 0;
+  std::uint16_t amount = 1;
+  SkillId skill = 0; // 0 = no skill gate
+};
+
+struct PlantDef {
+  DefId id = 0;
+  std::string key; // "plant:plump_helmet"
+  std::string name_key;
+  std::string desc_key;
+  std::vector<PlantGrowth> growths;
+  SeasonMask seasons = 0;
+  std::vector<std::uint16_t> biomes; // registry-assigned biome ids
+  std::vector<PlantSeed> seeds;
+  std::vector<RecipeStack> byproducts;
   std::vector<TagId> tags;
 };
 
 // Generic tagged reference returned by Registry::def(). The active alternative
 // determines the record type; the pointer is borrowed and never null when the
 // optional is engaged.
-using DefRef =
-    std::variant<const MaterialDef*, const ItemDef*, const CreatureDef*, const RecipeDef*,
-                 const MachineDef*, const FactionDef*, const BodyPlanDef*, const ConditionDef*,
-                 const ThoughtDef*, const SkillDef*, const FluidDef*, const GasDef*, const ToolDef*,
-                 const EventDef*>;
+using DefRef = std::variant<
+    const MaterialDef*, const ItemDef*, const CreatureDef*, const RecipeDef*,
+    const MachineDef*, const FactionDef*, const BodyPlanDef*, const ConditionDef*,
+    const ThoughtDef*, const SkillDef*, const FluidDef*, const GasDef*,
+    const ToolDef*, const EventDef*, const SyndromeDef*, const InteractionDef*,
+    const PlantDef*>;
 
 // Immutable registry of the currently loaded def set.
 //
@@ -559,6 +1075,9 @@ public:
   const GasDef* gas(DefId id) const;
   const ToolDef* tool(DefId id) const;
   const EventDef* event(DefId id) const;
+  const SyndromeDef* syndrome(DefId id) const;
+  const InteractionDef* interaction(DefId id) const;
+  const PlantDef* plant(DefId id) const;
 
   const TagId* tag(std::string_view key) const;
 

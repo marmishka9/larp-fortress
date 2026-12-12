@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://neon-depths.local/schema/creature.json",
   "title": "CreatureDef",
-  "description": "Creature definition (data/creatures/*.json). size is a relative volume multiplier, move_speed_m_s is metres per second, need rates are points per GAME hour.",
+  "description": "Creature definition (data/creatures/*.json). size is a relative volume multiplier, move_speed_m_s is metres per second, need rates are points per GAME hour, homeotherm_dk/comfort_band_dk are deci-kelvin.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -16,95 +16,177 @@
     "need_rates"
   ],
   "properties": {
-    "schema_version": {
-      "type": "integer",
-      "const": 1
-    },
-    "id": {
-      "type": "string",
-      "pattern": "^creature:[a-z0-9_]+$"
-    },
-    "name_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
-    },
-    "desc_key": {
-      "type": "string",
-      "pattern": "^[a-z][a-z0-9_.]*$"
-    },
-    "body": {
-      "type": "string",
-      "pattern": "^body:[a-z0-9_]+$"
-    },
-    "size": {
-      "type": "number",
-      "exclusiveMinimum": 0
-    },
-    "move_speed_m_s": {
-      "type": "number",
-      "minimum": 0
-    },
-    "diet": {
-      "type": "string",
-      "enum": ["herbivore", "carnivore", "omnivore"]
-    },
+    "schema_version": { "type": "integer", "const": 1 },
+    "id": { "type": "string", "pattern": "^creature:[a-z0-9_]+$" },
+    "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "desc_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+    "body": { "type": "string", "pattern": "^body:[a-z0-9_]+$" },
+    "size": { "type": "number", "exclusiveMinimum": 0 },
+    "move_speed_m_s": { "type": "number", "minimum": 0 },
+    "diet": { "type": "string", "enum": ["herbivore", "carnivore", "omnivore"] },
     "need_rates": {
       "type": "object",
       "additionalProperties": false,
-      "required": [
-        "hunger_per_hour",
-        "thirst_per_hour",
-        "sleep_per_hour"
-      ],
+      "required": ["hunger_per_hour", "thirst_per_hour", "sleep_per_hour"],
       "properties": {
-        "hunger_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "thirst_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "sleep_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "comfort_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "hygiene_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "social_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "fun_per_hour": {
-          "type": "number",
-          "minimum": 0
-        },
-        "safety_per_hour": {
-          "type": "number",
-          "minimum": 0
+        "hunger_per_hour": { "type": "number", "minimum": 0 },
+        "thirst_per_hour": { "type": "number", "minimum": 0 },
+        "sleep_per_hour": { "type": "number", "minimum": 0 },
+        "comfort_per_hour": { "type": "number", "minimum": 0 },
+        "hygiene_per_hour": { "type": "number", "minimum": 0 },
+        "social_per_hour": { "type": "number", "minimum": 0 },
+        "fun_per_hour": { "type": "number", "minimum": 0 },
+        "safety_per_hour": { "type": "number", "minimum": 0 }
+      }
+    },
+    "attacks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/attack" }
+    },
+    "gaits": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/gait" }
+    },
+    "body_size_curve": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["year", "day", "size"],
+        "properties": {
+          "year": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "day": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "size": { "type": "number", "exclusiveMinimum": 0 }
         }
+      }
+    },
+    "max_age": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "castes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name_key"],
+        "properties": {
+          "id": { "type": "integer", "minimum": 0, "maximum": 65535 },
+          "key": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "name_key": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+          "male": { "type": "boolean" },
+          "female": { "type": "boolean" },
+          "size_multiplier": { "type": "number", "exclusiveMinimum": 0 },
+          "traits": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^trait:[a-z0-9_]+$" }
+          }
+        }
+      }
+    },
+    "homeotherm_dk": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "comfort_band_dk": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min_dk", "max_dk"],
+      "properties": {
+        "min_dk": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "max_dk": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "vision": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["range_m"],
+      "properties": {
+        "range_m": { "type": "number", "minimum": 0 },
+        "low_light_m": { "type": "number", "minimum": 0 }
+      }
+    },
+    "breath": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["medium", "capacity_l"],
+      "properties": {
+        "medium": { "type": "string", "enum": ["air", "water"] },
+        "capacity_l": { "type": "number", "minimum": 0 }
+      }
+    },
+    "abilities": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": ["fly", "swim", "amphibious", "climb", "web", "fire_immune", "venom", "echolocation"]
       }
     },
     "traits": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^trait:[a-z0-9_]+$"
-      }
+      "items": { "type": "string", "pattern": "^trait:[a-z0-9_]+$" }
     },
     "tags": {
       "type": "array",
       "uniqueItems": true,
-      "items": {
-        "type": "string",
-        "pattern": "^tag:[a-z0-9_]+$"
+      "items": { "type": "string", "pattern": "^tag:[a-z0-9_]+$" }
+    }
+  },
+  "$defs": {
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by"],
+      "properties": {
+        "by": { "type": "string", "enum": ["part", "category", "type"] },
+        "part": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "category": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "type": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }
+      }
+    },
+    "attack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verb", "skill", "selector", "contact_pct", "penetration_pct"],
+      "properties": {
+        "verb": { "type": "string", "minLength": 1 },
+        "verb_plural": { "type": "string" },
+        "skill": { "type": "string", "pattern": "^skill:[a-z0-9_]+$" },
+        "selector": { "$ref": "#/$defs/selector" },
+        "contact_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "penetration_pct": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "prepare_ticks": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "recover_ticks": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "priority": { "type": "string", "enum": ["main", "second", "third"] },
+        "flags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["edge", "latch", "no_multi"] }
+        },
+        "velocity_mod": { "type": "number", "minimum": 0 },
+        "inject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["material", "state", "amount", "pct"],
+          "properties": {
+            "material": { "type": "string", "pattern": "^material:[a-z0-9_]+$" },
+            "state": { "type": "string", "enum": ["solid", "liquid", "gas", "powder"] },
+            "amount": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "pct": { "type": "integer", "minimum": 0, "maximum": 100 }
+          }
+        }
+      }
+    },
+    "gait": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "speed_m_s"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["walk", "run", "sprint", "crawl", "climb", "swim", "fly"] },
+        "speed_m_s": {
+          "type": "array",
+          "minItems": 6,
+          "maxItems": 6,
+          "items": { "type": "number", "minimum": 0 },
+          "description": "Order: walk, run, sprint, crawl, climb, swim. Unused entries are 0."
+        }
       }
     }
   }
