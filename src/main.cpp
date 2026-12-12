@@ -46,6 +46,7 @@
 #include "save/world/world_serializer.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/needs.hpp"
+#include "sim/work/work_system.hpp"
 #include "worldgen/ruins/ruins_generator.hpp"
 #include "worldgen/site/site_generator.hpp"
 
@@ -248,6 +249,7 @@ private:
   void normalize_tiles();
   void place_residents();
   void place_raiders();
+  void setup_work();
   void reset_scene_counters();
   void build_showcase(const RuinsLayout& ruins);
   void place_resource_markers(const std::vector<Vec3i>& ore_tiles,
@@ -272,6 +274,10 @@ private:
   std::unique_ptr<PowerSystem> power_system_;
   std::unique_ptr<mining::MiningSystem> mining_system_;
   std::unique_ptr<belts::BeltSystem> belts_;
+  std::unique_ptr<JobBoard> job_board_;
+  std::unique_ptr<work::WorkSystem> work_;
+  entt::registry worker_registry_;
+  std::vector<EntityId> worker_ids_;
   std::vector<Resident> raiders_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
@@ -388,6 +394,7 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   place_raiders();
   build_showcase(layout);
   place_resource_markers(ore_tiles, water_tiles);
+  setup_work();
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - started)
@@ -433,6 +440,43 @@ void NeonDepths::place_residents() {
     const int dx = (idx % 6) * 2 - 5; // -5..5
     const int dy = (idx / 6) * 2 + 2; // 2,4,6,8 — ниже игрока, без наложения
     residents_.push_back(at(center_x + dx, center_y + dy));
+  }
+}
+
+void NeonDepths::setup_work() {
+  work_.reset();
+  job_board_ = std::make_unique<JobBoard>();
+  worker_registry_.clear();
+  worker_ids_.clear();
+  work_ = std::make_unique<work::WorkSystem>(world_, *job_board_);
+  for (const Resident& resident : residents_) {
+    const EntityId worker = worker_registry_.create();
+    if (work_->add_worker(worker, resident.pos)) {
+      worker_ids_.push_back(worker);
+    }
+  }
+
+  // Витрина работ: вырезаем небольшой карман на поверхности и штольню вниз.
+  // Задания ставятся только на реальные стены, иначе add_dig вернёт 0.
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int floor_z = static_cast<int>(site_surface_z(params_));
+  int dig_added = 0;
+  for (int dz = 0; dz >= -1 && dig_added < 24; --dz) {
+    for (int dy = -2; dy <= 12 && dig_added < 24; ++dy) {
+      for (int dx = -9; dx <= 9 && dig_added < 24; ++dx) {
+        if (dx * dx + dy * dy > 64) {
+          continue;
+        }
+        const Vec3i pos{static_cast<std::int16_t>(cx + dx), static_cast<std::int16_t>(cy + dy),
+                        static_cast<std::int16_t>(floor_z + dz)};
+        if (world_.in_bounds(pos) && world_.at(pos).type == work::kTileTypeWall) {
+          if (work_->add_dig(pos) != 0) {
+            ++dig_added;
+          }
+        }
+      }
+    }
   }
 }
 
@@ -598,6 +642,19 @@ void NeonDepths::advance_clock() {
     belts_->tick(1.0f / static_cast<float>(kTickHz));
     if (clock_.tick % 40u == 0u) {
       belts::insert_front(*belts_->segment(0), belts::make_stack(1, 1, 1));
+    }
+  }
+  if (work_) {
+    work_->tick();
+    for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
+      if (const work::WorkerState* state = work_->worker(worker_ids_[i]); state != nullptr) {
+        residents_[i].pos = state->pos;
+      }
+    }
+    if (clock_.tick % 200u == 0u) {
+      godot::UtilityFunctions::print(
+          "[neon-depths] work jobs=", static_cast<std::int64_t>(work_->job_count()),
+          " done=", static_cast<std::int64_t>(work_->completed_count()));
     }
   }
   if (clock_.tick % 20u == 0u) {
@@ -830,6 +887,10 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   if (belts_) {
     status["sc_belt_items"] = static_cast<std::int64_t>(belts_->stats().units);
+  }
+  if (work_) {
+    status["sc_jobs"] = static_cast<std::int64_t>(work_->job_count());
+    status["sc_completed_jobs"] = static_cast<std::int64_t>(work_->completed_count());
   }
 
   godot::Array positions;

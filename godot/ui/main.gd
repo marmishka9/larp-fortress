@@ -131,6 +131,9 @@ func _sidebar_text(status: Dictionary) -> String:
 		_safe_int(status, "sc_mining_working"),
 	])
 	lines.append("belt items %d" % _safe_int(status, "sc_belt_items"))
+	lines.append("jobs %d · done %d" % [
+		_safe_int(status, "sc_jobs"), _safe_int(status, "sc_completed_jobs"),
+	])
 	lines.append("")
 	lines.append("LMB/D dig · arrows pan · R raid")
 	lines.append("Space pause · +/- speed")
