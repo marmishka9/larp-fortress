@@ -1,0 +1,26 @@
+id: M7-MED-01
+owner: coder
+milestone: M7
+title: "Медицина: триаж, остановка крови, инфекции, операции"
+goal: "Модуль лечения поверх Body/Health: стабилизация, перевязка, антисептик, операция, восстановление и смерть; детерминированные тесты и перф-бюджет 1000 тел."
+zone:
+  - "src/entities/medical/**"
+  - "tests/entities/medical/**"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/data.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M5-BODY-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-MED-01 && cmake --build build/tasks/M7-MED-01 --target entities_medical"
+  test: "ctest --test-dir build/tasks/M7-MED-01 -R medical --output-on-failure"
+  bench: "ctest --test-dir build/tasks/M7-MED-01 -R medical_perf --output-on-failure"
+acceptance:
+  - "перевязка снижает bleeding и не даёт умереть от кровопотери за заданное время"
+  - "антисептик снижает infection, без лечения инфекция растёт"
+  - "операция удаляет осколок/останавливает внутреннее кровотечение по правилам"
+  - "естественное заживление уменьшает размер/кровотечение ран со временем"
+  - "1000 тел с 8 ранами обрабатываются в бюджете (Debug p95 <= 1.5 мс)"
+  - "контракты не изменены, зона не расширена"
+report: "AGENTS.md §10"

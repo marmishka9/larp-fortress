@@ -1,0 +1,23 @@
+id: M10-ML-02
+owner: coder
+milestone: M10
+title: "ML-слой: классификатор намерений и fallback без сети"
+goal: "Обёртка над MlClient: классификация намерений игрока/жителя, порог уверенности, LRU-кэш, отмена устаревших запросов и детерминированный локальный fallback; без сети тесты проходят на заглушке."
+zone:
+  - "src/ml/classify/**"
+  - "tests/ml/classify/**"
+contracts:
+  - "include/contracts/ml.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M10-ML-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M10-ML-02 && cmake --build build/tasks/M10-ML-02 --target ml_classify"
+  test: "ctest --test-dir build/tasks/M10-ML-02 -R ml_classify --output-on-failure"
+acceptance:
+  - "при выключенном ML классификатор всегда отдаёт локальный детерминированный результат"
+  - "кэш попаданий не растёт бесконечно (LRU с лимитом) и учитывает tick/модель"
+  - "cancel_stale отбрасывает ответы старше текущего tick"
+  - "низкая уверенность уходит в fallback, высокая — в результат модели"
+  - "контракты не изменены, зона не расширена"
+report: "AGENTS.md §10"

@@ -1,0 +1,24 @@
+id: M8-TRADE-02
+owner: coder
+milestone: M8
+title: "Караваны: маршрут, торг, контракты и события"
+goal: "Развить торговлю: жизненный цикл каравана (прибытие/торговля/уход), дорога по карте, выполнение контрактов, переговоры по цене и события для лога."
+zone:
+  - "src/economy/trade/**"
+  - "tests/economy/trade/**"
+contracts:
+  - "include/contracts/economy.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M8-MARKET-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-TRADE-02 && cmake --build build/tasks/M8-TRADE-02 --target economy_trade"
+  test: "ctest --test-dir build/tasks/M8-TRADE-02 -R trade --output-on-failure"
+  bench: "ctest --test-dir build/tasks/M8-TRADE-02 -R trade_perf --output-on-failure"
+acceptance:
+  - "караван проходит Arriving -> Trading -> Leaving -> Gone детерминированно"
+  - "маршрут укладывается в заданное число дней, опоздание влияет на цены"
+  - "контракт выполняется только при наличии товара и списывает его ровно один раз"
+  - "1000 караванов тикают в бюджете (Debug p95 <= 0.2 мс/день)"
+  - "контракты не изменены, зона не расширена"
+report: "AGENTS.md §10"

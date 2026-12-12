@@ -1,0 +1,24 @@
+id: M8-HIST-01
+owner: coder
+milestone: M8
+title: "История-lite: 30 лет поселений, войн и миграций"
+goal: "Детерминированный генератор короткой истории по WorldMap: поселения, фракции, войны, эпидемии и миграции; HistoryEvent отсортированы по году, есть запросы по году/сайту и статистика."
+zone:
+  - "src/worldgen/history/**"
+  - "tests/worldgen/history/**"
+contracts:
+  - "include/contracts/worldgen.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M3-GLOBAL-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-HIST-01 && cmake --build build/tasks/M8-HIST-01 --target worldgen_history"
+  test: "ctest --test-dir build/tasks/M8-HIST-01 -R history --output-on-failure"
+  bench: "ctest --test-dir build/tasks/M8-HIST-01 -R history_perf --output-on-failure"
+acceptance:
+  - "один seed даёт побайтно одинаковый набор событий и назначение фракций"
+  - "все события в диапазоне [0, years), отсортированы по году"
+  - "есть поселения, войны, эпидемии/миграции; статистика сходится с массивом событий"
+  - "1024x1024 карта и 30 лет генерируются быстрее 10 с в Debug"
+  - "контракты не изменены, зона не расширена"
+report: "AGENTS.md §10"

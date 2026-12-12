@@ -1,0 +1,22 @@
+id: M8-UI-02
+owner: coder
+milestone: M8
+title: "UI: панели жителей, работ, энергии и помощи"
+goal: "Godot-панели поверх существующего статуса: список жителей с потребностями, работы, энергия/добыча, справка; переключение клавишами, мышь и z-срез не ломаются."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M8-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "U/K/E/? открывают и закрывают панели, Esc закрывает активную"
+  - "панель жителей показывает позиции и агрегаты потребностей из get_status"
+  - "панель работ показывает queued/done и подсказку по D"
+  - "панель энергии/добычи показывает значения, если ключи есть, и прочерк, если систем нет"
+  - "мышь, z-срез, пауза, скорость и save/load работают как раньше"
+  - "headless-запуск без SCRIPT ERROR"
+report: "AGENTS.md §10"
