@@ -68,3 +68,9 @@ WIP: один агент — одна задача. Батч — не больш
 | M3-GLOBAL-01 | Глобальная карта | in_progress | m3-wave-2 | `src/worldgen/global/**` |
 | M3-RENDER-01 | ASCII-буфер | in_progress | m3-wave-2 | `src/render/glyph/**` |
 | M3-SAVE-01 | Сохранение мира | draft | m3-wave-3 | `src/save/world/**` |
+
+## Этап 4 — Пути и работы
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M4-PATH-01 | A* и PathSearch | in_progress | m4-wave-1 | `src/world/path/**` |
