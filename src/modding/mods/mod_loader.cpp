@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <string>
 #include <string_view>
@@ -25,6 +26,15 @@ namespace nd::modding {
 namespace {
 
 namespace fs = std::filesystem;
+
+// Каталоги def'ов, которые понимает DefLoader (17 видов). Список должен
+// совпадать с kDirectories в src/data/loader/def_loader.cpp; staging копирует
+// только их, чтобы не тащить schema/notes/мусор.
+constexpr std::string_view kKnownDirectories[] = {
+    "materials", "items",      "recipes",   "machines",     "creatures", "bodies",
+    "factions",  "conditions", "thoughts",  "skills",       "fluids",    "gases",
+    "tools",     "events",     "syndromes", "interactions", "plants"};
+static_assert(std::size(kKnownDirectories) == 17, "DefKind list drift");
 
 std::string relative_name(const fs::path& path, const fs::path& root) {
   const fs::path relative = path.lexically_relative(root);
@@ -86,43 +96,34 @@ void read_dependencies(const simdjson::dom::object& object, std::string_view fil
   }
 }
 
-// Каталог мода с data/, попавший в staging. Индекс в векторе совпадает с
-// префиксом файлов "m<index>__<name>.json" во временном корне.
+// Один источник staging: база или data/ одного мода.
 struct StagedSource {
-  const ModManifest* manifest = nullptr;
+  std::string mod;       // ModIssue.mod: id мода, "base" или "mod:<id>"
+  std::string file_root; // префикс исходного пути в ошибках ("", "data/", "<id>/data/")
+  std::string prefix;    // префикс имени staged-файла ("b__", "m0__")
+  fs::path root;         // корень с каталогами def'ов
+  std::string id;        // id мода; пустой для базы
 };
 
+// Переписывает ошибку DefLoader на исходный источник и путь. Staging-файл
+// имеет вид "<каталог>/<prefix><имя>.json".
 ModIssue remap_issue(const data::LoadIssue& issue, const std::vector<StagedSource>& sources) {
   ModIssue mapped;
   mapped.field = issue.field;
   mapped.message = issue.message;
 
-  // Формат staging-файла: "<каталог>/m<index>__<исходное имя>.json".
   const std::string& file = issue.file;
   const std::size_t slash = file.find('/');
   if (slash != std::string::npos) {
     const std::string_view name = std::string_view(file).substr(slash + 1);
-    if (name.size() > 2 && name.front() == 'm') {
-      const std::size_t separator = name.find("__", 1);
-      if (separator != std::string_view::npos) {
-        const std::string_view digits = name.substr(1, separator - 1);
-        bool numeric = !digits.empty();
-        std::size_t index = 0;
-        for (const char digit : digits) {
-          if (digit < '0' || digit > '9') {
-            numeric = false;
-            break;
-          }
-          index = (index * 10) + static_cast<std::size_t>(digit - '0');
-        }
-        if (numeric && index < sources.size()) {
-          const std::string& mod = sources[index].manifest->id;
-          mapped.mod = mod;
-          mapped.file =
-              mod + "/data/" + file.substr(0, slash + 1) + std::string(name.substr(separator + 2));
-          return mapped;
-        }
+    for (const StagedSource& source : sources) {
+      if (!name.starts_with(source.prefix) || name.size() == source.prefix.size()) {
+        continue;
       }
+      mapped.mod = source.mod;
+      mapped.file = source.file_root + file.substr(0, slash + 1) +
+                    std::string(name.substr(source.prefix.size()));
+      return mapped;
     }
   }
 
@@ -138,7 +139,7 @@ fs::path make_staging_root() {
          ("neon-mods-" + std::to_string(stamp) + "-" + std::to_string(unique));
 }
 
-// Временный корень живёт до конца load_into; удаление — best effort.
+// Временный корень живёт до конца загрузки; удаление — best effort.
 class StagingRoot {
 public:
   explicit StagingRoot(fs::path path) : path_(std::move(path)) {}
@@ -157,6 +158,127 @@ public:
 private:
   fs::path path_;
 };
+
+// Копирует *.json из известных каталогов всех источников в один staging-корень.
+// Имена файлов префиксуются, чтобы база и моды не перекрывались.
+bool stage_sources(const std::vector<StagedSource>& sources, const fs::path& staging,
+                   ModLoadResult& result) {
+  bool ok = true;
+
+  for (const StagedSource& source : sources) {
+    for (const std::string_view name : kKnownDirectories) {
+      const fs::path source_dir = source.root / std::string(name);
+      std::error_code error;
+      if (!fs::is_directory(source_dir, error)) {
+        continue;
+      }
+
+      std::vector<fs::path> files;
+      for (const fs::directory_entry& entry : fs::directory_iterator(source_dir, error)) {
+        if (!entry.is_regular_file(error)) {
+          continue;
+        }
+        if (entry.path().extension() != ".json") {
+          continue;
+        }
+        files.push_back(entry.path());
+      }
+      if (error) {
+        result.errors.push_back(ModIssue{source.mod, source.file_root + std::string(name), "",
+                                         "cannot list data directory: " + error.message()});
+        ok = false;
+        continue;
+      }
+      if (files.empty()) {
+        continue;
+      }
+      std::sort(files.begin(), files.end());
+
+      const fs::path destination_dir = staging / std::string(name);
+      fs::create_directories(destination_dir, error);
+      if (error) {
+        result.errors.push_back(ModIssue{source.mod, source.file_root + std::string(name), "",
+                                         "cannot stage directory: " + error.message()});
+        ok = false;
+        continue;
+      }
+
+      for (const fs::path& file : files) {
+        const fs::path destination = destination_dir / (source.prefix + file.filename().string());
+        fs::copy_file(file, destination, fs::copy_options::overwrite_existing, error);
+        if (error) {
+          result.errors.push_back(ModIssue{
+              source.mod, source.file_root + std::string(name) + "/" + file.filename().string(), "",
+              "cannot stage data file: " + error.message()});
+          ok = false;
+        }
+      }
+    }
+  }
+
+  return ok;
+}
+
+// Общий хвост load_into/load_with_base: staging -> один DefLoader::load ->
+// remap ошибок. `mod_order` задаёт публичный порядок модов (включая моды без
+// data/).
+ModLoadResult load_sources(const std::vector<StagedSource>& sources,
+                           const std::vector<std::string>& mod_order, RegistryStore& store,
+                           data::TagTable& tags, const ModLoadOptions& options) {
+  ModLoadResult result;
+  result.order = mod_order;
+  result.mods_loaded = mod_order.size();
+
+  // DefLoader заменяет набор целиком: непустой target означал бы молчаливую
+  // потерю уже загруженных дефов. Проверяем только финализированный набор:
+  // size() до finalize считает индексы и всегда 0.
+  if ((store.finalized() && store.size() != 0) || tags.size() != 0) {
+    result.errors.push_back(
+        ModIssue{"", "", "", "target registry is not empty: DefLoader replaces the def set"});
+    return result;
+  }
+
+  if (sources.empty()) {
+    return result; // грузить нечего; store/tags остаются пустыми
+  }
+
+  StagingRoot staging(make_staging_root());
+  {
+    std::error_code error;
+    fs::create_directories(staging.path(), error);
+    if (error) {
+      result.errors.push_back(ModIssue{"", staging.path().generic_string(), "",
+                                       "cannot create staging directory: " + error.message()});
+      return result;
+    }
+  }
+
+  if (!stage_sources(sources, staging.path(), result)) {
+    return result; // store/tags не тронуты
+  }
+
+  data::DefLoadOptions def_options;
+  def_options.fail_on_unresolved_reference = options.fail_on_unresolved_reference;
+
+  const data::DefLoader loader;
+  const data::LoadResult loaded = loader.load(staging.path(), store, tags, def_options);
+  for (const data::LoadIssue& issue : loaded.errors) {
+    result.errors.push_back(remap_issue(issue, sources));
+  }
+  for (const data::LoadIssue& issue : loaded.warnings) {
+    result.warnings.push_back(remap_issue(issue, sources));
+  }
+
+  if (loaded.ok()) {
+    result.defs_loaded = loaded.defs_loaded;
+    for (const StagedSource& source : sources) {
+      if (!source.id.empty()) {
+        ++result.data_dirs_loaded;
+      }
+    }
+  }
+  return result;
+}
 
 } // namespace
 
@@ -367,127 +489,23 @@ ModOrderResult ModLoader::resolve_order(const std::vector<ModManifest>& mods) {
 
 ModLoadResult ModLoader::load_into(const std::vector<ModManifest>& ordered, RegistryStore& store,
                                    data::TagTable& tags) {
-  ModLoadResult result;
-  result.order.reserve(ordered.size());
-  for (const ModManifest& mod : ordered) {
-    result.order.push_back(mod.id);
-  }
-  result.mods_loaded = ordered.size();
-
-  // DefLoader заменяет набор целиком: непустой target означал бы молчаливую
-  // потерю уже загруженных дефов. Проверяем только финализированный набор:
-  // size() до finalize считает индексы и всегда 0, поэтому незафинализированный
-  // store с дефами здесь неотличим от пустого.
-  if ((store.finalized() && store.size() != 0) || tags.size() != 0) {
-    result.errors.push_back(
-        ModIssue{"", "", "", "target registry is not empty: DefLoader replaces the def set"});
-    return result;
-  }
-
+  std::vector<std::string> order;
+  order.reserve(ordered.size());
   std::vector<StagedSource> sources;
-  for (const ModManifest& mod : ordered) {
+
+  for (std::size_t index = 0; index < ordered.size(); ++index) {
+    const ModManifest& mod = ordered[index];
+    order.push_back(mod.id);
+
     std::error_code error;
     if (mod.data_dir.empty() || !fs::is_directory(mod.data_dir, error)) {
       continue; // data/ необязателен
     }
-    sources.push_back(StagedSource{&mod});
-  }
-  if (sources.empty()) {
-    return result; // нечего грузить; store/tags остаются пустыми
+    sources.push_back(StagedSource{mod.id, mod.id + "/data/", "m" + std::to_string(index) + "__",
+                                   mod.data_dir, mod.id});
   }
 
-  StagingRoot staging(make_staging_root());
-  {
-    std::error_code error;
-    fs::create_directories(staging.path(), error);
-    if (error) {
-      result.errors.push_back(ModIssue{"", staging.path().generic_string(), "",
-                                       "cannot create staging directory: " + error.message()});
-      return result;
-    }
-  }
-
-  bool staged = true;
-  for (std::size_t source_index = 0; source_index < sources.size(); ++source_index) {
-    const ModManifest& manifest = *sources[source_index].manifest;
-
-    std::error_code error;
-    std::vector<fs::path> subdirectories;
-    for (const fs::directory_entry& entry : fs::directory_iterator(manifest.data_dir, error)) {
-      if (entry.is_directory(error)) {
-        subdirectories.push_back(entry.path());
-      }
-    }
-    if (error) {
-      result.errors.push_back(ModIssue{manifest.id, manifest.data_dir.generic_string(), "",
-                                       "cannot list data directory: " + error.message()});
-      staged = false;
-      continue;
-    }
-    std::sort(subdirectories.begin(), subdirectories.end());
-
-    for (const fs::path& subdirectory : subdirectories) {
-      std::vector<fs::path> files;
-      for (const fs::directory_entry& entry : fs::directory_iterator(subdirectory, error)) {
-        if (!entry.is_regular_file(error)) {
-          continue;
-        }
-        if (entry.path().extension() != ".json") {
-          continue;
-        }
-        files.push_back(entry.path());
-      }
-      if (error) {
-        result.errors.push_back(ModIssue{manifest.id, subdirectory.generic_string(), "",
-                                         "cannot list data directory: " + error.message()});
-        staged = false;
-        continue;
-      }
-      if (files.empty()) {
-        continue;
-      }
-      std::sort(files.begin(), files.end());
-
-      const fs::path destination_dir = staging.path() / subdirectory.filename();
-      fs::create_directories(destination_dir, error);
-      if (error) {
-        result.errors.push_back(ModIssue{manifest.id, subdirectory.generic_string(), "",
-                                         "cannot stage directory: " + error.message()});
-        staged = false;
-        continue;
-      }
-
-      const std::string prefix = "m" + std::to_string(source_index) + "__";
-      for (const fs::path& file : files) {
-        const fs::path destination = destination_dir / (prefix + file.filename().generic_string());
-        fs::copy_file(file, destination, fs::copy_options::overwrite_existing, error);
-        if (error) {
-          result.errors.push_back(ModIssue{manifest.id, file.generic_string(), "",
-                                           "cannot stage data file: " + error.message()});
-          staged = false;
-        }
-      }
-    }
-  }
-
-  if (!staged) {
-    return result; // store/tags не тронуты
-  }
-
-  const data::DefLoader loader;
-  const data::LoadResult loaded = loader.load(staging.path(), store, tags);
-  for (const data::LoadIssue& issue : loaded.errors) {
-    result.errors.push_back(remap_issue(issue, sources));
-  }
-  for (const data::LoadIssue& issue : loaded.warnings) {
-    result.warnings.push_back(remap_issue(issue, sources));
-  }
-
-  if (loaded.ok()) {
-    result.data_dirs_loaded = sources.size();
-    result.defs_loaded = loaded.defs_loaded;
-  }
-  return result;
+  return load_sources(sources, order, store, tags, ModLoadOptions{});
 }
 
 ModLoadResult ModLoader::load_all(const fs::path& mods_root, RegistryStore& store,
@@ -507,6 +525,53 @@ ModLoadResult ModLoader::load_all(const fs::path& mods_root, RegistryStore& stor
   }
 
   return load_into(order.ordered, store, tags);
+}
+
+ModLoadResult ModLoader::load_with_base(const fs::path& base_data_root, const fs::path& mods_root,
+                                        RegistryStore& store, data::TagTable& tags,
+                                        const Options& options) {
+  const ModDiscoverResult discovered = discover(mods_root);
+  if (!discovered.ok()) {
+    ModLoadResult result;
+    result.errors = discovered.errors;
+    return result;
+  }
+
+  const ModOrderResult order = resolve_order(discovered.mods);
+  if (!order.ok()) {
+    ModLoadResult result;
+    result.errors = order.errors;
+    return result;
+  }
+
+  std::vector<StagedSource> sources;
+
+  if (!base_data_root.empty()) {
+    std::error_code error;
+    if (!fs::is_directory(base_data_root, error)) {
+      ModLoadResult result;
+      result.errors.push_back(ModIssue{"base", base_data_root.generic_string(), "",
+                                       "base data root is not a directory"});
+      return result;
+    }
+    sources.push_back(StagedSource{"base", "", "b__", base_data_root, ""});
+  }
+
+  std::vector<std::string> mod_order;
+  mod_order.reserve(order.ordered.size());
+  for (std::size_t index = 0; index < order.ordered.size(); ++index) {
+    const ModManifest& mod = order.ordered[index];
+    mod_order.push_back(mod.id);
+
+    std::error_code error;
+    if (mod.data_dir.empty() || !fs::is_directory(mod.data_dir, error)) {
+      continue; // data/ необязателен
+    }
+    sources.push_back(StagedSource{"mod:" + mod.id, "data/", "m" + std::to_string(index) + "__",
+                                   mod.data_dir, mod.id});
+  }
+
+  return load_sources(sources, mod_order, store, tags, options);
 }
 
 } // namespace nd::modding

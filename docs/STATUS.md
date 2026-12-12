@@ -42,7 +42,7 @@ ctest --test-dir build/check --output-on-failure
 
 ## Известные ограничения
 
-1. **Modding** готов: Lua 5.4 sandbox, JSON-манифесты/зависимости, staging-загрузка; нужен merge модов поверх базы.
+1. **Modding** готов: Lua 5.4 sandbox, JSON-манифесты/зависимости, staging-загрузка; merge модов поверх базы реализован (`load_with_base`).
 2. **ML-клиент** готов, но не подключён к UI-настройкам.
 3. **Контент skills**: 40 дефов (все 38 из SPEC + 2 legacy) в SPEC; остальные добавляются content-задачей.
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,

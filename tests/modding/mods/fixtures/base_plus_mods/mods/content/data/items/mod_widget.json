@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:mod_widget",
+  "name_key": "item.mod_widget",
+  "desc_key": "item.mod_widget.desc",
+  "category": "component",
+  "mass_kg": 0.5,
+  "volume_l": 0.2,
+  "stack_max": 30,
+  "tags": ["tag:metal"]
+}

@@ -11,7 +11,10 @@
 //   * load_all: def'ы обоих модов попадают в Registry (порядок и накопление);
 //   * load_all: битый JSON в data/ мода -> ошибка с id мода, store не тронут;
 //   * нет модов / нет каталога -> пустой результат без падения;
-//   * непустой target store -> ошибка, store не меняется.
+//   * непустой target store -> ошибка, store не меняется;
+//   * load_with_base: база + моды одним проходом (material + item'ы),
+//     порядок, только база, дубль id, битый data/ мода, отсутствующий base,
+//     пустой base (только моды).
 //
 // Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 // иначе встроенный mini-раннер.
@@ -199,6 +202,116 @@ TEST_CASE("load_all: нет модов — пустой результат бе�
   CHECK(result.mods_loaded == 0);
   CHECK(result.defs_loaded == 0);
   CHECK(store.size() == 0);
+}
+
+TEST_CASE("load_with_base: база + моды одним проходом", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result = ModLoader::load_with_base(fixture("base_plus_mods/base"),
+                                                fixture("base_plus_mods/mods"), store, tags);
+
+  REQUIRE(result.ok());
+  REQUIRE(result.order.size() == 2);
+  CHECK(result.order[0] == "content");
+  CHECK(result.order[1] == "extension");
+  CHECK(result.mods_loaded == 2);
+  CHECK(result.data_dirs_loaded == 2);
+  CHECK(result.defs_loaded == 3); // material:steel + два item'а
+
+  const nd::Registry registry = store.view();
+  CHECK(registry.find("material:steel") != kInvalidDef);
+  CHECK(registry.find("item:mod_widget") != kInvalidDef);
+  CHECK(registry.find("item:ext_widget") != kInvalidDef);
+  CHECK(store.size(DefKind::Material) == 1);
+  CHECK(store.size(DefKind::Item) == 2);
+  CHECK(tags.find("tag:structural") != TagTable::kNoTag);
+}
+
+TEST_CASE("load_with_base: только база без модов", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result =
+      ModLoader::load_with_base(fixture("base_plus_mods/base"), fixture("empty/mods"), store, tags);
+
+  REQUIRE(result.ok());
+  CHECK(result.order.empty());
+  CHECK(result.mods_loaded == 0);
+  CHECK(result.defs_loaded == 1);
+  CHECK(store.view().find("material:steel") != kInvalidDef);
+}
+
+TEST_CASE("load_with_base: дубликат id база/мод — ошибка", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result = ModLoader::load_with_base(fixture("base_mod_duplicate/base"),
+                                                fixture("base_mod_duplicate/mods"), store, tags);
+
+  REQUIRE_FALSE(result.ok());
+  CHECK(any_message_contains(result.errors, "duplicate id"));
+  CHECK(std::any_of(result.errors.begin(), result.errors.end(), [](const ModIssue& issue) {
+    return issue.mod == "mod:dup" && issue.file == "data/items/base_widget.json";
+  }));
+  CHECK(store.size() == 0); // store не тронут
+}
+
+TEST_CASE("load_with_base: битый data/ мода — ошибка с id мода", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result = ModLoader::load_with_base(fixture("base_mod_bad_def/base"),
+                                                fixture("base_mod_bad_def/mods"), store, tags);
+
+  REQUIRE_FALSE(result.ok());
+  REQUIRE_FALSE(result.errors.empty());
+  CHECK(result.errors[0].mod == "mod:broken");
+  CHECK(any_message_contains(result.errors, "invalid JSON"));
+  CHECK(result.errors[0].file == "data/items/unfinished.json");
+  CHECK(store.size() == 0); // база тоже не загружена: набор атомарный
+}
+
+TEST_CASE("load_with_base: битый файл базы — ошибка с меткой base", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result =
+      ModLoader::load_with_base(fixture("base_bad_def/base"), fixture("empty/mods"), store, tags);
+
+  REQUIRE_FALSE(result.ok());
+  REQUIRE_FALSE(result.errors.empty());
+  CHECK(result.errors[0].mod == "base");
+  CHECK(result.errors[0].file == "items/broken.json");
+  CHECK(any_message_contains(result.errors, "invalid JSON"));
+  CHECK(store.size() == 0);
+}
+
+TEST_CASE("load_with_base: отсутствующий base — ошибка", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result =
+      ModLoader::load_with_base(fixture("no_such_base"), fixture("two_mods/mods"), store, tags);
+
+  REQUIRE_FALSE(result.ok());
+  REQUIRE_FALSE(result.errors.empty());
+  CHECK(result.errors[0].mod == "base");
+  CHECK(any_message_contains(result.errors, "not a directory"));
+  CHECK(store.size() == 0);
+}
+
+TEST_CASE("load_with_base: пустой base — только моды", "[modding][mods]") {
+  RegistryStore store;
+  TagTable tags;
+
+  const auto result = ModLoader::load_with_base(fs::path{}, fixture("two_mods/mods"), store, tags);
+
+  REQUIRE(result.ok());
+  CHECK(result.order.size() == 2);
+  CHECK(result.defs_loaded == 2);
+  CHECK(store.view().find("item:base_widget") != kInvalidDef);
+  CHECK(store.view().find("item:ext_widget") != kInvalidDef);
 }
 
 TEST_CASE("load_into: непустой target store — ошибка, store не меняется", "[modding][mods]") {
