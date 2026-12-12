@@ -85,12 +85,12 @@ WIP: один агент — одна задача. Батч — не больш
 | M5-NEEDS-01 | Потребности/стресс | done | m5-wave-1 | `src/sim/needs/**` |
 | M5-REL-01 | Отношения | done | m5-wave-1 | `src/sim/relations/**` |
 | M5-AI-01 | Utility AI | in_progress | m5-wave-2 | `src/sim/ai/**` |
-| M5-SKILLS-01 | Навыки | in_progress | m5-wave-2 | `src/sim/skills/**` |
+| M5-SKILLS-01 | Навыки | done | m5-wave-2 | `src/sim/skills/**` |
 
 ## Этап 6 — Промышленность (начало)
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| M6-BELT-01 | Конвейеры | in_progress | m6-wave-1 | `src/industry/belts/**` |
-| M6-POWER-01 | Энергосеть | in_progress | m6-wave-1 | `src/industry/power/**` |
-| M6-FLUIDS-01 | Трубы | in_progress | m6-wave-1 | `src/industry/fluids/**` |
+| M6-BELT-01 | Конвейеры | done | m6-wave-1 | `src/industry/belts/**` |
+| M6-POWER-01 | Энергосеть | done | m6-wave-1 | `src/industry/power/**` |
+| M6-FLUIDS-01 | Трубы | done | m6-wave-1 | `src/industry/fluids/**` |
