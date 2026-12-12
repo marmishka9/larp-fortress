@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:base_widget",
+  "name_key": "item.base_widget",
+  "desc_key": "item.base_widget.desc",
+  "category": "component",
+  "mass_kg": 0.4,
+  "volume_l": 0.2,
+  "stack_max": 20,
+  "tags": ["tag:metal"]
+}
