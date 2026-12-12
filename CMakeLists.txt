@@ -175,6 +175,16 @@ else()
     message(STATUS "neon: tools отключены (NEON_BUILD_TOOLS=OFF)")
 endif()
 
+# --- мост GDExtension <- модули -------------------------------------------
+# src/main.cpp — точка сборки расширения (M8-UI-01): демо-мир (world +
+# worldgen_site), ASCII-кадр (render_glyph) и сейв тайлов (save_world).
+# Линковка стоит здесь, а не рядом с add_library(neon_depths), потому что цели
+# модулей объявлены ниже (src/*/CMakeLists.txt): до этого момента CMake принял
+# бы их за имена внешних библиотек.
+if(NEON_BUILD_GODOT)
+    target_link_libraries(neon_depths PRIVATE world worldgen_site render_glyph save_world)
+endif()
+
 # --- сводка ---------------------------------------------------------------
 message(STATUS "neon: build type   = ${CMAKE_BUILD_TYPE}")
 if(NEON_BUILD_GODOT)

@@ -1,0 +1,129 @@
+extends Control
+## ASCII-вид «Глубины»: кадр из C++ рисуется моноширинным шрифтом (M8-UI-01).
+##
+## Зона: godot/ui/** . Здесь только кэш для отображения и ввод; игровое
+## состояние живёт в NeonDepths (C++), см. docs/ARCHITECTURE.md §12.
+##
+## Управление:
+##   D       — копать в центре кадра (camera_x/camera_y из статуса, текущий z)
+##   Space   — пауза
+##   + / -   — скорость симуляции
+##   S / L   — сохранить / загрузить мир (user://neon_depths_demo.ndw)
+##   [ / ]   — срез по z (вниз / вверх)
+
+const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
+const FONT_SIZE := 18
+const MIN_COLUMNS := 40
+const MAX_COLUMNS := 160
+const MIN_ROWS := 15
+const MAX_ROWS := 60
+
+## Размер кадра в глифах (пересчитывается по размеру виджета и метрикам шрифта).
+var columns: int = 80
+var rows: int = 25
+## Срез z, который рисуется. Верхнюю границу зажимает main.gd по world_z.
+var slice_z: int = 20
+
+var _sim: NeonDepths = null
+var _host: Node = null
+var _frame_label: RichTextLabel = null
+var _status_label: Label = null
+var _mono_font: SystemFont = null
+
+
+func _ready() -> void:
+	# Моноширинный шрифт нужен, чтобы сетка глифов не «поехала». SystemFont
+	# берёт первый найденный из списка; пропорциональный fallback испортил бы
+	# выравнивание, поэтому список начинается с моноширинных семейств.
+	_mono_font = SystemFont.new()
+	_mono_font.font_names = PackedStringArray(FONT_NAMES)
+
+	_frame_label = get_node_or_null("Frame") as RichTextLabel
+	_status_label = get_node_or_null("Status") as Label
+	if _frame_label != null:
+		_frame_label.add_theme_font_override("normal_font", _mono_font)
+		_frame_label.add_theme_font_size_override("normal_font_size", FONT_SIZE)
+		_frame_label.text = ""
+	if _status_label != null:
+		_status_label.add_theme_font_override("font", _mono_font)
+		_status_label.add_theme_font_size_override("font_size", FONT_SIZE)
+
+	resized.connect(_on_resized)
+	_recompute_grid()
+
+
+## Связывает вид с мостом C++ и хостом (main.gd), который владеет паузой,
+## скоростью и счётчиком накопленных тиков.
+func setup(sim: NeonDepths, host: Node) -> void:
+	_sim = sim
+	_host = host
+	_recompute_grid()
+
+
+func draw_frame(bbcode: String) -> void:
+	if _frame_label != null:
+		_frame_label.text = bbcode
+
+
+func set_status(text: String) -> void:
+	if _status_label != null:
+		_status_label.text = text
+
+
+func _on_resized() -> void:
+	_recompute_grid()
+	if _host != null:
+		_host.request_frame()
+
+
+## Сколько глифов влезает в область кадра при текущем размере окна и шрифте.
+func _recompute_grid() -> void:
+	if _frame_label == null or _mono_font == null:
+		return
+	var advance: float = _mono_font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	var line_height: float = _mono_font.get_height(FONT_SIZE)
+	var area: Vector2 = _frame_label.size
+	if advance <= 0.0 or line_height <= 0.0 or area.x <= 0.0 or area.y <= 0.0:
+		return
+	# Один столбец про запас: RichTextLabel добавляет внутренние отступы и
+	# перенос последнего символа строки ломает сетку.
+	columns = clampi(int(floor(area.x / advance)) - 1, MIN_COLUMNS, MAX_COLUMNS)
+	rows = clampi(int(floor(area.y / line_height)), MIN_ROWS, MAX_ROWS)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _sim == null or _host == null or not (event is InputEventKey):
+		return
+	var key := event as InputEventKey
+	if key == null or not key.pressed or key.echo:
+		return
+	match key.keycode:
+		KEY_D:
+			_dig()
+		KEY_SPACE:
+			_host.toggle_pause()
+		KEY_EQUAL, KEY_KP_ADD:
+			_host.change_speed(1)
+		KEY_MINUS, KEY_KP_SUBTRACT:
+			_host.change_speed(-1)
+		KEY_S:
+			_host.save_demo()
+		KEY_L:
+			_host.load_demo()
+		KEY_BRACKETLEFT:
+			_shift_slice(-1)
+		KEY_BRACKETRIGHT:
+			_shift_slice(1)
+
+
+func _dig() -> void:
+	var status: Dictionary = _sim.get_status()
+	var dug: bool = _sim.dig(int(status["camera_x"]), int(status["camera_y"]), slice_z)
+	if not dug:
+		print("[demo] dig at z=%d: nothing to dig" % slice_z)
+	_host.request_frame()
+
+
+func _shift_slice(step: int) -> void:
+	slice_z = max(0, slice_z + step)
+	_host.request_frame()
