@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "material:steel",
+  "name_key": "material.steel",
+  "density_kg_m3": 7850,
+  "hardness": 150,
+  "tensile_yield_pa": 250000000,
+  "compressive_yield_pa": 250000000,
+  "shear_yield_pa": 150000000,
+  "melting_k": 1811,
+  "boiling_k": 3134,
+  "ignition_k": 0,
+  "conductivity_w_mk": 50,
+  "electrical_conductivity": 6000000,
+  "specific_heat_j_kgk": 490,
+  "value": 12,
+  "color": "#9aa4ad",
+  "tags": ["tag:metal", "tag:conductive"]
+}

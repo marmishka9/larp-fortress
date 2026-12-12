@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "item:rifle_ak",
+  "name_key": "item.rifle_ak",
+  "category": "weapon",
+  "mass_kg": 3.8,
+  "volume_l": 6.0,
+  "stack_max": 1,
+  "max_durability": 1200,
+  "tags": ["tag:firearm", "tag:rifle"],
+  "weapon": {
+    "damage": 34,
+    "penetration": 0.62,
+    "accuracy": 0.78,
+    "range_m": 350,
+    "fire_rate": 10,
+    "magazine": 30,
+    "ammo": "ammo:762x39"
+  }
+}

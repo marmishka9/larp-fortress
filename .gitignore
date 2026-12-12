@@ -1,0 +1,13 @@
+build/
+.godot/
+*.o
+*.obj
+*.dylib
+*.so
+*.dll
+*.lib
+*.a
+bench/results/
+.cache/
+.DS_Store
+*.log

@@ -1,0 +1,275 @@
+# Этап 0 — Агентная фабрика.
+# Цель: сделать параллельную разработку безопасной и обязательной.
+# Код игры не пишется до прохождения гейта этапа.
+
+milestone: M0
+name: "Агентная фабрика"
+gate:
+  - "scripts/ci.sh зелёный на чистом клоне"
+  - "hello-world GDExtension грузится в Godot 4.7.2"
+  - "контракты v0 компилируются"
+  - "JSON-схемы валидируют примеры"
+  - "baseline и zone-diff проверены"
+  - "dry-run: 3 кодера, зоны не пересеклись, диффы атрибутированы"
+  - "reviewer и critic подтвердили протокол"
+
+waves:
+  - name: "wave-0-init"
+    parallel: 1
+    tasks: [T0.1]
+  - name: "wave-1-protocol"
+    parallel: 4
+    tasks: [T0.2, T0.3, T0.4, T0.5]
+  - name: "wave-2-build"
+    parallel: 2
+    tasks: [T0.6, T0.8]
+  - name: "wave-3-stubs"
+    parallel: 3
+    tasks: [T0.7, T0.9, T0.10]
+  - name: "wave-4-tests"
+    parallel: 1
+    tasks: [T0.11]
+  - name: "wave-5-dryrun"
+    parallel: 3
+    tasks: [T0.12]
+
+tasks:
+  - id: T0.1
+    milestone: M0
+    title: "Скелет репозитория и git"
+    goal: "Каталоги, .gitignore, лицензия-заглушка, первый коммит, ветка main"
+    zone:
+      - ".gitignore"
+      - "README.md"
+      - "LICENSE"
+      - "docs/"
+      - "src/"
+      - "tests/"
+      - "tools/"
+      - "data/"
+      - "godot/"
+      - "mods/"
+    contracts: []
+    depends_on: []
+    parallel_safe: false
+    reason: "Инициализация репозитория должна завершиться до любых параллельных задач"
+    checks:
+      build: "git status --porcelain"
+      test: "test -d src && test -d docs && test -d tasks"
+    acceptance:
+      - "git-репозиторий инициализирован, main существует"
+      - "каталоги созданы"
+      - ".gitignore исключает build/, .godot/, *.o, bench/results/"
+    report: "AGENTS.md §10"
+
+  - id: T0.2
+    milestone: M0
+    title: "Протокол AGENTS.md"
+    goal: "Зафиксировать зоны, батчи, контракты, DoD, откат, формат отчёта"
+    zone:
+      - "AGENTS.md"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "test -s AGENTS.md"
+      test: "grep -q 'Параллельность обязательна' AGENTS.md"
+    acceptance:
+      - "есть роли, зоны, протокол батча, DoD, запреты, формат отчёта"
+      - "правило обязательной параллельности сформулировано"
+    report: "AGENTS.md §10"
+
+  - id: T0.3
+    milestone: M0
+    title: "Определения агентов"
+    goal: "Создать orchestrator, architect, coder, content, tester, perf, reviewer, critic, integrator"
+    zone:
+      - ".opencode/agents/**"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "ls .opencode/agents/*.md | wc -l"
+      test: "grep -L 'mode:' .opencode/agents/*.md"
+    acceptance:
+      - "9 файлов агентов с frontmatter V2"
+      - "у каждого описан режим, права, зона, формат отчёта"
+    report: "AGENTS.md §10"
+
+  - id: T0.4
+    milestone: M0
+    title: "Схема задач, доска, шаблон батча"
+    goal: "tasks/schema.yaml, board.md, batches/_template.md, примеры"
+    zone:
+      - "tasks/**"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "test -s tasks/schema.yaml"
+      test: "test -s tasks/board.md && test -s tasks/batches/_template.md"
+    acceptance:
+      - "схема валидирует примеры M0"
+      - "доска со статусами"
+      - "шаблон батча с baseline, зонами, проверками"
+    report: "AGENTS.md §10"
+
+  - id: T0.5
+    milestone: M0
+    title: "Скрипты разработки"
+    goal: "baseline, check-zone, zone-diff, bench, ci, validate-data"
+    zone:
+      - "scripts/**"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "shellcheck scripts/*.sh || true"
+      test: "bash -n scripts/*.sh"
+    acceptance:
+      - "baseline делает снимок и пишет путь"
+      - "zone-diff показывает файлы новее маркера и git status"
+      - "ci запускает формат, сборку, тесты"
+    report: "AGENTS.md §10"
+
+  - id: T0.6
+    milestone: M0
+    title: "Сборка и hello-world GDExtension"
+    goal: "CMake + godot-cpp + минимальный класс, загружаемый в Godot 4.7.2"
+    zone:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "cmake/**"
+      - "src/main.cpp"
+      - "godot/project.godot"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "cmake --preset debug && cmake --build build/debug"
+      test: "godot --headless --path godot --quit"
+    acceptance:
+      - "Release и Debug собираются"
+      - "Godot видит расширение"
+      - "ccache используется"
+    report: "AGENTS.md §10"
+
+  - id: T0.7
+    milestone: M0
+    title: "CI на трёх ОС"
+    goal: "GitHub Actions: macOS arm64, Linux x86_64, Windows x86_64"
+    zone:
+      - ".github/**"
+    contracts: []
+    depends_on: [T0.6]
+    parallel_safe: true
+    checks:
+      build: "yamllint .github/workflows/*.yml || true"
+      test: "test -s .github/workflows/ci.yml"
+    acceptance:
+      - "CI собирает и гоняет тесты"
+      - "кеш зависимостей"
+      - "статус в README"
+    report: "AGENTS.md §10"
+
+  - id: T0.8
+    milestone: M0
+    title: "Контракты v0 и JSON-схемы"
+    goal: "14 заголовков контрактов и схемы material/item/recipe/machine/creature/faction/body/task/ml"
+    zone:
+      - "include/contracts/**"
+      - "data/schema/**"
+      - "docs/CONTRACTS.md"
+    contracts: []
+    depends_on: [T0.1]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/debug --target contracts"
+      test: "scripts/validate-data.sh data/examples || true"
+    acceptance:
+      - "каждый заголовок компилируется отдельно"
+      - "схемы валидируют примеры"
+      - "docs/CONTRACTS.md соответствует заголовкам"
+    report: "AGENTS.md §10"
+
+  - id: T0.9
+    milestone: M0
+    title: "Заглушки реализаций и цели по зонам"
+    goal: "Каждый модуль собирается отдельной целью; заглушки возвращают TODO"
+    zone:
+      - "src/**"
+      - "CMakeLists.txt"
+    contracts:
+      - "include/contracts/**"
+    depends_on: [T0.6, T0.8]
+    parallel_safe: false
+    reason: "Нужны одновременно сборочный скелет T0.6 и контракты T0.8"
+    checks:
+      build: "cmake --build build/debug"
+      test: "ctest --test-dir build/debug"
+    acceptance:
+      - "14 целей собираются"
+      - "заглушки не падают при вызове"
+      - "ASan-сборка пустая"
+    report: "AGENTS.md §10"
+
+  - id: T0.10
+    milestone: M0
+    title: "Headless-бенч: каркас"
+    goal: "Сцены, метрики p50/p95, RSS, JSON/CSV, бюджет-ассерты"
+    zone:
+      - "tools/bench/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.6]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/debug --target bench"
+      test: "./build/debug/bin/bench --scene smoke --ticks 10"
+    acceptance:
+      - "сцена smoke проходит"
+      - "пишет CSV и JSON"
+      - "падает при превышении бюджета"
+    report: "AGENTS.md §10"
+
+  - id: T0.11
+    milestone: M0
+    title: "Тестовый каркас и golden-заглушка"
+    goal: "Catch2, unit-тест контрактов, golden-сценарий с инвариантами"
+    zone:
+      - "tests/**"
+    contracts:
+      - "include/contracts/**"
+    depends_on: [T0.9]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/debug --target tests"
+      test: "ctest --test-dir build/debug --output-on-failure"
+    acceptance:
+      - "ctest зелёный"
+      - "golden-сценарий детерминирован по сиду"
+      - "есть тест невалидного дефа"
+    report: "AGENTS.md §10"
+
+  - id: T0.12
+    milestone: M0
+    title: "Dry-run агентной фабрики"
+    goal: "Одна маленькая фича, 3 параллельных кодера, baseline, диффы, ревью"
+    zone:
+      - "src/dryrun/**"
+      - "tests/dryrun/**"
+      - "tasks/dryrun/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.2, T0.3, T0.4, T0.5, T0.7, T0.9, T0.10, T0.11]
+    parallel_safe: false
+    reason: "Это проверка процесса; запускается после готовности всей фабрики"
+    checks:
+      build: "cmake --build build/debug --target dryrun"
+      test: "ctest --test-dir build/debug -R dryrun"
+    acceptance:
+      - "три зоны dryrun/a, dryrun/b, dryrun/c не пересеклись"
+      - "baseline и zone-diff сработали"
+      - "reviewer нашёл 0 нарушений зон"
+      - "батч закрыт по протоколу"
+    report: "AGENTS.md §10"
