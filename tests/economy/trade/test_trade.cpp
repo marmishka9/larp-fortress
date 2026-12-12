@@ -116,8 +116,7 @@ TEST_CASE("economy_trade: caravan spawns, ETA falls, arrives with cargo", "[econ
   REQUIRE_FALSE(system.add_cargo(full, make_stack(1, 1))); // уже полон
 }
 
-TEST_CASE("economy_trade: arrival values cargo and completes linked delivery",
-          "[economy_trade]") {
+TEST_CASE("economy_trade: arrival values cargo and completes linked delivery", "[economy_trade]") {
   TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
 
   TradeContract delivery;
@@ -155,8 +154,7 @@ TEST_CASE("economy_trade: arrival values cargo and completes linked delivery",
   REQUIRE(close(system.reputation(4), 0.25f));
 }
 
-TEST_CASE("economy_trade: contract fails on deadline with reputation penalty",
-          "[economy_trade]") {
+TEST_CASE("economy_trade: contract fails on deadline with reputation penalty", "[economy_trade]") {
   TradeSystem system;
 
   TradeContract purchase;
@@ -183,8 +181,7 @@ TEST_CASE("economy_trade: contract fails on deadline with reputation penalty",
   REQUIRE_FALSE(system.claim(id, &reward));
 }
 
-TEST_CASE("economy_trade: guards deter robbery, unguarded caravans get robbed",
-          "[economy_trade]") {
+TEST_CASE("economy_trade: guards deter robbery, unguarded caravans get robbed", "[economy_trade]") {
   // Без охраны: 10 вьючных караванов и высокий базовый шанс — грабят.
   TradeSystem raided(TradeSystem::Config{0.9f, 0.95f});
   raided.set_seed(1234);
@@ -220,7 +217,8 @@ TEST_CASE("economy_trade: guards deter robbery, unguarded caravans get robbed",
   // Бронированные с полным комплектом охраны не грабятся.
   TradeSystem safeguarded(TradeSystem::Config{0.9f, 0.95f});
   safeguarded.set_seed(99);
-  const std::uint32_t armored = safeguarded.spawn_caravan(CaravanKind::Armored, 2, make_route(1000), 0);
+  const std::uint32_t armored =
+      safeguarded.spawn_caravan(CaravanKind::Armored, 2, make_route(1000), 0);
   REQUIRE(safeguarded.robbery_chance(*safeguarded.caravan(armored)) == 0.0f);
   for (int day = 1; day <= 20; ++day) {
     safeguarded.advance_day(static_cast<nd::Tick>(day) * trade::kTradeTicksPerDay);
@@ -291,9 +289,8 @@ TEST_CASE("economy_trade: repeated construction releases state (RAII)", "[econom
     system.set_seed(static_cast<std::uint64_t>(i));
 
     const nd::Tick now = static_cast<nd::Tick>(i) * trade::kTradeTicksPerDay;
-    const std::uint32_t caravan_id =
-        system.spawn_caravan(CaravanKind::Freight, static_cast<nd::FactionId>(i % 5), make_route(1),
-                             now);
+    const std::uint32_t caravan_id = system.spawn_caravan(
+        CaravanKind::Freight, static_cast<nd::FactionId>(i % 5), make_route(1), now);
     REQUIRE(system.add_cargo(caravan_id, make_stack(3, 2)));
 
     TradeContract contract;

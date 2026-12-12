@@ -177,8 +177,8 @@ float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {
   if (profile.guard_required == 0 || caravan.guard >= profile.guard_required) {
     return 0.0f;
   }
-  const float openness = 1.0f - static_cast<float>(caravan.guard) /
-                                   static_cast<float>(profile.guard_required);
+  const float openness =
+      1.0f - static_cast<float>(caravan.guard) / static_cast<float>(profile.guard_required);
   float chance = config_.robbery_base * profile.risk_factor * openness;
   if (chance < 0.0f) {
     chance = 0.0f;

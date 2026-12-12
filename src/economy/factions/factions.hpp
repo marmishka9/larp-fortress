@@ -53,11 +53,11 @@ enum class DiplomaticStatus : std::uint8_t {
 
 // Дипломатическое действие игрока по отношению к фракции.
 enum class FactionAction : std::uint8_t {
-  Contact = 0,        // контакт: небольшой рост репутации
-  Trade = 1,          // торговля: репутация и богатство фракции
+  Contact = 0,         // контакт: небольшой рост репутации
+  Trade = 1,           // торговля: репутация и богатство фракции
   ProposeAlliance = 2, // союз: нужен высокий порог репутации
-  DeclareWar = 3,     // война: репутация падает до минимума
-  MakePeace = 4,      // мир: нужна репутация не ниже порога
+  DeclareWar = 3,      // война: репутация падает до минимума
+  MakePeace = 4,       // мир: нужна репутация не ниже порога
   Count = 5,
 };
 
@@ -71,7 +71,7 @@ enum class FactionEventKind : std::uint8_t {
   Migration = 4, // мирная миграция между дружественными фракциями
   Refugees = 5,  // беженцы из зоны войны
   Famine = 6,
-  Raid = 7,      // налёт на фракцию, воюющую с игроком
+  Raid = 7, // налёт на фракцию, воюющую с игроком
   PlayerPeace = 8,
   Count = 9,
 };
@@ -79,7 +79,7 @@ enum class FactionEventKind : std::uint8_t {
 struct FactionEvent {
   FactionEventKind kind = FactionEventKind::WarDeclared;
   FactionId a = 0;
-  FactionId b = 0; // 0 = вторая сторона отсутствует (игрок/одностороннее)
+  FactionId b = 0;        // 0 = вторая сторона отсутствует (игрок/одностороннее)
   std::int32_t value = 0; // величина (люди/урон), смысл зависит от kind
 };
 
@@ -103,7 +103,7 @@ struct PlayerStanding {
 // trade, diplomacy, ethics/values/positions) фиксируются в add() и дальше не
 // зависят от времени жизни дефа.
 struct FactionState {
-  FactionId id = 0;  // FactionId = DefId фракции, 1..N, 0 = «нет»
+  FactionId id = 0; // FactionId = DefId фракции, 1..N, 0 = «нет»
   DefId def_id = 0;
 
   float aggression = 0.0f; // эффективная, 0..1
@@ -136,16 +136,16 @@ struct ActionResult {
 // --- Пороги и коэффициенты модели (единый источник истины) -----------------
 inline constexpr int kAttitudeMin = -100;
 inline constexpr int kAttitudeMax = 100;
-inline constexpr int kWarAttitude = -60;        // при <= — возможна война
-inline constexpr int kAllianceAttitude = 60;    // при >= — возможен союз
-inline constexpr int kAllianceBreakAttitude = 10; // ниже — союз распадается
-inline constexpr float kWarAggression = 0.5f;   // порог агрессии для войны
-inline constexpr float kAllianceTrade = 0.2f;   // минимум trade для союза
-inline constexpr int kMaxAttitudeStep = 4;      // шаг дрейфа отношений за день
-inline constexpr int kPostWarAttitude = -20;    // пол отношений после мира
-inline constexpr std::uint16_t kStartTruceDays = 30; // перемирие после мира
-inline constexpr std::uint16_t kWarMaxDays = 90;     // истощение войны
-inline constexpr std::uint16_t kRefugeeIntervalDays = 10; // беженцы раз в N дней
+inline constexpr int kWarAttitude = -60;                    // при <= — возможна война
+inline constexpr int kAllianceAttitude = 60;                // при >= — возможен союз
+inline constexpr int kAllianceBreakAttitude = 10;           // ниже — союз распадается
+inline constexpr float kWarAggression = 0.5f;               // порог агрессии для войны
+inline constexpr float kAllianceTrade = 0.2f;               // минимум trade для союза
+inline constexpr int kMaxAttitudeStep = 4;                  // шаг дрейфа отношений за день
+inline constexpr int kPostWarAttitude = -20;                // пол отношений после мира
+inline constexpr std::uint16_t kStartTruceDays = 30;        // перемирие после мира
+inline constexpr std::uint16_t kWarMaxDays = 90;            // истощение войны
+inline constexpr std::uint16_t kRefugeeIntervalDays = 10;   // беженцы раз в N дней
 inline constexpr std::uint16_t kMigrationIntervalDays = 30; // мирная миграция
 inline constexpr int kMigrationMinAttitude = 70;
 inline constexpr float kMigrationMinTrade = 0.5f;
@@ -235,8 +235,7 @@ private:
   void make_peace_at(std::size_t i, std::size_t j) noexcept;
   void form_alliance_at(std::size_t i, std::size_t j) noexcept;
   void break_alliance_at(std::size_t i, std::size_t j) noexcept;
-  void push_event(FactionEventKind kind, FactionId a, FactionId b,
-                  std::int32_t value) noexcept;
+  void push_event(FactionEventKind kind, FactionId a, FactionId b, std::int32_t value) noexcept;
 
   void economy_pass() noexcept;
   void relations_pass() noexcept;
@@ -252,8 +251,8 @@ private:
   std::uint64_t day_ = 0;
 
   std::vector<FactionState> factions_;
-  std::vector<Relation> relations_;       // n * n, симметрично
-  std::vector<PlayerStanding> players_;   // n
+  std::vector<Relation> relations_;     // n * n, симметрично
+  std::vector<PlayerStanding> players_; // n
   std::vector<FactionEvent> events_;
 };
 

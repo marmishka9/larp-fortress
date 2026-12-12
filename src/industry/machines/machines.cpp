@@ -114,8 +114,7 @@ bool inspect_inputs(const std::vector<ItemStack>& input, const RecipeDef& recipe
 }
 
 bool consume_inputs(std::vector<ItemStack>& input, const RecipeDef& recipe, const TagQuery& tags,
-                    std::vector<InputTake>& log,
-                    std::vector<DefId>* reagent_materials) noexcept {
+                    std::vector<InputTake>& log, std::vector<DefId>* reagent_materials) noexcept {
   log.clear();
   if (reagent_materials != nullptr) {
     reagent_materials->clear();
@@ -145,7 +144,8 @@ bool consume_inputs(std::vector<ItemStack>& input, const RecipeDef& recipe, cons
       // Откат всей транзакции: ни одна единица не пропала.
       for (std::size_t i = log.size(); i > 0; --i) {
         const InputTake& entry = log[i - 1];
-        input[entry.index].count = static_cast<std::uint8_t>(input[entry.index].count + entry.count);
+        input[entry.index].count =
+            static_cast<std::uint8_t>(input[entry.index].count + entry.count);
       }
       log.clear();
       if (reagent_materials != nullptr) {
@@ -327,7 +327,9 @@ bool MachineSystem::remove_machine(EntityId entity) {
   return true;
 }
 
-bool MachineSystem::has_machine(EntityId entity) const noexcept { return find(entity) != nullptr; }
+bool MachineSystem::has_machine(EntityId entity) const noexcept {
+  return find(entity) != nullptr;
+}
 
 EntityId MachineSystem::entity_at(std::size_t index) const noexcept {
   return index < runtimes_.size() ? runtimes_[index].entity : kNoEntity;
@@ -683,8 +685,8 @@ bool MachineSystem::flush_staging(Runtime& rt, Machine& machine) noexcept {
   std::size_t kept = 0;
   for (std::size_t i = 0; i < rt.staging.size(); ++i) {
     ItemStack stack = rt.staging[i];
-    const std::uint32_t placed =
-        place_units(machine.output, rt.output_limit, stack, static_cast<std::uint32_t>(stack.count));
+    const std::uint32_t placed = place_units(machine.output, rt.output_limit, stack,
+                                             static_cast<std::uint32_t>(stack.count));
     const std::uint32_t left = static_cast<std::uint32_t>(stack.count) - placed;
     if (left == 0) {
       continue;

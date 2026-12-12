@@ -55,9 +55,15 @@ public:
   explicit PowerSystem(entt::registry& registry);
 
   // Заимствованный handle для контрактного API.
-  PowerGrid grid() noexcept { return PowerGrid(&impl_); }
-  const PowerGrid::Impl& impl() const noexcept { return impl_; }
-  PowerGrid::Impl& impl() noexcept { return impl_; }
+  PowerGrid grid() noexcept {
+    return PowerGrid(&impl_);
+  }
+  const PowerGrid::Impl& impl() const noexcept {
+    return impl_;
+  }
+  PowerGrid::Impl& impl() noexcept {
+    return impl_;
+  }
 
   void add_machine(EntityId machine, Vec3i pos, std::uint8_t priority = 3);
   void remove_machine(EntityId machine);
@@ -70,7 +76,9 @@ public:
   // Один шаг 4 Гц немедленно (нормально вызывается планировщиком Hz4).
   void step();
 
-  const PowerSystemReport& report() const noexcept { return report_; }
+  const PowerSystemReport& report() const noexcept {
+    return report_;
+  }
 
 private:
   struct Binding {

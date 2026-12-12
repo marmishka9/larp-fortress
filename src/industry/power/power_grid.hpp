@@ -62,14 +62,14 @@ struct PowerConsumerInfo {
 
 // Состояние одной связной сети после последнего пересчёта.
 struct PowerNetworkStat {
-  float generation_w = 0.0f;          // сумма max_discharge_w генераторов
-  float demand_w = 0.0f;              // суммарная заявка потребителей
-  float served_w = 0.0f;              // фактически выдано
-  float charge_w = 0.0f;              // мощность заряда батарей
-  float discharge_w = 0.0f;           // мощность разряда батарей
-  float charge_capacity_w = 0.0f;     // лимит входа батарей с учётом заряда
-  float discharge_capacity_w = 0.0f;  // лимит выхода батарей с учётом заряда
-  float headroom_w = 0.0f;            // свободная мощность для нового узла
+  float generation_w = 0.0f;         // сумма max_discharge_w генераторов
+  float demand_w = 0.0f;             // суммарная заявка потребителей
+  float served_w = 0.0f;             // фактически выдано
+  float charge_w = 0.0f;             // мощность заряда батарей
+  float discharge_w = 0.0f;          // мощность разряда батарей
+  float charge_capacity_w = 0.0f;    // лимит входа батарей с учётом заряда
+  float discharge_capacity_w = 0.0f; // лимит выхода батарей с учётом заряда
+  float headroom_w = 0.0f;           // свободная мощность для нового узла
   float battery_charge_j = 0.0f;
   float battery_capacity_j = 0.0f;
   std::uint32_t node_count = 0;
@@ -105,9 +105,9 @@ struct PowerGrid::Impl {
   bool has_node(EntityId e) const;
   std::uint32_t node_network(EntityId e) const;
 
-  void rebuild();                            // пересобрать сети (union-find)
-  void update(float dt_seconds);             // пересчёт 4 Гц
-  float available_at(Vec3i pos) const;       // Вт, свободные для нового узла
+  void rebuild();                      // пересобрать сети (union-find)
+  void update(float dt_seconds);       // пересчёт 4 Гц
+  float available_at(Vec3i pos) const; // Вт, свободные для нового узла
 
   // --- потребители (модульный API, не часть контракта) --------------------
   std::uint32_t add_consumer(EntityId e, Vec3i pos, float demand_w, std::uint8_t priority);
@@ -116,16 +116,26 @@ struct PowerGrid::Impl {
   const PowerConsumerInfo* consumer(EntityId e) const;
 
   // --- доступ к состоянию --------------------------------------------------
-  std::size_t node_count() const noexcept { return nodes.size(); }
-  std::size_t consumer_count() const noexcept { return consumers.size(); }
+  std::size_t node_count() const noexcept {
+    return nodes.size();
+  }
+  std::size_t consumer_count() const noexcept {
+    return consumers.size();
+  }
   std::uint32_t network_count() const noexcept {
     return static_cast<std::uint32_t>(networks.size());
   }
-  const std::vector<PowerNetworkStat>& network_stats() const noexcept { return networks; }
-  const std::vector<PowerConsumerInfo>& consumer_info() const noexcept { return consumers; }
+  const std::vector<PowerNetworkStat>& network_stats() const noexcept {
+    return networks;
+  }
+  const std::vector<PowerConsumerInfo>& consumer_info() const noexcept {
+    return consumers;
+  }
 
   // Полный пересчёт нужен, если топология менялась вне add/remove_node.
-  bool topology_dirty() const noexcept { return topology_dirty_; }
+  bool topology_dirty() const noexcept {
+    return topology_dirty_;
+  }
 
   std::vector<EntityId> node_order;
   std::vector<Node> nodes;

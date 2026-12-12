@@ -212,7 +212,7 @@ public:
 
   Tick tick_count() const noexcept {
     return tick_;
-  }                                        // в секундах
+  } // в секундах
   Tick current_base_tick() const noexcept; // в базовых тиках
   Tick next_wave_tick() const noexcept {
     return next_wave_tick_;

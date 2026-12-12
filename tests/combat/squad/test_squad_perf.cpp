@@ -65,7 +65,10 @@ TEST_CASE("combat_squad: 100 squads x 100 ticks stay within budget", "[combat_sq
   std::printf("[combat_squad] 100 squads x 100 ticks: %.3f ms (tick_count=%llu)\n", elapsed_ms,
               static_cast<unsigned long long>(system.tick_count()));
 
-#if defined(NDEBUG)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
+  constexpr double kBudgetMs = 100.0;
+#elif defined(NDEBUG)
   constexpr double kBudgetMs = 4.0;
 #else
   constexpr double kBudgetMs = 10.0;

@@ -44,7 +44,7 @@ namespace belts {
 // --- Константы модели ------------------------------------------------------
 
 inline constexpr float kSpeedTilesPerSec = 2.0f;                              // docs/SPEC.md §10.3
-inline constexpr int kSlotsPerTile = BeltSegment::SLOTS_PER_TILE;            // 4
+inline constexpr int kSlotsPerTile = BeltSegment::SLOTS_PER_TILE;             // 4
 inline constexpr int kMaxSegmentSlots = BeltSegment::MAX_LEN * kSlotsPerTile; // 128
 inline constexpr float kSpeedSlotsPerSec = kSpeedTilesPerSec * static_cast<float>(kSlotsPerTile);
 inline constexpr float kTickSeconds = 1.0f / 20.0f; // 20 Гц — базовая частота
@@ -154,7 +154,9 @@ public:
 
   BeltSegment* segment(std::uint32_t index) noexcept;
   const BeltSegment* segment(std::uint32_t index) const noexcept;
-  std::size_t segment_count() const noexcept { return segments_.size(); }
+  std::size_t segment_count() const noexcept {
+    return segments_.size();
+  }
 
   // Связь from -> to. false — индексы вне диапазона или from == to.
   bool add_link(std::uint32_t from, std::uint32_t to);
@@ -163,7 +165,9 @@ public:
   // Сдвиг всех сегментов, затем переносы по связям (по одному на источник).
   void tick(float dt_seconds = kTickSeconds);
 
-  const Stats& stats() const noexcept { return stats_; }
+  const Stats& stats() const noexcept {
+    return stats_;
+  }
 
   // Полный пересчёт stacks/units (после правок через segment()) — без сдвига.
   void recount() noexcept;

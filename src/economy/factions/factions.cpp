@@ -77,13 +77,11 @@ FactionState derive_state(const FactionDef& def) {
 
   state.max_pop = def.max_pop > 0 ? def.max_pop : 1u;
   state.population = state.max_pop;
-  state.territory =
-      std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(def.sites.size()));
+  state.territory = std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(def.sites.size()));
   state.food = static_cast<float>(state.population) * 0.5f;
   state.materials = static_cast<float>(state.population) * 0.2f;
   state.wealth = static_cast<float>(state.population) * (0.3f + 0.5f * state.trade);
-  state.army = to_u32(static_cast<float>(state.population) *
-                      (0.02f + 0.06f * state.aggression));
+  state.army = to_u32(static_cast<float>(state.population) * (0.02f + 0.06f * state.aggression));
   if (state.army == 0) {
     state.army = 1;
   }
@@ -91,8 +89,8 @@ FactionState derive_state(const FactionDef& def) {
 }
 
 int initial_attitude(const FactionState& a, const FactionState& b, Rng& rng) noexcept {
-  const int base = static_cast<int>(25.0f * (a.trade + b.trade) -
-                                    40.0f * (a.aggression + b.aggression));
+  const int base =
+      static_cast<int>(25.0f * (a.trade + b.trade) - 40.0f * (a.aggression + b.aggression));
   return clampi(base + rng.range(-5, 5), kAttitudeMin, kAttitudeMax);
 }
 
@@ -230,8 +228,7 @@ void FactionSystem::declare_war_at(std::size_t i, std::size_t j) noexcept {
   current.truce_days = 0;
   current.attitude = clampi(current.attitude - 20, kAttitudeMin, kAttitudeMax);
   write_relation(i, j, current);
-  push_event(FactionEventKind::WarDeclared, factions_[i].id, factions_[j].id,
-             -current.attitude);
+  push_event(FactionEventKind::WarDeclared, factions_[i].id, factions_[j].id, -current.attitude);
 }
 
 void FactionSystem::make_peace_at(std::size_t i, std::size_t j) noexcept {
@@ -243,8 +240,8 @@ void FactionSystem::make_peace_at(std::size_t i, std::size_t j) noexcept {
   current.status = DiplomaticStatus::Neutral;
   current.war_days = 0;
   current.truce_days = kStartTruceDays;
-  current.attitude = clampi(std::max(current.attitude, kPostWarAttitude), kAttitudeMin,
-                            kAttitudeMax);
+  current.attitude =
+      clampi(std::max(current.attitude, kPostWarAttitude), kAttitudeMin, kAttitudeMax);
   write_relation(i, j, current);
   push_event(FactionEventKind::PeaceMade, factions_[i].id, factions_[j].id, 0);
 }
@@ -257,8 +254,8 @@ void FactionSystem::form_alliance_at(std::size_t i, std::size_t j) noexcept {
   }
   current.status = DiplomaticStatus::Alliance;
   current.war_days = 0;
-  current.attitude = clampi(std::max(current.attitude, kAllianceAttitude), kAttitudeMin,
-                            kAttitudeMax);
+  current.attitude =
+      clampi(std::max(current.attitude, kAllianceAttitude), kAttitudeMin, kAttitudeMax);
   write_relation(i, j, current);
   push_event(FactionEventKind::AllianceFormed, factions_[i].id, factions_[j].id, 0);
 }
@@ -404,8 +401,7 @@ ActionResult FactionSystem::diplo_action(FactionId id, FactionAction action) noe
     break;
 
   case FactionAction::Trade:
-    if (standing.status == DiplomaticStatus::War ||
-        standing.reputation < kTradeReputationMin) {
+    if (standing.status == DiplomaticStatus::War || standing.reputation < kTradeReputationMin) {
       standing.reputation = clampi(standing.reputation - 1, kAttitudeMin, kAttitudeMax);
       result.ok = false;
     } else {
@@ -421,8 +417,7 @@ ActionResult FactionSystem::diplo_action(FactionId id, FactionAction action) noe
       result.ok = true;
     } else if (standing.status == DiplomaticStatus::War) {
       result.ok = false;
-    } else if (standing.reputation >= kAllianceReputationMin &&
-               faction.trade >= kAllianceTrade) {
+    } else if (standing.reputation >= kAllianceReputationMin && faction.trade >= kAllianceTrade) {
       standing.status = DiplomaticStatus::Alliance;
       standing.war_days = 0;
       standing.reputation = clampi(standing.reputation + 10, kAttitudeMin, kAttitudeMax);
@@ -506,37 +501,29 @@ void FactionSystem::economy_pass() noexcept {
     state_ref.wealth = clampf(state_ref.wealth + wealth_delta, 0.0f, wealth_cap);
 
     const float materials_cap = population * 6.0f + 8.0f;
-    const float materials_delta = territory * 1.5f -
-                                  static_cast<float>(state_ref.army) * 0.02f -
-                                  (in_war ? 2.0f : 0.0f);
-    state_ref.materials =
-        clampf(state_ref.materials + materials_delta, 0.0f, materials_cap);
+    const float materials_delta =
+        territory * 1.5f - static_cast<float>(state_ref.army) * 0.02f - (in_war ? 2.0f : 0.0f);
+    state_ref.materials = clampf(state_ref.materials + materials_delta, 0.0f, materials_cap);
 
-    const float army_target =
-        population * (in_war ? (0.03f + 0.07f * state_ref.aggression)
-                             : (0.01f + 0.02f * state_ref.aggression));
+    const float army_target = population * (in_war ? (0.03f + 0.07f * state_ref.aggression)
+                                                   : (0.01f + 0.02f * state_ref.aggression));
     const std::uint32_t target_army = std::max<std::uint32_t>(1u, to_u32(army_target));
-    const std::uint32_t army_step =
-        std::max<std::uint32_t>(1u, state_ref.population / 100u);
+    const std::uint32_t army_step = std::max<std::uint32_t>(1u, state_ref.population / 100u);
     if (state_ref.army < target_army) {
       state_ref.army = std::min(target_army, state_ref.army + army_step);
     } else if (state_ref.army > target_army) {
       state_ref.army -= std::min(army_step, state_ref.army - target_army);
     }
 
-    if (!in_war && state_ref.food > population * 0.5f &&
-        state_ref.population < state_ref.max_pop) {
-      const std::uint32_t growth =
-          std::max<std::uint32_t>(1u, state_ref.population / 1000u);
+    if (!in_war && state_ref.food > population * 0.5f && state_ref.population < state_ref.max_pop) {
+      const std::uint32_t growth = std::max<std::uint32_t>(1u, state_ref.population / 1000u);
       state_ref.population = std::min(state_ref.max_pop, state_ref.population + growth);
     }
 
     if (state_ref.food <= 0.0f && state_ref.population > 1) {
       const std::uint32_t loss = std::max<std::uint32_t>(1u, state_ref.population / 50u);
-      state_ref.population =
-          state_ref.population > loss ? state_ref.population - loss : 1u;
-      push_event(FactionEventKind::Famine, state_ref.id, 0,
-                 static_cast<std::int32_t>(loss));
+      state_ref.population = state_ref.population > loss ? state_ref.population - loss : 1u;
+      push_event(FactionEventKind::Famine, state_ref.id, 0, static_cast<std::int32_t>(loss));
     }
   }
 }
@@ -558,14 +545,12 @@ void FactionSystem::relations_pass() noexcept {
         if (current.truce_days > 0) {
           --current.truce_days;
         }
-        const int step =
-            clampi(target - current.attitude, -kMaxAttitudeStep, kMaxAttitudeStep);
+        const int step = clampi(target - current.attitude, -kMaxAttitudeStep, kMaxAttitudeStep);
         current.attitude =
             clampi(current.attitude + step + rng_.range(-1, 1), kAttitudeMin, kAttitudeMax);
 
         if (current.attitude <= kWarAttitude &&
-            std::max(a.aggression, b.aggression) >= kWarAggression &&
-            current.truce_days == 0) {
+            std::max(a.aggression, b.aggression) >= kWarAggression && current.truce_days == 0) {
           declare_war_at(i, j);
         } else if (current.attitude >= kAllianceAttitude &&
                    std::min(a.trade, b.trade) >= kAllianceTrade) {
@@ -579,14 +564,10 @@ void FactionSystem::relations_pass() noexcept {
       }
 
       case DiplomaticStatus::War: {
-        const std::uint32_t loss_i =
-            std::max<std::uint32_t>(1u, factions_[j].army / 100u);
-        const std::uint32_t loss_j =
-            std::max<std::uint32_t>(1u, factions_[i].army / 100u);
-        factions_[i].army =
-            factions_[i].army > loss_i ? factions_[i].army - loss_i : 0u;
-        factions_[j].army =
-            factions_[j].army > loss_j ? factions_[j].army - loss_j : 0u;
+        const std::uint32_t loss_i = std::max<std::uint32_t>(1u, factions_[j].army / 100u);
+        const std::uint32_t loss_j = std::max<std::uint32_t>(1u, factions_[i].army / 100u);
+        factions_[i].army = factions_[i].army > loss_i ? factions_[i].army - loss_i : 0u;
+        factions_[j].army = factions_[j].army > loss_j ? factions_[j].army - loss_j : 0u;
 
         const float cap_i = static_cast<float>(factions_[i].population) * 8.0f + 8.0f;
         const float cap_j = static_cast<float>(factions_[j].population) * 8.0f + 8.0f;
@@ -602,15 +583,13 @@ void FactionSystem::relations_pass() noexcept {
         write_relation(i, j, current);
 
         if (current.war_days % kRefugeeIntervalDays == 0) {
-          const std::size_t loser =
-              factions_[i].army <= factions_[j].army ? i : j;
+          const std::size_t loser = factions_[i].army <= factions_[j].army ? i : j;
           const std::size_t other = loser == i ? j : i;
           const std::uint32_t amount = refugee_amount(loser);
           if (amount > 0 && factions_[loser].population > amount) {
             const std::size_t receiver = refugee_receiver(loser, other);
             transfer_population(loser, receiver, amount);
-            const FactionId receiver_id =
-                receiver == kInvalidIndex ? 0 : factions_[receiver].id;
+            const FactionId receiver_id = receiver == kInvalidIndex ? 0 : factions_[receiver].id;
             push_event(FactionEventKind::Refugees, factions_[loser].id, receiver_id,
                        static_cast<std::int32_t>(amount));
           }
@@ -623,8 +602,7 @@ void FactionSystem::relations_pass() noexcept {
       }
 
       case DiplomaticStatus::Alliance: {
-        const int step =
-            clampi(target - current.attitude, -kMaxAttitudeStep, kMaxAttitudeStep);
+        const int step = clampi(target - current.attitude, -kMaxAttitudeStep, kMaxAttitudeStep);
         current.attitude =
             clampi(current.attitude + step + rng_.range(-1, 1), kAttitudeMin, kAttitudeMax);
         write_relation(i, j, current);
@@ -648,15 +626,13 @@ void FactionSystem::player_pass() noexcept {
   for (std::size_t i = 0; i < n; ++i) {
     PlayerStanding& standing = players_[i];
     FactionState& state_ref = factions_[i];
-    const float health_cap =
-        static_cast<float>(state_ref.population) * 8.0f + 8.0f;
+    const float health_cap = static_cast<float>(state_ref.population) * 8.0f + 8.0f;
 
     if (standing.status == DiplomaticStatus::War) {
       const std::uint32_t loss = std::max<std::uint32_t>(1u, state_ref.army / 50u);
       state_ref.army = state_ref.army > loss ? state_ref.army - loss : 0u;
       state_ref.wealth = clampf(state_ref.wealth - 1.0f, 0.0f, health_cap);
-      state_ref.materials =
-          clampf(state_ref.materials - 1.0f, 0.0f, health_cap);
+      state_ref.materials = clampf(state_ref.materials - 1.0f, 0.0f, health_cap);
 
       if (standing.war_days < 65535u) {
         ++standing.war_days;
@@ -669,8 +645,7 @@ void FactionSystem::player_pass() noexcept {
           standing.war_days >= kForcedPlayerPeaceDays) {
         standing.status = DiplomaticStatus::Neutral;
         standing.war_days = 0;
-        standing.reputation =
-            clampi(standing.reputation + 5, kAttitudeMin, kAttitudeMax);
+        standing.reputation = clampi(standing.reputation + 5, kAttitudeMin, kAttitudeMax);
         push_event(FactionEventKind::PlayerPeace, state_ref.id, 0, 0);
       }
     } else if (standing.status == DiplomaticStatus::Alliance) {
@@ -728,8 +703,7 @@ std::uint32_t FactionSystem::refugee_amount(std::size_t index) const noexcept {
   return std::max<std::uint32_t>(1u, population / 50u);
 }
 
-std::size_t FactionSystem::refugee_receiver(std::size_t from,
-                                            std::size_t avoid) const noexcept {
+std::size_t FactionSystem::refugee_receiver(std::size_t from, std::size_t avoid) const noexcept {
   const std::size_t n = factions_.size();
   std::size_t best = kInvalidIndex;
   int best_attitude = -101;

@@ -65,7 +65,9 @@ struct Fixture {
     return e;
   }
 
-  const nd::PowerNode& component(nd::EntityId e) { return registry.get<nd::PowerNode>(e); }
+  const nd::PowerNode& component(nd::EntityId e) {
+    return registry.get<nd::PowerNode>(e);
+  }
 };
 
 } // namespace
@@ -141,10 +143,8 @@ TEST_CASE("power: brownout drops low priority consumers first", "[power]") {
 
 TEST_CASE("power: networks are isolated and cables bridge them", "[power]") {
   Fixture f;
-  const nd::EntityId a =
-      f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
-  const nd::EntityId b =
-      f.make_node(nd::PowerNodeKind::Generator, {100, 0, 0}, 0.0f, 0.0f, 10.0f);
+  const nd::EntityId a = f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
+  const nd::EntityId b = f.make_node(nd::PowerNodeKind::Generator, {100, 0, 0}, 0.0f, 0.0f, 10.0f);
   const nd::EntityId consumer = f.make_consumer({101, 0, 0}, 50.0f, 2);
 
   f.grid.update(nd::kPowerTickSeconds);
@@ -168,12 +168,10 @@ TEST_CASE("power: networks are isolated and cables bridge them", "[power]") {
 
 TEST_CASE("power: removing a node splits the network", "[power]") {
   Fixture f;
-  const nd::EntityId a =
-      f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
+  const nd::EntityId a = f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
   const nd::EntityId middle =
       f.make_node(nd::PowerNodeKind::Substation, {5, 0, 0}, 0.0f, 0.0f, 50.0f);
-  const nd::EntityId c =
-      f.make_node(nd::PowerNodeKind::Generator, {10, 0, 0}, 0.0f, 0.0f, 100.0f);
+  const nd::EntityId c = f.make_node(nd::PowerNodeKind::Generator, {10, 0, 0}, 0.0f, 0.0f, 100.0f);
 
   f.grid.update(nd::kPowerTickSeconds);
   CHECK(f.impl.network_count() == 1);
@@ -243,8 +241,8 @@ TEST_CASE("power: 1000 nodes meet the 4 Hz budget", "[power]") {
     const nd::EntityId e = registry.create();
     nd::PowerNode node;
     node.kind = nd::PowerNodeKind::Generator;
-    node.pos = {static_cast<std::int16_t>((i % 32) * 5),
-                static_cast<std::int16_t>((i / 32) * 5), 0};
+    node.pos = {static_cast<std::int16_t>((i % 32) * 5), static_cast<std::int16_t>((i / 32) * 5),
+                0};
     node.max_discharge_w = 100.0f;
     registry.emplace<nd::PowerNode>(e, node);
     grid.add_node(e);
@@ -252,9 +250,9 @@ TEST_CASE("power: 1000 nodes meet the 4 Hz budget", "[power]") {
 
   for (int i = 0; i < 400; ++i) {
     const nd::EntityId e = registry.create();
-    impl.add_consumer(e, {static_cast<std::int16_t>((i % 20) * 5),
-                          static_cast<std::int16_t>((i / 20) * 5), 0},
-                      5.0f, static_cast<std::uint8_t>(1 + (i % 5)));
+    impl.add_consumer(
+        e, {static_cast<std::int16_t>((i % 20) * 5), static_cast<std::int16_t>((i / 20) * 5), 0},
+        5.0f, static_cast<std::uint8_t>(1 + (i % 5)));
   }
 
   grid.rebuild_links();

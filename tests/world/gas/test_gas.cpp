@@ -290,7 +290,10 @@ TEST_CASE("world_gas: 10k active tiles fit the 1 Hz budget", "[world_gas]") {
   const double avg_ms = sum / static_cast<double>(samples.size());
   const double p95_ms = samples[static_cast<std::size_t>(samples.size() * 95 / 100)];
 
-#if defined(NDEBUG)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
+  constexpr double kBudgetMs = 100.0;
+#elif defined(NDEBUG)
   constexpr double kBudgetMs = 2.0;
 #else
   constexpr double kBudgetMs = 10.0; // Debug-запас (acceptance: Debug 10 мс)

@@ -69,8 +69,7 @@ FactionDef make_faction(DefId id, float aggression, float trade, std::uint32_t m
 
 FactionDef make_traders(DefId id) {
   return make_faction(id, 0.1f, 0.95f, 120,
-                      mask(FactionResponsibility::Leadership) |
-                          mask(FactionResponsibility::Trade));
+                      mask(FactionResponsibility::Leadership) | mask(FactionResponsibility::Trade));
 }
 
 FactionDef make_raiders(DefId id) {
@@ -98,14 +97,13 @@ std::vector<FactionDef> scenario_defs() {
   defs.push_back(make_raiders(1));
   defs.push_back(make_militia(2));
   defs.push_back(make_traders(3));
-  defs.push_back(make_faction(4, 0.4f, 0.6f, 90,
-                              mask(FactionResponsibility::Leadership) |
-                                  mask(FactionResponsibility::Trade)));
+  defs.push_back(
+      make_faction(4, 0.4f, 0.6f, 90,
+                   mask(FactionResponsibility::Leadership) | mask(FactionResponsibility::Trade)));
   defs.push_back(make_faction(5, 0.2f, 0.8f, 70,
                               mask(FactionResponsibility::Leadership) |
                                   mask(FactionResponsibility::Diplomacy)));
-  defs.push_back(make_faction(6, 0.7f, 0.1f, 40,
-                              mask(FactionResponsibility::Military)));
+  defs.push_back(make_faction(6, 0.7f, 0.1f, 40, mask(FactionResponsibility::Military)));
   return defs;
 }
 
@@ -302,8 +300,7 @@ TEST_CASE("economy_factions: 20 factions x 365 days within budget", "[economy_fa
   }
   const auto end = std::chrono::steady_clock::now();
 
-  const double total_ms =
-      std::chrono::duration<double, std::milli>(end - start).count();
+  const double total_ms = std::chrono::duration<double, std::milli>(end - start).count();
   const double per_day_ms = total_ms / static_cast<double>(kDays);
 
 #if defined(NDEBUG)

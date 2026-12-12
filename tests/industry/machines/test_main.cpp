@@ -9,6 +9,8 @@
 
 #include "mini_test.hpp"
 
-int main() { return ndtest::run_all(); }
+int main() {
+  return ndtest::run_all();
+}
 
 #endif

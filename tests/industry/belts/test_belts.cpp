@@ -113,7 +113,8 @@ double millis(Clock::duration duration) {
 
 } // namespace
 
-TEST_CASE("industry_belts: belt advances 4 slots per tile at 2 tiles per second", "[industry_belts]") {
+TEST_CASE("industry_belts: belt advances 4 slots per tile at 2 tiles per second",
+          "[industry_belts]") {
   REQUIRE(nd::BeltSegment::SLOTS_PER_TILE == 4);
 
   nd::BeltSegment segment = make_segment(4); // 16 слотов
@@ -258,8 +259,7 @@ TEST_CASE("industry_belts: inserter filters by item and by tag mask", "[industry
   nd::BeltSegment wrong_to = make_segment(2);
   nd::Inserter wrong_tag;
   wrong_tag.tag_mask = 1ull << 4; // такого тега у предмета нет
-  REQUIRE_FALSE(
-      belts::inserter_update(wrong_tag, 0.0f, wrong_from, wrong_to, tag_matcher, &table));
+  REQUIRE_FALSE(belts::inserter_update(wrong_tag, 0.0f, wrong_from, wrong_to, tag_matcher, &table));
   REQUIRE(belts::recount(wrong_from).units == 1u);
   REQUIRE(belts::recount(wrong_to).units == 0u);
 
@@ -362,16 +362,16 @@ TEST_CASE("industry_belts: split rotates between two outputs", "[industry_belts]
 
 TEST_CASE("industry_belts: 20k stacks keep their multiset and fit the tick budget",
           "[industry_belts]") {
-  constexpr std::uint32_t kSegments = 200;      // 200 * 32 тайла
-  constexpr int kStacksPerSegment = 100;        // 200 * 100 = 20 000 стеков
+  constexpr std::uint32_t kSegments = 200; // 200 * 32 тайла
+  constexpr int kStacksPerSegment = 100;   // 200 * 100 = 20 000 стеков
   constexpr std::uint32_t kStacks = kSegments * static_cast<std::uint32_t>(kStacksPerSegment);
   constexpr int kTicks = 200;
 
   belts::BeltSystem system(kSegments);
   std::uint64_t expected_units = 0;
   for (std::uint32_t s = 0; s < kSegments; ++s) {
-    nd::BeltSegment segment = make_segment(nd::BeltSegment::MAX_LEN, static_cast<int>(s % 16),
-                                           static_cast<int>(s / 16));
+    nd::BeltSegment segment =
+        make_segment(nd::BeltSegment::MAX_LEN, static_cast<int>(s % 16), static_cast<int>(s / 16));
     segment.direction = static_cast<std::uint8_t>(s % 4);
     for (int i = 0; i < kStacksPerSegment; ++i) {
       const std::uint8_t count = static_cast<std::uint8_t>(1 + (i % 5));

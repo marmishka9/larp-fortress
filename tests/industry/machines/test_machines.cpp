@@ -43,10 +43,10 @@ namespace {
 // --- Идентификаторы тестовых дефов ----------------------------------------
 // У рецептов и станков разные пространства DefId, поэтому нумерация своя.
 
-constexpr nd::DefId kRecipeSteel = 1; // 2 железо -> 1 сталь, 2 с
-constexpr nd::DefId kRecipeAlloy = 2; // 1 железо -> 1 сталь + 1 шлак, 1 с
-constexpr nd::DefId kRecipeBread = 3; // 1 зерно -> 1 хлеб, для другой машины
-constexpr nd::DefId kRecipeNoByproduct = 4; // шлак с вероятностью 0 %
+constexpr nd::DefId kRecipeSteel = 1;           // 2 железо -> 1 сталь, 2 с
+constexpr nd::DefId kRecipeAlloy = 2;           // 1 железо -> 1 сталь + 1 шлак, 1 с
+constexpr nd::DefId kRecipeBread = 3;           // 1 зерно -> 1 хлеб, для другой машины
+constexpr nd::DefId kRecipeNoByproduct = 4;     // шлак с вероятностью 0 %
 constexpr nd::DefId kRecipeAlwaysByproduct = 5; // шлак с вероятностью 100 %
 constexpr nd::DefId kMachineSmelter = 1;
 constexpr nd::DefId kMachineOven = 2;
@@ -81,8 +81,7 @@ nd::ReagentSelector reagent(nd::DefId def, std::uint16_t count) {
   return selector;
 }
 
-nd::ProductDef product(nd::DefId def, std::uint16_t count = 1,
-                       std::uint8_t probability_pct = 100) {
+nd::ProductDef product(nd::DefId def, std::uint16_t count = 1, std::uint8_t probability_pct = 100) {
   nd::ProductDef result;
   result.kind = nd::DefKind::Item;
   result.def = def;
@@ -245,7 +244,9 @@ public:
     return entity;
   }
 
-  nd::Machine& component(nd::EntityId entity) { return registry.get<nd::Machine>(entity); }
+  nd::Machine& component(nd::EntityId entity) {
+    return registry.get<nd::Machine>(entity);
+  }
 
   void run(int ticks) {
     for (int i = 0; i < ticks; ++i) {
@@ -444,7 +445,8 @@ TEST_CASE("industry_machines: queue with repeat orders and byproducts", "[indust
   REQUIRE(machine.state == machines::kStateIdle);
 }
 
-TEST_CASE("industry_machines: until order repeats up to the requested amount", "[industry_machines]") {
+TEST_CASE("industry_machines: until order repeats up to the requested amount",
+          "[industry_machines]") {
   Fixture f;
   const nd::EntityId entity = f.make_machine(kMachineSmelter);
   REQUIRE(f.system->enqueue(entity, order(kRecipeAlloy, machines::OrderMode::Until, 3)));

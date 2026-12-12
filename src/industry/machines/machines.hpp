@@ -229,8 +229,12 @@ public:
   explicit MachineSystem(entt::registry& registry, MachineDefs defs = {});
 
   // Заменить источник дефов (например, после перезагрузки набора).
-  void set_defs(MachineDefs defs) noexcept { defs_ = defs; }
-  const MachineDefs& defs() const noexcept { return defs_; }
+  void set_defs(MachineDefs defs) noexcept {
+    defs_ = defs;
+  }
+  const MachineDefs& defs() const noexcept {
+    return defs_;
+  }
 
   // Регистрирует станок по уже созданной сущности с компонентом Machine.
   // false — нет сущности, нет компонента или станок уже зарегистрирован.
@@ -240,7 +244,9 @@ public:
   bool remove_machine(EntityId entity);
 
   bool has_machine(EntityId entity) const noexcept;
-  std::size_t machine_count() const noexcept { return runtimes_.size(); }
+  std::size_t machine_count() const noexcept {
+    return runtimes_.size();
+  }
   EntityId entity_at(std::size_t index) const noexcept;
 
   Machine* machine(EntityId entity) noexcept;
@@ -282,7 +288,9 @@ public:
   // `dt_seconds == 0` допустим: пересчёт состояний/выбор рецепта без прогресса.
   void tick(float dt_seconds = kTickSeconds);
 
-  const Stats& stats() const noexcept { return stats_; }
+  const Stats& stats() const noexcept {
+    return stats_;
+  }
 
 private:
   struct Runtime {
@@ -300,8 +308,8 @@ private:
     bool crafting = false; // входы списаны, партия идёт
     std::uint32_t crafts = 0;
     std::vector<MachineOrder> orders;
-    std::vector<ItemStack> staging;          // продукты, ждущие места в output
-    std::vector<DefId> reagent_materials;    // материалы входов текущей партии
+    std::vector<ItemStack> staging;       // продукты, ждущие места в output
+    std::vector<DefId> reagent_materials; // материалы входов текущей партии
   };
 
   Runtime* find(EntityId entity) noexcept;

@@ -91,7 +91,7 @@ struct TradeCaravan {
   std::uint32_t guard = 0;
   CaravanStatus status = CaravanStatus::EnRoute;
   bool cargo_delivered = false;
-  float delivered_value = 0.0f;     // стоимость доставленного груза (если есть PriceSource)
+  float delivered_value = 0.0f;      // стоимость доставленного груза (если есть PriceSource)
   std::uint32_t linked_contract = 0; // 0 = нет
 
   // Сумма единиц груза (ItemStack::count).
@@ -128,7 +128,7 @@ struct TradeContract {
   float penalty_reputation = 0.20f; // при провале
   bool completed = false;
   bool failed = false;
-  bool claimed = false;          // награда уже выдана
+  bool claimed = false; // награда уже выдана
   std::uint32_t linked_caravan = 0;
 };
 

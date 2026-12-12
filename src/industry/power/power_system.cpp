@@ -17,14 +17,11 @@ std::uint8_t clamp_priority(std::uint8_t priority) {
 
 } // namespace
 
-PowerSystem::PowerSystem(entt::registry& registry)
-    : registry_(&registry), impl_(registry) {}
+PowerSystem::PowerSystem(entt::registry& registry) : registry_(&registry), impl_(registry) {}
 
 void PowerSystem::remove_binding(EntityId e) {
   const auto it = std::remove_if(bindings_.begin(), bindings_.end(),
-                                 [e](const Binding& binding) {
-                                   return binding.entity == e;
-                                 });
+                                 [e](const Binding& binding) { return binding.entity == e; });
   if (it == bindings_.end()) {
     return;
   }
@@ -46,7 +43,9 @@ void PowerSystem::add_machine(EntityId machine, Vec3i pos, std::uint8_t priority
   impl_.add_consumer(machine, pos, 0.0f, binding.priority);
 }
 
-void PowerSystem::remove_machine(EntityId machine) { remove_binding(machine); }
+void PowerSystem::remove_machine(EntityId machine) {
+  remove_binding(machine);
+}
 
 void PowerSystem::add_inserter(EntityId inserter, Vec3i pos, std::uint8_t priority) {
   if (inserter == kNoEntity) {
@@ -62,7 +61,9 @@ void PowerSystem::add_inserter(EntityId inserter, Vec3i pos, std::uint8_t priori
   impl_.add_consumer(inserter, pos, kInserterPowerW, binding.priority);
 }
 
-void PowerSystem::remove_inserter(EntityId inserter) { remove_binding(inserter); }
+void PowerSystem::remove_inserter(EntityId inserter) {
+  remove_binding(inserter);
+}
 
 void PowerSystem::refresh_demand() {
   for (const Binding& binding : bindings_) {

@@ -27,8 +27,7 @@ float distance_sq(Vec3i a, Vec3i b) {
 
 int find_root(std::vector<std::uint32_t>& parent, int index) {
   while (parent[static_cast<std::size_t>(index)] != static_cast<std::uint32_t>(index)) {
-    parent[static_cast<std::size_t>(index)] =
-        parent[parent[static_cast<std::size_t>(index)]];
+    parent[static_cast<std::size_t>(index)] = parent[parent[static_cast<std::size_t>(index)]];
     index = static_cast<int>(parent[static_cast<std::size_t>(index)]);
   }
   return index;
@@ -134,8 +133,7 @@ void PowerGrid::Impl::rebuild() {
     Node node;
     node.entity = e;
     if (registry != nullptr) {
-      if (const PowerNode* component = registry->try_get<PowerNode>(e);
-          component != nullptr) {
+      if (const PowerNode* component = registry->try_get<PowerNode>(e); component != nullptr) {
         node.kind = component->kind;
         node.pos = component->pos;
         node.capacity_j = std::max(0.0f, component->capacity_j);
@@ -258,9 +256,7 @@ std::uint32_t PowerGrid::Impl::add_consumer(EntityId e, Vec3i pos, float demand_
 
 void PowerGrid::Impl::remove_consumer(EntityId e) {
   const auto it = std::remove_if(consumers.begin(), consumers.end(),
-                                 [e](const PowerConsumerInfo& info) {
-                                   return info.entity == e;
-                                 });
+                                 [e](const PowerConsumerInfo& info) { return info.entity == e; });
   if (it == consumers.end()) {
     return;
   }
@@ -367,8 +363,7 @@ void PowerGrid::Impl::update(float dt_seconds) {
       stat.charge_w = std::min(stat.generation_w - stat.demand_w, stat.charge_capacity_w);
       stat.discharge_w = 0.0f;
     } else {
-      stat.discharge_w =
-          std::min(stat.demand_w - stat.generation_w, stat.discharge_capacity_w);
+      stat.discharge_w = std::min(stat.demand_w - stat.generation_w, stat.discharge_capacity_w);
       stat.charge_w = 0.0f;
     }
   }
@@ -389,8 +384,7 @@ void PowerGrid::Impl::update(float dt_seconds) {
     node.charge_j =
         clampf(node.charge_j + (charge_w - discharge_w) * dt_seconds, 0.0f, node.capacity_j);
     if (registry != nullptr) {
-      if (PowerNode* component = registry->try_get<PowerNode>(node.entity);
-          component != nullptr) {
+      if (PowerNode* component = registry->try_get<PowerNode>(node.entity); component != nullptr) {
         component->charge_j = node.charge_j;
       }
     }
