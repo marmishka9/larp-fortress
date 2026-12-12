@@ -28,6 +28,9 @@ permissions:
   - action: edit
     resource: "godot/ui/**"
     effect: allow
+  - action: edit
+    resource: "locales/**"
+    effect: allow
   - action: shell
     resource: "cmake *"
     effect: allow

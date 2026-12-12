@@ -52,9 +52,9 @@ WIP: один агент — одна задача. Батч — не больш
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| M2-REG-01 | RegistryStore и Registry | in_progress | m2-wave-1 | `src/data/registry/**` |
+| M2-REG-01 | RegistryStore и Registry | done | m2-wave-1 | `src/data/registry/**` |
 | M2-TAGS-01 | TagTable | done | m2-wave-1 | `src/data/tags/**` |
-| M2-LOC-01 | Локализация | in_progress | m2-wave-1 | `src/data/loc/**` |
+| M2-LOC-01 | Локализация | done | m2-wave-1 | `src/data/loc/**` |
 | M2-CONTENT-01 | Контент-пак v0 | in_progress | m2-wave-1 | `data/**` |
 | M2-LOAD-01 | Загрузчик JSON | draft | m2-wave-2 | `src/data/loader/**` |
 | M2-VAL-01 | Целостность/reachability | draft | m2-wave-3 | `src/data/validate/**` |

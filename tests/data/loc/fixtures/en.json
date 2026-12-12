@@ -1,0 +1,6 @@
+{
+  "ui.save": "Test save",
+  "ui.load": "Test load",
+  "greet": "Hello, {name}!",
+  "only_en": "English only"
+}
