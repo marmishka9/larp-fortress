@@ -46,7 +46,7 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | SPK-CORE-01 | 32³, копание, ASCII, save/load | done | spike-core | `src/spike/**` |
-| SPK-E2E-01 | E2E и инварианты | in_progress | spike-e2e | `tests/spike/e2e/**` |
+| SPK-E2E-01 | E2E и инварианты | done | spike-e2e | `tests/spike/e2e/**` |
 
 ## Этап 2 — Данные
 
@@ -63,4 +63,4 @@ WIP: один агент — одна задача. Батч — не больш
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| M3-TILE-01 | Тайлы и чанки | in_progress | m3-wave-1 | `src/world/tile/**` |
+| M3-TILE-01 | Тайлы и чанки | done | m3-wave-1 | `src/world/tile/**` |

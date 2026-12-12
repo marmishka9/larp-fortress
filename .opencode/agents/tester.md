@@ -35,6 +35,9 @@ permissions:
     resource: "tests/fixtures/**"
     effect: allow
   - action: edit
+    resource: "tests/spike/e2e/**"
+    effect: allow
+  - action: edit
     resource: "tools/scenarios/**"
     effect: allow
   - action: shell
@@ -51,6 +54,9 @@ permissions:
     effect: allow
   - action: shell
     resource: "bash scripts/check-zone.sh *"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/configure-task.sh *"
     effect: allow
   - action: shell
     resource: "ls*"

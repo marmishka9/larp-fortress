@@ -1,27 +1,52 @@
 #include "world.hpp"
 
+#include "tile/tile_grid.hpp"
+
 namespace nd {
 
 namespace {
 
-// Контракт возвращает ссылку, поэтому до появления хранения чанков отдаём
-// валидный нулевой Tile вместо падения.
-Tile& fallback_tile() {
+// Возвращается для координат вне сетки: контракт отдаёт ссылку и не имеет
+// канала ошибок, поэтому валидный Tile безопаснее падения в тике. Запись в
+// этот тайл отбрасывается логически (значение общее для всех OOB-вызовов).
+Tile& fallback_tile() noexcept {
   static Tile tile{};
   return tile;
 }
 
-const Tile& fallback_tile_const() {
+const Tile& fallback_tile_const() noexcept {
   static const Tile tile{};
   return tile;
 }
 
 } // namespace
 
-// T0.9 stub, переписан под контракт v0.1. Хранение чанков появится в M3.
-struct World::Impl {};
+// Хранение чанков. `grid` владеет чанками; активные множества (fluid/temp/gas)
+// и флаги (dirty/sleeping/has_entities) лежат внутри Chunk по контракту, так
+// что второй копии нет.
+struct World::Impl {
+  TileGrid grid;
+};
+
 struct SpatialIndex::Impl {};
 struct PathSearch::Impl {};
+
+namespace {
+
+// Ленивая инициализация: хранилище создаётся при первом обращении, а его
+// размер синхронизируется с публичным World::size. Пустой World с size == 0
+// остаётся пустым и не аллоцирует чанки до первого in-bounds доступа.
+World::Impl* ensure_storage(World& world) {
+  if (world.impl == nullptr) {
+    world.impl = new World::Impl();
+  }
+  if (!world.impl->grid.matches(world.size)) {
+    world.impl->grid.reset(world.size);
+  }
+  return world.impl;
+}
+
+} // namespace
 
 World::~World() {
   delete impl;
@@ -46,18 +71,21 @@ World& World::operator=(World&& other) noexcept {
 void register_world() {}
 
 Tile& World::at(Vec3i p) {
-  (void)p;
-  return fallback_tile();
+  if (!in_bounds(p)) {
+    return fallback_tile();
+  }
+  return ensure_storage(*this)->grid.at(p);
 }
 
 const Tile& World::at(Vec3i p) const {
-  (void)p;
-  return fallback_tile_const();
+  if (!in_bounds(p) || impl == nullptr || !impl->grid.matches(size)) {
+    return fallback_tile_const();
+  }
+  return impl->grid.at(p);
 }
 
 Chunk* World::chunk(ChunkPos p) {
-  (void)p;
-  return nullptr;
+  return ensure_storage(*this)->grid.chunk(p);
 }
 
 bool World::in_bounds(Vec3i p) const {
@@ -65,7 +93,10 @@ bool World::in_bounds(Vec3i p) const {
 }
 
 void World::mark_dirty(Vec3i p) {
-  (void)p;
+  if (!in_bounds(p)) {
+    return;
+  }
+  ensure_storage(*this)->grid.mark_dirty(p);
 }
 
 SpatialIndex::~SpatialIndex() {
