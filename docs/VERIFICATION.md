@@ -46,3 +46,20 @@ ctest --test-dir build/tasks/M1-TESTS-01 --output-on-failure
 bash scripts/check-godot.sh
 python3 scripts/validate-schemas.py
 ```
+
+## Финальная интеграция (2026-12-13, 02:15)
+
+- `scripts/ci.sh` — **rc=0**: debug + ASan/UBSan, 49/49 тестов в обеих сборках,
+  JSON-схемы (19), данные (219 дефов), задачи, clang-format, Godot.
+- `ctest --test-dir build/check` — 49/49.
+- `scripts/check-godot.sh` — `NeonDepths ready`, без ERROR.
+- `godot --headless --path godot --fixed-fps 60 --quit-after 180` —
+  `[demo] tick=20/40/60`, мир 32³, seed 20261213.
+- ASan-перф-бюджеты ослаблены до 100 мс (санитайзеры замедляют код); реальные
+  бюджеты проверяются в обычной Debug/Release-сборке.
+- Реализовано: ядро, данные (219 дефов), мир/рендер/save, работы/переноска,
+  тела/нужды/отношения/навыки/AI, конвейеры/энергия/трубы/логика/добыча/станки,
+  баллистика/броня/отряды/рейды/ИИ объекта, рынок/караваны/фракции,
+  огонь/газ/давление/радиация/руины, Godot ASCII-демо.
+- Не реализовано: Lua-моды, ML-клиент, полный UI, полный save entities/sim,
+  история-lite/легенды, звук.
