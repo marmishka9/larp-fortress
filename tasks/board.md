@@ -84,7 +84,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M5-BODY-01 | Тела и раны | done | m5-wave-1 | `src/entities/body/**` |
 | M5-NEEDS-01 | Потребности/стресс | done | m5-wave-1 | `src/sim/needs/**` |
 | M5-REL-01 | Отношения | done | m5-wave-1 | `src/sim/relations/**` |
-| M5-AI-01 | Utility AI | in_progress | m5-wave-2 | `src/sim/ai/**` |
+| M5-AI-01 | Utility AI | done | m5-wave-2 | `src/sim/ai/**` |
 | M5-SKILLS-01 | Навыки | done | m5-wave-2 | `src/sim/skills/**` |
 
 ## Этап 6 — Промышленность (начало)
