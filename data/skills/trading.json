@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:trading",
+  "name_key": "skill.trading",
+  "desc_key": "skill.trading.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:social"
+  ]
+}

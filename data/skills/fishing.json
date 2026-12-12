@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:fishing",
+  "name_key": "skill.fishing",
+  "desc_key": "skill.fishing.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:food"
+  ]
+}

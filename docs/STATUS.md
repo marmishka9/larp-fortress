@@ -30,7 +30,7 @@ ctest --test-dir build/check --output-on-failure
 | Слой | Модули/тесты | Факты |
 |---|---|---|
 | Ядро | ECS, TaskPool+TaskGraph, Clock, RNG, EventBus, Profiler | 1000 сущностей × 1000 тиков, golden детерминизм, p95 в бюджете |
-| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 219 дефов, 19 схем, загрузка 9.17 мс, 0 unresolved |
+| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 245 дефов, 19 схем, загрузка 9.17 мс, 0 unresolved |
 | Мир | TileGrid 16³, site gen, global map, ASCII renderer, save | 256³ оценка ~192 МиБ; 20k глифов 2.05 мс; round-trip 1M тайлов |
 | Работы | Designations, construction, hauling, JobBoard | dig/build/remove, переноска на станки, p95 <1 мс |
 | Жители | Body/Health, Needs/Mood, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер |
@@ -44,7 +44,7 @@ ctest --test-dir build/check --output-on-failure
 
 1. **Modding/Lua** не реализован (контракт `LuaHost` есть, загрузчик JSON-модов — нет).
 2. **ML-клиент** не реализован (контракт `MlClient`, настройки — есть).
-3. **Контент skills**: 14 дефов из 38 в SPEC; остальные добавляются content-задачей.
+3. **Контент skills**: 40 дефов (все 38 из SPEC + 2 legacy) в SPEC; остальные добавляются content-задачей.
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` уже вынесены в субмодули,
    но `BeltSegment::update` остался no-op; подсистемы используют свои функции.

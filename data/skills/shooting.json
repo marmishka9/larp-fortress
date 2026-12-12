@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:shooting",
+  "name_key": "skill.shooting",
+  "desc_key": "skill.shooting.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:combat"
+  ]
+}

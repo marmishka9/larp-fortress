@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:brewing",
+  "name_key": "skill.brewing",
+  "desc_key": "skill.brewing.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:food"
+  ]
+}

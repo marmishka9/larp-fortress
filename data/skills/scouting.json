@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:scouting",
+  "name_key": "skill.scouting",
+  "desc_key": "skill.scouting.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:combat"
+  ]
+}

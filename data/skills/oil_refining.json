@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:oil_refining",
+  "name_key": "skill.oil_refining",
+  "desc_key": "skill.oil_refining.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:craft"
+  ]
+}

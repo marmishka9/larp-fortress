@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:gathering",
+  "name_key": "skill.gathering",
+  "desc_key": "skill.gathering.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:food"
+  ]
+}

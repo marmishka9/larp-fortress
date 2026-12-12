@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:driving",
+  "name_key": "skill.driving",
+  "desc_key": "skill.driving.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:labour"
+  ]
+}

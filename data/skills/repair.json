@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:repair",
+  "name_key": "skill.repair",
+  "desc_key": "skill.repair.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:craft"
+  ]
+}

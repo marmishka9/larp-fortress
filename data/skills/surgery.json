@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:surgery",
+  "name_key": "skill.surgery",
+  "desc_key": "skill.surgery.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:medical"
+  ]
+}

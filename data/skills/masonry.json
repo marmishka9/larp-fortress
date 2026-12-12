@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:masonry",
+  "name_key": "skill.masonry",
+  "desc_key": "skill.masonry.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:labour"
+  ]
+}

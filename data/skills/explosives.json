@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:explosives",
+  "name_key": "skill.explosives",
+  "desc_key": "skill.explosives.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:combat"
+  ]
+}

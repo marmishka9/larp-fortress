@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:leadership",
+  "name_key": "skill.leadership",
+  "desc_key": "skill.leadership.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:social"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "skill:animal_husbandry",
+  "name_key": "skill.animal_husbandry",
+  "desc_key": "skill.animal_husbandry.desc",
+  "max_level": 20,
+  "tags": [
+    "tag:food"
+  ]
+}
