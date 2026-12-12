@@ -3,7 +3,8 @@
   "default_agent": "orchestrator",
   "instructions": ["AGENTS.md"],
   "permissions": [
-    { "action": "shell", "resource": "git push *", "effect": "deny" },
-    { "action": "shell", "resource": "rm -rf *", "effect": "deny" }
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "rm -rf*", "effect": "deny" },
+    { "action": "shell", "resource": "git reset --hard*", "effect": "deny" }
   ]
 }

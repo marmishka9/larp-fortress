@@ -21,21 +21,28 @@ waves:
     parallel: 4
     tasks: [T0.2, T0.3, T0.4, T0.5]
   - name: "wave-2-build"
-    parallel: 2
-    tasks: [T0.6, T0.8]
-  - name: "wave-3-stubs"
+    parallel: 1
+    tasks: [T0.6]
+  - name: "wave-3-ci-contracts-bench"
     parallel: 3
-    tasks: [T0.7, T0.9, T0.10]
-  - name: "wave-4-tests"
+    tasks: [T0.7, T0.8, T0.10]
+  - name: "wave-4-stubs"
+    parallel: 1
+    tasks: [T0.9]
+  - name: "wave-5-tests"
     parallel: 1
     tasks: [T0.11]
-  - name: "wave-5-dryrun"
+  - name: "wave-6-dryrun"
     parallel: 3
-    tasks: [T0.12]
+    tasks: [T0.12A, T0.12B, T0.12C]
+  - name: "wave-7-dryrun-review"
+    parallel: 1
+    tasks: [T0.12D]
 
 tasks:
   - id: T0.1
     milestone: M0
+    owner: integrator
     title: "Скелет репозитория и git"
     goal: "Каталоги, .gitignore, лицензия-заглушка, первый коммит, ветка main"
     zone:
@@ -64,6 +71,7 @@ tasks:
 
   - id: T0.2
     milestone: M0
+    owner: integrator
     title: "Протокол AGENTS.md"
     goal: "Зафиксировать зоны, батчи, контракты, DoD, откат, формат отчёта"
     zone:
@@ -81,6 +89,7 @@ tasks:
 
   - id: T0.3
     milestone: M0
+    owner: integrator
     title: "Определения агентов"
     goal: "Создать orchestrator, architect, coder, content, tester, perf, reviewer, critic, integrator"
     zone:
@@ -98,6 +107,7 @@ tasks:
 
   - id: T0.4
     milestone: M0
+    owner: integrator
     title: "Схема задач, доска, шаблон батча"
     goal: "tasks/schema.yaml, board.md, batches/_template.md, примеры"
     zone:
@@ -116,6 +126,7 @@ tasks:
 
   - id: T0.5
     milestone: M0
+    owner: integrator
     title: "Скрипты разработки"
     goal: "baseline, check-zone, zone-diff, bench, ci, validate-data"
     zone:
@@ -124,7 +135,7 @@ tasks:
     depends_on: [T0.1]
     parallel_safe: true
     checks:
-      build: "shellcheck scripts/*.sh || true"
+      build: "shellcheck scripts/*.sh"
       test: "bash -n scripts/*.sh"
     acceptance:
       - "baseline делает снимок и пишет путь"
@@ -134,6 +145,7 @@ tasks:
 
   - id: T0.6
     milestone: M0
+    owner: integrator
     title: "Сборка и hello-world GDExtension"
     goal: "CMake + godot-cpp + минимальный класс, загружаемый в Godot 4.7.2"
     zone:
@@ -153,10 +165,12 @@ tasks:
       - "Godot видит расширение"
       - "ccache используется"
       - "корневой CMake автоматически подключает src/*/CMakeLists.txt, tests/CMakeLists.txt, tools/*/CMakeLists.txt"
+      - "цель contracts собирает include/contracts/**"
     report: "AGENTS.md §10"
 
   - id: T0.7
     milestone: M0
+    owner: integrator
     title: "CI на трёх ОС"
     goal: "GitHub Actions: macOS arm64, Linux x86_64, Windows x86_64"
     zone:
@@ -165,16 +179,18 @@ tasks:
     depends_on: [T0.6]
     parallel_safe: true
     checks:
-      build: "yamllint .github/workflows/*.yml || true"
+      build: "yamllint .github/workflows/*.yml"
       test: "test -s .github/workflows/ci.yml"
     acceptance:
       - "CI собирает и гоняет тесты"
       - "кеш зависимостей"
       - "статус в README"
+      - "отдельная TSan-джоба (не в бенчах)"
     report: "AGENTS.md §10"
 
   - id: T0.8
     milestone: M0
+    owner: architect
     title: "Контракты v0 и JSON-схемы"
     goal: "14 заголовков контрактов и схемы material/item/recipe/machine/creature/faction/body/task/ml"
     zone:
@@ -182,11 +198,11 @@ tasks:
       - "data/schema/**"
       - "docs/CONTRACTS.md"
     contracts: []
-    depends_on: [T0.1]
+    depends_on: [T0.1, T0.6]
     parallel_safe: true
     checks:
       build: "cmake --build build/debug --target contracts"
-      test: "scripts/validate-data.sh data/examples || true"
+      test: "scripts/validate-data.sh"
     acceptance:
       - "каждый заголовок компилируется отдельно"
       - "схемы валидируют примеры"
@@ -195,6 +211,7 @@ tasks:
 
   - id: T0.9
     milestone: M0
+    owner: integrator
     title: "Заглушки реализаций и цели по зонам"
     goal: "Каждый модуль собирается своей целью через src/<module>/CMakeLists.txt; заглушки возвращают TODO"
     zone:
@@ -206,7 +223,7 @@ tasks:
     reason: "Нужны одновременно сборочный скелет T0.6 и контракты T0.8"
     checks:
       build: "cmake --build build/debug"
-      test: "ctest --test-dir build/debug"
+      test: "cmake --build build/debug"
     acceptance:
       - "14 модульных целей собираются"
       - "заглушки не падают при вызове"
@@ -215,6 +232,7 @@ tasks:
 
   - id: T0.10
     milestone: M0
+    owner: tester
     title: "Headless-бенч: каркас"
     goal: "Сцены, метрики p50/p95, RSS, JSON/CSV, бюджет-ассерты; CMake-файл внутри зоны"
     zone:
@@ -234,6 +252,7 @@ tasks:
 
   - id: T0.11
     milestone: M0
+    owner: tester
     title: "Тестовый каркас и golden-заглушка"
     goal: "Catch2, unit-тест контрактов, golden-сценарий с инвариантами; tests/CMakeLists.txt внутри зоны"
     zone:
@@ -247,29 +266,87 @@ tasks:
       test: "ctest --test-dir build/debug --output-on-failure"
     acceptance:
       - "ctest зелёный"
-      - "golden-сценарий детерминирован по сиду"
+      - "golden-сценарий детерминирован в режиме --workers=1 --fixed-rng"
       - "есть тест невалидного дефа"
     report: "AGENTS.md §10"
 
-  - id: T0.12
+  - id: T0.12A
     milestone: M0
-    title: "Dry-run агентной фабрики"
-    goal: "Одна маленькая фича, 3 параллельных кодера, baseline, диффы, ревью"
+    owner: coder
+    title: "Dry-run A: крошечный модуль A"
+    goal: "Функция и unit-тест в изолированной зоне dryrun/a"
     zone:
-      - "src/dryrun/**"
-      - "tests/dryrun/**"
-      - "tasks/dryrun/**"
+      - "src/dryrun/a/**"
+      - "tests/dryrun/a/**"
     contracts:
       - "include/contracts/core.hpp"
-    depends_on: [T0.2, T0.3, T0.4, T0.5, T0.7, T0.9, T0.10, T0.11]
-    parallel_safe: false
-    reason: "Это проверка процесса; запускается после готовности всей фабрики"
+    depends_on: [T0.11]
+    parallel_safe: true
     checks:
-      build: "cmake --build build/debug --target dryrun"
+      build: "cmake --build build/tasks/T0.12A --target dryrun_a"
+      test: "ctest --test-dir build/tasks/T0.12A -R dryrun_a"
+    acceptance:
+      - "модуль a собирается и тест проходит"
+      - "изменения только в зоне a"
+    report: "AGENTS.md §10"
+
+  - id: T0.12B
+    milestone: M0
+    owner: coder
+    title: "Dry-run B: крошечный модуль B"
+    goal: "Функция и unit-тест в изолированной зоне dryrun/b"
+    zone:
+      - "src/dryrun/b/**"
+      - "tests/dryrun/b/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/T0.12B --target dryrun_b"
+      test: "ctest --test-dir build/tasks/T0.12B -R dryrun_b"
+    acceptance:
+      - "модуль b собирается и тест проходит"
+      - "изменения только в зоне b"
+    report: "AGENTS.md §10"
+
+  - id: T0.12C
+    milestone: M0
+    owner: coder
+    title: "Dry-run C: крошечный модуль C"
+    goal: "Функция и unit-тест в изолированной зоне dryrun/c"
+    zone:
+      - "src/dryrun/c/**"
+      - "tests/dryrun/c/**"
+    contracts:
+      - "include/contracts/core.hpp"
+    depends_on: [T0.11]
+    parallel_safe: true
+    checks:
+      build: "cmake --build build/tasks/T0.12C --target dryrun_c"
+      test: "ctest --test-dir build/tasks/T0.12C -R dryrun_c"
+    acceptance:
+      - "модуль c собирается и тест проходит"
+      - "изменения только в зоне c"
+    report: "AGENTS.md §10"
+
+  - id: T0.12D
+    milestone: M0
+    owner: orchestrator
+    title: "Dry-run: проверка процесса"
+    goal: "Baseline, атрибуция диффов, zone-check, ревью; отчёт о фабрике"
+    zone:
+      - "tasks/dryrun/**"
+    contracts: []
+    depends_on: [T0.12A, T0.12B, T0.12C]
+    parallel_safe: false
+    reason: "Сводит результаты трёх параллельных задач и проверяет процесс"
+    checks:
+      build: "cmake --build build/debug --target dryrun_all"
       test: "ctest --test-dir build/debug -R dryrun"
     acceptance:
       - "три зоны dryrun/a, dryrun/b, dryrun/c не пересеклись"
-      - "baseline и zone-diff сработали"
+      - "baseline, zone-diff и zone-check сработали"
       - "reviewer нашёл 0 нарушений зон"
       - "батч закрыт по протоколу"
     report: "AGENTS.md §10"

@@ -1,12 +1,21 @@
 ---
-description: Перф-инженер: профилирует, находит бутылочные горлышки, оптимизирует в perf-зоне, следит за бюджетами
+description: "Перф-инженер: профилирует, находит бутылочные горлышки, оптимизирует в perf-зоне, следит за бюджетами"
 mode: subagent
 steps: 40
 color: "#fb923c"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
+    effect: allow
   - action: edit
     resource: "src/perf/**"
     effect: allow
@@ -17,7 +26,22 @@ permissions:
     resource: "tests/perf/**"
     effect: allow
   - action: shell
-    resource: "*"
+    resource: "cmake *"
+    effect: allow
+  - action: shell
+    resource: "ctest *"
+    effect: allow
+  - action: shell
+    resource: "ninja *"
+    effect: allow
+  - action: shell
+    resource: "./build/*"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"

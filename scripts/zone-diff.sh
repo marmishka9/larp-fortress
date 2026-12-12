@@ -57,6 +57,17 @@ else
 fi
 
 echo
+echo "== deletions vs baseline =="
+if command -v rsync >/dev/null 2>&1; then
+  rsync -an --delete \
+    --exclude='.git' --exclude='build' --exclude='.godot' \
+    --exclude='bench/results' --exclude='.DS_Store' \
+    "$base/" ./ | sed -n 's/^deleting //p' || true
+else
+  echo "(rsync not found)"
+fi
+
+echo
 echo "== diffs vs baseline =="
 for f in "${newer[@]}"; do
   rel="${f#./}"

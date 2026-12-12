@@ -1,0 +1,43 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+$id: "https://neon-depths.local/schema/milestone.json"
+title: Milestone
+description: "Файл этапа: гейт, волны и список задач"
+type: object
+additionalProperties: false
+required: [milestone, name, gate, waves, tasks]
+properties:
+  milestone:
+    type: string
+    pattern: "^M[0-9]+$"
+  name:
+    type: string
+    minLength: 3
+  gate:
+    type: array
+    minItems: 1
+    items:
+      type: string
+  waves:
+    type: array
+    minItems: 1
+    items:
+      type: object
+      additionalProperties: false
+      required: [name, parallel, tasks]
+      properties:
+        name:
+          type: string
+        parallel:
+          type: integer
+          minimum: 1
+          maximum: 6
+        tasks:
+          type: array
+          minItems: 1
+          items:
+            type: string
+  tasks:
+    type: array
+    minItems: 1
+    items:
+      $ref: "schema.yaml"

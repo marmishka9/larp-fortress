@@ -1,14 +1,35 @@
 ---
-description: Критик: намеренно оспаривает подход и решения, ищет где сломается и как сделать лучше
+description: "Критик: намеренно оспаривает подход и решения, ищет где сломается и как сделать лучше"
 mode: subagent
 steps: 25
 color: "#e879f9"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
+    effect: allow
   - action: shell
-    resource: "*"
+    resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"

@@ -1,23 +1,53 @@
 ---
-description: Тестировщик: unit/integration/golden-тесты, бенчмарк-сценарии, проверка инвариантов
+description: "Тестировщик: unit/integration/golden-тесты, бенчмарк-сценарии, проверка инвариантов"
 mode: subagent
 steps: 40
 color: "#f9a8d4"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
-  - action: edit
-    resource: "tests/**"
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
     effect: allow
   - action: edit
-    resource: "tools/bench/**"
+    resource: "tests/integration/**"
+    effect: allow
+  - action: edit
+    resource: "tests/golden/**"
+    effect: allow
+  - action: edit
+    resource: "tests/tools/**"
     effect: allow
   - action: edit
     resource: "tools/scenarios/**"
     effect: allow
   - action: shell
-    resource: "*"
+    resource: "cmake *"
+    effect: allow
+  - action: shell
+    resource: "ctest *"
+    effect: allow
+  - action: shell
+    resource: "ninja *"
+    effect: allow
+  - action: shell
+    resource: "./build/*"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/check-zone.sh *"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"
@@ -28,8 +58,10 @@ permissions:
 
 ## Зона
 
-`tests/**`, `tools/bench/**`, `tools/scenarios/**`. Код, данные, схемы,
-контракты и документацию не трогай.
+`tests/integration/**`, `tests/golden/**`, `tests/tools/**`,
+`tools/scenarios/**`. Тесты конкретных модулей (`tests/<module>/**`) пишут
+кодеры; `tools/bench/**` принадлежит `perf`. Код, данные, схемы, контракты и
+документацию не трогай.
 
 ## Что делать
 

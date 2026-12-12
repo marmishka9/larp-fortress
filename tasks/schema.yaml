@@ -21,6 +21,19 @@ properties:
     type: string
     pattern: "^[A-Z][A-Z0-9]*(?:[-.][A-Z0-9]+)+$"
     description: "Например T0.1 или M6-BELT-01"
+  owner:
+    type: string
+    enum:
+      - orchestrator
+      - architect
+      - coder
+      - content
+      - tester
+      - perf
+      - reviewer
+      - critic
+      - integrator
+    description: "Кто исполняет задачу; по умолчанию coder"
   milestone:
     type: string
     pattern: "^M[0-9]+$"

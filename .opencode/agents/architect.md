@@ -1,12 +1,21 @@
 ---
-description: Архитектор контрактов: проектирует интерфейсы, заголовки и JSON-схемы, не пишет реализацию
+description: "Архитектор контрактов: проектирует интерфейсы, заголовки и JSON-схемы, не пишет реализацию"
 mode: subagent
 steps: 40
 color: "#c4b5fd"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
+    effect: allow
   - action: edit
     resource: "include/contracts/**"
     effect: allow
@@ -20,7 +29,16 @@ permissions:
     resource: "docs/adr/**"
     effect: allow
   - action: shell
-    resource: "*"
+    resource: "cmake *"
+    effect: allow
+  - action: shell
+    resource: "ctest *"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"

@@ -1,14 +1,41 @@
 ---
-description: Ревьюер: независимо проверяет изменения на баги, регрессии и нарушения протокола, ничего не правит
+description: "Ревьюер: независимо проверяет изменения на баги, регрессии и нарушения протокола, ничего не правит"
 mode: subagent
 steps: 30
 color: "#f87171"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
+    effect: allow
   - action: shell
-    resource: "*"
+    resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "cmake *"
+    effect: allow
+  - action: shell
+    resource: "ctest *"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"

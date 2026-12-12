@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Базовая валидация JSON-дефов: синтаксис, обязательные поля, уникальные id.
-# Полная JSON Schema-валидация подключается на Этапе 2.
+# Базовая валидация JSON-дефов: синтаксис, обязательные поля, уникальные id,
+# ссылочная целостность. Полная JSON Schema-валидация подключается на Этапе 2.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +19,14 @@ import sys
 root = pathlib.Path("data")
 skip_dirs = {"schema"}
 
+# Пространства, ссылки на которые обязаны разрешаться.
+CHECK_PREFIXES = {
+    "item", "material", "ammo", "machine", "recipe", "faction",
+    "body", "skill", "tool", "fluid", "gas",
+}
+
 errors = []
+defs = []          # (path, def)
 ids = {}
 
 for path in sorted(root.rglob("*.json")):
@@ -31,12 +38,8 @@ for path in sorted(root.rglob("*.json")):
         errors.append(f"{path}: JSON parse error: {exc}")
         continue
 
-    if isinstance(doc, list):
-        defs = doc
-    else:
-        defs = [doc]
-
-    for d in defs:
+    items = doc if isinstance(doc, list) else [doc]
+    for d in items:
         if not isinstance(d, dict):
             errors.append(f"{path}: top-level item is not an object")
             continue
@@ -49,6 +52,28 @@ for path in sorted(root.rglob("*.json")):
         ids[did] = str(path)
         if "schema_version" not in d:
             errors.append(f"{path}: {did}: missing schema_version")
+        defs.append((path, d))
+
+
+def walk(value):
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from walk(v)
+    elif isinstance(value, list):
+        for v in value:
+            yield from walk(v)
+    elif isinstance(value, str):
+        yield value
+
+
+for path, d in defs:
+    did = d.get("id", "?")
+    for ref in walk(d):
+        if ":" not in ref:
+            continue
+        prefix = ref.split(":", 1)[0]
+        if prefix in CHECK_PREFIXES and ref not in ids:
+            errors.append(f"{path}: {did}: unresolved reference {ref}")
 
 if errors:
     print("data validation failed:", file=sys.stderr)

@@ -1,18 +1,27 @@
 ---
-description: Контент-агент: JSON-дефы, рецепты, существа, фракции, локализация, баланс
+description: "Контент-агент: JSON-дефы, рецепты, существа, фракции, локализация, баланс"
 mode: subagent
 steps: 40
 color: "#fcd34d"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
     effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
+    effect: allow
   - action: edit
     resource: "data/**"
     effect: allow
   - action: edit
-    resource: "mods/**"
-    effect: allow
+    resource: "data/schema/**"
+    effect: deny
   - action: edit
     resource: "locales/**"
     effect: allow
@@ -20,7 +29,16 @@ permissions:
     resource: "tests/content/**"
     effect: allow
   - action: shell
-    resource: "*"
+    resource: "bash scripts/validate-data.sh*"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/validate-tasks.sh*"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"
@@ -31,8 +49,8 @@ permissions:
 
 ## Зона
 
-`data/**`, `mods/**`, `locales/**`, `tests/content/**`. Код, схемы, контракты,
-документацию и общие файлы не трогай.
+`data/**` (кроме `data/schema/**`), `locales/**`, `tests/content/**`. Код,
+схемы, контракты, документацию, `mods/**` и общие файлы не трогай.
 
 ## Правила
 

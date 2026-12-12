@@ -1,71 +1,74 @@
 ---
-description: Кодер одной задачи строго в назначенной зоне; пишет код и тесты, запускает проверки, отчитывается
+description: "Кодер одной задачи строго в назначенной зоне; пишет код и тесты, запускает проверки, отчитывается"
 mode: subagent
 steps: 60
 color: "#86efac"
 permissions:
-  - action: edit
+  - action: "*"
     resource: "*"
+    effect: deny
+  - action: read
+    resource: "**"
+    effect: allow
+  - action: glob
+    resource: "**"
+    effect: allow
+  - action: grep
+    resource: "**"
     effect: allow
   - action: edit
-    resource: "include/contracts/**"
-    effect: deny
-  - action: edit
-    resource: "data/schema/**"
-    effect: deny
-  - action: edit
-    resource: "docs/**"
-    effect: deny
-  - action: edit
-    resource: "tasks/**"
-    effect: deny
-  - action: edit
-    resource: "scripts/**"
-    effect: deny
-  - action: edit
-    resource: ".github/**"
-    effect: deny
-  - action: edit
-    resource: ".opencode/**"
-    effect: deny
-  - action: edit
-    resource: "CMakeLists.txt"
-    effect: deny
-  - action: edit
-    resource: "src/**/CMakeLists.txt"
+    resource: "src/**"
     effect: allow
   - action: edit
-    resource: "tests/**/CMakeLists.txt"
+    resource: "tests/**"
     effect: allow
   - action: edit
-    resource: "tools/**/CMakeLists.txt"
+    resource: "godot/render/**"
     effect: allow
   - action: edit
-    resource: "CMakePresets.json"
-    effect: deny
-  - action: edit
-    resource: "godot/project.godot"
-    effect: deny
-  - action: edit
-    resource: "godot/main.tscn"
-    effect: deny
-  - action: edit
-    resource: "godot/theme/**"
-    effect: deny
-  - action: edit
-    resource: "src/main.cpp"
-    effect: deny
-  - action: edit
-    resource: "src/registry/**"
-    effect: deny
-  - action: edit
-    resource: "AGENTS.md"
-    effect: deny
-  - action: edit
-    resource: "README.md"
-    effect: deny
+    resource: "godot/ui/**"
+    effect: allow
   - action: shell
-    resource: "*"
+    resource: "cmake *"
+    effect: allow
+  - action: shell
+    resource: "cmake"
+    effect: allow
+  - action: shell
+    resource: "ctest *"
+    effect: allow
+  - action: shell
+    resource: "ninja *"
+    effect: allow
+  - action: shell
+    resource: "make *"
+    effect: allow
+  - action: shell
+    resource: "./build/*"
+    effect: allow
+  - action: shell
+    resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "clang-format *"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/check-zone.sh *"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/validate-data.sh*"
+    effect: allow
+  - action: shell
+    resource: "ls*"
+    effect: allow
+  - action: shell
+    resource: "cat *"
     effect: allow
   - action: subagent
     resource: "*"

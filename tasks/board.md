@@ -15,11 +15,14 @@ WIP: один агент — одна задача. Батч — не больш
 | T0.5 | Скрипты разработки | done | wave-1 | `scripts/**` |
 | T0.6 | Сборка и hello-world | ready | wave-2 | CMake, `src/main.cpp` |
 | T0.7 | CI на трёх ОС | draft | wave-3 | `.github/**` |
-| T0.8 | Контракты v0 и схемы | ready | wave-2 | `include/contracts/**`, `data/schema/**` |
-| T0.9 | Заглушки и цели | draft | wave-3 | `src/**` |
+| T0.8 | Контракты v0 и схемы | ready | wave-3 | `include/contracts/**`, `data/schema/**` |
+| T0.9 | Заглушки и цели | draft | wave-4 | `src/**` |
 | T0.10 | Headless-бенч | draft | wave-3 | `tools/bench/**` |
-| T0.11 | Тестовый каркас | draft | wave-4 | `tests/**` |
-| T0.12 | Dry-run фабрики | draft | wave-5 | `src/dryrun/**` |
+| T0.11 | Тестовый каркас | draft | wave-5 | `tests/**` |
+| T0.12A | Dry-run A: модуль A | draft | wave-6 | `src/dryrun/a/**` |
+| T0.12B | Dry-run B: модуль B | draft | wave-6 | `src/dryrun/b/**` |
+| T0.12C | Dry-run C: модуль C | draft | wave-6 | `src/dryrun/c/**` |
+| T0.12D | Dry-run: проверка процесса | draft | wave-7 | `tasks/dryrun/**` |
 
 ## Этапы 1–12
 

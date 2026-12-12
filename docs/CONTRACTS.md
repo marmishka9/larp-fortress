@@ -36,6 +36,17 @@ JSON-схемы, после чего замораживаются.
 - `ml` не вызывается из горячего цикла синхронно;
 - `sim` не лезет во внутренности `industry`, только через контракт.
 
+### 1.1. Уровни стабильности
+
+| Уровень | Контракты | Правило изменения |
+|---|---|---|
+| `frozen` | `core`, `data`, `world`, `sim` | Только задача архитектора + перезапуск затронутых задач с новым baseline |
+| `provisional` | остальные | Можно менять без перезапуска, если сигнатуры не ломаются; пересборка зон обязательна |
+
+Это компромисс: горячие контракты (тик, мир, работы, данные) действительно
+морозятся, остальные остаются версионируемыми, чтобы не сжигать батчи на
+каждой правке.
+
 ---
 
 ## 2. core.hpp
@@ -46,9 +57,25 @@ namespace nd {
 using EntityId = entt::entity;
 using DefId = uint16_t;          // стабильный id из реестра
 using Tick = uint64_t;
+using JobId = uint32_t;
+using TagId = uint16_t;
+using BodyPlanId = uint16_t;
+using BodyPartId = uint16_t;
+using FactionId = uint16_t;
+using SkillId = uint16_t;
+using SignalId = uint16_t;
 
 struct Vec3i { int16_t x, y, z; };
 struct Vec2f { float x, y; };
+struct Vec3f { float x, y, z; };
+
+// Единый архив для сохранений и снимков. Каждый модуль сериализует себя сам.
+struct Archive {
+  bool writing;
+  void bytes(void* data, size_t size);
+  template <class T> void field(T& value) { bytes(&value, sizeof(T)); }
+  void string(std::string& value);
+};
 
 struct Rng {
   uint64_t state;
@@ -58,6 +85,7 @@ struct Rng {
 };
 
 struct EventBus {
+  // payload живёт в арене тика; lifetime = до барьера
   void publish(EventId id, const void* payload, size_t size);
   template <class T> void subscribe(EventId id, T* owner, void (*fn)(T*, const T&));
 };
@@ -85,6 +113,15 @@ struct Clock {
 - `DefId` стабилен только в пределах набора дефов; в сохранении пишется строка
   `namespace:name` и хеш набора.
 - `Rng` — не потокобезопасен; у каждой системы свой экземпляр с сидом.
+- `Archive` — единственный способ сериализации; модуль пишет и читает свои
+  поля симметрично, версия формата — в `SaveHeader`.
+- События аллоцируются в per-thread арене и мержатся на барьере; указатели
+  на payload валидны только до конца тика.
+
+Вспомогательные типы (`EventId`, `TaskPriority`, `TaskFn`, `SystemRate`,
+`AccessSet`, `WoundType`, `ItemCategory`, `Diet`, `TraitId`, `ContractKind`,
+`PowerNodeKind`) объявляются в `core.hpp`/`data.hpp` при реализации контрактов
+v0; в примерах они опущены для краткости.
 
 ---
 
@@ -94,21 +131,35 @@ struct Clock {
 struct MaterialDef {
   DefId id;
   std::string key;               // "material:steel"
+  std::string name_key;
   float density_kg_m3;
   float hardness;
   float tensile_yield_pa;
   float compressive_yield_pa;
   float shear_yield_pa;
+  float elastic_modulus_pa;
   float melting_k;
   float boiling_k;
   float ignition_k;
   float conductivity_w_mk;
   float electrical_conductivity;
   float specific_heat_j_kgk;
+  float radioactivity_bq_kg;
+  float toxicity;
   float value;
   uint32_t color;
   std::vector<TagId> tags;
 };
+
+struct ItemStack {
+  DefId def = 0;
+  DefId material = 0;
+  uint8_t quality = 0;           // 0..4
+  uint8_t count = 0;
+  uint16_t durability = 0;
+  uint32_t record = 0;           // 0 = нет истории, иначе индекс ItemRecord
+};
+static_assert(sizeof(ItemStack) == 12);
 
 struct ItemDef {
   DefId id;
@@ -127,7 +178,7 @@ struct CreatureDef {
   DefId id;
   BodyPlanId body;
   float size;
-  std::vector<NeedRate> needs;
+  std::vector<NeedRate> need_rates;
   std::vector<TraitId> traits;
   Diet diet;
   float move_speed;
@@ -151,7 +202,17 @@ struct MachineDef {
   Vec3i size;
   float power_demand_w;
   float heat_w;
-  std::vector<RecipeDef> recipes; // или теги рецептов
+  std::vector<TagId> recipe_tags;
+  std::vector<TagId> tags;
+};
+
+struct FactionDef {
+  DefId id;
+  std::string name_key;
+  std::string archetype;
+  float aggression;
+  float trade;
+  uint8_t tech_level;
   std::vector<TagId> tags;
 };
 
@@ -161,6 +222,7 @@ struct Registry {
   const CreatureDef* creature(DefId) const;
   const RecipeDef* recipe(DefId) const;
   const MachineDef* machine(DefId) const;
+  const FactionDef* faction(DefId) const;
   DefId find(std::string_view key) const;
 };
 ```
@@ -172,15 +234,22 @@ struct Registry {
 ```cpp
 struct Tile {
   uint8_t type;
-  uint8_t material;
-  uint8_t liquid;
+  uint8_t liquid;               // FluidId, 0 = нет
   uint8_t liquid_level;         // 0..7
+  uint8_t gas;                  // GasId, 0 = нет
+  uint8_t gas_conc;             // 0..255, концентрация
+  uint8_t light;                // 0..255
   uint16_t flags;
-  int16_t temperature_dc;       // деци-Цельсий
-  uint8_t light;
-  uint8_t gas;
+  uint16_t material;            // MaterialId, до 65535
+  uint16_t temperature_dk;      // деци-Кельвин, 0..6553.5 K
+  uint32_t reserved;
 };
 static_assert(sizeof(Tile) == 16);
+
+// Температура внутри — деци-Кельвин (temperature_dk), одна единица на весь
+// движок. JSON и UI используют K/°C и конвертируют на границе. Диффузия
+// считает float-аккумулятор на активный чанк, иначе приращения меньше
+// 1 деци-градуса «застревают» и тепло не доходит до соседа.
 
 struct ChunkPos { int16_t x, y, z; };
 
@@ -189,6 +258,7 @@ struct Chunk {
   std::array<Tile, SIZE * SIZE * SIZE> tiles;
   std::vector<uint16_t> fluid_active;   // локальные индексы
   std::vector<uint16_t> temp_active;
+  std::vector<uint16_t> gas_active;
   uint32_t version;
   uint16_t flags;                        // dirty, sleeping, has_entities
 };
@@ -207,12 +277,16 @@ struct PathRequest {
   uint32_t agent;
   uint16_t max_cost;
   uint8_t traffic_class;
+  uint8_t priority;              // 0 = высокий
+  uint32_t deadline_tick;        // после — отмена
+  uint32_t budget_nodes;         // квота на этот тик
 };
 
 struct PathResult {
   std::vector<Vec3i> points;
   uint32_t cost;
   bool found;
+  bool partial;                  // time-sliced: продолжить на следующем тике
 };
 
 struct SpatialIndex {
@@ -222,6 +296,44 @@ struct SpatialIndex {
   void query_radius(Vec3i c, float r, std::vector<EntityId>& out) const;
 };
 ```
+
+---
+
+## 4a. worldgen.hpp
+
+```cpp
+struct SiteParams {
+  Vec3i size;                    // 256×256×192 по умолчанию
+  uint64_t seed;
+  int16_t surface_z;             // 160
+  uint32_t region_cell;          // клетка глобальной карты
+};
+
+struct WorldCell {
+  uint8_t biome;
+  uint16_t elevation_m;
+  uint16_t moisture;
+  uint16_t temperature_dk;
+  uint16_t faction;
+  uint32_t site_flags;
+};
+
+struct WorldMap {
+  int width, height;             // 1024×1024 по умолчанию
+  std::vector<WorldCell> cells;
+};
+
+struct HistoryEvent {
+  uint32_t year;
+  uint16_t kind;
+  FactionId a, b;
+  uint32_t site;
+  uint32_t payload;
+};
+```
+
+`worldgen` генерирует глобальную карту, историю-lite и локальный участок.
+Он не зависит от `sim` и `combat`; только от `core`, `data`, `world`.
 
 ---
 
@@ -245,7 +357,7 @@ struct Personality {
 struct Thought {
   DefId id;
   int16_t weight;
-  uint32_t expires_tick;
+  Tick expires_tick;
   EntityId about;
 };
 
@@ -268,6 +380,15 @@ struct JobBoard {
   const Job* get(JobId id) const;
 };
 
+struct SystemDesc {
+  const char* name;
+  SystemRate rate;               // 20/10/4/1/0.5 Гц
+  float budget_ms;               // wall-time на тик
+  float max_cpu_ms;              // суммарное CPU-время
+  AccessSet read, write;         // для проверки гонок и планирования
+  TaskFn fn;
+};
+
 struct Scheduler {
   void register_system(SystemDesc desc);
   void tick(World& world, const Clock& clock);
@@ -286,7 +407,7 @@ struct BodyPart {
   BodyPartId id;
   BodyPartId parent;
   float size;
-  std::array<TissueLayer, 8> tissues;
+  std::array<TissueLayer, 6> tissues; // кожа, жир, мышца, фасция, хрящ, кость
   uint32_t functions;            // битовая маска
   bool vital;
 };
@@ -305,6 +426,12 @@ struct Wound {
   float pain;
   float infection;
   uint32_t created_tick;
+};
+
+struct Condition {
+  DefId id;
+  float severity;
+  uint32_t expires_tick;
 };
 
 struct Health {
@@ -353,18 +480,29 @@ struct PowerGrid {
 };
 
 struct BeltSegment {
+  static constexpr int MAX_LEN = 32;
   Vec3i start;
   uint8_t length;
   uint8_t direction;
-  std::array<ItemStack, 4> slots; // на тайл
+  // 4 слота на тайл; ItemStack несёт качество, износ и record истории.
+  std::array<ItemStack, MAX_LEN * 4> slots;
   void update(float dt);
 };
 
 struct Inserter {
   Vec3i pos;
   uint8_t direction;
-  uint16_t filter;
+  DefId filter_item;
+  uint64_t tag_mask;             // фильтр по тегам
   float cooldown;
+};
+
+struct HaulRequest {
+  DefId item;
+  uint16_t count;
+  EntityId machine;
+  Vec3i target;
+  uint8_t priority;
 };
 
 struct Machine {
@@ -374,6 +512,10 @@ struct Machine {
   float power_draw_w;
   float heat_w;
   uint8_t state;                 // idle, working, blocked, broken
+
+  // Гибридная логистика: industry сообщает потребность, sim создаёт Job.
+  std::vector<HaulRequest> pending_inputs() const;
+  bool consume(const ItemStack& stack);
 };
 
 struct PipeNetwork {
@@ -382,8 +524,9 @@ struct PipeNetwork {
 };
 
 struct SignalNetwork {
-  void set_signal(std::string_view name, int32_t value);
-  int32_t get_signal(std::string_view name) const;
+  SignalId intern(std::string_view name); // только на границе загрузки/UI
+  void set_signal(SignalId id, int32_t value);
+  int32_t get_signal(SignalId id) const;
   void update(float dt);         // 4 Гц
 };
 ```
@@ -514,7 +657,18 @@ class SimServer : public godot::Node {
 ## 12. ml.hpp
 
 ```cpp
-enum class MlTask { CombatForecast, EventText, DialogueText, EconomyHint };
+enum class MlTask { CombatForecast, ActionForecast, EventText, DialogueText, EconomyHint };
+
+struct MlConfig {
+  bool enabled = false;
+  std::string base_url;
+  std::string model;
+  std::string api_key;
+  int timeout_ms = 4000;
+  int max_tokens = 300;
+  float temperature = 0.7f;
+  bool tasks[4] = {false, false, false, false};
+};
 
 struct MlRequest {
   MlTask task;
@@ -542,6 +696,9 @@ class MlClient {
 ## 13. modding.hpp / save.hpp (кратко)
 
 ```cpp
+struct LuaValue;                       // variant: nil, bool, int, float, string
+using LuaArgs = std::vector<LuaValue>;
+
 struct LuaHost {
   bool load_mod(std::string_view path);
   void call_hook(std::string_view name, const LuaArgs& args);
@@ -555,13 +712,28 @@ struct SaveHeader {
   std::string defs_hash;
   std::vector<std::string> mods;
   uint64_t tick;
+  std::string date;              // игровая дата
+  uint32_t population;
+};
+
+// Снимок собирается на барьере тика (инкрементально по чанкам/сущностям),
+// затем IO-поток только сжимает и пишет. Живой World из чужого потока не
+// читается.
+struct FrozenSnapshot {
+  std::vector<std::byte> data;
+  uint64_t tick;
+  uint32_t generation;
 };
 
 struct SaveWriter {
-  void write(SaveHeader h, const World& w, const entt::registry& r);
+  void write(const SaveHeader& header, const FrozenSnapshot& snapshot);
   void flush_async(std::filesystem::path path);
 };
 ```
+
+`serialize(Archive&)` реализует каждый модуль в своей зоне: `World`,
+`Sim`, `Industry`, `Combat`, `Economy`, `Modding`. `save` не лезет в их
+приватные поля, а вызывает их сериализацию.
 
 ---
 
@@ -590,12 +762,15 @@ struct SaveWriter {
   "tensile_yield_pa": 250000000,
   "compressive_yield_pa": 250000000,
   "shear_yield_pa": 150000000,
+  "elastic_modulus_pa": 200000000000,
   "melting_k": 1811,
   "boiling_k": 3134,
   "ignition_k": 0,
   "conductivity_w_mk": 50,
   "electrical_conductivity": 6000000,
   "specific_heat_j_kgk": 490,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
   "value": 12,
   "color": "#9aa4ad",
   "tags": ["tag:metal", "tag:conductive"]

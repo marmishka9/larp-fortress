@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "ammo:762x39",
+  "name_key": "item.ammo_762x39",
+  "category": "ammo",
+  "mass_kg": 0.016,
+  "volume_l": 0.02,
+  "stack_max": 120,
+  "max_durability": 1,
+  "tags": ["tag:ammo", "tag:rifle"]
+}
