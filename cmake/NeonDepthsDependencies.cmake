@@ -63,10 +63,22 @@ FetchContent_Declare(simdjson
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
+# --- cpp-httplib (optional ML client, ADR-0015) ---------------------------
+set(NEON_HTTPLIB_VERSION "0.70.0")
+set(NEON_HTTPLIB_URL
+    "https://github.com/yhirose/cpp-httplib/archive/refs/tags/v${NEON_HTTPLIB_VERSION}.tar.gz"
+)
+set(NEON_HTTPLIB_SHA256 "8692d235059c79e96967688f172e9db0ae3a3aebceeeadbe8606f28418775a48")
+FetchContent_Declare(httplib
+    URL "${NEON_HTTPLIB_URL}"
+    URL_HASH "SHA256=${NEON_HTTPLIB_SHA256}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
 if(NEON_BUILD_GODOT)
-    FetchContent_MakeAvailable(godot-cpp entt simdjson)
+    FetchContent_MakeAvailable(godot-cpp entt simdjson httplib)
 else()
-    FetchContent_MakeAvailable(entt simdjson)
+    FetchContent_MakeAvailable(entt simdjson httplib)
 endif()
 
 # Общий интерфейс зависимостей, который получают модульные цели.
@@ -82,3 +94,4 @@ else()
 endif()
 message(STATUS "neon: EnTT         v${NEON_ENTT_VERSION}")
 message(STATUS "neon: simdjson     v${NEON_SIMDJSON_VERSION}")
+message(STATUS "neon: cpp-httplib  v${NEON_HTTPLIB_VERSION}")
