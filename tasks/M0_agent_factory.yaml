@@ -152,6 +152,7 @@ tasks:
       - "Release и Debug собираются"
       - "Godot видит расширение"
       - "ccache используется"
+      - "корневой CMake автоматически подключает src/*/CMakeLists.txt, tests/CMakeLists.txt, tools/*/CMakeLists.txt"
     report: "AGENTS.md §10"
 
   - id: T0.7
@@ -195,10 +196,9 @@ tasks:
   - id: T0.9
     milestone: M0
     title: "Заглушки реализаций и цели по зонам"
-    goal: "Каждый модуль собирается отдельной целью; заглушки возвращают TODO"
+    goal: "Каждый модуль собирается своей целью через src/<module>/CMakeLists.txt; заглушки возвращают TODO"
     zone:
       - "src/**"
-      - "CMakeLists.txt"
     contracts:
       - "include/contracts/**"
     depends_on: [T0.6, T0.8]
@@ -208,7 +208,7 @@ tasks:
       build: "cmake --build build/debug"
       test: "ctest --test-dir build/debug"
     acceptance:
-      - "14 целей собираются"
+      - "14 модульных целей собираются"
       - "заглушки не падают при вызове"
       - "ASan-сборка пустая"
     report: "AGENTS.md §10"
@@ -216,7 +216,7 @@ tasks:
   - id: T0.10
     milestone: M0
     title: "Headless-бенч: каркас"
-    goal: "Сцены, метрики p50/p95, RSS, JSON/CSV, бюджет-ассерты"
+    goal: "Сцены, метрики p50/p95, RSS, JSON/CSV, бюджет-ассерты; CMake-файл внутри зоны"
     zone:
       - "tools/bench/**"
     contracts:
@@ -235,7 +235,7 @@ tasks:
   - id: T0.11
     milestone: M0
     title: "Тестовый каркас и golden-заглушка"
-    goal: "Catch2, unit-тест контрактов, golden-сценарий с инвариантами"
+    goal: "Catch2, unit-тест контрактов, golden-сценарий с инвариантами; tests/CMakeLists.txt внутри зоны"
     zone:
       - "tests/**"
     contracts:

@@ -32,6 +32,15 @@ permissions:
     resource: "CMakeLists.txt"
     effect: deny
   - action: edit
+    resource: "src/**/CMakeLists.txt"
+    effect: allow
+  - action: edit
+    resource: "tests/**/CMakeLists.txt"
+    effect: allow
+  - action: edit
+    resource: "tools/**/CMakeLists.txt"
+    effect: allow
+  - action: edit
     resource: "CMakePresets.json"
     effect: deny
   - action: edit
