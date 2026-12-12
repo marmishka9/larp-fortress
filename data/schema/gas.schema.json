@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/gas.json",
+  "title": "GasDef",
+  "description": "Gas definition (data/gases/*.json). Density is at reference conditions (1 atm, 293.15 K); ignition_k 0 means not flammable. World tiles store a dense per-save gas index, mapped to these defs by the data module.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "molar_mass_g_mol",
+    "density_kg_m3",
+    "ignition_k",
+    "toxicity",
+    "asphyxiant",
+    "color",
+    "tags"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^gas:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "molar_mass_g_mol": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "density_kg_m3": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "ignition_k": {
+      "type": "number",
+      "minimum": 0,
+      "description": "0 means the gas does not ignite."
+    },
+    "toxicity": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1
+    },
+    "asphyxiant": {
+      "type": "boolean"
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[0-9a-fA-F]{6}$"
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    }
+  }
+}

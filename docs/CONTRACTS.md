@@ -4,8 +4,15 @@
 против этих интерфейсов и не меняют их. Изменения — только через `architect`
 и отдельную задачу (см. `AGENTS.md` §3).
 
-Статус: **v0, заморожено 2026-12-12**. Заголовки — `include/contracts/*.hpp`,
-схемы — `data/schema/*.schema.json`.
+Статус: **v0.1, provisional до M2-гейта (2026-12-12)**. Заголовки —
+`include/contracts/*.hpp`, схемы — `data/schema/*.schema.json`.
+
+> v0.1 исправляет нереализуемость v0: у stateful-подсистем появился opaque
+> `Impl`, `EntityId` больше не зависит от `__has_include`, EventBus получил
+> per-thread арены и барьерный `dispatch()`, `SystemRate` покрывает 2 Гц и
+> 0.1 Гц, JobBoard умеет `query`/`release`, поиск пути продолжается между
+> тиками, единицы температуры/скоростей сведены к одному источнику. Полный
+> список — §17.
 
 ---
 
@@ -41,28 +48,27 @@
 
 | Уровень | Контракты | Правило изменения |
 |---|---|---|
-| `frozen` | `core`, `data`, `world`, `sim` | Только задача архитектора + перезапуск затронутых задач с новым baseline |
+| `provisional` (M2-гейт) | `core`, `data`, `world`, `sim` | Остаются provisional до гейта M2. До гейта допустимы ломающие правки отдельной задачей архитектора + пересборка зон. После M2 гейта замораживаются: только задача архитектора + перезапуск затронутых задач с новым baseline |
 | `provisional` | остальные | Можно менять без перезапуска, если сигнатуры не ломаются; пересборка зон обязательна |
 
 Уровень указан в шапке каждого заголовка. Это компромисс: горячие контракты
-(тик, мир, работы, данные) действительно морозятся, остальные остаются
-версионируемыми, чтобы не сжигать батчи на каждой правке.
+(тик, мир, работы, данные) станут frozen на гейте M2, остальные остаются
+версионируемыми, чтобы не сжигать батчи на каждой правке. До M2 ни один
+контракт не считается frozen: заглушки T0.9 ещё не покрывают поведение, а
+`data`/`industry` получают `Impl` отдельными задачами (зона B).
 
 ---
 
-## 2. core.hpp (frozen)
+## 2. core.hpp (provisional до M2)
 
 Базовые типы, время, события, RNG, задачи, архив, доступы.
 
 ```cpp
-#if __has_include(<entt/entt.hpp>)   // EnTT пока не вендорен — см. T0.6
-using EntityId = entt::entity;       // иначе fallback uint32_t
-#else
-using EntityId = std::uint32_t;
-#endif
+#include <entt/entt.hpp>
 
-using DefId = std::uint16_t;   // стабильный id внутри набора дефов
-using Tick = std::uint64_t;    // 20 Гц база
+using EntityId = entt::entity;      // безусловно; fallback удалён (ADR-0012)
+using DefId = std::uint16_t;        // стабильный id внутри набора дефов
+using Tick = std::uint64_t;         // 20 Гц база
 using JobId = std::uint32_t;
 using TagId = std::uint16_t;
 using BodyPlanId = std::uint16_t;
@@ -72,87 +78,131 @@ using SkillId = std::uint16_t;
 using SignalId = std::uint16_t;
 
 inline constexpr std::uint32_t kBaseTickHz = 20;
-inline constexpr DefId kInvalidDef = 0;      // id 0 = «нет»
-inline constexpr EntityId kNoEntity = static_cast<EntityId>(0xFFFFFFFFu);
+inline constexpr DefId kInvalidDef = 0;             // id 0 = «нет»
+inline constexpr EntityId kNoEntity = entt::null;   // == 0xFFFFFFFF
 
-struct Vec3i { std::int16_t x, y, z; };  // координаты тайла
-struct Vec2f { float x, y; };            // смещение в тайлах, 1.0 == тайл
-struct Vec3f { float x, y, z; };
+// Единицы: хранение — тайлы (Vec3i + Vec2f), физика — метры (Vec3f).
+struct Vec3i { std::int16_t x = 0, y = 0, z = 0; }; // тайлы
+struct Vec2f { float x = 0.0f, y = 0.0f; };         // смещение в тайлах
+struct Vec3f { float x = 0.0f, y = 0.0f, z = 0.0f; }; // метры / м/с
 
-// Единственный способ сериализации. Владеет storage в обе стороны:
-// writing == true — растёт; writing == false — читает перемещённый буфер.
+// Температура: единый источник единиц в core.hpp, не в world.hpp.
+inline constexpr double kKelvinPerDeciKelvin = 0.1;
+inline constexpr std::uint16_t kInvalidTemperatureDk = 0xFFFF; // «не отслеживается»
+inline constexpr std::uint16_t kMaxTemperatureDk = 0xFFFE;     // 6553.4 K
+inline constexpr std::uint16_t kRoomTemperatureDk = 2932;      // 20.0 °C
+constexpr double dk_to_kelvin(std::uint16_t);
+constexpr std::uint16_t kelvin_to_dk(double);   // клампится в [0, kMaxTemperatureDk]
+
+// Archive: владеет storage в обе стороны, проверяет границы, не бросает.
+inline constexpr std::uint32_t kArchiveEndianTag = 0x01020304u;
 struct Archive {
-  bool writing;
+  bool writing = false;
+  bool failed = false;               // sticky; выставляется при выходе за границы
   std::vector<std::byte> storage;
-  std::size_t position;
+  std::size_t position = 0;
   void bytes(void* data, std::size_t size);
   template <class T> void field(T& value) { bytes(&value, sizeof(T)); }
   void string(std::string& value);
+  bool ok() const noexcept;
+  bool bounds(std::size_t count) const noexcept;
 };
 
-struct Rng {                    // не потокобезопасен, свой на систему
-  std::uint64_t state;
+struct Rng {                       // не потокобезопасен, свой на систему
+  std::uint64_t state = 0;
   std::uint32_t next_u32();
-  float next_float();           // [0,1)
-  int range(int lo, int hi);    // включительно
+  float next_float();              // [0,1)
+  int range(int lo, int hi);       // включительно
 };
 
 enum class EventId : std::uint16_t {
   None = 0, TickBegin = 1, TickEnd = 2, SaveRequested = 3, LoadCompleted = 4,
 };  // 1..999 — core; модули получают диапазоны с 1000
 
-struct EventBus {
+struct EventBus {                  // stateful: per-thread арены + dispatch на барьере
+  struct Impl; Impl* impl = nullptr;
+  EventBus() noexcept = default;
+  ~EventBus();
+  EventBus(const EventBus&) = delete;
+  EventBus& operator=(const EventBus&) = delete;
+  EventBus(EventBus&&) noexcept;
+  EventBus& operator=(EventBus&&) noexcept;
+
   using Handler = void (*)(void* owner, const void* payload, std::size_t size);
-  void publish(EventId id, const void* payload, std::size_t size);
+  void publish(EventId id, const void* payload, std::size_t size); // копия в арену потока
   void subscribe(EventId id, void* owner, Handler fn);
   void unsubscribe(EventId id, void* owner);
+  void dispatch();                 // мерж арен и вызов хендлеров на потоке-диспетчере
   template <class T> void publish(EventId id, const T& payload);
 };
 
 enum class TaskPriority : std::uint8_t { High = 0, Normal = 1, Low = 2 };
 using TaskFn = void (*)(void* context);   // context не бывает null
 
-struct TaskPool {
+struct TaskPool {                  // stateful: потоки/очереди за Impl
+  struct Impl; Impl* impl = nullptr;
+  TaskPool() noexcept = default;
+  ~TaskPool();
+  TaskPool(const TaskPool&) = delete;
+  TaskPool& operator=(const TaskPool&) = delete;
+  TaskPool(TaskPool&&) noexcept;
+  TaskPool& operator=(TaskPool&&) noexcept;
+
   void submit(TaskFn fn, TaskPriority prio = TaskPriority::Normal);
   void submit(TaskFn fn, void* context, TaskPriority prio = TaskPriority::Normal);
   void wait_all();
 };
 
-enum class SystemRate : std::uint8_t { Hz20, Hz10, Hz4, Hz1, HzHalf };
-std::uint32_t system_rate_interval_ticks(SystemRate);  // в тиках 20 Гц
-float system_rate_hz(SystemRate);
+enum class SystemRate : std::uint8_t {
+  Hz20 = 0, Hz10 = 1, Hz4 = 2, Hz1 = 3, HzHalf = 4,
+  Hz2 = 5,      // каждые 10 тиков: работа, переноска, стройка
+  HzTenth = 6,  // каждые 200 тиков: растения и животные
+};
+std::uint32_t system_rate_interval_ticks(SystemRate) noexcept;  // в тиках 20 Гц
+float system_rate_hz(SystemRate) noexcept;
 
-struct AccessSet {               // отсортированные уникальные component id
+struct AccessSet {                // отсортированные уникальные component id
   std::vector<std::uint32_t> components;
   bool contains(std::uint32_t component) const noexcept;
 };
 
 struct Clock {
-  Tick tick;
-  std::uint32_t tick_in_day;   // 0..1199
-  std::uint32_t day;           // 1..28
-  std::uint32_t month;         // 1..12
-  std::uint32_t year;
+  Tick tick = 0;
+  std::uint32_t tick_in_day = 0;  // 0..1199
+  std::uint32_t day = 1;          // 1..28
+  std::uint32_t month = 1;        // 1..12
+  std::uint32_t year = 1;
 };
 ```
 
 Правила:
 
+- `EntityId` — всегда `entt::entity`; EnTT приходит через FetchContent
+  (`neon_deps`), fallback `uint32_t` и `ND_CONTRACTS_HAVE_ENTT` удалены.
+  `kNoEntity == entt::null`.
 - `EntityId` не хранится дольше сущности; EnTT хранит version сам. В
   долгоживущих структурах (пути, задания) хранится числовое значение и
   проверяется через реестр перед использованием.
 - `DefId` стабилен только внутри набора дефов; в сохранении пишется строка
   `namespace:name` и хеш набора.
 - `Archive` не шарится между потоками; модуль пишет и читает поля симметрично,
-  версия формата — в `SaveHeader`.
-- Payload события живёт в арене тика до барьера; подписчик обязан снять копию,
-  если хранит данные дольше.
+  версия формата — в `SaveHeader`. Выход за границы выставляет `failed`;
+  вызывающий проверяет `ok()`/`bounds()` и отбрасывает блок.
+- Payload события копируется в **арену потока-публикатора** и живёт до
+  `dispatch()` на барьере тика. Хендлеры выполняются на потоке-диспетчере, а не
+  на потоке-публикаторе; подписчик обязан снять копию, если хранит данные
+  дольше тика. `subscribe`/`unsubscribe` — только до тика или на барьере.
 - `Rng` — отдельный экземпляр на систему с явным сидом.
 - `TaskFn` не блокируется и не бросает; контекст выделяет планировщик.
+- Stateful-подсистемы (`EventBus`, `TaskPool`, `World`, `SpatialIndex`,
+  `JobBoard`, `Scheduler`, `SaveWriter`, а в зоне B — `Registry`, `PowerGrid`,
+  `PipeNetwork`, `SignalNetwork`) держат состояние за `struct Impl` и владеют
+  им; копирование запрещено, перемещение разрешено. `Impl` объявлен, но не
+  определён в контракте — реализация живёт в `src/<module>`.
 
 ---
 
-## 3. data.hpp (frozen)
+## 3. data.hpp (provisional до M2; заголовок правит зона B)
 
 Дефы и реестр. Все записи неизменяемы после загрузки; `key` — строка только на
 границе, в горячем коде — `DefId`.
@@ -278,7 +328,15 @@ struct BodyPlanDef {
   std::vector<BodyPartDef> parts;
 };
 
-struct Registry {                   // неизменяем, выдаёт borrowed const*
+struct Registry {                   // неизменяем, выдаёт borrowed const*; state за Impl
+  struct Impl; Impl* impl = nullptr;
+  Registry() noexcept = default;
+  ~Registry();
+  Registry(const Registry&) = delete;
+  Registry& operator=(const Registry&) = delete;
+  Registry(Registry&&) noexcept;
+  Registry& operator=(Registry&&) noexcept;
+
   const MaterialDef* material(DefId) const;
   const ItemDef*     item(DefId) const;
   const CreatureDef* creature(DefId) const;
@@ -297,23 +355,29 @@ struct Registry {                   // неизменяем, выдаёт borrow
 
 ---
 
-## 4. world.hpp (frozen)
+## 4. world.hpp (provisional до M2)
 
-Тайлы — плотные массивы, не сущности. Чанк 16×16×16.
+Тайлы — плотные массивы, не сущности. Чанк 16×16×16. Хранение координат —
+тайлы; физика — метры.
 
 ```cpp
+// Физический размер тайла (SPEC §2.2). Хранение — тайлы, физика — метры.
+inline constexpr float kTileSizeX = 2.0f;  // м
+inline constexpr float kTileSizeY = 2.0f;  // м
+inline constexpr float kTileSizeZ = 2.5f;  // м
+
 struct Tile {                    // 16 байт, static_assert по размеру и offsetof
   std::uint8_t type, liquid, liquid_level, gas, gas_conc, light;
   std::uint16_t flags;
   std::uint16_t material;        // MaterialId
-  std::uint16_t temperature_dk;  // деци-Кельвин, 0..6553.5 K
+  std::uint16_t temperature_dk = kRoomTemperatureDk; // деци-Кельвин
   std::uint32_t reserved;
 };
 
-// Единственная единица температуры в движке — деци-Кельвин.
-// Конвертация только на границе (JSON/UI):
-constexpr double dk_to_kelvin(std::uint16_t);
-constexpr std::uint16_t kelvin_to_dk(double);
+// Единицы и конвертеры температуры — в core.hpp (единый источник):
+//   kInvalidTemperatureDk = 0xFFFF, kMaxTemperatureDk = 0xFFFE,
+//   kRoomTemperatureDk = 2932 (20.0 °C), dk_to_kelvin/kelvin_to_dk.
+// Tile по умолчанию создаётся при комнатной температуре.
 
 struct ChunkPos { std::int16_t x, y, z; };
 struct Chunk {
@@ -325,15 +389,27 @@ struct Chunk {
   std::uint16_t flags;           // kChunkFlagDirty/Sleeping/HasEntities
 };
 
-struct World {
+struct World {                   // stateful: чанки и активные множества за Impl
+  struct Impl; Impl* impl = nullptr;
   Vec3i size;
+  World() noexcept = default;
+  ~World();
+  World(const World&) = delete;
+  World& operator=(const World&) = delete;
+  World(World&&) noexcept;
+  World& operator=(World&&) noexcept;
+
   Tile& at(Vec3i); const Tile& at(Vec3i) const;
   Chunk* chunk(ChunkPos);
   bool in_bounds(Vec3i) const;
   void mark_dirty(Vec3i);
 };
 
-struct PathRequest {             // admission control
+using PathSearchId = std::uint32_t;
+inline constexpr PathSearchId kInvalidPathSearch = 0;
+
+struct PathRequest {             // admission control; состояние не теряется
+  PathSearchId search_id;        // выдан PathService, 0 = ещё не назначен
   Vec3i from, to;
   std::uint32_t agent;           // числовое значение EntityId, проверить в реестре
   std::uint16_t max_cost;
@@ -343,13 +419,38 @@ struct PathRequest {             // admission control
   std::uint32_t budget_nodes;    // квота узлов на этот тик
 };
 struct PathResult {
+  PathSearchId search_id = kInvalidPathSearch; // связь с PathSearch
   std::vector<Vec3i> points;     // во владении результата
   std::uint32_t cost;
   bool found;
   bool partial;                  // time-sliced: продолжить на следующем тике
 };
 
-struct SpatialIndex {
+struct PathSearch {              // resumable: open set/parent links за Impl
+  struct Impl; Impl* impl = nullptr;
+  PathSearchId search_id;
+  bool done = false;
+  PathSearch() noexcept = default;
+  ~PathSearch();
+  PathSearch(const PathSearch&) = delete;
+  PathSearch& operator=(const PathSearch&) = delete;
+  PathSearch(PathSearch&&) noexcept;
+  PathSearch& operator=(PathSearch&&) noexcept;
+
+  // Расширяет не более budget_nodes узлов и возвращает срез; между тиками
+  // объект сохраняется, поэтому partial-поиск продолжается, а не начинается заново.
+  PathResult step(std::uint32_t budget_nodes);
+};
+
+struct SpatialIndex {            // stateful: hash/grid за Impl
+  struct Impl; Impl* impl = nullptr;
+  SpatialIndex() noexcept = default;
+  ~SpatialIndex();
+  SpatialIndex(const SpatialIndex&) = delete;
+  SpatialIndex& operator=(const SpatialIndex&) = delete;
+  SpatialIndex(SpatialIndex&&) noexcept;
+  SpatialIndex& operator=(SpatialIndex&&) noexcept;
+
   void insert(EntityId, Vec3i);
   void update(EntityId, Vec3i);
   void remove(EntityId);
@@ -361,7 +462,9 @@ struct SpatialIndex {
 `kChunkFlagHasEntities = 1<<2`.
 
 Диффузия температуры считает `float`-аккумулятор на активный чанк, иначе
-приращения меньше 0.1 K «застревают». JSON и UI используют K/°C.
+приращения меньше 0.1 K «застревают». JSON и UI используют K/°C. `Tile`
+инициализируется `kRoomTemperatureDk`; `kInvalidTemperatureDk` — только
+маркер «не отслеживается», а не физическое значение.
 
 ---
 
@@ -386,7 +489,7 @@ struct HistoryEvent {
 
 ---
 
-## 5. sim.hpp (frozen)
+## 5. sim.hpp (provisional до M2)
 
 ```cpp
 struct Needs {                    // 8 байт; порядок = NeedKind
@@ -400,19 +503,48 @@ enum class JobKind : std::uint16_t {
   Dig, Chop, Build, Deconstruct, Smooth, Haul, Clean, Cook, Farm, Craft,
   Repair, Medical, Train, Patrol, Guard, Study, Rest, Count
 };
+struct JobRegion { Vec3i center; std::uint16_t radius; }; // radius 0 = без границ
 struct Job {
   JobId id; JobKind kind; EntityId assignee; Vec3i target;
   std::uint32_t work_total, work_done;
   std::uint8_t priority;          // 1..5
-  std::uint16_t filter;
+  std::uint16_t filter;           // 0 = любой
 };
-struct JobBoard {
+struct JobBoard {                 // stateful: очередь и индексы за Impl
+  struct Impl; Impl* impl = nullptr;
+  JobBoard() noexcept = default;
+  ~JobBoard();
+  JobBoard(const JobBoard&) = delete;
+  JobBoard& operator=(const JobBoard&) = delete;
+  JobBoard(JobBoard&&) noexcept;
+  JobBoard& operator=(JobBoard&&) noexcept;
+
   JobId create(JobKind, Vec3i);
   bool claim(JobId, EntityId);
   void complete(JobId);
+  void release(JobId);            // снять исполнителя, вернуть работу в пул
   void cancel(JobId);
   const Job* get(JobId) const;
+  // kind == JobKind::Count — любой вид; out очищается.
+  void query(JobKind kind, std::uint16_t filter, JobRegion region,
+             std::vector<JobId>& out) const;
 };
+
+// Контекст одного вызова системы. Все указатели borrowed и живы только на
+// время вызова. dt — секунды с прошлого вызова ЭТОЙ системы (1/rate);
+// speed — множитель скорости симуляции (1/2/4/8).
+struct SystemContext {
+  World* world;
+  Registry* registry;             // неизменяемый реестр дефов
+  EventBus* events;
+  TaskPool* tasks;
+  Rng* rng;                       // детерминированный RNG системы
+  Clock clock;
+  float dt;
+  int speed;
+};
+
+using SystemFn = void (*)(SystemContext& ctx, void* user);
 
 struct SystemDesc {
   const char* name;
@@ -420,23 +552,34 @@ struct SystemDesc {
   float budget_ms;                // wall-time на вызов
   float max_cpu_ms;               // суммарный CPU на тик
   AccessSet read, write;
-  TaskFn fn;                      // контекст выделяет Scheduler
+  SystemFn fn;                    // получает SystemContext& и user
+  void* user;                     // borrowed state системы, возвращается в fn
 };
-struct Scheduler {
+struct Scheduler {                // stateful: таблица систем и граф за Impl
+  struct Impl; Impl* impl = nullptr;
+  Scheduler() noexcept = default;
+  ~Scheduler();
+  Scheduler(const Scheduler&) = delete;
+  Scheduler& operator=(const Scheduler&) = delete;
+  Scheduler(Scheduler&&) noexcept;
+  Scheduler& operator=(Scheduler&&) noexcept;
+
   void register_system(SystemDesc desc);
-  void tick(World& world, const Clock& clock);
+  void tick(SystemContext& ctx);
 };
 ```
 
 Система без `budget_ms`/`max_cpu_ms` не регистрируется (CI-проверка).
+`SystemRate` покрывает 2 Гц (работа/переноска/стройка) и 0.1 Гц (растения и
+животные), см. §2 и `docs/SPEC.md` §3.
 
 ---
 
 ## 6. entities.hpp (provisional)
 
 ```cpp
-struct Position { Vec3i tile; Vec2f sub; };   // sub в тайлах
-struct Velocity { Vec2f v; };                 // тайлы/с
+struct Position { Vec3i tile; Vec2f sub; };   // хранение: тайлы; sub в тайлах
+struct Velocity { Vec3f v; };                 // физика: метры/с
 
 struct TissueLayer { float thickness_m; float integrity; };  // integrity 0..1
 struct BodyPart {
@@ -465,7 +608,7 @@ struct Item {                   // предмет-сущность; лента �
   DefId def, material;
   std::uint8_t quality;
   std::uint16_t durability, stack;
-  float temperature_dk;         // деци-Кельвин, как у Tile
+  std::uint16_t temperature_dk; // деци-Кельвин, как у Tile; kRoomTemperatureDk по умолчанию
   EntityId container;
 };
 struct Inventory  { std::vector<EntityId> items; };
@@ -482,7 +625,11 @@ SBO 8–16 элементов с overflow-ареной (docs/ARCHITECTURE.md §3
 
 ```cpp
 struct PowerNode { PowerNodeKind kind; Vec3i pos; float capacity_w, charge_j; std::uint8_t priority; };
-struct PowerGrid {
+struct PowerGrid {                // stateful: граф/union-find за Impl (зона B)
+  struct Impl; Impl* impl = nullptr;
+  PowerGrid() noexcept = default; ~PowerGrid(); PowerGrid(const PowerGrid&) = delete;
+  PowerGrid& operator=(const PowerGrid&) = delete;
+  PowerGrid(PowerGrid&&) noexcept; PowerGrid& operator=(PowerGrid&&) noexcept;
   void add_node(EntityId); void remove_node(EntityId);
   void rebuild_links(); void update(float dt);      // 4 Гц
   float available_at(Vec3i) const;
@@ -515,8 +662,18 @@ struct Machine {
   bool consume(const ItemStack& stack);
 };
 
-struct PipeNetwork { void add_pipe(Vec3i); void update(float dt); };  // 10 Гц
-struct SignalNetwork {
+struct PipeNetwork {              // stateful: узлы/потоки за Impl (зона B)
+  struct Impl; Impl* impl = nullptr;
+  PipeNetwork() noexcept = default; ~PipeNetwork(); PipeNetwork(const PipeNetwork&) = delete;
+  PipeNetwork& operator=(const PipeNetwork&) = delete;
+  PipeNetwork(PipeNetwork&&) noexcept; PipeNetwork& operator=(PipeNetwork&&) noexcept;
+  void add_pipe(Vec3i); void update(float dt);      // 10 Гц
+};
+struct SignalNetwork {            // stateful: интерн/граф за Impl (зона B)
+  struct Impl; Impl* impl = nullptr;
+  SignalNetwork() noexcept = default; ~SignalNetwork(); SignalNetwork(const SignalNetwork&) = delete;
+  SignalNetwork& operator=(const SignalNetwork&) = delete;
+  SignalNetwork(SignalNetwork&&) noexcept; SignalNetwork& operator=(SignalNetwork&&) noexcept;
   SignalId intern(std::string_view name);       // только граница загрузки/UI
   void set_signal(SignalId, std::int32_t);
   std::int32_t get_signal(SignalId) const;
@@ -534,17 +691,18 @@ struct SignalNetwork {
 
 ```cpp
 struct Projectile {
-  Vec3f pos, prev, vel;
+  Vec3f pos, prev, vel;           // физика: метры и метры/с
   float mass, energy_j, penetration;
   EntityId shooter; DefId ammo;
 };
-struct Attack { EntityId attacker, target; DefId weapon; Vec3i aim; std::uint8_t mode; };
+struct Attack { EntityId attacker, target; DefId weapon; Vec3i aim; std::uint8_t mode; }; // aim — тайл
 struct DamageEvent { EntityId target; BodyPartId part; WoundType type; float energy_j, penetration; Vec3i from; };
 enum class SquadOrder : std::uint8_t { Hold, Move, Guard, Attack, FocusFire, Retreat, Cover };
 struct Squad { std::vector<EntityId> members; SquadOrder order; Vec3i order_pos; std::uint8_t formation; };
 ```
 
-`mode`: 0 single, 1 burst, 2 melee, 3 throw.
+`mode`: 0 single, 1 burst, 2 melee, 3 throw. `Vec3f` в бою — всегда метры
+(конвертация тайлов через `kTileSizeX/Y/Z`), не тайлы.
 
 ---
 
@@ -566,6 +724,11 @@ struct Contract { ContractKind kind; FactionId faction; ItemStack reward; std::u
 
 ```cpp
 struct GlyphInstance { std::uint16_t glyph; std::uint8_t fg, bg, flags; };
+static_assert(sizeof(GlyphInstance) == 6);   // 5 payload + 1 tail padding
+static_assert(alignof(GlyphInstance) == 2);
+static_assert(offsetof(GlyphInstance, glyph) == 0 && offsetof(GlyphInstance, fg) == 2 &&
+              offsetof(GlyphInstance, bg) == 3 && offsetof(GlyphInstance, flags) == 4);
+static_assert(std::is_trivially_copyable_v<GlyphInstance>);
 struct RenderSnapshot {
   Vec3i camera_tile; std::int16_t z;
   std::vector<GlyphInstance> glyphs;   // во владении снимка
@@ -573,6 +736,10 @@ struct RenderSnapshot {
 };
 struct Camera { Vec2f center; std::int16_t z; float zoom; };
 ```
+
+`GlyphInstance` — ABI-фиксированный 6-байтовый элемент (5 payload + padding,
+offset'ы закреплены `static_assert`); менять порядок/размер полей нельзя без
+новой версии контракта.
 
 Рендер получает **копию** видимого среза. Он не читает и не мутирует `World`
 (ADR-0004).
@@ -687,21 +854,39 @@ struct SaveHeader {
 
 struct FrozenSnapshot { std::vector<std::byte> data; Tick tick; std::uint32_t generation; };
 
-struct ModuleSerializer {                    // регистрируется в save-координаторе
-  const char* module_name;
-  void (*serialize)(Archive& archive, void* owner);
-  void* owner;                               // borrowed
+// Дескриптор модуля: имя, версия payload и borrowed payload для serialize().
+struct ModuleSerializer {
+  const char* name;                          // "world", "sim", ... — граница
+  std::uint32_t version;                     // версия формата payload модуля
+  void (*serialize)(Archive& archive, void* payload);
+  void* payload;                             // borrowed, возвращается в serialize
 };
 
-struct SaveWriter {
-  void write(const SaveHeader& header, const FrozenSnapshot& snapshot);
+enum class SaveStatus : std::uint8_t {
+  Ok = 0, Busy = 1, InvalidArgument = 2, IoError = 3, NotReady = 4,
+};
+
+struct SaveWriter {                          // stateful: очередь/IO-поток за Impl
+  struct Impl; Impl* impl = nullptr;
+  SaveWriter() noexcept = default;
+  ~SaveWriter();
+  SaveWriter(const SaveWriter&) = delete;
+  SaveWriter& operator=(const SaveWriter&) = delete;
+  SaveWriter(SaveWriter&&) noexcept;
+  SaveWriter& operator=(SaveWriter&&) noexcept;
+
+  SaveStatus write(const SaveHeader& header, const FrozenSnapshot& snapshot);
+  bool busy() const noexcept;                // true, пока прошлая запись в полёте
   void flush_async(std::filesystem::path path);
 };
 ```
 
+`Archive` (`core.hpp`) получил `ok()`/`bounds()` и `kArchiveEndianTag`:
+испорченный или чужой по endian буфер reject'ится, а не читается вслепую.
 `serialize(Archive&)` реализует каждый модуль в своей зоне. `save` не лезет в
 приватные поля. Снимок собирается на барьере тика, IO-поток только сжимает и
-пишет; файл заменяется атомарно.
+пишет; файл заменяется атомарно. `write()` возвращает `SaveStatus`; второй
+вызов во время записи даёт `Busy`, состояние опрашивается через `busy()`.
 
 ---
 

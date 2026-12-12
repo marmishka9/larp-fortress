@@ -1,35 +1,63 @@
 #!/usr/bin/env bash
-# Полный локальный CI: конфигурация, сборка, тесты, формат, данные.
+# Полный локальный CI: конфигурация, сборка, тесты, схемы, Godot, формат,
+# clang-tidy, ASan. Это тот же набор, что требуют M0-гейт и AGENTS.md §7.
+#
+# Переменные окружения (явные переключатели, не «молчаливые skip»):
+#   NEON_SKIP_GODOT=1  — не запускать scripts/check-godot.sh (нет Godot в env)
+#   NEON_SKIP_ASAN=1   — не собирать asan-пресет (в CI есть отдельная джоба)
+#   GODOT_BIN=...      — путь к бинарнику Godot для check-godot.sh
+#
+# Отсутствие jsonschema/compile_commands.json — ошибка, а не skip: гейт должен
+# быть воспроизводимым, а не зелёным по умолчанию.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-echo "== configure =="
+step() { printf '\n== %s ==\n' "$*"; }
+
+step "configure (debug)"
 cmake --preset debug
 
-echo "== build =="
+step "build (debug)"
 cmake --build build/debug -j
 
-echo "== tests =="
+step "tests (debug)"
 ctest --test-dir build/debug --output-on-failure
 
-echo "== data =="
+# Контракты и EnTT без Godot: ровно та конфигурация, что у кодеров в
+# build/tasks/<id> (scripts/configure-task.sh). Ловит случайную зависимость
+# модуля от godot-cpp.
+step "no-godot gate"
+cmake --preset nogodot
+cmake --build build/nogodot -j
+
+step "json schemas"
+python3 scripts/validate-schemas.py
+
+step "data"
 if [[ -x scripts/validate-data.sh ]]; then
   scripts/validate-data.sh
 fi
 
-echo "== tasks =="
+step "tasks"
 if [[ -x scripts/validate-tasks.sh ]]; then
   scripts/validate-tasks.sh
 fi
 
-echo "== format =="
+step "godot"
+if [[ -n "${NEON_SKIP_GODOT:-}" ]]; then
+  echo "NEON_SKIP_GODOT=1 — проверка Godot пропущена явно"
+else
+  scripts/check-godot.sh
+fi
+
+step "format"
 if command -v clang-format >/dev/null 2>&1; then
   found=0
   while IFS= read -r -d '' f; do
     found=1
-    clang-format --dry-run --Werror "$f"
+    clang-format --dry-run --Werror -style=file "$f"
   done < <(find src include tests tools -type f \( -name '*.cpp' -o -name '*.hpp' \) -print0 2>/dev/null || true)
   if [[ "$found" -eq 0 ]]; then
     echo "(no C++ files yet)"
@@ -38,12 +66,16 @@ else
   echo "clang-format not installed, skipped"
 fi
 
-echo "== clang-tidy =="
+step "clang-tidy"
 if command -v clang-tidy >/dev/null 2>&1; then
+  if [[ ! -f build/debug/compile_commands.json ]]; then
+    echo "build/debug/compile_commands.json не найден — configure не отработал?" >&2
+    exit 1
+  fi
   found=0
   while IFS= read -r -d '' f; do
     found=1
-    clang-tidy "$f" -- -std=c++20 -Iinclude >/dev/null
+    clang-tidy -p build/debug "$f"
   done < <(find src -type f -name '*.cpp' -print0 2>/dev/null || true)
   if [[ "$found" -eq 0 ]]; then
     echo "(no C++ sources yet)"
@@ -52,13 +84,16 @@ else
   echo "clang-tidy not installed, skipped"
 fi
 
-echo "== asan =="
-if cmake --list-presets 2>/dev/null | grep -q '"asan"'; then
+step "asan"
+if [[ -n "${NEON_SKIP_ASAN:-}" ]]; then
+  echo "NEON_SKIP_ASAN=1 — ASan/UBSan пропущен явно"
+elif cmake --list-presets 2>/dev/null | grep -q '"asan"'; then
   cmake --preset asan
   cmake --build build/asan -j
   ctest --test-dir build/asan --output-on-failure
 else
-  echo "(asan preset not configured yet)"
+  echo "asan preset is missing" >&2
+  exit 1
 fi
 
-echo "== ok =="
+step "ok"

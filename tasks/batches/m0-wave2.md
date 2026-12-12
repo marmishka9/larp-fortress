@@ -5,7 +5,7 @@
 Параллельно: T0.6 (сборка + hello-world GDExtension) и T0.8 (контракты v0 +
 JSON-схемы). Зоны не пересекаются: `CMakeLists.txt`/`cmake/**`/`src/main.cpp`/
 `godot/**`/`third_party/**` против `include/contracts/**`/`data/schema/**`/
-`data/materials/**`/`data/items/**`.
+`docs/CONTRACTS.md`.
 
 ## Baseline
 
@@ -18,7 +18,7 @@ JSON-схемы). Зоны не пересекаются: `CMakeLists.txt`/`cmak
 | ID | Зона | Агент | Статус |
 |---|---|---|---|
 | T0.6 | CMake, cmake/**, src/main.cpp, godot/**, third_party/** | integrator | in_progress |
-| T0.8 | include/contracts/**, data/schema/**, data/materials/**, data/items/** | architect | in_progress |
+| T0.9 | include/contracts/**, data/schema/**, docs/CONTRACTS.md | architect | in_progress |
 
 ## Новые файлы, которых нет в baseline
 

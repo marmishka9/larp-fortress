@@ -17,8 +17,8 @@
 | ID | Зона | Агент | Статус |
 |---|---|---|---|
 | T0.7 | `.github/**` | integrator | done |
-| T0.9 | `src/**` (кроме `src/main.cpp`) | integrator | in_progress |
-| T0.10 | `tools/bench/**` | perf | in_progress |
+| T0.9 | `src/**` (кроме `src/main.cpp`) | integrator | done |
+| T0.10 | `tools/bench/**` | perf | done (проверено оркестратором) |
 | — | read-only | reviewer | in_progress |
 | — | read-only | critic | in_progress |
 
@@ -34,5 +34,14 @@
 - [ ] reviewer + critic, замечания закрыты
 
 ## Результат
+
+- T0.9: 14 модульных целей + registry, сборка зелёная (проверено агентом до
+  рефакторинга core/подкаталогов; пересборка после контрактов v0.1).
+- T0.10: `bench` собран и проверен оркестратором: smoke p95=0.0042 мс,
+  ecs_1000 p95=0.0114 мс, paths → код 2, JSON/CSV пишутся.
+- T0.7: workflow создан, YAML валиден; реальный CI прогон — после пуша/remote.
+- reviewer: 3 major (format config, schema validation, godot pin proof) —
+  закрываются в m0-wave4.
+- critic: контракты v0 нереализуемы → v0.1 (architect A/B).
 
 Заполняется после завершения.

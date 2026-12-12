@@ -6,6 +6,10 @@
 //
 // Projectiles, attacks, damage and squads. Combat consumes world/entities and
 // sim contracts; it never reaches into their internals.
+//
+// Units: projectile positions/velocities are PHYSICS-space Vec3f in METRES and
+// metres/second (tiles are converted with world.hpp kTileSizeX/Y/Z). Aim
+// points and damage origins are integer tile coordinates.
 // ---------------------------------------------------------------------------
 
 #include <cstdint>
@@ -17,12 +21,12 @@
 
 namespace nd {
 
-// Continuous space, tile units. `mass` is kg, `energy_j` joules,
+// Continuous physics space in metres. `mass` is kg, `energy_j` joules,
 // `penetration` 0..1.
 struct Projectile {
-  Vec3f pos{};
-  Vec3f prev{};
-  Vec3f vel{}; // tiles per second
+  Vec3f pos{};  // metres
+  Vec3f prev{}; // metres, previous tick
+  Vec3f vel{};  // metres per second
   float mass = 0.0f;
   float energy_j = 0.0f;
   float penetration = 0.0f;
@@ -30,7 +34,7 @@ struct Projectile {
   DefId ammo = 0;
 };
 
-// `mode`: 0 single, 1 burst, 2 melee, 3 throw.
+// `mode`: 0 single, 1 burst, 2 melee, 3 throw. `aim` is a tile coordinate.
 struct Attack {
   EntityId attacker = kNoEntity;
   EntityId target = kNoEntity;
@@ -45,7 +49,7 @@ struct DamageEvent {
   WoundType type = WoundType::Blunt;
   float energy_j = 0.0f;
   float penetration = 0.0f;
-  Vec3i from{};
+  Vec3i from{}; // tile coordinate of the damage source
 };
 
 enum class SquadOrder : std::uint8_t {

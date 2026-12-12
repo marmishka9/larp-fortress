@@ -6,6 +6,11 @@
 //
 // ECS components for citizens, animals, items, buildings, projectiles and
 // other entities. Components are plain data; systems own the behavior.
+//
+// Units: Position.tile is an integer tile index and Position.sub is a sub-tile
+// offset in TILES. Velocity is a Vec3f in METRES/second (physics space). Motion
+// converts tiles to metres with world.hpp kTileSizeX/Y/Z; it never treats a
+// tile as a metre.
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -17,14 +22,16 @@
 
 namespace nd {
 
-// Tile position plus a sub-tile offset in tile units (1.0 == one tile).
+// Storage-space position: integer tile plus a sub-tile offset in tile units
+// (1.0 == one tile, docs/SPEC.md §2.2). Not metres.
 struct Position {
   Vec3i tile{};
   Vec2f sub{};
 };
 
+// Physics-space velocity in METRES per second.
 struct Velocity {
-  Vec2f v{}; // tiles per second
+  Vec3f v{};
 };
 
 // One of the six body tissue layers: skin, fat, muscle, fascia, cartilage,
@@ -78,14 +85,16 @@ struct Health {
 };
 
 // Item entity on the ground / in a container. Belt stacks use ItemStack
-// (data.hpp) instead. temperature_dk is deci-kelvin, the single engine unit.
+// (data.hpp) instead. temperature_dk is deci-kelvin, the single engine unit;
+// it starts at room temperature and uses kInvalidTemperatureDk when the item is
+// outside the thermal simulation.
 struct Item {
   DefId def = 0;
   DefId material = 0;
   std::uint8_t quality = 0; // 0..4
   std::uint16_t durability = 0;
   std::uint16_t stack = 1;
-  float temperature_dk = 0.0f; // deci-kelvin
+  std::uint16_t temperature_dk = kRoomTemperatureDk; // deci-kelvin
   EntityId container = kNoEntity;
 };
 

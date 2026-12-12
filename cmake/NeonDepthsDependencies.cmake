@@ -18,18 +18,23 @@ include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
 
 # --- godot-cpp ------------------------------------------------------------
-# master @ 2026-12-10, sync с Godot 4.8-stable; API 4.7 в комплекте.
-set(NEON_GODOT_CPP_COMMIT "7d69bf214ce5f4bd2a75ce9047f606bdd536e679")
-set(NEON_GODOT_CPP_URL
-    "https://github.com/godotengine/godot-cpp/archive/${NEON_GODOT_CPP_COMMIT}.tar.gz"
-)
-set(NEON_GODOT_CPP_SHA256 "a342b531be78c49af85cbec33103c908821fb12bfff940e80bb4ea1cd57579a0")
+# Подключается только при NEON_BUILD_GODOT=ON. Кодеру для сборки модулей
+# (build/tasks/<id>, scripts/configure-task.sh) godot-cpp не нужен — там
+# задача конфигурируется с -DNEON_BUILD_GODOT=OFF.
+if(NEON_BUILD_GODOT)
+    # master @ 2026-12-10, sync с Godot 4.8-stable; API 4.7 в комплекте.
+    set(NEON_GODOT_CPP_COMMIT "7d69bf214ce5f4bd2a75ce9047f606bdd536e679")
+    set(NEON_GODOT_CPP_URL
+        "https://github.com/godotengine/godot-cpp/archive/${NEON_GODOT_CPP_COMMIT}.tar.gz"
+    )
+    set(NEON_GODOT_CPP_SHA256 "a342b531be78c49af85cbec33103c908821fb12bfff940e80bb4ea1cd57579a0")
 
-FetchContent_Declare(godot-cpp
-    URL "${NEON_GODOT_CPP_URL}"
-    URL_HASH "SHA256=${NEON_GODOT_CPP_SHA256}"
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-)
+    FetchContent_Declare(godot-cpp
+        URL "${NEON_GODOT_CPP_URL}"
+        URL_HASH "SHA256=${NEON_GODOT_CPP_SHA256}"
+        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    )
+endif()
 
 # --- EnTT -----------------------------------------------------------------
 set(NEON_ENTT_VERSION "3.16.0")
@@ -44,12 +49,21 @@ FetchContent_Declare(entt
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
-FetchContent_MakeAvailable(godot-cpp entt)
+if(NEON_BUILD_GODOT)
+    FetchContent_MakeAvailable(godot-cpp entt)
+else()
+    FetchContent_MakeAvailable(entt)
+endif()
 
 # Общий интерфейс зависимостей, который получают модульные цели.
+# godot-cpp здесь сознательно не линкуется: контракты godot-agnostic.
 add_library(neon_deps INTERFACE)
 target_link_libraries(neon_deps INTERFACE EnTT::EnTT)
 target_compile_features(neon_deps INTERFACE cxx_std_20)
 
-message(STATUS "neon: godot-cpp    @ ${NEON_GODOT_CPP_COMMIT}")
+if(NEON_BUILD_GODOT)
+    message(STATUS "neon: godot-cpp    @ ${NEON_GODOT_CPP_COMMIT}")
+else()
+    message(STATUS "neon: godot-cpp    отключён (NEON_BUILD_GODOT=OFF)")
+endif()
 message(STATUS "neon: EnTT         v${NEON_ENTT_VERSION}")

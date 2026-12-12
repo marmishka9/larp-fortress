@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/tool.json",
+  "title": "ToolDef",
+  "description": "Tool kind definition (data/tools/*.json). Items carry their own per-item ToolStats; ToolDef is the shared kind used by work requirements and recipe tool filters. efficiency is a work-speed multiplier.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "skill",
+    "efficiency",
+    "tags"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^tool:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "skill": {
+      "type": "string",
+      "pattern": "^skill:[a-z0-9_]+$"
+    },
+    "efficiency": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    }
+  }
+}

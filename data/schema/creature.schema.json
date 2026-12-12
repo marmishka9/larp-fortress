@@ -91,6 +91,14 @@
         }
       }
     },
+    "traits": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^trait:[a-z0-9_]+$"
+      }
+    },
     "tags": {
       "type": "array",
       "uniqueItems": true,

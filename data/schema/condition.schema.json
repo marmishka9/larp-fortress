@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neon-depths.local/schema/condition.json",
+  "title": "ConditionDef",
+  "description": "Persistent condition definition (data/conditions/*.json). max_severity normalizes entities::Condition::severity; decay_per_hour is severity units per GAME hour (0 = only treatment removes it).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "id",
+    "name_key",
+    "kind",
+    "max_severity",
+    "decay_per_hour",
+    "lethal",
+    "tags"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^condition:[a-z0-9_]+$"
+    },
+    "name_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "desc_key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_.]*$"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "bleeding",
+        "pain",
+        "shock",
+        "infection",
+        "necrosis",
+        "sepsis",
+        "fracture",
+        "dislocation",
+        "concussion",
+        "edema",
+        "dehydration",
+        "starvation",
+        "hypothermia",
+        "hyperthermia",
+        "poisoning",
+        "radiation",
+        "addiction",
+        "mental_break"
+      ]
+    },
+    "max_severity": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "decay_per_hour": {
+      "type": "number",
+      "minimum": 0
+    },
+    "lethal": {
+      "type": "boolean"
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tag:[a-z0-9_]+$"
+      }
+    }
+  }
+}

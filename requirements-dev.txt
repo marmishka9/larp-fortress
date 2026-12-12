@@ -1,0 +1,7 @@
+# Dev-зависимости «Глубины» (не нужны для сборки игры).
+#
+#   python3 -m pip install -r requirements-dev.txt
+#
+# jsonschema — scripts/validate-schemas.py: meta-валидация data/schema/*.json
+# и проверка примеров data/**. Без него скрипт падает с кодом 2 (в CI — красный).
+jsonschema>=4.18,<5

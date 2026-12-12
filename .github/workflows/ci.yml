@@ -12,13 +12,18 @@
 #   1. checkout;
 #   2. ставит недостающие инструменты (cmake/ninja/ccache на hosted-раннерах
 #      уже есть, доустанавливаем только отсутствующее);
-#   3. кеширует FetchContent (`build/*/_deps`), ccache и бинарник Godot;
-#   4. configure debug → build → цель `contracts`;
-#   5. `godot --headless --path godot --quit` (проверка, что GDExtension
-#      грузится; extension_list.cfg генерируется CMake-целью ALL);
-#   6. `ctest`.
+#   3. ставит dev-зависимости Python (requirements-dev.txt) и валидирует
+#      JSON-схемы данных (scripts/validate-schemas.py);
+#   4. task-build smoke: scripts/configure-task.sh + сборка цели `core` без
+#      godot-cpp (то, чем пользуются кодеры M1+);
+#   5. кеширует FetchContent (`build/*/_deps`), ccache и бинарник Godot;
+#   6. configure debug → build → цель `contracts`;
+#   7. `scripts/check-godot.sh` (godot --headless; падает, если нет строки
+#      «NeonDepths ready» или есть ERROR);
+#   8. `ctest`.
 #
-# Отдельные джобы: asan+ubsan (пресет `asan`) и tsan.
+# Отдельная джоба `ci-script` запускает `scripts/ci.sh` целиком (то же, что
+# интегратор гоняет локально). Ещё отдельные джобы: asan+ubsan и tsan.
 #
 # ВАЖНО про TSan: в CMake НЕТ опции `NEON_SANITIZER` (проверено grep по
 # CMakeLists.txt/cmake/**), поэтому джоба передаёт `-fsanitize=thread` теми же
@@ -142,6 +147,21 @@ jobs:
           ninja --version
           ccache --version | Select-Object -First 1
 
+      # --- Python / JSON Schema --------------------------------------------
+      # validate-schemas.py требует jsonschema; без пакета скрипт падает с
+      # кодом 2 (не «молчаливый skip»). setup-python даёт одинаковый python
+      # на всех ОС, включая Windows (где нет python3).
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dev deps
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Validate JSON schemas + examples
+        run: python scripts/validate-schemas.py
+
       # --- кеши ------------------------------------------------------------
       # Ключ зависит от запиненных зависимостей (SHA/URL в
       # cmake/NeonDepthsDependencies.cmake) — при их смене кеш сбрасывается.
@@ -225,6 +245,15 @@ jobs:
           & $godot --version
 
       # --- сборка и тесты ---------------------------------------------------
+      # Task-build smoke: ровно тот сценарий, которым пользуются кодеры M1+
+      # (scripts/configure-task.sh → cmake --build build/tasks/<id> --target).
+      # Godot выключён, EnTT/contracts должны собраться без godot-cpp.
+      - name: Task build smoke (configure-task.sh + core)
+        shell: bash
+        run: |
+          scripts/configure-task.sh CI-SMOKE
+          cmake --build build/tasks/CI-SMOKE --target core
+
       - name: Configure (Debug)
         run: cmake --preset debug
 
@@ -234,10 +263,10 @@ jobs:
       - name: Build contracts target
         run: cmake --build build/debug --target contracts
 
-      - name: Godot headless smoke (extension loads)
+      - name: Godot headless check (GDExtension loads)
         if: runner.os != 'Windows'
         shell: bash
-        run: '"$GODOT_BIN" --headless --path godot --quit'
+        run: scripts/check-godot.sh
 
       - name: Godot headless smoke (extension loads)
         if: runner.os == 'Windows'
@@ -248,6 +277,96 @@ jobs:
 
       - name: ctest (Debug)
         run: ctest --test-dir build/debug --output-on-failure
+
+  # Полный локальный CI одной командой: scripts/ci.sh. Дублирует часть
+  # build-джобы намеренно — это проверка самого скрипта (то, что запускает
+  # интегратор перед мержем). ASan пропускается: для него отдельная джоба.
+  #
+  # clang-format/clang-tidy здесь не устанавливаются: в репозитории ещё есть
+  # неотформатированные файлы вне зоны интегратора (include/contracts,
+  # tools/bench), и джоба стала бы красной по чужой зоне. Скрипт при
+  # отсутствии инструментов печатает явный skip; когда файлы приведут в
+  # порядок, добавьте в этот шаг `sudo apt-get install -y clang-format
+  # clang-tidy`.
+  ci-script:
+    name: scripts/ci.sh / ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      NEON_SKIP_ASAN: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build ccache ruby \
+            libfontconfig1 libgl1 libxcursor1 libxi6 libxinerama1 libxrandr2
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dev deps
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Tool versions
+        run: |
+          cmake --version | head -1
+          ninja --version
+          ccache --version | head -1
+          python --version
+
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/debug/_deps
+            build/nogodot/_deps
+          key: deps-ci-script-${{ runner.os }}-${{ hashFiles('cmake/NeonDepthsDependencies.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            deps-ci-script-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-ci-script-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-ci-script-
+            ccache-${{ runner.os }}-
+
+      - name: Cache Godot editor
+        uses: actions/cache@v4
+        with:
+          path: .godot-cache
+          key: godot-${{ runner.os }}-${{ env.GODOT_RELEASE }}
+
+      - name: Setup Godot
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache=".godot-cache"
+          bin="$cache/Godot_v4.7.2-stable_linux.x86_64"
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$cache"
+            zip="$cache/Godot_v4.7.2-stable_linux.x86_64.zip"
+            curl -fL --retry 3 --retry-delay 5 -o "$zip" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v4.7.2-stable_linux.x86_64.zip"
+            echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  $zip" \
+              | sha256sum -c -
+            unzip -q -o "$zip" -d "$cache"
+            rm -f "$zip"
+            chmod +x "$bin"
+          fi
+          echo "GODOT_BIN=$GITHUB_WORKSPACE/$bin" >> "$GITHUB_ENV"
+          "$GITHUB_WORKSPACE/$bin" --version
+
+      - name: Run scripts/ci.sh
+        run: scripts/ci.sh
 
   asan:
     name: asan+ubsan / ubuntu-24.04

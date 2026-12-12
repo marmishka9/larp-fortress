@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://neon-depths.local/schema/recipe.json",
   "title": "RecipeDef",
-  "description": "Recipe definition (data/recipes/*.json). work_seconds is wall-clock at x1, power_w is watts, heat_w is watts (negative means cooling). Counts are unit counts, not stacks.",
+  "description": "Recipe definition (data/recipes/*.json). work_seconds is wall-clock at x1, power_w is watts, heat_w is watts (negative means cooling). Each input/output is a RecipeStack: kind selects the registry namespace (item/fluid/gas), def is a full def key, material is an optional item material override, count is a unit count (not stacks).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -77,18 +77,63 @@
     "stack": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["item", "count"],
+      "required": ["kind", "def", "count"],
       "properties": {
-        "item": {
+        "kind": {
           "type": "string",
-          "pattern": "^(item|ammo|fluid|gas):[a-z0-9_]+$"
+          "enum": ["item", "fluid", "gas"]
+        },
+        "def": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*:[a-z0-9_]+$"
+        },
+        "material": {
+          "type": "string",
+          "pattern": "^material:[a-z0-9_]+$"
         },
         "count": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 255
+          "maximum": 65535
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "kind": { "const": "item" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "def": { "pattern": "^item:[a-z0-9_]+$" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "const": "fluid" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "def": { "pattern": "^fluid:[a-z0-9_]+$" },
+              "material": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "kind": { "const": "gas" } },
+            "required": ["kind"]
+          },
+          "then": {
+            "properties": {
+              "def": { "pattern": "^gas:[a-z0-9_]+$" },
+              "material": false
+            }
+          }
+        }
+      ]
     }
   }
 }

@@ -17,6 +17,10 @@
 //   * commands are queued and applied at the start of the next simulation
 //     tick; no simulation state is mutated from the UI thread;
 //   * errors are returned as CommandCode values, never thrown.
+//
+// State ownership: SimApi and UiSink are pure interfaces; their implementations
+// own all mutable state privately (opaque Impl in src/ui_bridge), so this
+// contract has no value state to hide and remains godot-cpp-free.
 // ---------------------------------------------------------------------------
 
 #include <cstdint>

@@ -7,6 +7,10 @@
 // Lua 5.4 sandbox host (docs/ARCHITECTURE.md §15, ADR-0005). Mods extend the
 // registries through JSON defs and react through hooks; the host never exposes
 // io/os/package/debug.
+//
+// State ownership: LuaHost is a pure interface. The implementation owns the VM,
+// mod list, hook table and instruction budget privately (opaque Impl in
+// src/modding); this contract carries no state and no Lua headers.
 // ---------------------------------------------------------------------------
 
 #include <cstdint>

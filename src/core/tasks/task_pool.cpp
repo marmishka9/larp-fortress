@@ -2,8 +2,25 @@
 
 namespace nd {
 
-// --- TaskPool --------------------------------------------------------------
-// TODO(tasks): пул потоков и приоритеты появятся в M1.
+// T0.9 stub, переписан под контракт v0.1. Пул потоков появится в M1-TASKS-01.
+struct TaskPool::Impl {};
+
+TaskPool::~TaskPool() {
+  delete impl;
+}
+
+TaskPool::TaskPool(TaskPool&& other) noexcept : impl(other.impl) {
+  other.impl = nullptr;
+}
+
+TaskPool& TaskPool::operator=(TaskPool&& other) noexcept {
+  if (this != &other) {
+    delete impl;
+    impl = other.impl;
+    other.impl = nullptr;
+  }
+  return *this;
+}
 
 void TaskPool::submit(TaskFn fn, TaskPriority prio) {
   (void)fn;

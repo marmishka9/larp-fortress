@@ -26,6 +26,15 @@ permissions:
     resource: "tests/tools/**"
     effect: allow
   - action: edit
+    resource: "tests/CMakeLists.txt"
+    effect: allow
+  - action: edit
+    resource: "tests/test_main.cpp"
+    effect: allow
+  - action: edit
+    resource: "tests/fixtures/**"
+    effect: allow
+  - action: edit
     resource: "tools/scenarios/**"
     effect: allow
   - action: shell

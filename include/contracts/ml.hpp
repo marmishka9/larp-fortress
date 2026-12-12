@@ -45,10 +45,12 @@ constexpr std::size_t ml_task_index(MlTask task) noexcept {
   return 0;
 }
 
-// Settings mirror of user://settings.json (data/schema/ml.schema.json).
-// `api_key` is a secret: it is never written to saves or logs.
+// Settings mirror of user://settings.json (data/schema/ml.schema.json,
+// docs/ML.md §2). `api_key` is a secret: it is never written to saves or logs.
 // `temperature` is the sampling temperature (0..2). `tasks` is indexed by
-// ml_task_index().
+// ml_task_index() and its size (5) is part of the settings format.
+// `cache` enables the session TTL cache keyed by (task, payload, model);
+// `show_indicator` toggles the UI request indicator.
 struct MlConfig {
   bool enabled = false;
   std::string base_url;
@@ -58,6 +60,8 @@ struct MlConfig {
   std::int32_t max_tokens = 300;
   float temperature = 0.7f;
   std::array<bool, kMlTaskCount> tasks{};
+  bool cache = true;
+  bool show_indicator = true;
 };
 
 struct MlRequest {
@@ -74,7 +78,8 @@ struct MlResult {
 };
 
 // Implemented by ml. All methods are called from the simulation/UI thread;
-// the implementation owns its IO thread and may be polled every tick.
+// the implementation owns its IO thread and all mutable state (private Impl),
+// and may be polled every tick. This contract deliberately carries no state.
 class MlClient {
 public:
   virtual ~MlClient() = default;

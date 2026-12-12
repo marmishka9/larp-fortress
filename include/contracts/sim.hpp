@@ -2,10 +2,13 @@
 
 // ---------------------------------------------------------------------------
 // contracts/sim.hpp
-// Stability: FROZEN (docs/CONTRACTS.md §1.1).
+// Stability: PROVISIONAL until the M2 gate (docs/CONTRACTS.md §1.1).
 //
 // Scheduler, needs, mood and the job board. sim does not reach into industry
 // internals: it uses industry.hpp contracts and events.
+//
+// Stateful sim subsystems (JobBoard, Scheduler) expose an opaque Impl handle;
+// the implementation lives in src/sim and is never visible here.
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -69,11 +72,19 @@ enum class JobKind : std::uint16_t {
   Guard = 14,
   Study = 15,
   Rest = 16,
-  Count = 17,
+  Count = 17, // also used as "any kind" in queries
+};
+
+// Square tile region for job queries. radius == 0 means "unbounded" (whole
+// world); callers that want a single tile set radius == 0 and check target.
+struct JobRegion {
+  Vec3i center{};
+  std::uint16_t radius = 0; // tiles; Chebyshev distance from center
 };
 
 // `work_total`/`work_done` are abstract work units (one unit is one second of
-// unskilled work). `priority` is 1 (highest) .. 5 (lowest).
+// unskilled work). `priority` is 1 (highest) .. 5 (lowest). `filter` is a
+// module-defined bit/def mask; 0 = accept any.
 struct Job {
   JobId id = 0;
   JobKind kind = JobKind::Dig;
@@ -85,18 +96,61 @@ struct Job {
   std::uint16_t filter = 0;
 };
 
+// Job board state lives behind `impl`.
+//
+// Claim lifecycle: create -> (query) -> claim -> complete | release | cancel.
+//   * claim(id, who) assigns an unclaimed job; false if already taken;
+//   * release(id) drops the assignee and returns the job to the open pool
+//     WITHOUT completing it (e.g. the worker was interrupted);
+//   * complete(id) finishes and removes the job;
+//   * cancel(id) discards an open/claimed job.
+// query() returns matching OPEN (assignee == kNoEntity) jobs sorted by
+// (priority, id); `kind == JobKind::Count` matches all kinds.
 struct JobBoard {
+  struct Impl;
+  Impl* impl = nullptr;
+
+  JobBoard() noexcept = default;
+  ~JobBoard();
+  JobBoard(const JobBoard&) = delete;
+  JobBoard& operator=(const JobBoard&) = delete;
+  JobBoard(JobBoard&& other) noexcept;
+  JobBoard& operator=(JobBoard&& other) noexcept;
+
   JobId create(JobKind kind, Vec3i target);
   bool claim(JobId id, EntityId who);
   void complete(JobId id);
+  void release(JobId id);
   void cancel(JobId id);
   const Job* get(JobId id) const;
+
+  // Appends matching open jobs to `out`; `out` is cleared first.
+  void query(JobKind kind, std::uint16_t filter, JobRegion region, std::vector<JobId>& out) const;
 };
+
+// Per-invocation context handed to every system. All pointers are borrowed and
+// valid only for the duration of the call. `dt` is the wall/game-time step
+// since the previous invocation of THIS system (1 / system_rate_hz(rate)), in
+// seconds; `speed` is the current simulation speed multiplier (1, 2, 4, 8).
+struct SystemContext {
+  World* world = nullptr;
+  Registry* registry = nullptr; // immutable def registry (read-only use)
+  EventBus* events = nullptr;
+  TaskPool* tasks = nullptr;
+  Rng* rng = nullptr; // per-system deterministic RNG
+  Clock clock{};
+  float dt = 0.0f; // seconds since the previous call of this system
+  int speed = 1;   // 1, 2, 4, 8
+};
+
+// A system entry point. `user` is the borrowed pointer from SystemDesc::user,
+// passed back unchanged; systems cast it to their own state type (usually the
+// module-owned system object). Must not block or throw.
+using SystemFn = void (*)(SystemContext& ctx, void* user);
 
 // A registered system. `budget_ms` is wall-time per invocation and
 // `max_cpu_ms` its total CPU share per tick (docs/PERFORMANCE.md §2).
 // `read`/`write` are used for race checking and parallel scheduling.
-// `fn` is invoked with a scheduler-owned context pointer and must not block.
 struct SystemDesc {
   const char* name = nullptr;
   SystemRate rate = SystemRate::Hz20;
@@ -104,12 +158,25 @@ struct SystemDesc {
   float max_cpu_ms = 0.0f;
   AccessSet read;
   AccessSet write;
-  TaskFn fn = nullptr;
+  SystemFn fn = nullptr;
+  void* user = nullptr; // borrowed; handed back to fn on every invocation
 };
 
+// Tick scheduler. Owns the system table, the task graph and rate phase offsets
+// behind `impl`. tick() is called once per base tick (20 Hz) by the sim loop.
 struct Scheduler {
+  struct Impl;
+  Impl* impl = nullptr;
+
+  Scheduler() noexcept = default;
+  ~Scheduler();
+  Scheduler(const Scheduler&) = delete;
+  Scheduler& operator=(const Scheduler&) = delete;
+  Scheduler(Scheduler&& other) noexcept;
+  Scheduler& operator=(Scheduler&& other) noexcept;
+
   void register_system(SystemDesc desc);
-  void tick(World& world, const Clock& clock);
+  void tick(SystemContext& ctx);
 };
 
 } // namespace nd

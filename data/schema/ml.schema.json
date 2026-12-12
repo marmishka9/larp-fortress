@@ -50,6 +50,16 @@
       "minimum": 0,
       "maximum": 2
     },
+    "cache": {
+      "type": "boolean",
+      "default": true,
+      "description": "Session TTL cache keyed by (task, payload, model)."
+    },
+    "show_indicator": {
+      "type": "boolean",
+      "default": true,
+      "description": "Show a UI indicator while a request is in flight."
+    },
     "tasks": {
       "type": "object",
       "additionalProperties": false,

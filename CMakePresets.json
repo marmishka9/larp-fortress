@@ -49,6 +49,18 @@
         "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
         "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined"
       }
+    },
+    {
+      "name": "nogodot",
+      "displayName": "No Godot (Ninja)",
+      "description": "Контракты, EnTT и модули без godot-cpp; tools/** отключены. Гейт воспроизводимости задач M1+.",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/nogodot",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "NEON_BUILD_GODOT": "OFF",
+        "NEON_BUILD_TOOLS": "OFF"
+      }
     }
   ],
   "buildPresets": [
@@ -66,6 +78,11 @@
       "name": "asan",
       "displayName": "Build ASan",
       "configurePreset": "asan"
+    },
+    {
+      "name": "nogodot",
+      "displayName": "Build No Godot",
+      "configurePreset": "nogodot"
     }
   ],
   "testPresets": [
@@ -89,6 +106,14 @@
       "name": "asan",
       "displayName": "Test ASan",
       "configurePreset": "asan",
+      "output": {
+        "outputOnFailure": true
+      }
+    },
+    {
+      "name": "nogodot",
+      "displayName": "Test No Godot",
+      "configurePreset": "nogodot",
       "output": {
         "outputOnFailure": true
       }

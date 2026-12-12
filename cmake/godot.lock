@@ -1,0 +1,16 @@
+# Единственный источник истины по версии Godot для сборки/CI.
+#
+# Формат: KEY=VALUE, комментарии — строки, начинающиеся с #.
+#   GODOT_VERSION — полная версия официального релиза (используется в CI и
+#                   в документации; скачивается Godot_v<версия>-stable).
+#   GODOT_API     — major.minor API, под которое собран godot-cpp
+#                   (GODOTCPP_API_VERSION) и которое заявлено в
+#                   godot/neon_depths.gdextension (compatibility_minimum) и
+#                   godot/project.godot (config/features).
+#
+# configure-проверка: cmake/NeonDepthsGodotVersion.cmake. При расхождении
+# сборка падает с FATAL_ERROR — не пытайтесь «поправить» один файл молча,
+# обновите все три места и этот lock-файл.
+
+GODOT_VERSION=4.7.2
+GODOT_API=4.7

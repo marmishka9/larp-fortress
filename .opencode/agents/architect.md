@@ -35,6 +35,15 @@ permissions:
     resource: "ctest *"
     effect: allow
   - action: shell
+    resource: "clang++ *"
+    effect: allow
+  - action: shell
+    resource: "python3 *"
+    effect: allow
+  - action: shell
+    resource: "bash scripts/validate-data.sh*"
+    effect: allow
+  - action: shell
     resource: "ls*"
     effect: allow
   - action: shell

@@ -2,8 +2,26 @@
 
 namespace nd {
 
-// --- EventBus --------------------------------------------------------------
-// TODO(events): тиковая арена событий и подписки появятся в M1.
+// T0.9 stub, переписан под контракт v0.1 (per-thread arena + barrier dispatch).
+// Реальная арена появится в M1-EVENTS-01.
+struct EventBus::Impl {};
+
+EventBus::~EventBus() {
+  delete impl;
+}
+
+EventBus::EventBus(EventBus&& other) noexcept : impl(other.impl) {
+  other.impl = nullptr;
+}
+
+EventBus& EventBus::operator=(EventBus&& other) noexcept {
+  if (this != &other) {
+    delete impl;
+    impl = other.impl;
+    other.impl = nullptr;
+  }
+  return *this;
+}
 
 void EventBus::publish(EventId id, const void* payload, std::size_t size) {
   (void)id;
@@ -21,5 +39,7 @@ void EventBus::unsubscribe(EventId id, void* owner) {
   (void)id;
   (void)owner;
 }
+
+void EventBus::dispatch() {}
 
 } // namespace nd
