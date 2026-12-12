@@ -32,6 +32,9 @@ permissions:
     resource: "bash scripts/validate-data.sh*"
     effect: allow
   - action: shell
+    resource: "python3 scripts/validate-schemas.py*"
+    effect: allow
+  - action: shell
     resource: "bash scripts/validate-tasks.sh*"
     effect: allow
   - action: shell

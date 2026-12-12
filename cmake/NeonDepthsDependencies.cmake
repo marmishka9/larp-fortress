@@ -49,16 +49,30 @@ FetchContent_Declare(entt
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
 )
 
+# --- simdjson -------------------------------------------------------------
+# ADR-0014: быстрый JSON для загрузки дефов (M2). v5.4.1, без инструментов.
+set(NEON_SIMDJSON_VERSION "5.4.1")
+set(NEON_SIMDJSON_URL
+    "https://github.com/simdjson/simdjson/archive/refs/tags/v${NEON_SIMDJSON_VERSION}.tar.gz"
+)
+set(NEON_SIMDJSON_SHA256 "69441a278d01f834d3af21b6298ed7943afebfd04053b3830d584b2c4149f646")
+set(SIMDJSON_DEVELOPER_MODE OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(simdjson
+    URL "${NEON_SIMDJSON_URL}"
+    URL_HASH "SHA256=${NEON_SIMDJSON_SHA256}"
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+
 if(NEON_BUILD_GODOT)
-    FetchContent_MakeAvailable(godot-cpp entt)
+    FetchContent_MakeAvailable(godot-cpp entt simdjson)
 else()
-    FetchContent_MakeAvailable(entt)
+    FetchContent_MakeAvailable(entt simdjson)
 endif()
 
 # Общий интерфейс зависимостей, который получают модульные цели.
 # godot-cpp здесь сознательно не линкуется: контракты godot-agnostic.
 add_library(neon_deps INTERFACE)
-target_link_libraries(neon_deps INTERFACE EnTT::EnTT)
+target_link_libraries(neon_deps INTERFACE EnTT::EnTT simdjson::simdjson)
 target_compile_features(neon_deps INTERFACE cxx_std_20)
 
 if(NEON_BUILD_GODOT)
@@ -67,3 +81,4 @@ else()
     message(STATUS "neon: godot-cpp    отключён (NEON_BUILD_GODOT=OFF)")
 endif()
 message(STATUS "neon: EnTT         v${NEON_ENTT_VERSION}")
+message(STATUS "neon: simdjson     v${NEON_SIMDJSON_VERSION}")

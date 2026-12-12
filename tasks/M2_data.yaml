@@ -1,0 +1,169 @@
+# Этап 2 — Данные и реестры.
+# Волна 1: registry/tags/loc/content. Волна 2: loader. Волна 3: validation.
+
+milestone: M2
+name: "Данные и реестры"
+gate:
+  - "все текущие JSON-дефы загружаются и валидируются"
+  - "Registry отдаёт def/find/typed accessors"
+  - "referential integrity и reachability зелёные"
+  - "горячая перезагрузка в редакторе"
+  - "загрузка текущего пака < 200 мс"
+
+waves:
+  - name: "m2-wave-1"
+    parallel: 4
+    tasks: [M2-REG-01, M2-TAGS-01, M2-LOC-01, M2-CONTENT-01]
+  - name: "m2-wave-2"
+    parallel: 1
+    tasks: [M2-LOAD-01]
+  - name: "m2-wave-3"
+    parallel: 1
+    tasks: [M2-VAL-01]
+
+tasks:
+  - id: M2-REG-01
+    milestone: M2
+    owner: coder
+    title: "RegistryStore и Registry view"
+    goal: "Владелец дефов: векторы по DefKind, stable DefId, key->id, view(); Registry делегирует"
+    zone:
+      - "src/data/registry/**"
+      - "src/data/data.cpp"
+      - "tests/data/registry/**"
+    contracts:
+      - "include/contracts/data.hpp"
+    depends_on: [M1-ECS-01]
+    parallel_safe: true
+    checks:
+      build: "bash scripts/configure-task.sh M2-REG-01 && cmake --build build/tasks/M2-REG-01 --target data_registry"
+      test: "ctest --test-dir build/tasks/M2-REG-01 -R data_registry --output-on-failure"
+    acceptance:
+      - "DefId стабилен и детерминирован (сортировка по key)"
+      - "Registry::def/find/typed accessors работают"
+      - "Registry::Impl живёт в data-модуле, view — borrowed"
+    report: "AGENTS.md §10"
+
+  - id: M2-TAGS-01
+    milestone: M2
+    owner: coder
+    title: "TagTable: interning TagId"
+    goal: "Строки тегов -> стабильные TagId, обратный lookup, сортировка"
+    zone:
+      - "src/data/tags/**"
+      - "tests/data/tags/**"
+    contracts:
+      - "include/contracts/data.hpp"
+    depends_on: [M1-ECS-01]
+    parallel_safe: true
+    checks:
+      build: "bash scripts/configure-task.sh M2-TAGS-01 && cmake --build build/tasks/M2-TAGS-01 --target data_tags"
+      test: "ctest --test-dir build/tasks/M2-TAGS-01 -R data_tags --output-on-failure"
+    acceptance:
+      - "intern идемпотентен"
+      - "TagId 0 = нет тега, стабилен между запусками при том же порядке"
+      - "10k тегов без утечек"
+    report: "AGENTS.md §10"
+
+  - id: M2-LOC-01
+    milestone: M2
+    owner: coder
+    title: "Локализация ru/en"
+    goal: "Загрузка locales/*.json, tr(key), fallback en, форматирование"
+    zone:
+      - "src/data/loc/**"
+      - "locales/**"
+      - "tests/data/loc/**"
+    contracts:
+      - "include/contracts/data.hpp"
+    depends_on: [M1-ECS-01]
+    parallel_safe: true
+    checks:
+      build: "bash scripts/configure-task.sh M2-LOC-01 && cmake --build build/tasks/M2-LOC-01 --target data_loc"
+      test: "ctest --test-dir build/tasks/M2-LOC-01 -R data_loc --output-on-failure"
+    acceptance:
+      - "ru/en загружаются, missing key -> key"
+      - "плейсхолдеры {name} подставляются"
+      - "UTF-8 корректен"
+    report: "AGENTS.md §10"
+
+  - id: M2-CONTENT-01
+    milestone: M2
+    owner: content
+    title: "Контент-пак v0"
+    goal: "Стартовые дефы: материалы, предметы, рецепты, станки, существа, тела, фракции, синдромы, растения"
+    zone:
+      - "data/materials/**"
+      - "data/items/**"
+      - "data/recipes/**"
+      - "data/machines/**"
+      - "data/creatures/**"
+      - "data/bodies/**"
+      - "data/factions/**"
+      - "data/syndromes/**"
+      - "data/interactions/**"
+      - "data/plants/**"
+      - "data/conditions/**"
+      - "data/thoughts/**"
+      - "data/skills/**"
+      - "data/fluids/**"
+      - "data/gases/**"
+      - "data/tools/**"
+      - "data/events/**"
+      - "tests/content/**"
+    contracts:
+      - "data/schema/**"
+    depends_on: []
+    parallel_safe: true
+    checks:
+      build: "bash scripts/validate-data.sh"
+      test: "python3 scripts/validate-schemas.py"
+    acceptance:
+      - "30+ материалов, 40+ предметов, 20+ рецептов, 10+ станков"
+      - "10+ существ, 5+ body plans, 5+ фракций, 5+ синдромов, 5+ растений"
+      - "все ссылки разрешаются, схемы валидны"
+    report: "AGENTS.md §10"
+
+  - id: M2-LOAD-01
+    milestone: M2
+    owner: coder
+    title: "Загрузчик JSON-дефов"
+    goal: "simdjson -> RegistryStore/TagTable, stable IDs, ошибки с путём, hot reload"
+    zone:
+      - "src/data/loader/**"
+      - "tests/data/loader/**"
+    contracts:
+      - "include/contracts/data.hpp"
+    depends_on: [M2-REG-01, M2-TAGS-01]
+    parallel_safe: false
+    reason: "Нужны RegistryStore и TagTable как вход загрузчика"
+    checks:
+      build: "bash scripts/configure-task.sh M2-LOAD-01 && cmake --build build/tasks/M2-LOAD-01 --target data_loader"
+      test: "ctest --test-dir build/tasks/M2-LOAD-01 -R data_loader --output-on-failure"
+    acceptance:
+      - "весь текущий data/** загружается"
+      - "ошибка дефа содержит файл/поле"
+      - "повторная загрузка не течёт"
+    report: "AGENTS.md §10"
+
+  - id: M2-VAL-01
+    milestone: M2
+    owner: coder
+    title: "Ссылочная целостность и reachability"
+    goal: "Проверка всех ссылок и достижимости рецептов/предметов от стартового набора"
+    zone:
+      - "src/data/validate/**"
+      - "tests/data/validate/**"
+    contracts:
+      - "include/contracts/data.hpp"
+    depends_on: [M2-LOAD-01]
+    parallel_safe: false
+    reason: "Проверяет уже загруженный набор"
+    checks:
+      build: "bash scripts/configure-task.sh M2-VAL-01 && cmake --build build/tasks/M2-VAL-01 --target data_validate"
+      test: "ctest --test-dir build/tasks/M2-VAL-01 -R data_validate --output-on-failure"
+    acceptance:
+      - "все item/material/machine/recipe/body/skill/fluid/gas ссылки разрешаются"
+      - "каждый рецепт имеет станок; каждый предмет достижим или помечен raw/debug"
+      - "отчёт со списком сирот"
+    report: "AGENTS.md §10"
