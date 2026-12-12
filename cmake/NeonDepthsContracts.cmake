@@ -18,8 +18,9 @@ function(neon_add_contracts_target)
     list(SORT _contract_headers)
 
     set(_tu "${CMAKE_BINARY_DIR}/generated/contracts_tu.cpp")
-    set(_content "// Сгенерировано CMake (cmake/NeonDepthsContracts.cmake). Не редактировать.\n"
-                 "// Один TU со всеми include/contracts/*.hpp.\n\n")
+    string(CONCAT _content
+        "// Сгенерировано CMake (cmake/NeonDepthsContracts.cmake). Не редактировать.\n"
+        "// Один TU со всеми include/contracts/*.hpp.\n\n")
 
     if(_contract_headers)
         foreach(_header IN LISTS _contract_headers)
@@ -35,9 +36,9 @@ function(neon_add_contracts_target)
     add_library(contracts STATIC "${_tu}")
     target_include_directories(contracts PUBLIC "${PROJECT_SOURCE_DIR}/include")
 
-    # godot::cpp нужен, потому что часть контрактов (ui_bridge) объявляет
-    # godot-типы; EnTT — core.hpp использует entt::entity.
-    target_link_libraries(contracts PRIVATE neon_deps godot::cpp)
+    # EnTT нужен core.hpp (entt::entity); godot-cpp контрактам не нужен —
+    # ui_bridge.hpp сознательно godot-agnostic (см. docs/CONTRACTS.md §11).
+    target_link_libraries(contracts PRIVATE neon_deps)
     neon_set_warnings(contracts)
 
     set_target_properties(contracts PROPERTIES FOLDER "contracts")

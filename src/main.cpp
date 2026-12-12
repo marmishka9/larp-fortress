@@ -20,40 +20,40 @@ namespace {
 // вызвать ping(). При _ready печатает строку — это видно в логе Godot и
 // служит доказательством, что расширение реально загружено.
 class NeonDepths : public godot::Node {
-    GDCLASS(NeonDepths, godot::Node)
+  GDCLASS(NeonDepths, godot::Node)
 
 public:
-    NeonDepths() = default;
-    ~NeonDepths() override = default;
+  NeonDepths() = default;
+  ~NeonDepths() override = default;
 
-    void _ready() override;
-    godot::String ping() const;
+  void _ready() override;
+  godot::String ping() const;
 
 protected:
-    static void _bind_methods();
+  static void _bind_methods();
 };
 
 void NeonDepths::_bind_methods() {
-    godot::ClassDB::bind_method(godot::D_METHOD("ping"), &NeonDepths::ping);
+  godot::ClassDB::bind_method(godot::D_METHOD("ping"), &NeonDepths::ping);
 }
 
 void NeonDepths::_ready() {
-    godot::UtilityFunctions::print("[neon-depths] NeonDepths ready (GDExtension loaded)");
+  godot::UtilityFunctions::print("[neon-depths] NeonDepths ready (GDExtension loaded)");
 }
 
 godot::String NeonDepths::ping() const {
-    return "pong";
+  return "pong";
 }
 
 void initialize_neon_depths_module(godot::ModuleInitializationLevel level) {
-    if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
-        return;
-    }
-    GDREGISTER_CLASS(NeonDepths);
+  if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
+    return;
+  }
+  GDREGISTER_CLASS(NeonDepths);
 }
 
 void uninitialize_neon_depths_module(godot::ModuleInitializationLevel level) {
-    (void)level;
+  (void)level;
 }
 
 } // namespace
@@ -65,14 +65,13 @@ extern "C" {
 // Точка входа GDExtension. Имя обязано совпадать с entry_symbol в
 // godot/neon_depths.gdextension.
 GDExtensionBool GDE_EXPORT neon_depths_library_init(
-    GDExtensionInterfaceGetProcAddress get_proc_address,
-    GDExtensionClassLibraryPtr library,
-    GDExtensionInitialization *initialization) {
-    godot::GDExtensionBinding::InitObject init_object(get_proc_address, library, initialization);
-    init_object.register_initializer(&nd::initialize_neon_depths_module);
-    init_object.register_terminator(&nd::uninitialize_neon_depths_module);
-    init_object.set_minimum_library_initialization_level(godot::MODULE_INITIALIZATION_LEVEL_SCENE);
-    return init_object.init();
+    GDExtensionInterfaceGetProcAddress get_proc_address, GDExtensionClassLibraryPtr library,
+    GDExtensionInitialization* initialization) {
+  godot::GDExtensionBinding::InitObject init_object(get_proc_address, library, initialization);
+  init_object.register_initializer(&nd::initialize_neon_depths_module);
+  init_object.register_terminator(&nd::uninitialize_neon_depths_module);
+  init_object.set_minimum_library_initialization_level(godot::MODULE_INITIALIZATION_LEVEL_SCENE);
+  return init_object.init();
 }
 
 } // extern "C"

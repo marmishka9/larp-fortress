@@ -24,7 +24,7 @@ struct Position {
 };
 
 struct Velocity {
-  Vec2f v{};  // tiles per second
+  Vec2f v{}; // tiles per second
 };
 
 // One of the six body tissue layers: skin, fat, muscle, fascia, cartilage,
@@ -37,10 +37,10 @@ struct TissueLayer {
 // Runtime body part. The six layers are always present, even if thin.
 struct BodyPart {
   BodyPartId id = 0;
-  BodyPartId parent = 0;      // 0 = root
+  BodyPartId parent = 0; // 0 = root
   float size = 1.0f;
   std::array<TissueLayer, 6> tissues{};
-  std::uint32_t functions = 0;  // mask of BodyFunction values
+  std::uint32_t functions = 0; // mask of BodyFunction values
   bool vital = false;
 };
 
@@ -64,15 +64,15 @@ struct Wound {
 
 struct Condition {
   DefId id = 0;
-  float severity = 0.0f;       // 0..1
-  std::uint32_t expires_tick = 0;  // 0 = permanent until treated
+  float severity = 0.0f;          // 0..1
+  std::uint32_t expires_tick = 0; // 0 = permanent until treated
 };
 
 struct Health {
-  float blood = 1.0f;          // 0..1
-  float pain = 0.0f;           // 0..1
-  float shock = 0.0f;          // 0..1
-  float consciousness = 1.0f;  // 0..1
+  float blood = 1.0f;         // 0..1
+  float pain = 0.0f;          // 0..1
+  float shock = 0.0f;         // 0..1
+  float consciousness = 1.0f; // 0..1
   std::vector<Wound> wounds;
   std::vector<Condition> conditions;
 };
@@ -82,10 +82,10 @@ struct Health {
 struct Item {
   DefId def = 0;
   DefId material = 0;
-  std::uint8_t quality = 0;      // 0..4
+  std::uint8_t quality = 0; // 0..4
   std::uint16_t durability = 0;
   std::uint16_t stack = 1;
-  float temperature_dk = 0.0f;   // deci-kelvin
+  float temperature_dk = 0.0f; // deci-kelvin
   EntityId container = kNoEntity;
 };
 
@@ -108,4 +108,4 @@ struct Relationship {
   std::uint8_t flags = 0;
 };
 
-}  // namespace nd
+} // namespace nd

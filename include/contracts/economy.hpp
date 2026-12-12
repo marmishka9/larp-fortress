@@ -32,17 +32,17 @@ struct Market {
 
 struct Caravan {
   FactionId faction = 0;
-  Vec3i world_pos{};  // global-map cell coordinates
+  Vec3i world_pos{}; // global-map cell coordinates
   std::vector<ItemStack> cargo;
-  std::uint32_t eta_tick = 0;  // arrival tick, 0 = already here
+  std::uint32_t eta_tick = 0; // arrival tick, 0 = already here
 };
 
 struct Contract {
   ContractKind kind = ContractKind::Delivery;
   FactionId faction = 0;
   ItemStack reward{};
-  std::uint32_t deadline = 0;  // tick
-  std::uint32_t progress = 0;  // abstract progress units
+  std::uint32_t deadline = 0; // tick
+  std::uint32_t progress = 0; // abstract progress units
 };
 
-}  // namespace nd
+} // namespace nd

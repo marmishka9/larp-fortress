@@ -1,0 +1,360 @@
+# GitHub Actions CI «Глубины» — задача T0.7.
+#
+# Зона файла: integrator (AGENTS.md §2). Здесь только оркестрация: сборка,
+# тесты, санитайзеры. CMake/пресеты/исходники не трогаются.
+#
+# Матрица (docs/ARCHITECTURE.md §17):
+#   * macos-14          — arm64;
+#   * ubuntu-24.04      — x86_64;
+#   * windows-2022      — x86_64.
+#
+# Каждая джоба:
+#   1. checkout;
+#   2. ставит недостающие инструменты (cmake/ninja/ccache на hosted-раннерах
+#      уже есть, доустанавливаем только отсутствующее);
+#   3. кеширует FetchContent (`build/*/_deps`), ccache и бинарник Godot;
+#   4. configure debug → build → цель `contracts`;
+#   5. `godot --headless --path godot --quit` (проверка, что GDExtension
+#      грузится; extension_list.cfg генерируется CMake-целью ALL);
+#   6. `ctest`.
+#
+# Отдельные джобы: asan+ubsan (пресет `asan`) и tsan.
+#
+# ВАЖНО про TSan: в CMake НЕТ опции `NEON_SANITIZER` (проверено grep по
+# CMakeLists.txt/cmake/**), поэтому джоба передаёт `-fsanitize=thread` теми же
+# cache-переменными, что и asan-пресет, но без правки общих файлов. Когда
+# появится пресет `tsan` (предложение интегратору, отдельная задача), джобу
+# надо перевести на `cmake --preset tsan`.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Один прогон на ветку: новый пуш отменяет предыдущий.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Единый CCACHE_DIR для всех ОС: CMakeLists.txt подхватывает ccache через
+  # find_program, а каталог кеша задаётся этой переменной.
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_COMPRESS: "true"
+  CCACHE_MAXSIZE: "1G"
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  # Версия Godot совпадает с docs/ARCHITECTURE.md и .gdextension.
+  GODOT_RELEASE: "4.7.2-stable"
+
+jobs:
+  build:
+    name: build / ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos-14-arm64
+            os: macos-14
+            godot_asset: Godot_v4.7.2-stable_macos.universal.zip
+            # sha256 с официальной страницы релиза godotengine/godot.
+            godot_sha256: c58a24e31d720be9d62f60cb5627c4e695fb72f21b0cfe1bc9ccaa9a3b3ba63e
+            godot_bin_rel: Godot.app/Contents/MacOS/Godot
+          - name: ubuntu-24.04-x86_64
+            os: ubuntu-24.04
+            godot_asset: Godot_v4.7.2-stable_linux.x86_64.zip
+            godot_sha256: cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4
+            godot_bin_rel: Godot_v4.7.2-stable_linux.x86_64
+          - name: windows-2022-x86_64
+            os: windows-2022
+            godot_asset: Godot_v4.7.2-stable_win64.exe.zip
+            godot_sha256: 731980f9608d61333e5baf54a2ef17210acc7a538446c0cb9969f002aca1e953
+            godot_bin_rel: Godot_v4.7.2-stable_win64.exe
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # --- инструменты -----------------------------------------------------
+      # cmake 3.28+ и ninja есть на всех hosted-раннерах; на Linux ставим
+      # ccache и библиотеки, нужные headless-Godot (шрифты, GL/X11-стабы).
+      - name: Install build tools (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            ninja-build ccache \
+            libfontconfig1 libgl1 libxcursor1 libxi6 libxinerama1 libxrandr2
+
+      - name: Install build tools (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for tool in cmake ninja ccache; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              brew install "$tool"
+            fi
+          done
+          ccache --version | head -1
+
+      - name: Install build tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake --no-progress -y
+          }
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja --no-progress -y
+          }
+          if (-not (Get-Command ccache -ErrorAction SilentlyContinue)) {
+            choco install ccache --no-progress -y
+          }
+          ccache --version | Select-Object -First 1
+
+      # MSVC-окружение (INCLUDE/LIB/PATH) для Ninja на Windows. Без него
+      # cl.exe не находит заголовки стандартной библиотеки.
+      - name: Set up MSVC (Windows)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Tool versions (macOS/Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          cmake --version | head -1
+          ninja --version
+          ccache --version | head -1 || true
+
+      - name: Tool versions (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          cmake --version | Select-Object -First 1
+          ninja --version
+          ccache --version | Select-Object -First 1
+
+      # --- кеши ------------------------------------------------------------
+      # Ключ зависит от запиненных зависимостей (SHA/URL в
+      # cmake/NeonDepthsDependencies.cmake) — при их смене кеш сбрасывается.
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/debug/_deps
+          key: deps-debug-${{ runner.os }}-${{ hashFiles('cmake/NeonDepthsDependencies.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            deps-debug-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-${{ github.ref_name }}-
+            ccache-${{ runner.os }}-
+
+      # --- Godot -----------------------------------------------------------
+      # Официальный архив 4.7.2 кладём в .godot-cache и кешируем по ОС+версии.
+      # GODOT_BIN выставляется через GITHUB_ENV для последующих шагов.
+      - name: Cache Godot editor
+        uses: actions/cache@v4
+        with:
+          path: .godot-cache
+          key: godot-${{ runner.os }}-${{ env.GODOT_RELEASE }}
+
+      - name: Setup Godot (macOS/Linux)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache=".godot-cache"
+          bin="$cache/${{ matrix.godot_bin_rel }}"
+          if [ ! -x "$bin" ]; then
+            mkdir -p "$cache"
+            zip="$cache/${{ matrix.godot_asset }}"
+            curl -fL --retry 3 --retry-delay 5 -o "$zip" \
+              "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_RELEASE }}/${{ matrix.godot_asset }}"
+            if [ "$RUNNER_OS" = "macOS" ]; then
+              echo "${{ matrix.godot_sha256 }}  $zip" | shasum -a 256 -c -
+            else
+              echo "${{ matrix.godot_sha256 }}  $zip" | sha256sum -c -
+            fi
+            unzip -q -o "$zip" -d "$cache"
+            rm -f "$zip"
+            if [ ! -f "$bin" ]; then
+              echo "Godot binary not found at $bin" >&2
+              find "$cache" -maxdepth 4 -name 'Godot*' -print >&2
+              exit 1
+            fi
+            chmod +x "$bin"
+          fi
+          godot="$GITHUB_WORKSPACE/$bin"
+          echo "GODOT_BIN=$godot" >> "$GITHUB_ENV"
+          "$godot" --version
+
+      - name: Setup Godot (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $cache = ".godot-cache"
+          $bin = Join-Path $cache "${{ matrix.godot_bin_rel }}"
+          if (-not (Test-Path $bin)) {
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            $zip = Join-Path $cache "${{ matrix.godot_asset }}"
+            curl.exe -fL --retry 3 --retry-delay 5 -o $zip `
+              "https://github.com/godotengine/godot/releases/download/${{ env.GODOT_RELEASE }}/${{ matrix.godot_asset }}"
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+            if ($hash -ne "${{ matrix.godot_sha256 }}") {
+              throw "Godot SHA256 mismatch: $hash"
+            }
+            Expand-Archive -Path $zip -DestinationPath $cache -Force
+            Remove-Item $zip
+          }
+          $godot = (Resolve-Path $bin).Path
+          "GODOT_BIN=$godot" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $godot --version
+
+      # --- сборка и тесты ---------------------------------------------------
+      - name: Configure (Debug)
+        run: cmake --preset debug
+
+      - name: Build (Debug)
+        run: cmake --build build/debug --parallel
+
+      - name: Build contracts target
+        run: cmake --build build/debug --target contracts
+
+      - name: Godot headless smoke (extension loads)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: '"$GODOT_BIN" --headless --path godot --quit'
+
+      - name: Godot headless smoke (extension loads)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & $env:GODOT_BIN --headless --path godot --quit
+          exit $LASTEXITCODE
+
+      - name: ctest (Debug)
+        run: ctest --test-dir build/debug --output-on-failure
+
+  asan:
+    name: asan+ubsan / ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ASAN_OPTIONS: "detect_leaks=1:abort_on_error=1:strict_string_checks=1"
+      UBSAN_OPTIONS: "halt_on_error=1:print_stacktrace=1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build ccache
+
+      - name: Tool versions
+        run: |
+          cmake --version | head -1
+          ninja --version
+          ccache --version | head -1
+
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/asan/_deps
+          key: deps-asan-${{ runner.os }}-${{ hashFiles('cmake/NeonDepthsDependencies.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            deps-asan-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-asan-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-asan-
+            ccache-${{ runner.os }}-
+
+      - name: Configure (ASan + UBSan preset)
+        run: cmake --preset asan
+
+      - name: Build (ASan + UBSan)
+        run: cmake --build build/asan --parallel
+
+      - name: ctest (ASan + UBSan)
+        run: ctest --test-dir build/asan --output-on-failure
+
+  # Отдельная TSan-джоба (docs/ARCHITECTURE.md §17), не в бенчах.
+  # Пресета `tsan` нет, опции NEON_SANITIZER нет — поэтому флаги передаём
+  # напрямую, как это делает asan-пресет. См. шапку файла.
+  tsan:
+    name: tsan / ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      TSAN_OPTIONS: "halt_on_error=1:second_deadlock_stack=1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build ccache
+
+      - name: Tool versions
+        run: |
+          cmake --version | head -1
+          ninja --version
+          ccache --version | head -1
+
+      - name: Cache FetchContent deps
+        uses: actions/cache@v4
+        with:
+          path: build/tsan/_deps
+          key: deps-tsan-${{ runner.os }}-${{ hashFiles('cmake/NeonDepthsDependencies.cmake', 'CMakeLists.txt') }}
+          restore-keys: |
+            deps-tsan-${{ runner.os }}-
+
+      - name: Cache ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-tsan-${{ github.sha }}
+          restore-keys: |
+            ccache-${{ runner.os }}-tsan-
+            ccache-${{ runner.os }}-
+
+      - name: Configure (ThreadSanitizer)
+        run: |
+          cmake -S . -B build/tsan -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DNEON_GODOT_BIN_DIR="$PWD/build/tsan/godot-bin" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -g" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=thread" \
+            -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=thread"
+
+      - name: Build (TSan)
+        run: cmake --build build/tsan --parallel
+
+      - name: ctest (TSan)
+        run: |
+          # GCC TSan на новых ядрах падает из-за ASLR (mmap_rnd_bits=32).
+          # Понижение до 28 — стандартный workaround; в hosted-раннере
+          # допустимо, если sysctl недоступен — тесты всё равно запускаем.
+          sudo sysctl vm.mmap_rnd_bits=28 || true
+          ctest --test-dir build/tsan --output-on-failure

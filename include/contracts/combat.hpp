@@ -22,7 +22,7 @@ namespace nd {
 struct Projectile {
   Vec3f pos{};
   Vec3f prev{};
-  Vec3f vel{};  // tiles per second
+  Vec3f vel{}; // tiles per second
   float mass = 0.0f;
   float energy_j = 0.0f;
   float penetration = 0.0f;
@@ -65,4 +65,4 @@ struct Squad {
   std::uint8_t formation = 0;
 };
 
-}  // namespace nd
+} // namespace nd

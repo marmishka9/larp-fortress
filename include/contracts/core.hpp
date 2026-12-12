@@ -40,13 +40,19 @@ namespace nd {
 #if ND_CONTRACTS_HAVE_ENTT
 using EntityId = entt::entity;
 #else
-// TODO(T0.6): vendor third_party/entt and drop this fallback. The fallback is
+// EnTT приходит через FetchContent (cmake/NeonDepthsDependencies.cmake) и цель
+// neon_deps. Fallback нужен только для standalone-проверки заголовков
+// (clang++ -fsyntax-only без EnTT). В реальной сборке включайте
+// -DND_CONTRACTS_STRICT, чтобы поймать рассинхрон EntityId между TU.
+#if defined(ND_CONTRACTS_STRICT) && !defined(ND_CONTRACTS_HAVE_ENTT)
+#error "EnTT required: include <entt/entt.hpp> or link neon_deps"
+#endif
 // a plain uint32_t, the same representation as entt::entity.
 using EntityId = std::uint32_t;
 #endif
 
-using DefId = std::uint16_t;  // stable def id inside the loaded def set
-using Tick = std::uint64_t;   // simulation tick counter (20 Hz base)
+using DefId = std::uint16_t; // stable def id inside the loaded def set
+using Tick = std::uint64_t;  // simulation tick counter (20 Hz base)
 using JobId = std::uint32_t;
 using TagId = std::uint16_t;
 using BodyPlanId = std::uint16_t;
@@ -103,8 +109,7 @@ struct Archive {
   std::size_t position = 0;
 
   void bytes(void* data, std::size_t size);
-  template <class T>
-  void field(T& value) {
+  template <class T> void field(T& value) {
     bytes(&value, sizeof(T));
   }
   void string(std::string& value);
@@ -115,8 +120,8 @@ struct Rng {
   std::uint64_t state = 0;
 
   std::uint32_t next_u32();
-  float next_float();          // [0.0, 1.0)
-  int range(int lo, int hi);   // inclusive on both ends
+  float next_float();        // [0.0, 1.0)
+  int range(int lo, int hi); // inclusive on both ends
 };
 
 // Event ids. Core owns 1..999; each module gets a documented range from 1000
@@ -145,8 +150,7 @@ struct EventBus {
   void subscribe(EventId id, void* owner, Handler fn);
   void unsubscribe(EventId id, void* owner);
 
-  template <class T>
-  void publish(EventId id, const T& payload) {
+  template <class T> void publish(EventId id, const T& payload) {
     publish(id, &payload, sizeof(T));
   }
 };
@@ -172,41 +176,41 @@ struct TaskPool {
 
 // System frequency, expressed relative to kBaseTickHz (20 Hz).
 enum class SystemRate : std::uint8_t {
-  Hz20 = 0,   // every tick
-  Hz10 = 1,   // every 2 ticks
-  Hz4 = 2,    // every 5 ticks
-  Hz1 = 3,    // every 20 ticks
-  HzHalf = 4  // every 40 ticks
+  Hz20 = 0,  // every tick
+  Hz10 = 1,  // every 2 ticks
+  Hz4 = 2,   // every 5 ticks
+  Hz1 = 3,   // every 20 ticks
+  HzHalf = 4 // every 40 ticks
 };
 
 constexpr std::uint32_t system_rate_interval_ticks(SystemRate rate) noexcept {
   switch (rate) {
-    case SystemRate::Hz20:
-      return 1;
-    case SystemRate::Hz10:
-      return 2;
-    case SystemRate::Hz4:
-      return 5;
-    case SystemRate::Hz1:
-      return 20;
-    case SystemRate::HzHalf:
-      return 40;
+  case SystemRate::Hz20:
+    return 1;
+  case SystemRate::Hz10:
+    return 2;
+  case SystemRate::Hz4:
+    return 5;
+  case SystemRate::Hz1:
+    return 20;
+  case SystemRate::HzHalf:
+    return 40;
   }
   return kBaseTickHz;
 }
 
 constexpr float system_rate_hz(SystemRate rate) noexcept {
   switch (rate) {
-    case SystemRate::Hz20:
-      return 20.0f;
-    case SystemRate::Hz10:
-      return 10.0f;
-    case SystemRate::Hz4:
-      return 4.0f;
-    case SystemRate::Hz1:
-      return 1.0f;
-    case SystemRate::HzHalf:
-      return 0.5f;
+  case SystemRate::Hz20:
+    return 20.0f;
+  case SystemRate::Hz10:
+    return 10.0f;
+  case SystemRate::Hz4:
+    return 4.0f;
+  case SystemRate::Hz1:
+    return 1.0f;
+  case SystemRate::HzHalf:
+    return 0.5f;
   }
   return 20.0f;
 }
@@ -224,10 +228,10 @@ struct AccessSet {
 // 12 months per year (docs/SPEC.md §3).
 struct Clock {
   Tick tick = 0;
-  std::uint32_t tick_in_day = 0;  // 0..1199
-  std::uint32_t day = 1;          // 1..28
-  std::uint32_t month = 1;        // 1..12
+  std::uint32_t tick_in_day = 0; // 0..1199
+  std::uint32_t day = 1;         // 1..28
+  std::uint32_t month = 1;       // 1..12
   std::uint32_t year = 1;
 };
 
-}  // namespace nd
+} // namespace nd

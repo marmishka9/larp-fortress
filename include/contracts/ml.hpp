@@ -31,16 +31,16 @@ inline constexpr std::size_t kMlTaskCount = 5;
 
 constexpr std::size_t ml_task_index(MlTask task) noexcept {
   switch (task) {
-    case MlTask::CombatForecast:
-      return 0;
-    case MlTask::ActionForecast:
-      return 1;
-    case MlTask::EventText:
-      return 2;
-    case MlTask::DialogueText:
-      return 3;
-    case MlTask::EconomyHint:
-      return 4;
+  case MlTask::CombatForecast:
+    return 0;
+  case MlTask::ActionForecast:
+    return 1;
+  case MlTask::EventText:
+    return 2;
+  case MlTask::DialogueText:
+    return 3;
+  case MlTask::EconomyHint:
+    return 4;
   }
   return 0;
 }
@@ -62,7 +62,7 @@ struct MlConfig {
 
 struct MlRequest {
   MlTask task = MlTask::CombatForecast;
-  std::string payload_json;  // input, validated by the task schema
+  std::string payload_json; // input, validated by the task schema
   Tick created_tick = 0;
 };
 
@@ -76,13 +76,13 @@ struct MlResult {
 // Implemented by ml. All methods are called from the simulation/UI thread;
 // the implementation owns its IO thread and may be polled every tick.
 class MlClient {
- public:
+public:
   virtual ~MlClient() = default;
 
   virtual void configure(const MlConfig& cfg) = 0;
-  virtual void enqueue(MlRequest req) = 0;   // takes ownership of req
-  virtual bool poll(MlResult& out) = 0;      // false when the queue is empty
+  virtual void enqueue(MlRequest req) = 0; // takes ownership of req
+  virtual bool poll(MlResult& out) = 0;    // false when the queue is empty
   virtual void cancel_stale(Tick current_tick) = 0;
 };
 
-}  // namespace nd
+} // namespace nd

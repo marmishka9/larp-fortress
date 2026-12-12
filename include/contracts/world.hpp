@@ -20,15 +20,15 @@ namespace nd {
 
 // 16 bytes per tile, 4096 tiles per 16^3 chunk (docs/ARCHITECTURE.md §5).
 struct Tile {
-  std::uint8_t type = 0;          // surface/wall material type id
-  std::uint8_t liquid = 0;        // FluidId, 0 = none
-  std::uint8_t liquid_level = 0;  // 0..7
-  std::uint8_t gas = 0;           // GasId, 0 = none
-  std::uint8_t gas_conc = 0;      // 0..255
-  std::uint8_t light = 0;         // 0..255
-  std::uint16_t flags = 0;        // passability/support/danger bits
-  std::uint16_t material = 0;     // MaterialId
-  std::uint16_t temperature_dk = 0;  // deci-kelvin, 0..6553.5 K
+  std::uint8_t type = 0;            // surface/wall material type id
+  std::uint8_t liquid = 0;          // FluidId, 0 = none
+  std::uint8_t liquid_level = 0;    // 0..7
+  std::uint8_t gas = 0;             // GasId, 0 = none
+  std::uint8_t gas_conc = 0;        // 0..255
+  std::uint8_t light = 0;           // 0..255
+  std::uint16_t flags = 0;          // passability/support/danger bits
+  std::uint16_t material = 0;       // MaterialId
+  std::uint16_t temperature_dk = 0; // deci-kelvin, 0..6553.5 K
   std::uint32_t reserved = 0;
 };
 static_assert(sizeof(Tile) == 16, "Tile must stay 16 bytes");
@@ -45,13 +45,12 @@ constexpr double dk_to_kelvin(std::uint16_t temperature_dk) noexcept {
 }
 
 constexpr std::uint16_t kelvin_to_dk(double kelvin) noexcept {
-  if (!(kelvin > 0.0)) {  // also rejects NaN
+  if (!(kelvin > 0.0)) { // also rejects NaN
     return 0;
   }
   const double scaled = kelvin * 10.0 + 0.5;
-  return scaled >= static_cast<double>(kMaxTemperatureDk)
-             ? kMaxTemperatureDk
-             : static_cast<std::uint16_t>(scaled);
+  return scaled >= static_cast<double>(kMaxTemperatureDk) ? kMaxTemperatureDk
+                                                          : static_cast<std::uint16_t>(scaled);
 }
 
 // Chunk flags stored in Chunk::flags.
@@ -74,8 +73,8 @@ struct Chunk {
   std::vector<std::uint16_t> fluid_active;
   std::vector<std::uint16_t> temp_active;
   std::vector<std::uint16_t> gas_active;
-  std::uint32_t version = 0;  // bumped on any tile write
-  std::uint16_t flags = 0;    // kChunkFlag* bits
+  std::uint32_t version = 0; // bumped on any tile write
+  std::uint16_t flags = 0;   // kChunkFlag* bits
 };
 static_assert(Chunk::SIZE == 16, "Chunk size is part of the save format");
 static_assert(Chunk::TILE_COUNT == 4096, "Chunk tile count is part of the format");
@@ -107,10 +106,10 @@ struct PathRequest {
 };
 
 struct PathResult {
-  std::vector<Vec3i> points;  // owned; tile centers, start exclusive
+  std::vector<Vec3i> points; // owned; tile centers, start exclusive
   std::uint32_t cost = 0;
   bool found = false;
-  bool partial = false;  // time-sliced: continue on the next tick
+  bool partial = false; // time-sliced: continue on the next tick
 };
 
 struct SpatialIndex {
@@ -120,4 +119,4 @@ struct SpatialIndex {
   void query_radius(Vec3i center, float radius, std::vector<EntityId>& out) const;
 };
 
-}  // namespace nd
+} // namespace nd

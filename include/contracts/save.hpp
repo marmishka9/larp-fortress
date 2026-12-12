@@ -28,10 +28,10 @@ struct SaveHeader {
   std::uint32_t version = kSaveFormatVersion;
   std::uint64_t seed = 0;
   std::string game_version;
-  std::string defs_hash;  // hash of the loaded def set; mismatch => warning
-  std::vector<std::string> mods;  // ordered load list
+  std::string defs_hash;         // hash of the loaded def set; mismatch => warning
+  std::vector<std::string> mods; // ordered load list
   Tick tick = 0;
-  std::string date;           // in-game date, boundary only
+  std::string date; // in-game date, boundary only
   std::uint32_t population = 0;
 };
 
@@ -40,7 +40,7 @@ struct SaveHeader {
 struct FrozenSnapshot {
   std::vector<std::byte> data;
   Tick tick = 0;
-  std::uint32_t generation = 0;  // bumped on every frozen snapshot
+  std::uint32_t generation = 0; // bumped on every frozen snapshot
 };
 
 // A module's serialization entry point, registered with the save coordinator
@@ -61,4 +61,4 @@ struct SaveWriter {
   void flush_async(std::filesystem::path path);
 };
 
-}  // namespace nd
+} // namespace nd

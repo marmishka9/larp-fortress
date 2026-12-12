@@ -35,7 +35,7 @@ using LuaArgs = std::vector<LuaValue>;
 // (e.g. 1'000'000). Exceeding it aborts the hook, logs the mod id and leaves
 // the simulation running.
 class LuaHost {
- public:
+public:
   virtual ~LuaHost() = default;
 
   virtual bool load_mod(std::string_view path) = 0;
@@ -43,4 +43,4 @@ class LuaHost {
   virtual void set_instruction_budget(std::uint64_t budget) = 0;
 };
 
-}  // namespace nd
+} // namespace nd

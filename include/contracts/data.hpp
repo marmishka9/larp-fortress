@@ -26,7 +26,7 @@ namespace nd {
 // §2, "вспомогательные типы").
 // ---------------------------------------------------------------------------
 
-using TraitId = std::uint16_t;  // stable trait id, registry-assigned
+using TraitId = std::uint16_t; // stable trait id, registry-assigned
 
 // Item taxonomy. Values are part of the def format; append new values before
 // Count, never renumber.
@@ -124,25 +124,25 @@ enum class PowerNodeKind : std::uint8_t {
 
 struct MaterialDef {
   DefId id = 0;
-  std::string key;       // "material:steel" — boundary only
-  std::string name_key;  // localization key
+  std::string key;      // "material:steel" — boundary only
+  std::string name_key; // localization key
 
   float density_kg_m3 = 0.0f;
-  float hardness = 0.0f;             // dimensionless, 0..~1000
+  float hardness = 0.0f; // dimensionless, 0..~1000
   float tensile_yield_pa = 0.0f;
   float compressive_yield_pa = 0.0f;
   float shear_yield_pa = 0.0f;
   float elastic_modulus_pa = 0.0f;
   float melting_k = 0.0f;
   float boiling_k = 0.0f;
-  float ignition_k = 0.0f;           // 0 = not flammable
+  float ignition_k = 0.0f; // 0 = not flammable
   float conductivity_w_mk = 0.0f;
-  float electrical_conductivity = 0.0f;  // S/m
+  float electrical_conductivity = 0.0f; // S/m
   float specific_heat_j_kgk = 0.0f;
   float radioactivity_bq_kg = 0.0f;
-  float toxicity = 0.0f;             // dimensionless index
-  float value = 0.0f;                // abstract trade value per unit
-  std::uint32_t color = 0;           // 0xRRGGBB
+  float toxicity = 0.0f;   // dimensionless index
+  float value = 0.0f;      // abstract trade value per unit
+  std::uint32_t color = 0; // 0xRRGGBB
   std::vector<TagId> tags;
 };
 
@@ -165,24 +165,24 @@ static_assert(std::is_trivially_copyable_v<ItemStack>,
 // stated otherwise; the JSON field names carry the same units.
 struct WeaponDef {
   float damage = 0.0f;
-  float penetration = 0.0f;    // 0..1
-  float accuracy = 0.0f;       // 0..1
+  float penetration = 0.0f; // 0..1
+  float accuracy = 0.0f;    // 0..1
   float range_m = 0.0f;
-  float fire_rate_per_s = 0.0f;  // shots per second (JSON: fire_rate_per_s;
-                                 // legacy fire_rate accepted in v0 data)
-  std::uint16_t magazine = 0;    // rounds
-  std::string ammo;              // def key, boundary only ("ammo:762x39")
+  float fire_rate_per_s = 0.0f; // shots per second (JSON: fire_rate_per_s;
+                                // legacy fire_rate accepted in v0 data)
+  std::uint16_t magazine = 0;   // rounds
+  std::string ammo;             // def key, boundary only ("ammo:762x39")
 };
 
 struct FoodDef {
   float calories_kcal = 0.0f;
   float water_ml = 0.0f;
-  float spoilage_s = 0.0f;  // time to spoil at room temperature
+  float spoilage_s = 0.0f; // time to spoil at room temperature
 };
 
 struct ToolDef {
   SkillId skill = 0;
-  float efficiency = 1.0f;  // work-speed multiplier
+  float efficiency = 1.0f; // work-speed multiplier
 };
 
 struct ContainerDef {
@@ -192,13 +192,13 @@ struct ContainerDef {
 
 struct ItemDef {
   DefId id = 0;
-  std::string key;       // "item:rifle_ak"
+  std::string key; // "item:rifle_ak"
   std::string name_key;
   ItemCategory category = ItemCategory::Misc;
   float mass_kg = 0.0f;
   float volume_l = 0.0f;
   std::uint16_t stack_max = 1;
-  std::uint16_t max_durability = 0;  // 0 = indestructible / not tracked
+  std::uint16_t max_durability = 0; // 0 = indestructible / not tracked
   std::vector<TagId> tags;
 
   std::optional<WeaponDef> weapon;
@@ -209,10 +209,10 @@ struct ItemDef {
 
 struct CreatureDef {
   DefId id = 0;
-  std::string key;  // "creature:human"
+  std::string key; // "creature:human"
   std::string name_key;
   BodyPlanId body = 0;
-  float size = 1.0f;              // relative body-size multiplier
+  float size = 1.0f; // relative body-size multiplier
   std::vector<NeedRate> need_rates;
   std::vector<TraitId> traits;
   Diet diet = Diet::Omnivore;
@@ -221,7 +221,7 @@ struct CreatureDef {
 
 struct RecipeDef {
   DefId id = 0;
-  std::string key;  // "recipe:smelt_steel"
+  std::string key; // "recipe:smelt_steel"
   std::string name_key;
   std::vector<ItemStack> inputs;
   std::vector<ItemStack> outputs;
@@ -235,9 +235,9 @@ struct RecipeDef {
 
 struct MachineDef {
   DefId id = 0;
-  std::string key;  // "machine:smelter"
+  std::string key; // "machine:smelter"
   std::string name_key;
-  Vec3i size{};  // tiles, each axis >= 1
+  Vec3i size{}; // tiles, each axis >= 1
   float power_demand_w = 0.0f;
   float heat_w = 0.0f;
   std::vector<TagId> recipe_tags;
@@ -246,11 +246,11 @@ struct MachineDef {
 
 struct FactionDef {
   DefId id = 0;
-  std::string key;  // "faction:raiders"
+  std::string key; // "faction:raiders"
   std::string name_key;
-  std::string archetype;  // "raider_gang"
-  float aggression = 0.0f;  // 0..1
-  float trade = 0.0f;       // 0..1
+  std::string archetype;   // "raider_gang"
+  float aggression = 0.0f; // 0..1
+  float trade = 0.0f;      // 0..1
   std::uint8_t tech_level = 0;
   std::vector<TagId> tags;
 };
@@ -264,13 +264,13 @@ struct BodyPartDef {
   float size = 1.0f;
   // skin, fat, muscle, fascia, cartilage, bone — order is fixed.
   std::array<float, 6> tissue_thickness_m{};
-  std::uint32_t functions = 0;  // mask of BodyFunction values
+  std::uint32_t functions = 0; // mask of BodyFunction values
   bool vital = false;
 };
 
 struct BodyPlanDef {
   BodyPlanId id = 0;
-  std::string key;  // "body:humanoid"
+  std::string key; // "body:humanoid"
   std::string name_key;
   std::vector<BodyPartDef> parts;
 };
@@ -292,4 +292,4 @@ struct Registry {
   DefId find(std::string_view key) const;
 };
 
-}  // namespace nd
+} // namespace nd

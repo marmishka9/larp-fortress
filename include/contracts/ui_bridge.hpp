@@ -30,9 +30,9 @@ namespace nd {
 
 enum class CommandCode : std::int32_t {
   Ok = 0,
-  Invalid = 1,   // malformed command/arguments
-  Denied = 2,    // legal command rejected by game rules
-  NotReady = 3,  // no game loaded / save in progress
+  Invalid = 1,  // malformed command/arguments
+  Denied = 2,   // legal command rejected by game rules
+  NotReady = 3, // no game loaded / save in progress
 };
 
 // `detail` is a localization key or a short diagnostic; boundary only.
@@ -68,7 +68,7 @@ enum class UiSignal : std::uint8_t {
 // borrowed: the sink must outlive the SimApi instance (or be detached with
 // set_sink(nullptr)).
 class UiSink {
- public:
+public:
   virtual ~UiSink() = default;
   virtual void on_ui_signal(UiSignal signal, const UiResult& payload) = 0;
 };
@@ -76,7 +76,7 @@ class UiSink {
 // Implemented by ui_bridge. Command/query names are localization-independent
 // identifiers ("move", "build", "world.slice", ...) resolved by the module.
 class SimApi {
- public:
+public:
   virtual ~SimApi() = default;
 
   virtual void start_new_game(std::uint64_t seed, const UiArgs& params) = 0;
@@ -93,4 +93,4 @@ class SimApi {
   virtual void set_sink(UiSink* sink) = 0;
 };
 
-}  // namespace nd
+} // namespace nd

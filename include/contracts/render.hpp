@@ -28,8 +28,8 @@ struct GlyphInstance {
 struct RenderSnapshot {
   Vec3i camera_tile{};
   std::int16_t z = 0;
-  std::vector<GlyphInstance> glyphs;  // owned by the snapshot writer
-  std::uint32_t version = 0;          // bumped on every published snapshot
+  std::vector<GlyphInstance> glyphs; // owned by the snapshot writer
+  std::uint32_t version = 0;         // bumped on every published snapshot
 };
 
 // Camera works in tile units; `zoom` is pixels per tile (render-side).
@@ -39,4 +39,4 @@ struct Camera {
   float zoom = 1.0f;
 };
 
-}  // namespace nd
+} // namespace nd

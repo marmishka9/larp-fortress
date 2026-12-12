@@ -235,7 +235,7 @@ tasks:
 
   - id: T0.10
     milestone: M0
-    owner: tester
+    owner: perf
     title: "Headless-бенч: каркас"
     goal: "Сцены, метрики p50/p95, RSS, JSON/CSV, бюджет-ассерты; CMake-файл внутри зоны"
     zone:

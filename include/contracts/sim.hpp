@@ -32,8 +32,8 @@ struct Needs {
 static_assert(sizeof(Needs) == 8, "Needs is one byte per NeedKind slot");
 
 struct Mood {
-  std::int16_t stress = 0;  // 0..100
-  std::int16_t mood = 0;    // -100..100
+  std::int16_t stress = 0; // 0..100
+  std::int16_t mood = 0;   // -100..100
 };
 
 // 50 personality facets and 12 values (docs/SPEC.md §6.2). The order is
@@ -47,7 +47,7 @@ struct Thought {
   DefId id = 0;
   std::int16_t weight = 0;
   Tick expires_tick = 0;
-  EntityId about = kNoEntity;  // subject of the thought, may be kNoEntity
+  EntityId about = kNoEntity; // subject of the thought, may be kNoEntity
 };
 
 // Stable job kinds; append before Count, never renumber.
@@ -112,4 +112,4 @@ struct Scheduler {
   void tick(World& world, const Clock& clock);
 };
 
-}  // namespace nd
+} // namespace nd
