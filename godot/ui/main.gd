@@ -121,6 +121,10 @@ func _sidebar_text(status: Dictionary) -> String:
 		_safe_int(status, "sc_hunger"), _safe_int(status, "sc_thirst"),
 		_safe_int(status, "sc_sleep"), _safe_int(status, "sc_stress"),
 	])
+	lines.append("power %d/%d W · battery %d%%" % [
+		_safe_int(status, "sc_power_served"), _safe_int(status, "sc_power_demand"),
+		_safe_int(status, "sc_battery_pct"),
+	])
 	lines.append("")
 	lines.append("LMB/D dig · arrows pan")
 	lines.append("Space pause · +/- speed")

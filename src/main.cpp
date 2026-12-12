@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,7 @@
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
+#include "industry/power/power_system.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
 #include "sim/mood/mood.hpp"
@@ -258,6 +260,8 @@ private:
   std::vector<Resident> residents_;
   NeedsSystem needs_system_;
   MoodSystem mood_system_;
+  entt::registry power_registry_;
+  std::unique_ptr<PowerSystem> power_system_;
   std::vector<Resident> raiders_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
@@ -573,6 +577,9 @@ void NeonDepths::advance_clock() {
       }
     }
   }
+  if (power_system_) {
+    power_system_->tick(1.0f / static_cast<float>(kTickHz));
+  }
   if (clock_.tick % 20u == 0u) {
     for (Resident& resident : residents_) {
       needs_system_.tick(resident.needs, 0.4f); // 1 с = 0.4 игрового часа
@@ -754,6 +761,17 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_thirst"] = static_cast<double>(thirst / count);
   status["sc_sleep"] = static_cast<double>(sleep / count);
   status["sc_stress"] = static_cast<double>(stress / count);
+  if (power_system_) {
+    const PowerSystemReport& power = power_system_->report();
+    status["sc_power_gen"] = static_cast<double>(power.generation_w);
+    status["sc_power_demand"] = static_cast<double>(power.demand_w);
+    status["sc_power_served"] = static_cast<double>(power.served_w);
+    const double battery_pct =
+        power.battery_capacity_j > 0.0f
+            ? 100.0 * static_cast<double>(power.battery_charge_j / power.battery_capacity_j)
+            : 0.0;
+    status["sc_battery_pct"] = battery_pct;
+  }
 
   godot::Array positions;
   for (const Resident& resident : residents_) {
