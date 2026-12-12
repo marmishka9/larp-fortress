@@ -39,6 +39,8 @@
 #include "contracts/worldgen.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
+#include "sim/mood/mood.hpp"
+#include "sim/needs/needs.hpp"
 #include "worldgen/ruins/ruins_generator.hpp"
 #include "worldgen/site/site_generator.hpp"
 
@@ -73,7 +75,24 @@ constexpr int kMaxFrameHeight = 200;            // с запасом от SPEC �
 // подключатся позже — здесь достаточно позиции для оверлея.
 struct Resident {
   Vec3i pos{};
+  Needs needs{};
+  Mood mood{};
+  ThoughtBuffer thoughts{};
+  Personality personality{};
 };
+
+Needs full_needs() noexcept {
+  Needs needs{};
+  needs.hunger = 255;
+  needs.thirst = 255;
+  needs.sleep = 255;
+  needs.comfort = 255;
+  needs.hygiene = 255;
+  needs.social = 255;
+  needs.fun = 255;
+  needs.safety = 255;
+  return needs;
+}
 
 // Визуальный маркер витрины: глиф, цвет и подпись. Это не сущность и не тайл:
 // props_ только рисуются оверлеем на своём z, поэтому генератор/симуляция о
@@ -237,6 +256,8 @@ private:
   Clock clock_{};
   SiteParams params_{};
   std::vector<Resident> residents_;
+  NeedsSystem needs_system_;
+  MoodSystem mood_system_;
   std::vector<Resident> raiders_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
@@ -383,9 +404,12 @@ void NeonDepths::place_residents() {
   const int floor_z = static_cast<int>(site_surface_z(params_));
 
   const auto at = [&](int x, int y) {
-    return Resident{Vec3i{static_cast<std::int16_t>(std::clamp(x, 0, world_.size.x - 1)),
-                          static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
-                          static_cast<std::int16_t>(floor_z)}};
+    Resident resident;
+    resident.pos = Vec3i{static_cast<std::int16_t>(std::clamp(x, 0, world_.size.x - 1)),
+                         static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
+                         static_cast<std::int16_t>(floor_z)};
+    resident.needs = full_needs();
+    return resident;
   };
 
   residents_.push_back(at(center_x, center_y)); // игрок
@@ -549,6 +573,17 @@ void NeonDepths::advance_clock() {
       }
     }
   }
+  if (clock_.tick % 20u == 0u) {
+    for (Resident& resident : residents_) {
+      needs_system_.tick(resident.needs, 0.4f); // 1 с = 0.4 игрового часа
+    }
+  }
+  if (clock_.tick % 40u == 0u) {
+    for (Resident& resident : residents_) {
+      mood_system_.tick(resident.mood, resident.thoughts, resident.needs, resident.personality,
+                        clock_.tick, 0.8f / 24.0f); // 2 с = 0.8 игрового часа
+    }
+  }
   step_residents();
 }
 
@@ -703,6 +738,22 @@ godot::Dictionary NeonDepths::get_status() const {
   status["camera_y"] = static_cast<std::int64_t>(camera_.center.y);
   status["dig_count"] = dig_count_;
   status["io"] = to_godot_string(io_message_);
+
+  double hunger = 0.0;
+  double thirst = 0.0;
+  double sleep = 0.0;
+  double stress = 0.0;
+  for (const Resident& resident : residents_) {
+    hunger += need_value(resident.needs, NeedKind::Hunger);
+    thirst += need_value(resident.needs, NeedKind::Thirst);
+    sleep += need_value(resident.needs, NeedKind::Sleep);
+    stress += resident.mood.stress;
+  }
+  const double count = residents_.empty() ? 1.0 : static_cast<double>(residents_.size());
+  status["sc_hunger"] = static_cast<double>(hunger / count);
+  status["sc_thirst"] = static_cast<double>(thirst / count);
+  status["sc_sleep"] = static_cast<double>(sleep / count);
+  status["sc_stress"] = static_cast<double>(stress / count);
 
   godot::Array positions;
   for (const Resident& resident : residents_) {

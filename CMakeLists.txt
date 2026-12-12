@@ -183,7 +183,7 @@ endif()
 # бы их за имена внешних библиотек.
 if(NEON_BUILD_GODOT)
     target_link_libraries(neon_depths PRIVATE world worldgen_site worldgen_ruins render_glyph
-                                  save_world)
+                                  save_world sim_needs)
 endif()
 
 # --- сводка ---------------------------------------------------------------
