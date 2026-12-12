@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:fiber",
+  "name_key": "material.fiber",
+  "desc_key": "material.fiber.desc",
+  "density_kg_m3": 150,
+  "hardness": 5,
+  "tensile_yield_pa": 400000000,
+  "compressive_yield_pa": 50000000,
+  "shear_yield_pa": 30000000,
+  "elastic_modulus_pa": 20000000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 523,
+  "conductivity_w_mk": 0.05,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1300,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 2,
+  "color": "#b9a06a",
+  "tags": ["tag:textile", "tag:organic", "tag:flammable"]
+}

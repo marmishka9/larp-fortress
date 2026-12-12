@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:inserter",
+  "name_key": "item.inserter",
+  "desc_key": "item.inserter.desc",
+  "category": "component",
+  "mass_kg": 5,
+  "volume_l": 6,
+  "stack_max": 10,
+  "tags": ["tag:logistics", "tag:machine_part"]
+}

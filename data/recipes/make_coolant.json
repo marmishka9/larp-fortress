@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_coolant",
+  "name_key": "recipe.make_coolant",
+  "desc_key": "recipe.make_coolant.desc",
+  "inputs": [
+    { "kind": "fluid", "def": "fluid:water", "count": 20 },
+    { "kind": "fluid", "def": "fluid:oil", "count": 5 }
+  ],
+  "outputs": [
+    { "kind": "fluid", "def": "fluid:coolant", "count": 20, "units": "liters" }
+  ],
+  "work_seconds": 60,
+  "power_w": 200,
+  "skill": "skill:chemistry",
+  "skill_level": 1,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:chemical"]
+}

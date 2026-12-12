@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:brick",
+  "name_key": "item.brick",
+  "desc_key": "item.brick.desc",
+  "category": "material",
+  "mass_kg": 1.8,
+  "volume_l": 0.9,
+  "stack_max": 50,
+  "tags": ["tag:building", "tag:stock"]
+}

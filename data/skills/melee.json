@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:melee",
+  "name_key": "skill.melee",
+  "desc_key": "skill.melee.desc",
+  "max_level": 20,
+  "tags": ["tag:combat", "tag:physical"]
+}

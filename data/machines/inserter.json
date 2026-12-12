@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "machine:inserter",
+  "name_key": "machine.inserter",
+  "desc_key": "machine.inserter.desc",
+  "size": [1, 1, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:inserter", "count": 1 }
+  ],
+  "build_labor": 15,
+  "build_skill": "skill:mechanics",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 50,
+  "heat_w": 0,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "queue": 0,
+  "recipe_tags": [],
+  "tags": ["tag:logistics"]
+}

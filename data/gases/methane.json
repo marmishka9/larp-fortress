@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "gas:methane",
+  "name_key": "gas.methane",
+  "desc_key": "gas.methane.desc",
+  "molar_mass_g_mol": 16.04,
+  "density_kg_m3": 0.717,
+  "ignition_k": 810,
+  "toxicity": 0.1,
+  "asphyxiant": true,
+  "color": "#d8e8d0",
+  "tags": ["tag:fuel", "tag:flammable", "tag:explosive"]
+}

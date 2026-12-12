@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "id": "creature:human",
+  "name_key": "creature.human",
+  "desc_key": "creature.human.desc",
+  "body": "body:humanoid",
+  "size": 1,
+  "move_speed_m_s": 1.4,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 4,
+    "thirst_per_hour": 5,
+    "sleep_per_hour": 3,
+    "comfort_per_hour": 2,
+    "hygiene_per_hour": 1,
+    "social_per_hour": 1,
+    "fun_per_hour": 1,
+    "safety_per_hour": 1
+  },
+  "attacks": [
+    {
+      "verb": "punch",
+      "verb_plural": "punches",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "arm" },
+      "contact_pct": 70,
+      "penetration_pct": 5,
+      "prepare_ticks": 4,
+      "recover_ticks": 6,
+      "priority": "main"
+    },
+    {
+      "verb": "kick",
+      "verb_plural": "kicks",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "leg" },
+      "contact_pct": 55,
+      "penetration_pct": 8,
+      "prepare_ticks": 6,
+      "recover_ticks": 10,
+      "priority": "second"
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.4, 4.5, 7, 0.3, 0.6, 0.8] }
+  ],
+  "max_age": 90,
+  "homeotherm_dk": 3101,
+  "comfort_band_dk": { "min_dk": 2911, "max_dk": 3001 },
+  "vision": { "range_m": 60, "low_light_m": 20 },
+  "breath": { "medium": "air", "capacity_l": 6 },
+  "tags": ["tag:human", "tag:settler"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:steel_bar",
+  "name_key": "item.steel_bar",
+  "desc_key": "item.steel_bar.desc",
+  "category": "material",
+  "mass_kg": 2,
+  "volume_l": 0.25,
+  "stack_max": 20,
+  "tags": ["tag:metal", "tag:stock"]
+}

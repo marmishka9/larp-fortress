@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "faction:machine_enclave",
+  "name_key": "faction.machine_enclave",
+  "desc_key": "faction.machine_enclave.desc",
+  "archetype": "machine",
+  "aggression": 0.5,
+  "trade": 0.1,
+  "tech_level": 8,
+  "equipment": [
+    { "kind": "item", "def": "item:battery", "count": 2 },
+    { "kind": "item", "def": "item:electronics", "count": 4 }
+  ],
+  "max_pop": 40,
+  "tags": ["tag:machine", "tag:automated"]
+}

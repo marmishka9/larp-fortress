@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_bandage",
+  "name_key": "recipe.make_bandage",
+  "desc_key": "recipe.make_bandage.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:cloth", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:bandage", "count": 2 }
+  ],
+  "work_seconds": 10,
+  "power_w": 50,
+  "skill": "skill:medicine",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:medicine"]
+}

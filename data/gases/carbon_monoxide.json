@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "gas:carbon_monoxide",
+  "name_key": "gas.carbon_monoxide",
+  "desc_key": "gas.carbon_monoxide.desc",
+  "molar_mass_g_mol": 28.01,
+  "density_kg_m3": 1.25,
+  "ignition_k": 882,
+  "toxicity": 0.95,
+  "asphyxiant": true,
+  "color": "#b9b9b9",
+  "tags": ["tag:toxic", "tag:flammable"]
+}

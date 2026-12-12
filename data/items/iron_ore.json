@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:iron_ore",
+  "name_key": "item.iron_ore",
+  "desc_key": "item.iron_ore.desc",
+  "category": "material",
+  "mass_kg": 8,
+  "volume_l": 3,
+  "stack_max": 20,
+  "tags": ["tag:ore", "tag:raw"]
+}

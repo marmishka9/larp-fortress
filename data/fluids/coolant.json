@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "fluid:coolant",
+  "name_key": "fluid.coolant",
+  "desc_key": "fluid.coolant.desc",
+  "density_kg_m3": 1040,
+  "viscosity_mpa_s": 4,
+  "specific_heat_j_kgk": 3000,
+  "thermal_conductivity_w_mk": 0.3,
+  "freezing_k": 233,
+  "boiling_k": 400,
+  "toxicity": 0.5,
+  "flammability": 0.2,
+  "color": "#7fd0c0",
+  "tags": ["tag:coolant", "tag:chemical"]
+}

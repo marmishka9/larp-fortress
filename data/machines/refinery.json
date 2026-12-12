@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "machine:refinery",
+  "name_key": "machine.refinery",
+  "desc_key": "machine.refinery.desc",
+  "size": [3, 2, 3],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 20 },
+    { "kind": "item", "def": "item:electronics", "count": 4 }
+  ],
+  "build_labor": 320,
+  "build_skill": "skill:mechanics",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 2000,
+  "heat_w": 4000,
+  "operating_temp_dk": 6200,
+  "fuel_slot": 0,
+  "tool_slots": 0,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 8 },
+    { "dir": [1, 0, 0], "kind": "fluid", "capacity": 2000 }
+  ],
+  "allowed_skills": ["skill:chemistry"],
+  "queue": 5,
+  "recipe_tags": ["tag:refinery"],
+  "tags": ["tag:production", "tag:chemical", "tag:fuel"]
+}

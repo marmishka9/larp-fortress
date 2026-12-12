@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_bed",
+  "name_key": "recipe.make_bed",
+  "desc_key": "recipe.make_bed.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:plank", "count": 3 },
+    { "kind": "item", "def": "item:cloth", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:bed", "count": 1 }
+  ],
+  "work_seconds": 70,
+  "power_w": 100,
+  "skill": "skill:carpentry",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:furniture"]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:saw_plank",
+  "name_key": "recipe.saw_plank",
+  "desc_key": "recipe.saw_plank.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:wood_log", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:plank", "count": 4 }
+  ],
+  "work_seconds": 30,
+  "power_w": 800,
+  "skill": "skill:carpentry",
+  "skill_level": 1,
+  "tools": ["tool:axe"],
+  "machine_tags": ["tag:sawmill"],
+  "categories": ["tag:production", "tag:building_material"]
+}

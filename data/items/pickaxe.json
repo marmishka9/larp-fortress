@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:pickaxe",
+  "name_key": "item.pickaxe",
+  "desc_key": "item.pickaxe.desc",
+  "category": "tool",
+  "mass_kg": 2.5,
+  "volume_l": 2,
+  "stack_max": 3,
+  "max_durability": 900,
+  "tags": ["tag:tool", "tag:metal"],
+  "tool": {
+    "skill": "skill:mining",
+    "efficiency": 1.5
+  }
+}

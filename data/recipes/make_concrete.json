@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_concrete",
+  "name_key": "recipe.make_concrete",
+  "desc_key": "recipe.make_concrete.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:cement_bag", "count": 1 },
+    { "kind": "material", "def": "material:sand", "count": 4 },
+    { "kind": "fluid", "def": "fluid:water", "count": 10 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:concrete", "count": 2 }
+  ],
+  "work_seconds": 90,
+  "power_w": 400,
+  "skill": "skill:construction",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:building_material"]
+}

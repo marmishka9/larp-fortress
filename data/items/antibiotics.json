@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:antibiotics",
+  "name_key": "item.antibiotics",
+  "desc_key": "item.antibiotics.desc",
+  "category": "medicine",
+  "mass_kg": 0.1,
+  "volume_l": 0.1,
+  "stack_max": 10,
+  "tags": ["tag:medicine", "tag:drug"]
+}

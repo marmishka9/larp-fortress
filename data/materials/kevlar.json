@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:kevlar",
+  "name_key": "material.kevlar",
+  "desc_key": "material.kevlar.desc",
+  "density_kg_m3": 1440,
+  "hardness": 20,
+  "tensile_yield_pa": 3620000000,
+  "compressive_yield_pa": 250000000,
+  "shear_yield_pa": 100000000,
+  "elastic_modulus_pa": 70000000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 723,
+  "conductivity_w_mk": 0.04,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1400,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 40,
+  "color": "#c8b96a",
+  "tags": ["tag:textile", "tag:armor", "tag:polymer"]
+}

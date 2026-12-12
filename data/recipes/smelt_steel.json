@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "recipe:smelt_steel",
+  "name_key": "recipe.smelt_steel",
+  "desc_key": "recipe.smelt_steel.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:iron_ore", "count": 2 },
+    { "kind": "item", "def": "item:coal", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 2 }
+  ],
+  "byproducts": [
+    { "kind": "material", "def": "material:charcoal", "count": 1, "probability_pct": 50 }
+  ],
+  "heat_required_k": 1873,
+  "work_seconds": 120,
+  "power_w": 500,
+  "skill": "skill:smithing",
+  "skill_level": 2,
+  "tools": ["tool:hammer"],
+  "machine_tags": ["tag:smelter"],
+  "categories": ["tag:production", "tag:building_material"]
+}

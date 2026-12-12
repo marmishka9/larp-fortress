@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:bandage",
+  "name_key": "item.bandage",
+  "desc_key": "item.bandage.desc",
+  "category": "medicine",
+  "mass_kg": 0.05,
+  "volume_l": 0.15,
+  "stack_max": 20,
+  "tags": ["tag:medicine", "tag:medical"]
+}

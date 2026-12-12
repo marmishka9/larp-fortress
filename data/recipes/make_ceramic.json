@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_ceramic",
+  "name_key": "recipe.make_ceramic",
+  "desc_key": "recipe.make_ceramic.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:clay", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:ceramic", "count": 1 }
+  ],
+  "heat_required_k": 1373,
+  "work_seconds": 80,
+  "power_w": 200,
+  "skill": "skill:construction",
+  "skill_level": 2,
+  "machine_tags": ["tag:smelter"],
+  "categories": ["tag:production", "tag:building_material"]
+}

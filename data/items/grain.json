@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:grain",
+  "name_key": "item.grain",
+  "desc_key": "item.grain.desc",
+  "category": "food",
+  "mass_kg": 0.03,
+  "volume_l": 0.05,
+  "stack_max": 200,
+  "tags": ["tag:food", "tag:raw", "tag:plant"],
+  "food": {
+    "calories_kcal": 120,
+    "water_ml": 10,
+    "spoilage_s": 15552000
+  }
+}

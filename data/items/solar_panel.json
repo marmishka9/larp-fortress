@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:solar_panel",
+  "name_key": "item.solar_panel",
+  "desc_key": "item.solar_panel.desc",
+  "category": "component",
+  "mass_kg": 18,
+  "volume_l": 60,
+  "stack_max": 3,
+  "tags": ["tag:power", "tag:machine_part"]
+}

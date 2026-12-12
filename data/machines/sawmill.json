@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "machine:sawmill",
+  "name_key": "machine.sawmill",
+  "desc_key": "machine.sawmill.desc",
+  "size": [2, 1, 2],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 6 },
+    { "kind": "item", "def": "item:plank", "count": 4 }
+  ],
+  "build_labor": 120,
+  "build_skill": "skill:construction",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 800,
+  "heat_w": 100,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "tool_slots": 1,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 8 }
+  ],
+  "allowed_skills": ["skill:carpentry"],
+  "queue": 5,
+  "recipe_tags": ["tag:sawmill"],
+  "tags": ["tag:production", "tag:wood"]
+}

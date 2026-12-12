@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "machine:smelter",
+  "name_key": "machine.smelter",
+  "desc_key": "machine.smelter.desc",
+  "size": [2, 2, 2],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 12 },
+    { "kind": "item", "def": "item:stone_block", "count": 8 }
+  ],
+  "build_labor": 200,
+  "build_skill": "skill:construction",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 500,
+  "heat_w": 8000,
+  "operating_temp_dk": 18730,
+  "fuel_slot": 0,
+  "tool_slots": 0,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 8 }
+  ],
+  "allowed_skills": ["skill:smithing"],
+  "queue": 5,
+  "recipe_tags": ["tag:smelter"],
+  "tags": ["tag:production", "tag:heat"]
+}

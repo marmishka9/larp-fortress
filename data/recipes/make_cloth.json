@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_cloth",
+  "name_key": "recipe.make_cloth",
+  "desc_key": "recipe.make_cloth.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:fiber", "count": 3 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:cloth", "count": 1 }
+  ],
+  "work_seconds": 30,
+  "power_w": 100,
+  "skill": "skill:tailoring",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:textile"]
+}

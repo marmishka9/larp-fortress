@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_door",
+  "name_key": "recipe.make_door",
+  "desc_key": "recipe.make_door.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:plank", "count": 3 },
+    { "kind": "item", "def": "item:steel_bar", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:door", "count": 1 }
+  ],
+  "work_seconds": 60,
+  "power_w": 200,
+  "skill": "skill:carpentry",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:building"]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:axe",
+  "name_key": "item.axe",
+  "desc_key": "item.axe.desc",
+  "category": "tool",
+  "mass_kg": 1.8,
+  "volume_l": 3,
+  "stack_max": 3,
+  "max_durability": 700,
+  "tags": ["tag:tool", "tag:blade"],
+  "tool": {
+    "skill": "skill:woodcutting",
+    "efficiency": 1.4
+  }
+}

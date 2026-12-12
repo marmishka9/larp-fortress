@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "fluid:diesel",
+  "name_key": "fluid.diesel",
+  "desc_key": "fluid.diesel.desc",
+  "density_kg_m3": 830,
+  "viscosity_mpa_s": 3,
+  "specific_heat_j_kgk": 2100,
+  "thermal_conductivity_w_mk": 0.13,
+  "freezing_k": 233,
+  "boiling_k": 550,
+  "toxicity": 0.35,
+  "flammability": 0.8,
+  "color": "#b8a44a",
+  "tags": ["tag:fuel", "tag:flammable"]
+}

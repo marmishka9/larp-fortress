@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "id": "body:quadruped",
+  "name_key": "body.quadruped",
+  "desc_key": "body.quadruped.desc",
+  "parts": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name_key": "body.quadruped.torso",
+      "category": "core",
+      "type": "torso",
+      "side": "center",
+      "position": "none",
+      "relations": ["connects_parent", "circulation", "stance"],
+      "relative_size": 0.5,
+      "functions": ["circulation", "digestion"],
+      "vital": true
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "name_key": "body.quadruped.head",
+      "category": "head",
+      "type": "skull",
+      "side": "center",
+      "position": "front",
+      "relations": ["connects_parent", "thought", "sight", "smell", "breathe"],
+      "relative_size": 0.12,
+      "functions": ["sight", "hearing", "breathing"],
+      "vital": true
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "name_key": "body.quadruped.leg_front_left",
+      "category": "leg",
+      "type": "leg",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.07,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "name_key": "body.quadruped.leg_front_right",
+      "category": "leg",
+      "type": "leg",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.07,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 5,
+      "parent": 1,
+      "name_key": "body.quadruped.leg_rear_left",
+      "category": "leg",
+      "type": "leg",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.07,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 6,
+      "parent": 1,
+      "name_key": "body.quadruped.leg_rear_right",
+      "category": "leg",
+      "type": "leg",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.07,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 7,
+      "parent": 1,
+      "name_key": "body.quadruped.tail",
+      "category": "tail",
+      "type": "tail",
+      "side": "center",
+      "position": "back",
+      "relations": ["connects_parent", "small"],
+      "relative_size": 0.05,
+      "functions": ["movement"]
+    }
+  ]
+}

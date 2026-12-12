@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "machine:pump",
+  "name_key": "machine.pump",
+  "desc_key": "machine.pump.desc",
+  "size": [1, 1, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 4 },
+    { "kind": "item", "def": "item:wire", "count": 2 }
+  ],
+  "build_labor": 60,
+  "build_skill": "skill:mechanics",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 300,
+  "heat_w": 50,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "queue": 0,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "fluid", "capacity": 500 }
+  ],
+  "recipe_tags": [],
+  "tags": ["tag:fluid", "tag:infrastructure"]
+}

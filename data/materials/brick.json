@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:brick",
+  "name_key": "material.brick",
+  "desc_key": "material.brick.desc",
+  "density_kg_m3": 1800,
+  "hardness": 65,
+  "tensile_yield_pa": 6000000,
+  "compressive_yield_pa": 25000000,
+  "shear_yield_pa": 5000000,
+  "elastic_modulus_pa": 12000000000,
+  "melting_k": 1473,
+  "boiling_k": 3000,
+  "ignition_k": 0,
+  "conductivity_w_mk": 0.6,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 840,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 3,
+  "color": "#a1513a",
+  "tags": ["tag:building", "tag:ceramic"]
+}

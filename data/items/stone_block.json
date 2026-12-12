@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:stone_block",
+  "name_key": "item.stone_block",
+  "desc_key": "item.stone_block.desc",
+  "category": "material",
+  "mass_kg": 20,
+  "volume_l": 12,
+  "stack_max": 10,
+  "tags": ["tag:stone", "tag:stock", "tag:building"]
+}

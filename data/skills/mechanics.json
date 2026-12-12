@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:mechanics",
+  "name_key": "skill.mechanics",
+  "desc_key": "skill.mechanics.desc",
+  "max_level": 20,
+  "tags": ["tag:craft", "tag:technical"]
+}

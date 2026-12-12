@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:plastic",
+  "name_key": "material.plastic",
+  "desc_key": "material.plastic.desc",
+  "density_kg_m3": 950,
+  "hardness": 10,
+  "tensile_yield_pa": 25000000,
+  "compressive_yield_pa": 25000000,
+  "shear_yield_pa": 12000000,
+  "elastic_modulus_pa": 1200000000,
+  "melting_k": 403,
+  "boiling_k": 673,
+  "ignition_k": 623,
+  "conductivity_w_mk": 0.4,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1900,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 6,
+  "color": "#d9d9de",
+  "tags": ["tag:polymer", "tag:flammable", "tag:insulation"]
+}

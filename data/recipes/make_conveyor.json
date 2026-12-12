@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_conveyor",
+  "name_key": "recipe.make_conveyor",
+  "desc_key": "recipe.make_conveyor.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 2 },
+    { "kind": "material", "def": "material:rubber", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:conveyor", "count": 1 }
+  ],
+  "work_seconds": 40,
+  "power_w": 200,
+  "skill": "skill:mechanics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:logistics"]
+}

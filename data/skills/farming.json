@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:farming",
+  "name_key": "skill.farming",
+  "desc_key": "skill.farming.desc",
+  "max_level": 20,
+  "tags": ["tag:labour", "tag:physical"]
+}

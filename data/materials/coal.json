@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:coal",
+  "name_key": "material.coal",
+  "desc_key": "material.coal.desc",
+  "density_kg_m3": 1350,
+  "hardness": 30,
+  "tensile_yield_pa": 3000000,
+  "compressive_yield_pa": 15000000,
+  "shear_yield_pa": 2000000,
+  "elastic_modulus_pa": 3000000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 673,
+  "conductivity_w_mk": 0.2,
+  "electrical_conductivity": 1000,
+  "specific_heat_j_kgk": 1300,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 4,
+  "color": "#22201e",
+  "tags": ["tag:mineral", "tag:fuel", "tag:flammable"]
+}

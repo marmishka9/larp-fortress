@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:tailoring",
+  "name_key": "skill.tailoring",
+  "desc_key": "skill.tailoring.desc",
+  "max_level": 20,
+  "tags": ["tag:craft"]
+}

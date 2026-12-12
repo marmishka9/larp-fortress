@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_medkit",
+  "name_key": "recipe.make_medkit",
+  "desc_key": "recipe.make_medkit.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:cloth", "count": 2 },
+    { "kind": "item", "def": "item:bandage", "count": 2 },
+    { "kind": "item", "def": "item:antibiotics", "count": 1 },
+    { "kind": "item", "def": "item:plastic", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:medkit", "count": 1 }
+  ],
+  "work_seconds": 60,
+  "power_w": 100,
+  "skill": "skill:medicine",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:medicine"]
+}

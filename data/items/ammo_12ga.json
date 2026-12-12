@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "item:ammo_12ga",
+  "name_key": "item.ammo_12ga",
+  "desc_key": "item.ammo_12ga.desc",
+  "category": "ammo",
+  "mass_kg": 0.045,
+  "volume_l": 0.06,
+  "stack_max": 60,
+  "max_durability": 1,
+  "tags": ["tag:ammo", "tag:shotgun"]
+}

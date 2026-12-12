@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_glass_pane",
+  "name_key": "recipe.make_glass_pane",
+  "desc_key": "recipe.make_glass_pane.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:glass", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:glass_pane", "count": 2 }
+  ],
+  "work_seconds": 20,
+  "power_w": 100,
+  "skill": "skill:construction",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:building_material"]
+}

@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:construction",
+  "name_key": "skill.construction",
+  "desc_key": "skill.construction.desc",
+  "max_level": 20,
+  "tags": ["tag:labour", "tag:physical"]
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "id": "creature:dog",
+  "name_key": "creature.dog",
+  "desc_key": "creature.dog.desc",
+  "body": "body:quadruped",
+  "size": 0.35,
+  "move_speed_m_s": 1.4,
+  "diet": "carnivore",
+  "need_rates": {
+    "hunger_per_hour": 5,
+    "thirst_per_hour": 6,
+    "sleep_per_hour": 6,
+    "comfort_per_hour": 1,
+    "social_per_hour": 2
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 75,
+      "penetration_pct": 20,
+      "prepare_ticks": 6,
+      "recover_ticks": 8,
+      "priority": "main",
+      "flags": ["latch"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.4, 5, 8, 0.2, 0, 1] }
+  ],
+  "max_age": 14,
+  "homeotherm_dk": 3111,
+  "comfort_band_dk": { "min_dk": 2831, "max_dk": 3011 },
+  "vision": { "range_m": 40, "low_light_m": 25 },
+  "breath": { "medium": "air", "capacity_l": 1.5 },
+  "traits": ["trait:pack_hunter"],
+  "tags": ["tag:animal", "tag:companion"]
+}

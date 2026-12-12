@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:limestone",
+  "name_key": "material.limestone",
+  "desc_key": "material.limestone.desc",
+  "density_kg_m3": 2600,
+  "hardness": 70,
+  "tensile_yield_pa": 10000000,
+  "compressive_yield_pa": 100000000,
+  "shear_yield_pa": 15000000,
+  "elastic_modulus_pa": 40000000000,
+  "melting_k": 1473,
+  "boiling_k": 3073,
+  "ignition_k": 0,
+  "conductivity_w_mk": 2.2,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 900,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 2,
+  "color": "#c9c1a8",
+  "tags": ["tag:stone", "tag:mineral"]
+}

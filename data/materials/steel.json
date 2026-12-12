@@ -2,6 +2,7 @@
   "schema_version": 1,
   "id": "material:steel",
   "name_key": "material.steel",
+  "desc_key": "material.steel.desc",
   "density_kg_m3": 7850,
   "hardness": 150,
   "tensile_yield_pa": 250000000,
@@ -18,5 +19,5 @@
   "toxicity": 0,
   "value": 12,
   "color": "#9aa4ad",
-  "tags": ["tag:metal", "tag:conductive"]
+  "tags": ["tag:metal", "tag:conductive", "tag:structural"]
 }

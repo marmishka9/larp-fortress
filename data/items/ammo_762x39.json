@@ -1,7 +1,8 @@
 {
   "schema_version": 1,
-  "id": "ammo:762x39",
+  "id": "item:ammo_762x39",
   "name_key": "item.ammo_762x39",
+  "desc_key": "item.ammo_762x39.desc",
   "category": "ammo",
   "mass_kg": 0.016,
   "volume_l": 0.02,

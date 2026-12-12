@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "id": "body:loader",
+  "name_key": "body.loader",
+  "desc_key": "body.loader.desc",
+  "parts": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name_key": "body.loader.chassis",
+      "category": "chassis",
+      "type": "frame",
+      "side": "center",
+      "position": "none",
+      "relations": ["connects_parent", "stance", "circulation"],
+      "relative_size": 0.5,
+      "functions": ["movement"],
+      "vital": true
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "name_key": "body.loader.cab",
+      "category": "cab",
+      "type": "cabin",
+      "side": "center",
+      "position": "above",
+      "relations": ["connects_parent", "sight"],
+      "relative_size": 0.12,
+      "functions": ["sight"],
+      "vital": true
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "name_key": "body.loader.arm",
+      "category": "arm",
+      "type": "lift_arm",
+      "side": "center",
+      "position": "front",
+      "relations": ["connects_parent", "grasp"],
+      "relative_size": 0.15,
+      "functions": ["movement"]
+    },
+    {
+      "id": 4,
+      "parent": 3,
+      "name_key": "body.loader.bucket",
+      "category": "bucket",
+      "type": "bucket",
+      "side": "center",
+      "position": "front",
+      "relations": ["connects_parent", "grasp"],
+      "relative_size": 0.1,
+      "functions": ["grip"]
+    },
+    {
+      "id": 5,
+      "parent": 1,
+      "name_key": "body.loader.wheel_front_left",
+      "category": "wheel",
+      "type": "wheel",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.06,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 6,
+      "parent": 1,
+      "name_key": "body.loader.wheel_front_right",
+      "category": "wheel",
+      "type": "wheel",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.06,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 7,
+      "parent": 1,
+      "name_key": "body.loader.wheel_rear_left",
+      "category": "wheel",
+      "type": "wheel",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.06,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 8,
+      "parent": 1,
+      "name_key": "body.loader.wheel_rear_right",
+      "category": "wheel",
+      "type": "wheel",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.06,
+      "functions": ["standing", "movement"]
+    }
+  ]
+}

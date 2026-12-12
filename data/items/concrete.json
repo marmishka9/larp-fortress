@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:concrete",
+  "name_key": "item.concrete",
+  "desc_key": "item.concrete.desc",
+  "category": "material",
+  "mass_kg": 25,
+  "volume_l": 10,
+  "stack_max": 10,
+  "tags": ["tag:building", "tag:stock"]
+}

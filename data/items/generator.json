@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:generator",
+  "name_key": "item.generator",
+  "desc_key": "item.generator.desc",
+  "category": "component",
+  "mass_kg": 120,
+  "volume_l": 400,
+  "stack_max": 2,
+  "tags": ["tag:power", "tag:machine_part"]
+}

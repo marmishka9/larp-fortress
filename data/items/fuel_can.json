@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "item:fuel_can",
+  "name_key": "item.fuel_can",
+  "desc_key": "item.fuel_can.desc",
+  "category": "container",
+  "mass_kg": 4,
+  "volume_l": 22,
+  "stack_max": 2,
+  "tags": ["tag:container", "tag:fuel"],
+  "container": {
+    "capacity_l": 20,
+    "slots": 1
+  }
+}

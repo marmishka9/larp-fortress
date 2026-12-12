@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "faction:traders",
+  "name_key": "faction.traders",
+  "desc_key": "faction.traders.desc",
+  "archetype": "caravan",
+  "aggression": 0.1,
+  "trade": 0.95,
+  "tech_level": 5,
+  "positions": [
+    {
+      "number": 1,
+      "succession": "inheritance",
+      "responsibilities": ["leadership", "trade"]
+    }
+  ],
+  "equipment": [
+    { "kind": "item", "def": "item:pistol", "count": 1 },
+    { "kind": "item", "def": "item:ammo_9x19", "count": 40 },
+    { "kind": "item", "def": "item:medkit", "count": 1 }
+  ],
+  "max_pop": 80,
+  "tags": ["tag:trader", "tag:neutral"]
+}

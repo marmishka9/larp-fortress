@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:mining",
+  "name_key": "skill.mining",
+  "desc_key": "skill.mining.desc",
+  "max_level": 20,
+  "tags": ["tag:labour", "tag:physical"]
+}

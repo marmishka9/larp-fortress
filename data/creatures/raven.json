@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "creature:raven",
+  "name_key": "creature.raven",
+  "desc_key": "creature.raven.desc",
+  "body": "body:avian",
+  "size": 0.03,
+  "move_speed_m_s": 3,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 8,
+    "thirst_per_hour": 8,
+    "sleep_per_hour": 5
+  },
+  "attacks": [
+    {
+      "verb": "peck",
+      "verb_plural": "pecks",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "beak" },
+      "contact_pct": 60,
+      "penetration_pct": 5,
+      "prepare_ticks": 3,
+      "recover_ticks": 5,
+      "priority": "main"
+    }
+  ],
+  "gaits": [
+    { "kind": "fly", "speed_m_s": [3, 10, 15, 0, 0, 0] }
+  ],
+  "max_age": 15,
+  "homeotherm_dk": 3141,
+  "comfort_band_dk": { "min_dk": 2681, "max_dk": 2981 },
+  "vision": { "range_m": 100, "low_light_m": 80 },
+  "breath": { "medium": "air", "capacity_l": 0.2 },
+  "abilities": ["fly"],
+  "traits": ["trait:scavenger"],
+  "tags": ["tag:animal", "tag:bird"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:battery",
+  "name_key": "item.battery",
+  "desc_key": "item.battery.desc",
+  "category": "electronics",
+  "mass_kg": 25,
+  "volume_l": 30,
+  "stack_max": 3,
+  "tags": ["tag:power", "tag:storage"]
+}

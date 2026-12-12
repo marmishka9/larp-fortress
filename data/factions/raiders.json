@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "faction:raiders",
+  "name_key": "faction.raiders",
+  "desc_key": "faction.raiders.desc",
+  "archetype": "bandit",
+  "aggression": 0.9,
+  "trade": 0.2,
+  "tech_level": 3,
+  "positions": [
+    {
+      "number": 1,
+      "succession": "trial",
+      "responsibilities": ["leadership", "military"]
+    }
+  ],
+  "equipment": [
+    { "kind": "item", "def": "item:rifle_ak", "count": 1 },
+    { "kind": "item", "def": "item:ammo_762x39", "count": 30 },
+    { "kind": "item", "def": "item:knife", "count": 1 }
+  ],
+  "max_pop": 60,
+  "tags": ["tag:raider", "tag:hostile"]
+}

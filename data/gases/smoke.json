@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "gas:smoke",
+  "name_key": "gas.smoke",
+  "desc_key": "gas.smoke.desc",
+  "molar_mass_g_mol": 29,
+  "density_kg_m3": 1.2,
+  "ignition_k": 0,
+  "toxicity": 0.6,
+  "asphyxiant": true,
+  "color": "#4a4a4a",
+  "tags": ["tag:smoke", "tag:toxic"]
+}

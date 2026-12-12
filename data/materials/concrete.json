@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:concrete",
+  "name_key": "material.concrete",
+  "desc_key": "material.concrete.desc",
+  "density_kg_m3": 2400,
+  "hardness": 90,
+  "tensile_yield_pa": 3500000,
+  "compressive_yield_pa": 30000000,
+  "shear_yield_pa": 6000000,
+  "elastic_modulus_pa": 30000000000,
+  "melting_k": 1773,
+  "boiling_k": 3073,
+  "ignition_k": 0,
+  "conductivity_w_mk": 1.7,
+  "electrical_conductivity": 0.01,
+  "specific_heat_j_kgk": 880,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 2,
+  "color": "#a9a9a2",
+  "tags": ["tag:building", "tag:stone"]
+}

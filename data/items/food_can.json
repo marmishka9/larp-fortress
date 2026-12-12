@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:food_can",
+  "name_key": "item.food_can",
+  "desc_key": "item.food_can.desc",
+  "category": "food",
+  "mass_kg": 0.4,
+  "volume_l": 0.4,
+  "stack_max": 10,
+  "tags": ["tag:food", "tag:canned"],
+  "food": {
+    "calories_kcal": 500,
+    "water_ml": 120,
+    "spoilage_s": 315360000
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:cement_bag",
+  "name_key": "item.cement_bag",
+  "desc_key": "item.cement_bag.desc",
+  "category": "material",
+  "mass_kg": 25,
+  "volume_l": 20,
+  "stack_max": 5,
+  "tags": ["tag:building", "tag:stock"]
+}

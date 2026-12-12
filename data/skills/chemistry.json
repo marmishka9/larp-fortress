@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:chemistry",
+  "name_key": "skill.chemistry",
+  "desc_key": "skill.chemistry.desc",
+  "max_level": 20,
+  "tags": ["tag:craft", "tag:science"]
+}

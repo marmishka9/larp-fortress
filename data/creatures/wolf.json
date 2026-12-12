@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "creature:wolf",
+  "name_key": "creature.wolf",
+  "desc_key": "creature.wolf.desc",
+  "body": "body:quadruped",
+  "size": 0.5,
+  "move_speed_m_s": 1.6,
+  "diet": "carnivore",
+  "need_rates": {
+    "hunger_per_hour": 6,
+    "thirst_per_hour": 6,
+    "sleep_per_hour": 5
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 80,
+      "penetration_pct": 30,
+      "prepare_ticks": 6,
+      "recover_ticks": 8,
+      "priority": "main",
+      "flags": ["latch"]
+    },
+    {
+      "verb": "claw",
+      "verb_plural": "claws",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "leg" },
+      "contact_pct": 45,
+      "penetration_pct": 10,
+      "prepare_ticks": 4,
+      "recover_ticks": 6,
+      "priority": "second",
+      "flags": ["edge"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.6, 6.5, 9.5, 0.2, 0, 0.8] }
+  ],
+  "max_age": 12,
+  "homeotherm_dk": 3115,
+  "comfort_band_dk": { "min_dk": 2731, "max_dk": 2981 },
+  "vision": { "range_m": 50, "low_light_m": 40 },
+  "breath": { "medium": "air", "capacity_l": 4 },
+  "traits": ["trait:pack_hunter", "trait:nocturnal"],
+  "tags": ["tag:animal", "tag:predator"]
+}

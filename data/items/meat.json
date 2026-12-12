@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:meat",
+  "name_key": "item.meat",
+  "desc_key": "item.meat.desc",
+  "category": "food",
+  "mass_kg": 1,
+  "volume_l": 1.2,
+  "stack_max": 20,
+  "tags": ["tag:food", "tag:raw", "tag:meat"],
+  "food": {
+    "calories_kcal": 1800,
+    "water_ml": 500,
+    "spoilage_s": 172800
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "machine:bed",
+  "name_key": "machine.bed",
+  "desc_key": "machine.bed.desc",
+  "size": [1, 2, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:bed", "count": 1 }
+  ],
+  "build_labor": 20,
+  "build_skill": "skill:carpentry",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 0,
+  "heat_w": 0,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "queue": 0,
+  "recipe_tags": [],
+  "tags": ["tag:furniture", "tag:comfort"]
+}

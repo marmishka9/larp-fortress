@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:electronics",
+  "name_key": "skill.electronics",
+  "desc_key": "skill.electronics.desc",
+  "max_level": 20,
+  "tags": ["tag:craft", "tag:technical"]
+}

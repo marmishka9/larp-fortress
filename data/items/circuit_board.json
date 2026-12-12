@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:circuit_board",
+  "name_key": "item.circuit_board",
+  "desc_key": "item.circuit_board.desc",
+  "category": "electronics",
+  "mass_kg": 0.05,
+  "volume_l": 0.1,
+  "stack_max": 50,
+  "tags": ["tag:electronics", "tag:stock"]
+}

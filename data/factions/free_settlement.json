@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "faction:free_settlement",
+  "name_key": "faction.free_settlement",
+  "desc_key": "faction.free_settlement.desc",
+  "archetype": "settlement",
+  "aggression": 0.2,
+  "trade": 0.7,
+  "tech_level": 4,
+  "positions": [
+    {
+      "number": 1,
+      "succession": "election",
+      "responsibilities": ["leadership", "justice"]
+    }
+  ],
+  "equipment": [
+    { "kind": "item", "def": "item:rifle_ak", "count": 1 },
+    { "kind": "item", "def": "item:ammo_762x39", "count": 60 },
+    { "kind": "item", "def": "item:bandage", "count": 2 }
+  ],
+  "max_pop": 120,
+  "tags": ["tag:settler", "tag:trade"]
+}

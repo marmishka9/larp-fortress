@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:sand",
+  "name_key": "material.sand",
+  "desc_key": "material.sand.desc",
+  "density_kg_m3": 1600,
+  "hardness": 60,
+  "tensile_yield_pa": 0,
+  "compressive_yield_pa": 0,
+  "shear_yield_pa": 0,
+  "elastic_modulus_pa": 10000000,
+  "melting_k": 1973,
+  "boiling_k": 2950,
+  "ignition_k": 0,
+  "conductivity_w_mk": 0.35,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 830,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 1,
+  "color": "#d8c58a",
+  "tags": ["tag:mineral", "tag:stone"]
+}

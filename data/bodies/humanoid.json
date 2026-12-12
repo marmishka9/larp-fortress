@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "id": "body:humanoid",
+  "name_key": "body.humanoid",
+  "desc_key": "body.humanoid.desc",
+  "parts": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name_key": "body.humanoid.torso",
+      "category": "core",
+      "type": "torso",
+      "side": "center",
+      "position": "none",
+      "relations": ["connects_parent", "circulation", "stance"],
+      "relative_size": 0.45,
+      "tissue_thickness_m": [0.002, 0.005, 0.03, 0.002, 0.002, 0.02],
+      "functions": ["circulation", "digestion"],
+      "vital": true
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "name_key": "body.humanoid.head",
+      "category": "head",
+      "type": "skull",
+      "side": "center",
+      "position": "above",
+      "relations": ["connects_parent", "thought", "sight", "smell", "breathe"],
+      "relative_size": 0.08,
+      "tissue_thickness_m": [0.002, 0.004, 0.01, 0.001, 0.001, 0.01],
+      "functions": ["sight", "hearing", "breathing", "speech"],
+      "vital": true
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "name_key": "body.humanoid.arm_left",
+      "category": "arm",
+      "type": "upper_arm",
+      "side": "left",
+      "position": "socket",
+      "relations": ["connects_parent", "grasp"],
+      "relative_size": 0.07,
+      "functions": ["movement"]
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "name_key": "body.humanoid.arm_right",
+      "category": "arm",
+      "type": "upper_arm",
+      "side": "right",
+      "position": "socket",
+      "relations": ["connects_parent", "grasp"],
+      "relative_size": 0.07,
+      "functions": ["movement"]
+    },
+    {
+      "id": 5,
+      "parent": 3,
+      "name_key": "body.humanoid.hand_left",
+      "category": "hand",
+      "type": "hand",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "grasp", "digit"],
+      "relative_size": 0.03,
+      "functions": ["grip"]
+    },
+    {
+      "id": 6,
+      "parent": 4,
+      "name_key": "body.humanoid.hand_right",
+      "category": "hand",
+      "type": "hand",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "grasp", "digit"],
+      "relative_size": 0.03,
+      "functions": ["grip"]
+    },
+    {
+      "id": 7,
+      "parent": 1,
+      "name_key": "body.humanoid.leg_left",
+      "category": "leg",
+      "type": "upper_leg",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.12,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 8,
+      "parent": 1,
+      "name_key": "body.humanoid.leg_right",
+      "category": "leg",
+      "type": "upper_leg",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.12,
+      "functions": ["standing", "movement"]
+    },
+    {
+      "id": 9,
+      "parent": 7,
+      "name_key": "body.humanoid.foot_left",
+      "category": "foot",
+      "type": "foot",
+      "side": "left",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.04,
+      "functions": ["standing"]
+    },
+    {
+      "id": 10,
+      "parent": 8,
+      "name_key": "body.humanoid.foot_right",
+      "category": "foot",
+      "type": "foot",
+      "side": "right",
+      "position": "below",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.04,
+      "functions": ["standing"]
+    }
+  ]
+}

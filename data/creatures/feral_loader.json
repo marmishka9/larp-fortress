@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "id": "creature:feral_loader",
+  "name_key": "creature.feral_loader",
+  "desc_key": "creature.feral_loader.desc",
+  "body": "body:loader",
+  "size": 4,
+  "move_speed_m_s": 2,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 0,
+    "thirst_per_hour": 0,
+    "sleep_per_hour": 0
+  },
+  "attacks": [
+    {
+      "verb": "crush",
+      "verb_plural": "crushes",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "bucket" },
+      "contact_pct": 55,
+      "penetration_pct": 60,
+      "prepare_ticks": 16,
+      "recover_ticks": 20,
+      "priority": "main"
+    },
+    {
+      "verb": "ram",
+      "verb_plural": "rams",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "chassis" },
+      "contact_pct": 45,
+      "penetration_pct": 30,
+      "prepare_ticks": 8,
+      "recover_ticks": 14,
+      "priority": "second",
+      "velocity_mod": 1
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [2, 3.5, 4, 0, 0, 0] }
+  ],
+  "max_age": 40,
+  "vision": { "range_m": 20, "low_light_m": 10 },
+  "tags": ["tag:machine", "tag:feral", "tag:heavy"]
+}

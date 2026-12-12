@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "fluid:acid",
+  "name_key": "fluid.acid",
+  "desc_key": "fluid.acid.desc",
+  "density_kg_m3": 1840,
+  "viscosity_mpa_s": 25,
+  "specific_heat_j_kgk": 1400,
+  "thermal_conductivity_w_mk": 0.5,
+  "freezing_k": 283,
+  "boiling_k": 610,
+  "toxicity": 0.9,
+  "flammability": 0,
+  "color": "#d4d86a",
+  "tags": ["tag:chemical", "tag:toxic", "tag:corrosive"]
+}

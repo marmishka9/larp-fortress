@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:door",
+  "name_key": "item.door",
+  "desc_key": "item.door.desc",
+  "category": "misc",
+  "mass_kg": 20,
+  "volume_l": 60,
+  "stack_max": 5,
+  "tags": ["tag:building", "tag:furniture"]
+}

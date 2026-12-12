@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:bed",
+  "name_key": "item.bed",
+  "desc_key": "item.bed.desc",
+  "category": "misc",
+  "mass_kg": 25,
+  "volume_l": 600,
+  "stack_max": 2,
+  "tags": ["tag:furniture", "tag:comfort"]
+}

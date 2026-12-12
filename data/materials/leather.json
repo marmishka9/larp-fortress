@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:leather",
+  "name_key": "material.leather",
+  "desc_key": "material.leather.desc",
+  "density_kg_m3": 900,
+  "hardness": 15,
+  "tensile_yield_pa": 20000000,
+  "compressive_yield_pa": 20000000,
+  "shear_yield_pa": 8000000,
+  "elastic_modulus_pa": 500000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 573,
+  "conductivity_w_mk": 0.15,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1500,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 6,
+  "color": "#7a5232",
+  "tags": ["tag:leather", "tag:organic"]
+}

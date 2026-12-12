@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:smoke_inhalation",
+  "name_key": "syndrome.smoke_inhalation",
+  "desc_key": "syndrome.smoke_inhalation.desc",
+  "routes": ["inhaled"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:poisoning",
+      "severity": 25,
+      "probability_pct": 90,
+      "start_ticks": 2400,
+      "peak_ticks": 72000,
+      "end_ticks": 432000,
+      "resistable": true,
+      "size_dilutes": true
+    }
+  ],
+  "tags": ["tag:smoke", "tag:fire"]
+}

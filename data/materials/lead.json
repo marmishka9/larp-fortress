@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:lead",
+  "name_key": "material.lead",
+  "desc_key": "material.lead.desc",
+  "density_kg_m3": 11340,
+  "hardness": 12,
+  "tensile_yield_pa": 18000000,
+  "compressive_yield_pa": 60000000,
+  "shear_yield_pa": 10000000,
+  "elastic_modulus_pa": 16000000000,
+  "melting_k": 600,
+  "boiling_k": 2022,
+  "ignition_k": 0,
+  "conductivity_w_mk": 35,
+  "electrical_conductivity": 4800000,
+  "specific_heat_j_kgk": 129,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0.7,
+  "value": 10,
+  "color": "#6c6c72",
+  "tags": ["tag:metal", "tag:toxic"]
+}

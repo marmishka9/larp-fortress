@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:wood_log",
+  "name_key": "item.wood_log",
+  "desc_key": "item.wood_log.desc",
+  "category": "material",
+  "mass_kg": 12,
+  "volume_l": 18,
+  "stack_max": 10,
+  "tags": ["tag:wood", "tag:raw", "tag:flammable"]
+}

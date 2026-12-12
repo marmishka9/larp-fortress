@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:dehydration",
+  "name_key": "condition.dehydration",
+  "desc_key": "condition.dehydration.desc",
+  "kind": "dehydration",
+  "max_severity": 100,
+  "decay_per_hour": 1,
+  "lethal": true,
+  "tags": ["tag:need", "tag:urgent"]
+}

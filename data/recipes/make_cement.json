@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_cement",
+  "name_key": "recipe.make_cement",
+  "desc_key": "recipe.make_cement.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:limestone", "count": 2 },
+    { "kind": "material", "def": "material:clay", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:cement_bag", "count": 1 }
+  ],
+  "heat_required_k": 1273,
+  "work_seconds": 60,
+  "power_w": 800,
+  "skill": "skill:construction",
+  "skill_level": 2,
+  "machine_tags": ["tag:crusher"],
+  "categories": ["tag:production", "tag:building_material"]
+}

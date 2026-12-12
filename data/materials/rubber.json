@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:rubber",
+  "name_key": "material.rubber",
+  "desc_key": "material.rubber.desc",
+  "density_kg_m3": 1100,
+  "hardness": 40,
+  "tensile_yield_pa": 20000000,
+  "compressive_yield_pa": 30000000,
+  "shear_yield_pa": 5000000,
+  "elastic_modulus_pa": 10000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 573,
+  "conductivity_w_mk": 0.15,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 2000,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 7,
+  "color": "#2b2b2b",
+  "tags": ["tag:polymer", "tag:elastic", "tag:insulation"]
+}

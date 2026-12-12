@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "fluid:oil",
+  "name_key": "fluid.oil",
+  "desc_key": "fluid.oil.desc",
+  "density_kg_m3": 900,
+  "viscosity_mpa_s": 50,
+  "specific_heat_j_kgk": 2000,
+  "thermal_conductivity_w_mk": 0.15,
+  "freezing_k": 250,
+  "boiling_k": 600,
+  "toxicity": 0.3,
+  "flammability": 0.6,
+  "color": "#2a2620",
+  "tags": ["tag:fuel", "tag:flammable"]
+}

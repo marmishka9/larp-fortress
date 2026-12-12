@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:glass_pane",
+  "name_key": "item.glass_pane",
+  "desc_key": "item.glass_pane.desc",
+  "category": "material",
+  "mass_kg": 6,
+  "volume_l": 12,
+  "stack_max": 10,
+  "tags": ["tag:glass", "tag:building"]
+}

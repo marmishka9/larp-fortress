@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:ceramic",
+  "name_key": "material.ceramic",
+  "desc_key": "material.ceramic.desc",
+  "density_kg_m3": 2400,
+  "hardness": 80,
+  "tensile_yield_pa": 30000000,
+  "compressive_yield_pa": 600000000,
+  "shear_yield_pa": 40000000,
+  "elastic_modulus_pa": 300000000000,
+  "melting_k": 1873,
+  "boiling_k": 3000,
+  "ignition_k": 0,
+  "conductivity_w_mk": 1.5,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 800,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 8,
+  "color": "#c96f4a",
+  "tags": ["tag:ceramic", "tag:insulation", "tag:brittle"]
+}

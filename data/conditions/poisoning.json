@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:poisoning",
+  "name_key": "condition.poisoning",
+  "desc_key": "condition.poisoning.desc",
+  "kind": "poisoning",
+  "max_severity": 100,
+  "decay_per_hour": 0.2,
+  "lethal": true,
+  "tags": ["tag:toxin", "tag:urgent"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:radiation_sickness",
+  "name_key": "condition.radiation_sickness",
+  "desc_key": "condition.radiation_sickness.desc",
+  "kind": "radiation",
+  "max_severity": 100,
+  "decay_per_hour": 0.02,
+  "lethal": true,
+  "tags": ["tag:radiation", "tag:chronic"]
+}

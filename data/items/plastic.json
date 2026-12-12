@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:plastic",
+  "name_key": "item.plastic",
+  "desc_key": "item.plastic.desc",
+  "category": "material",
+  "mass_kg": 1,
+  "volume_l": 1,
+  "stack_max": 50,
+  "tags": ["tag:polymer", "tag:stock"]
+}

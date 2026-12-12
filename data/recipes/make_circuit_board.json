@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_circuit_board",
+  "name_key": "recipe.make_circuit_board",
+  "desc_key": "recipe.make_circuit_board.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:copper", "count": 2 },
+    { "kind": "material", "def": "material:glass", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:circuit_board", "count": 1 }
+  ],
+  "work_seconds": 60,
+  "power_w": 200,
+  "skill": "skill:electronics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics"]
+}

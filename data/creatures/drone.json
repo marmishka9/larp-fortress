@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "creature:drone",
+  "name_key": "creature.drone",
+  "desc_key": "creature.drone.desc",
+  "body": "body:drone",
+  "size": 0.2,
+  "move_speed_m_s": 2,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 0,
+    "thirst_per_hour": 0,
+    "sleep_per_hour": 0
+  },
+  "attacks": [
+    {
+      "verb": "ram",
+      "verb_plural": "rams",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "chassis" },
+      "contact_pct": 50,
+      "penetration_pct": 25,
+      "prepare_ticks": 4,
+      "recover_ticks": 12,
+      "priority": "main",
+      "velocity_mod": 1.5
+    }
+  ],
+  "gaits": [
+    { "kind": "fly", "speed_m_s": [2, 8, 14, 0, 0, 0] }
+  ],
+  "max_age": 20,
+  "vision": { "range_m": 120, "low_light_m": 90 },
+  "abilities": ["fly"],
+  "tags": ["tag:machine", "tag:drone"]
+}

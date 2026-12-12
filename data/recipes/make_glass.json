@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_glass",
+  "name_key": "recipe.make_glass",
+  "desc_key": "recipe.make_glass.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:sand", "count": 2 },
+    { "kind": "item", "def": "item:coal", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:glass", "count": 1 }
+  ],
+  "heat_required_k": 1773,
+  "work_seconds": 60,
+  "power_w": 300,
+  "skill": "skill:smithing",
+  "skill_level": 2,
+  "machine_tags": ["tag:smelter"],
+  "categories": ["tag:production", "tag:building_material"]
+}

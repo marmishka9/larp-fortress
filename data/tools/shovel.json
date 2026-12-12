@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "tool:shovel",
+  "name_key": "tool.shovel",
+  "desc_key": "tool.shovel.desc",
+  "skill": "skill:mining",
+  "efficiency": 1.2,
+  "tags": ["tag:tool", "tag:metal"]
+}

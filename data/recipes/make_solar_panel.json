@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_solar_panel",
+  "name_key": "recipe.make_solar_panel",
+  "desc_key": "recipe.make_solar_panel.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:glass_pane", "count": 2 },
+    { "kind": "item", "def": "item:electronics", "count": 2 },
+    { "kind": "material", "def": "material:aluminum", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:solar_panel", "count": 1 }
+  ],
+  "work_seconds": 150,
+  "power_w": 300,
+  "skill": "skill:electronics",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:power"]
+}

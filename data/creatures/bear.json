@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "creature:bear",
+  "name_key": "creature.bear",
+  "desc_key": "creature.bear.desc",
+  "body": "body:quadruped",
+  "size": 2.8,
+  "move_speed_m_s": 1.2,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 6,
+    "thirst_per_hour": 6,
+    "sleep_per_hour": 8
+  },
+  "attacks": [
+    {
+      "verb": "claw",
+      "verb_plural": "claws",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "arm" },
+      "contact_pct": 70,
+      "penetration_pct": 35,
+      "prepare_ticks": 10,
+      "recover_ticks": 12,
+      "priority": "main",
+      "flags": ["edge"]
+    },
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 60,
+      "penetration_pct": 40,
+      "prepare_ticks": 8,
+      "recover_ticks": 10,
+      "priority": "second",
+      "flags": ["latch"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.2, 5.5, 7.5, 0.3, 0.5, 1] }
+  ],
+  "max_age": 25,
+  "homeotherm_dk": 3101,
+  "comfort_band_dk": { "min_dk": 2681, "max_dk": 2931 },
+  "vision": { "range_m": 40, "low_light_m": 30 },
+  "breath": { "medium": "air", "capacity_l": 30 },
+  "abilities": ["climb"],
+  "traits": ["trait:aggressive", "trait:hibernator"],
+  "tags": ["tag:animal", "tag:predator"]
+}

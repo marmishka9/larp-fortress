@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "tool:wrench",
+  "name_key": "tool.wrench",
+  "desc_key": "tool.wrench.desc",
+  "skill": "skill:mechanics",
+  "efficiency": 1.2,
+  "tags": ["tag:tool", "tag:metal"]
+}

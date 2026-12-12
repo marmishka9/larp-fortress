@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_ammo_762x39",
+  "name_key": "recipe.make_ammo_762x39",
+  "desc_key": "recipe.make_ammo_762x39.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 1 },
+    { "kind": "material", "def": "material:copper", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:ammo_762x39", "count": 30 }
+  ],
+  "work_seconds": 45,
+  "power_w": 300,
+  "skill": "skill:gunsmithing",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:ammo"]
+}

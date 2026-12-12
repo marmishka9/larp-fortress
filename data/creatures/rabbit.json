@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "id": "creature:rabbit",
+  "name_key": "creature.rabbit",
+  "desc_key": "creature.rabbit.desc",
+  "body": "body:quadruped",
+  "size": 0.06,
+  "move_speed_m_s": 1,
+  "diet": "herbivore",
+  "need_rates": {
+    "hunger_per_hour": 9,
+    "thirst_per_hour": 9,
+    "sleep_per_hour": 5
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 50,
+      "penetration_pct": 5,
+      "prepare_ticks": 4,
+      "recover_ticks": 6,
+      "priority": "main"
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1, 3, 6, 0.1, 0, 0.4] }
+  ],
+  "max_age": 5,
+  "homeotherm_dk": 3121,
+  "comfort_band_dk": { "min_dk": 2781, "max_dk": 2981 },
+  "vision": { "range_m": 50, "low_light_m": 40 },
+  "breath": { "medium": "air", "capacity_l": 0.3 },
+  "traits": ["trait:skittish"],
+  "tags": ["tag:animal", "tag:game"]
+}

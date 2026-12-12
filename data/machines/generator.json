@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "machine:generator",
+  "name_key": "machine.generator",
+  "desc_key": "machine.generator.desc",
+  "size": [2, 2, 2],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 12 },
+    { "kind": "item", "def": "item:electronics", "count": 2 }
+  ],
+  "build_labor": 180,
+  "build_skill": "skill:mechanics",
+  "work_location": [0, 0, 1],
+  "power_produce_w": 5000,
+  "power_demand_w": 0,
+  "heat_w": 6000,
+  "operating_temp_dk": 2930,
+  "fuel_slot": 0,
+  "queue": 0,
+  "recipe_tags": [],
+  "tags": ["tag:power", "tag:noise"]
+}

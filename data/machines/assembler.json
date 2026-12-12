@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "machine:assembler",
+  "name_key": "machine.assembler",
+  "desc_key": "machine.assembler.desc",
+  "size": [2, 1, 2],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 8 },
+    { "kind": "item", "def": "item:electronics", "count": 2 }
+  ],
+  "build_labor": 150,
+  "build_skill": "skill:mechanics",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 400,
+  "heat_w": 20,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "tool_slots": 2,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 8 }
+  ],
+  "allowed_skills": [
+    "skill:mechanics",
+    "skill:carpentry",
+    "skill:gunsmithing",
+    "skill:electronics",
+    "skill:tailoring",
+    "skill:cooking",
+    "skill:medicine"
+  ],
+  "queue": 10,
+  "recipe_tags": ["tag:assembler"],
+  "tags": ["tag:production"]
+}

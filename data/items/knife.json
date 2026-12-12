@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:knife",
+  "name_key": "item.knife",
+  "desc_key": "item.knife.desc",
+  "category": "tool",
+  "mass_kg": 0.2,
+  "volume_l": 0.3,
+  "stack_max": 5,
+  "max_durability": 500,
+  "tags": ["tag:tool", "tag:blade"],
+  "tool": {
+    "skill": "skill:medicine",
+    "efficiency": 1.1
+  }
+}

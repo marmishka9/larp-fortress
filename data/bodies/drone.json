@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "id": "body:drone",
+  "name_key": "body.drone",
+  "desc_key": "body.drone.desc",
+  "parts": [
+    {
+      "id": 1,
+      "parent": 0,
+      "name_key": "body.drone.chassis",
+      "category": "chassis",
+      "type": "frame",
+      "side": "center",
+      "position": "none",
+      "relations": ["connects_parent", "stance", "circulation"],
+      "relative_size": 0.5,
+      "functions": ["movement"],
+      "vital": true
+    },
+    {
+      "id": 2,
+      "parent": 1,
+      "name_key": "body.drone.sensor_pod",
+      "category": "sensor",
+      "type": "camera",
+      "side": "center",
+      "position": "above",
+      "relations": ["connects_parent", "sight"],
+      "relative_size": 0.1,
+      "functions": ["sight"],
+      "vital": true
+    },
+    {
+      "id": 3,
+      "parent": 1,
+      "name_key": "body.drone.rotor_front_left",
+      "category": "rotor",
+      "type": "rotor",
+      "side": "left",
+      "position": "above",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.1,
+      "functions": ["movement"]
+    },
+    {
+      "id": 4,
+      "parent": 1,
+      "name_key": "body.drone.rotor_front_right",
+      "category": "rotor",
+      "type": "rotor",
+      "side": "right",
+      "position": "above",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.1,
+      "functions": ["movement"]
+    },
+    {
+      "id": 5,
+      "parent": 1,
+      "name_key": "body.drone.rotor_rear_left",
+      "category": "rotor",
+      "type": "rotor",
+      "side": "left",
+      "position": "above",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.1,
+      "functions": ["movement"]
+    },
+    {
+      "id": 6,
+      "parent": 1,
+      "name_key": "body.drone.rotor_rear_right",
+      "category": "rotor",
+      "type": "rotor",
+      "side": "right",
+      "position": "above",
+      "relations": ["connects_parent", "stance"],
+      "relative_size": 0.1,
+      "functions": ["movement"]
+    },
+    {
+      "id": 7,
+      "parent": 1,
+      "name_key": "body.drone.manipulator",
+      "category": "arm",
+      "type": "gripper",
+      "side": "center",
+      "position": "below",
+      "relations": ["connects_parent", "grasp"],
+      "relative_size": 0.1,
+      "functions": ["grip"]
+    }
+  ]
+}

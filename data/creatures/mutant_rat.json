@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "id": "creature:mutant_rat",
+  "name_key": "creature.mutant_rat",
+  "desc_key": "creature.mutant_rat.desc",
+  "body": "body:quadruped",
+  "size": 0.12,
+  "move_speed_m_s": 1,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 10,
+    "thirst_per_hour": 9,
+    "sleep_per_hour": 4
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 60,
+      "penetration_pct": 15,
+      "prepare_ticks": 3,
+      "recover_ticks": 5,
+      "priority": "main",
+      "flags": ["latch"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1, 3.5, 5.5, 0.2, 0.5, 1] }
+  ],
+  "max_age": 3,
+  "homeotherm_dk": 3101,
+  "comfort_band_dk": { "min_dk": 2781, "max_dk": 2981 },
+  "vision": { "range_m": 15, "low_light_m": 12 },
+  "breath": { "medium": "air", "capacity_l": 0.1 },
+  "traits": ["trait:nocturnal", "trait:dirty"],
+  "tags": ["tag:animal", "tag:mutant", "tag:vermin"]
+}

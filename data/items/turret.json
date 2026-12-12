@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:turret",
+  "name_key": "item.turret",
+  "desc_key": "item.turret.desc",
+  "category": "component",
+  "mass_kg": 35,
+  "volume_l": 80,
+  "stack_max": 2,
+  "tags": ["tag:defense", "tag:machine_part"]
+}

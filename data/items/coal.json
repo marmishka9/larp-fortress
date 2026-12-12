@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:coal",
+  "name_key": "item.coal",
+  "desc_key": "item.coal.desc",
+  "category": "fuel",
+  "mass_kg": 2,
+  "volume_l": 2.5,
+  "stack_max": 40,
+  "tags": ["tag:fuel", "tag:raw", "tag:flammable"]
+}

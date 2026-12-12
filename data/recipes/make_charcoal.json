@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_charcoal",
+  "name_key": "recipe.make_charcoal",
+  "desc_key": "recipe.make_charcoal.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:wood_log", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:charcoal", "count": 4 }
+  ],
+  "heat_required_k": 673,
+  "work_seconds": 240,
+  "power_w": 0,
+  "skill": "skill:smithing",
+  "skill_level": 1,
+  "machine_tags": ["tag:smelter"],
+  "categories": ["tag:production", "tag:fuel"]
+}

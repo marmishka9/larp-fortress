@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:electronics",
+  "name_key": "item.electronics",
+  "desc_key": "item.electronics.desc",
+  "category": "electronics",
+  "mass_kg": 0.2,
+  "volume_l": 0.5,
+  "stack_max": 20,
+  "tags": ["tag:electronics", "tag:stock"]
+}

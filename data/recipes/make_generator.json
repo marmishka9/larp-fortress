@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_generator",
+  "name_key": "recipe.make_generator",
+  "desc_key": "recipe.make_generator.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 8 },
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "item", "def": "item:wire", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:generator", "count": 1 }
+  ],
+  "work_seconds": 180,
+  "power_w": 300,
+  "skill": "skill:mechanics",
+  "skill_level": 3,
+  "tools": ["tool:wrench"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:power"]
+}

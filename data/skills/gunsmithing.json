@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:gunsmithing",
+  "name_key": "skill.gunsmithing",
+  "desc_key": "skill.gunsmithing.desc",
+  "max_level": 20,
+  "tags": ["tag:craft", "tag:technical"]
+}

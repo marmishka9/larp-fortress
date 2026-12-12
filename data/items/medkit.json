@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:medkit",
+  "name_key": "item.medkit",
+  "desc_key": "item.medkit.desc",
+  "category": "medicine",
+  "mass_kg": 1.2,
+  "volume_l": 2,
+  "stack_max": 5,
+  "tags": ["tag:medicine", "tag:medical"]
+}

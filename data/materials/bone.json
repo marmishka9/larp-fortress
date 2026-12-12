@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:bone",
+  "name_key": "material.bone",
+  "desc_key": "material.bone.desc",
+  "density_kg_m3": 1900,
+  "hardness": 45,
+  "tensile_yield_pa": 130000000,
+  "compressive_yield_pa": 170000000,
+  "shear_yield_pa": 50000000,
+  "elastic_modulus_pa": 20000000000,
+  "melting_k": 1273,
+  "boiling_k": 2000,
+  "ignition_k": 0,
+  "conductivity_w_mk": 0.3,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1300,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 4,
+  "color": "#d9d2b8",
+  "tags": ["tag:bone", "tag:organic"]
+}

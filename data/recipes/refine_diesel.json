@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "recipe:refine_diesel",
+  "name_key": "recipe.refine_diesel",
+  "desc_key": "recipe.refine_diesel.desc",
+  "inputs": [
+    { "kind": "fluid", "def": "fluid:oil", "count": 10 }
+  ],
+  "outputs": [
+    { "kind": "fluid", "def": "fluid:diesel", "count": 6, "units": "liters" }
+  ],
+  "byproducts": [
+    { "kind": "gas", "def": "gas:co2", "count": 1, "units": "liters" }
+  ],
+  "heat_required_k": 600,
+  "work_seconds": 120,
+  "power_w": 300,
+  "skill": "skill:chemistry",
+  "skill_level": 2,
+  "machine_tags": ["tag:refinery"],
+  "categories": ["tag:production", "tag:fuel"]
+}

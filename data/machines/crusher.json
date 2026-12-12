@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "id": "machine:crusher",
+  "name_key": "machine.crusher",
+  "desc_key": "machine.crusher.desc",
+  "size": [2, 2, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 10 },
+    { "kind": "item", "def": "item:stone_block", "count": 4 }
+  ],
+  "build_labor": 160,
+  "build_skill": "skill:construction",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 1200,
+  "heat_w": 50,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "tool_slots": 0,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 8 }
+  ],
+  "allowed_skills": ["skill:construction"],
+  "queue": 5,
+  "recipe_tags": ["tag:crusher", "tag:stonecutter"],
+  "tags": ["tag:production", "tag:stone"]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "item:pistol",
+  "name_key": "item.pistol",
+  "desc_key": "item.pistol.desc",
+  "category": "weapon",
+  "mass_kg": 0.95,
+  "volume_l": 1.1,
+  "stack_max": 1,
+  "max_durability": 900,
+  "tags": ["tag:firearm", "tag:pistol", "tag:weapon"],
+  "weapon": {
+    "damage": 18,
+    "penetration": 0.35,
+    "accuracy": 0.72,
+    "range_m": 50,
+    "fire_rate_per_s": 4,
+    "magazine": 17,
+    "ammo": "item:ammo_9x19"
+  }
+}

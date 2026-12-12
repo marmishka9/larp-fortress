@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_rifle_ak",
+  "name_key": "recipe.make_rifle_ak",
+  "desc_key": "recipe.make_rifle_ak.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 4 },
+    { "kind": "item", "def": "item:plank", "count": 2 },
+    { "kind": "item", "def": "item:wire", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:rifle_ak", "count": 1 }
+  ],
+  "work_seconds": 240,
+  "power_w": 300,
+  "skill": "skill:gunsmithing",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:weapon"]
+}

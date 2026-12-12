@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:aluminum",
+  "name_key": "material.aluminum",
+  "desc_key": "material.aluminum.desc",
+  "density_kg_m3": 2700,
+  "hardness": 60,
+  "tensile_yield_pa": 240000000,
+  "compressive_yield_pa": 240000000,
+  "shear_yield_pa": 120000000,
+  "elastic_modulus_pa": 69000000000,
+  "melting_k": 933,
+  "boiling_k": 2792,
+  "ignition_k": 0,
+  "conductivity_w_mk": 205,
+  "electrical_conductivity": 35000000,
+  "specific_heat_j_kgk": 897,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 18,
+  "color": "#c9ccd1",
+  "tags": ["tag:metal", "tag:conductive", "tag:light"]
+}

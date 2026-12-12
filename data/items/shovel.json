@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:shovel",
+  "name_key": "item.shovel",
+  "desc_key": "item.shovel.desc",
+  "category": "tool",
+  "mass_kg": 1.6,
+  "volume_l": 2.5,
+  "stack_max": 3,
+  "max_durability": 700,
+  "tags": ["tag:tool", "tag:metal"],
+  "tool": {
+    "skill": "skill:mining",
+    "efficiency": 1.2
+  }
+}

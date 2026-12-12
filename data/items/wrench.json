@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:wrench",
+  "name_key": "item.wrench",
+  "desc_key": "item.wrench.desc",
+  "category": "tool",
+  "mass_kg": 0.6,
+  "volume_l": 0.5,
+  "stack_max": 5,
+  "max_durability": 800,
+  "tags": ["tag:tool", "tag:metal"],
+  "tool": {
+    "skill": "skill:mechanics",
+    "efficiency": 1.2
+  }
+}

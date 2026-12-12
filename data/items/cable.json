@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:cable",
+  "name_key": "item.cable",
+  "desc_key": "item.cable.desc",
+  "category": "component",
+  "mass_kg": 1,
+  "volume_l": 1.5,
+  "stack_max": 30,
+  "tags": ["tag:electronics", "tag:stock"]
+}

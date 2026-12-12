@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "item:water_bottle",
+  "name_key": "item.water_bottle",
+  "desc_key": "item.water_bottle.desc",
+  "category": "drink",
+  "mass_kg": 1.1,
+  "volume_l": 1.1,
+  "stack_max": 4,
+  "tags": ["tag:drink", "tag:water", "tag:container"],
+  "food": {
+    "calories_kcal": 0,
+    "water_ml": 1000,
+    "spoilage_s": 2592000
+  },
+  "container": {
+    "capacity_l": 1,
+    "slots": 1
+  }
+}

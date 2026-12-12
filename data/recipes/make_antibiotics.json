@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_antibiotics",
+  "name_key": "recipe.make_antibiotics",
+  "desc_key": "recipe.make_antibiotics.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:herb", "count": 3 },
+    { "kind": "fluid", "def": "fluid:acid", "count": 1 },
+    { "kind": "fluid", "def": "fluid:water", "count": 5 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:antibiotics", "count": 1 }
+  ],
+  "heat_required_k": 350,
+  "work_seconds": 300,
+  "power_w": 400,
+  "skill": "skill:medicine",
+  "skill_level": 3,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:medicine"]
+}

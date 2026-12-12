@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:table",
+  "name_key": "item.table",
+  "desc_key": "item.table.desc",
+  "category": "misc",
+  "mass_kg": 12,
+  "volume_l": 300,
+  "stack_max": 3,
+  "tags": ["tag:furniture", "tag:comfort"]
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:copper",
+  "name_key": "material.copper",
+  "desc_key": "material.copper.desc",
+  "density_kg_m3": 8960,
+  "hardness": 90,
+  "tensile_yield_pa": 210000000,
+  "compressive_yield_pa": 210000000,
+  "shear_yield_pa": 120000000,
+  "elastic_modulus_pa": 117000000000,
+  "melting_k": 1358,
+  "boiling_k": 2835,
+  "ignition_k": 0,
+  "conductivity_w_mk": 385,
+  "electrical_conductivity": 59600000,
+  "specific_heat_j_kgk": 385,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 20,
+  "color": "#b87333",
+  "tags": ["tag:metal", "tag:conductive"]
+}

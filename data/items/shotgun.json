@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "item:shotgun",
+  "name_key": "item.shotgun",
+  "desc_key": "item.shotgun.desc",
+  "category": "weapon",
+  "mass_kg": 3.2,
+  "volume_l": 5,
+  "stack_max": 1,
+  "max_durability": 1000,
+  "tags": ["tag:firearm", "tag:shotgun", "tag:weapon"],
+  "weapon": {
+    "damage": 48,
+    "penetration": 0.4,
+    "accuracy": 0.62,
+    "range_m": 40,
+    "fire_rate_per_s": 1.2,
+    "magazine": 6,
+    "ammo": "item:ammo_12ga"
+  }
+}

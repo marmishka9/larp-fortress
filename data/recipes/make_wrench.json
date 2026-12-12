@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_wrench",
+  "name_key": "recipe.make_wrench",
+  "desc_key": "recipe.make_wrench.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:wrench", "count": 1 }
+  ],
+  "work_seconds": 30,
+  "power_w": 200,
+  "skill": "skill:smithing",
+  "skill_level": 1,
+  "tools": ["tool:hammer"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:tool"]
+}

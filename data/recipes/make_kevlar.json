@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_kevlar",
+  "name_key": "recipe.make_kevlar",
+  "desc_key": "recipe.make_kevlar.desc",
+  "inputs": [
+    { "kind": "fluid", "def": "fluid:oil", "count": 5 },
+    { "kind": "fluid", "def": "fluid:acid", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:kevlar", "count": 1 }
+  ],
+  "heat_required_k": 500,
+  "work_seconds": 200,
+  "power_w": 500,
+  "skill": "skill:chemistry",
+  "skill_level": 3,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:chemical", "tag:armor"]
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:wound_infection",
+  "name_key": "syndrome.wound_infection",
+  "desc_key": "syndrome.wound_infection.desc",
+  "routes": ["injected", "contact"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:wound_infection",
+      "severity": 50,
+      "probability_pct": 60,
+      "start_ticks": 172800,
+      "peak_ticks": 1728000,
+      "end_ticks": 0,
+      "resistable": true,
+      "size_dilutes": true
+    }
+  ],
+  "tags": ["tag:wound", "tag:infection"]
+}

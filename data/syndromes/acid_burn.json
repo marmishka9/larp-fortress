@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:acid_burn",
+  "name_key": "syndrome.acid_burn",
+  "desc_key": "syndrome.acid_burn.desc",
+  "routes": ["contact"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:burn",
+      "severity": 35,
+      "probability_pct": 100,
+      "start_ticks": 1200,
+      "peak_ticks": 72000,
+      "end_ticks": 864000,
+      "resistable": false,
+      "size_dilutes": false
+    }
+  ],
+  "tags": ["tag:chemical", "tag:burn"]
+}

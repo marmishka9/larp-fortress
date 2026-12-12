@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_brick",
+  "name_key": "recipe.make_brick",
+  "desc_key": "recipe.make_brick.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:clay", "count": 2 },
+    { "kind": "fluid", "def": "fluid:water", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:brick", "count": 2 }
+  ],
+  "heat_required_k": 1173,
+  "work_seconds": 70,
+  "power_w": 100,
+  "skill": "skill:construction",
+  "skill_level": 1,
+  "machine_tags": ["tag:smelter"],
+  "categories": ["tag:production", "tag:building_material"]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_knife",
+  "name_key": "recipe.make_knife",
+  "desc_key": "recipe.make_knife.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 1 },
+    { "kind": "item", "def": "item:plank", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:knife", "count": 1 }
+  ],
+  "work_seconds": 25,
+  "power_w": 150,
+  "skill": "skill:smithing",
+  "skill_level": 1,
+  "tools": ["tool:hammer"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:tool"]
+}

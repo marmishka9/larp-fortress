@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:wood",
+  "name_key": "material.wood",
+  "desc_key": "material.wood.desc",
+  "density_kg_m3": 550,
+  "hardness": 25,
+  "tensile_yield_pa": 70000000,
+  "compressive_yield_pa": 40000000,
+  "shear_yield_pa": 8000000,
+  "elastic_modulus_pa": 10000000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 573,
+  "conductivity_w_mk": 0.14,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1700,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 3,
+  "color": "#8b6b43",
+  "tags": ["tag:wood", "tag:organic", "tag:flammable"]
+}

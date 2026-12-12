@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "id": "machine:chemical_reactor",
+  "name_key": "machine.chemical_reactor",
+  "desc_key": "machine.chemical_reactor.desc",
+  "size": [2, 2, 2],
+  "build_cost": [
+    { "kind": "item", "def": "item:steel_bar", "count": 10 },
+    { "kind": "item", "def": "item:glass_pane", "count": 4 },
+    { "kind": "item", "def": "item:electronics", "count": 2 }
+  ],
+  "build_labor": 220,
+  "build_skill": "skill:chemistry",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 900,
+  "heat_w": 1500,
+  "operating_temp_dk": 4200,
+  "fuel_slot": -1,
+  "tool_slots": 1,
+  "ports": [
+    { "dir": [0, 0, 0], "kind": "item", "capacity": 4 },
+    { "dir": [1, 0, 0], "kind": "fluid", "capacity": 500 }
+  ],
+  "allowed_skills": ["skill:chemistry"],
+  "queue": 3,
+  "recipe_tags": ["tag:chemical"],
+  "tags": ["tag:production", "tag:chemical"]
+}

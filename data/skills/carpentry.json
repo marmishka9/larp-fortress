@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:carpentry",
+  "name_key": "skill.carpentry",
+  "desc_key": "skill.carpentry.desc",
+  "max_level": 20,
+  "tags": ["tag:craft"]
+}

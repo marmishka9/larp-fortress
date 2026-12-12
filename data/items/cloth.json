@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:cloth",
+  "name_key": "item.cloth",
+  "desc_key": "item.cloth.desc",
+  "category": "material",
+  "mass_kg": 0.2,
+  "volume_l": 0.8,
+  "stack_max": 40,
+  "tags": ["tag:textile", "tag:stock"]
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_plastic",
+  "name_key": "recipe.make_plastic",
+  "desc_key": "recipe.make_plastic.desc",
+  "inputs": [
+    { "kind": "fluid", "def": "fluid:oil", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:plastic", "count": 2 }
+  ],
+  "heat_required_k": 500,
+  "work_seconds": 90,
+  "power_w": 600,
+  "skill": "skill:chemistry",
+  "skill_level": 2,
+  "machine_tags": ["tag:refinery"],
+  "categories": ["tag:production", "tag:chemical"]
+}

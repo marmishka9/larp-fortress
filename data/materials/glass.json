@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:glass",
+  "name_key": "material.glass",
+  "desc_key": "material.glass.desc",
+  "density_kg_m3": 2500,
+  "hardness": 55,
+  "tensile_yield_pa": 50000000,
+  "compressive_yield_pa": 1000000000,
+  "shear_yield_pa": 40000000,
+  "elastic_modulus_pa": 70000000000,
+  "melting_k": 1673,
+  "boiling_k": 2500,
+  "ignition_k": 0,
+  "conductivity_w_mk": 1,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 840,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 5,
+  "color": "#bfe3e8",
+  "tags": ["tag:glass", "tag:brittle", "tag:insulation"]
+}

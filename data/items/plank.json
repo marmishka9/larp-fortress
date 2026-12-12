@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:plank",
+  "name_key": "item.plank",
+  "desc_key": "item.plank.desc",
+  "category": "material",
+  "mass_kg": 4,
+  "volume_l": 8,
+  "stack_max": 20,
+  "tags": ["tag:wood", "tag:stock", "tag:building"]
+}

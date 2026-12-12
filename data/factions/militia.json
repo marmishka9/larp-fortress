@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "faction:militia",
+  "name_key": "faction.militia",
+  "desc_key": "faction.militia.desc",
+  "archetype": "military",
+  "aggression": 0.6,
+  "trade": 0.3,
+  "tech_level": 6,
+  "positions": [
+    {
+      "number": 1,
+      "succession": "appointment",
+      "responsibilities": ["leadership", "military", "diplomacy"]
+    }
+  ],
+  "equipment": [
+    { "kind": "item", "def": "item:rifle_ak", "count": 1 },
+    { "kind": "item", "def": "item:ammo_762x39", "count": 120 },
+    { "kind": "item", "def": "item:medkit", "count": 1 }
+  ],
+  "max_pop": 200,
+  "tags": ["tag:military", "tag:order"]
+}

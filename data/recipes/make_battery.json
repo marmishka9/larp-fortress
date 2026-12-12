@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_battery",
+  "name_key": "recipe.make_battery",
+  "desc_key": "recipe.make_battery.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:lead", "count": 4 },
+    { "kind": "fluid", "def": "fluid:acid", "count": 2 },
+    { "kind": "item", "def": "item:plastic", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:battery", "count": 1 }
+  ],
+  "work_seconds": 120,
+  "power_w": 300,
+  "skill": "skill:chemistry",
+  "skill_level": 2,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:power"]
+}

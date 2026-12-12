@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_fuel_can",
+  "name_key": "recipe.make_fuel_can",
+  "desc_key": "recipe.make_fuel_can.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:fuel_can", "count": 1 }
+  ],
+  "work_seconds": 60,
+  "power_w": 200,
+  "skill": "skill:mechanics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:container"]
+}

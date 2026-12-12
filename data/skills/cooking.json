@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "id": "skill:cooking",
+  "name_key": "skill.cooking",
+  "desc_key": "skill.cooking.desc",
+  "max_level": 20,
+  "tags": ["tag:craft", "tag:household"]
+}

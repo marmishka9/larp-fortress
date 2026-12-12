@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "gas:co2",
+  "name_key": "gas.co2",
+  "desc_key": "gas.co2.desc",
+  "molar_mass_g_mol": 44.01,
+  "density_kg_m3": 1.977,
+  "ignition_k": 0,
+  "toxicity": 0.2,
+  "asphyxiant": true,
+  "color": "#9aa3a8",
+  "tags": ["tag:asphyxiant"]
+}

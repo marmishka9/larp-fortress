@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:clay",
+  "name_key": "material.clay",
+  "desc_key": "material.clay.desc",
+  "density_kg_m3": 1750,
+  "hardness": 10,
+  "tensile_yield_pa": 0,
+  "compressive_yield_pa": 200000,
+  "shear_yield_pa": 100000,
+  "elastic_modulus_pa": 10000000,
+  "melting_k": 1473,
+  "boiling_k": 2873,
+  "ignition_k": 0,
+  "conductivity_w_mk": 0.9,
+  "electrical_conductivity": 0.01,
+  "specific_heat_j_kgk": 920,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 1,
+  "color": "#9a6b4f",
+  "tags": ["tag:mineral", "tag:soil"]
+}

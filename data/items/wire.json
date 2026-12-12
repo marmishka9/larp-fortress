@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:wire",
+  "name_key": "item.wire",
+  "desc_key": "item.wire.desc",
+  "category": "component",
+  "mass_kg": 0.2,
+  "volume_l": 0.1,
+  "stack_max": 100,
+  "tags": ["tag:electronics", "tag:stock"]
+}

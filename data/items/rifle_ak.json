@@ -2,19 +2,20 @@
   "schema_version": 1,
   "id": "item:rifle_ak",
   "name_key": "item.rifle_ak",
+  "desc_key": "item.rifle_ak.desc",
   "category": "weapon",
   "mass_kg": 3.8,
-  "volume_l": 6.0,
+  "volume_l": 6,
   "stack_max": 1,
   "max_durability": 1200,
-  "tags": ["tag:firearm", "tag:rifle"],
+  "tags": ["tag:firearm", "tag:rifle", "tag:weapon"],
   "weapon": {
     "damage": 34,
     "penetration": 0.62,
     "accuracy": 0.78,
     "range_m": 350,
-    "fire_rate": 10,
+    "fire_rate_per_s": 10,
     "magazine": 30,
-    "ammo": "ammo:762x39"
+    "ammo": "item:ammo_762x39"
   }
 }

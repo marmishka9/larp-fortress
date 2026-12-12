@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:herb",
+  "name_key": "item.herb",
+  "desc_key": "item.herb.desc",
+  "category": "medicine",
+  "mass_kg": 0.05,
+  "volume_l": 0.2,
+  "stack_max": 50,
+  "tags": ["tag:plant", "tag:raw", "tag:medicine"]
+}

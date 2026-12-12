@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "tool:knife",
+  "name_key": "tool.knife",
+  "desc_key": "tool.knife.desc",
+  "skill": "skill:medicine",
+  "efficiency": 1.1,
+  "tags": ["tag:tool", "tag:blade"]
+}

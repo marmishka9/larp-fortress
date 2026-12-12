@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:radiation_sickness",
+  "name_key": "syndrome.radiation_sickness",
+  "desc_key": "syndrome.radiation_sickness.desc",
+  "routes": ["inhaled", "ingested", "contact"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:radiation_sickness",
+      "severity": 30,
+      "probability_pct": 90,
+      "start_ticks": 72000,
+      "peak_ticks": 2592000,
+      "end_ticks": 0,
+      "resistable": false,
+      "size_dilutes": true
+    }
+  ],
+  "tags": ["tag:radiation", "tag:chronic"]
+}

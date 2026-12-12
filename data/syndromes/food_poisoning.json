@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:food_poisoning",
+  "name_key": "syndrome.food_poisoning",
+  "desc_key": "syndrome.food_poisoning.desc",
+  "routes": ["ingested"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:poisoning",
+      "severity": 40,
+      "probability_pct": 80,
+      "start_ticks": 7200,
+      "peak_ticks": 432000,
+      "end_ticks": 2592000,
+      "resistable": true,
+      "size_dilutes": true
+    }
+  ],
+  "tags": ["tag:food", "tag:toxin"]
+}

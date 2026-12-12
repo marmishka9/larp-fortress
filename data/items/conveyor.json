@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:conveyor",
+  "name_key": "item.conveyor",
+  "desc_key": "item.conveyor.desc",
+  "category": "component",
+  "mass_kg": 8,
+  "volume_l": 10,
+  "stack_max": 10,
+  "tags": ["tag:logistics", "tag:machine_part"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:wound_infection",
+  "name_key": "condition.wound_infection",
+  "desc_key": "condition.wound_infection.desc",
+  "kind": "infection",
+  "max_severity": 100,
+  "decay_per_hour": 0.05,
+  "lethal": true,
+  "tags": ["tag:wound", "tag:infection"]
+}

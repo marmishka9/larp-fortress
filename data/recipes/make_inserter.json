@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_inserter",
+  "name_key": "recipe.make_inserter",
+  "desc_key": "recipe.make_inserter.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 1 },
+    { "kind": "item", "def": "item:electronics", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:inserter", "count": 1 }
+  ],
+  "work_seconds": 50,
+  "power_w": 200,
+  "skill": "skill:mechanics",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:logistics"]
+}

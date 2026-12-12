@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "material:charcoal",
+  "name_key": "material.charcoal",
+  "desc_key": "material.charcoal.desc",
+  "density_kg_m3": 300,
+  "hardness": 5,
+  "tensile_yield_pa": 0,
+  "compressive_yield_pa": 0,
+  "shear_yield_pa": 0,
+  "elastic_modulus_pa": 1000000000,
+  "melting_k": 0,
+  "boiling_k": 0,
+  "ignition_k": 623,
+  "conductivity_w_mk": 0.08,
+  "electrical_conductivity": 0,
+  "specific_heat_j_kgk": 1000,
+  "radioactivity_bq_kg": 0,
+  "toxicity": 0,
+  "value": 5,
+  "color": "#1c1a18",
+  "tags": ["tag:fuel", "tag:flammable", "tag:mineral"]
+}

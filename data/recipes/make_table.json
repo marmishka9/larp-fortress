@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_table",
+  "name_key": "recipe.make_table",
+  "desc_key": "recipe.make_table.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:plank", "count": 4 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:table", "count": 1 }
+  ],
+  "work_seconds": 45,
+  "power_w": 100,
+  "skill": "skill:carpentry",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:furniture"]
+}

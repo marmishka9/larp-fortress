@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:cut_stone",
+  "name_key": "recipe.cut_stone",
+  "desc_key": "recipe.cut_stone.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:stone", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:stone_block", "count": 2 }
+  ],
+  "work_seconds": 45,
+  "power_w": 1200,
+  "skill": "skill:construction",
+  "skill_level": 1,
+  "tools": ["tool:pickaxe"],
+  "machine_tags": ["tag:stonecutter"],
+  "categories": ["tag:production", "tag:building_material"]
+}

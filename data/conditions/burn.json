@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:burn",
+  "name_key": "condition.burn",
+  "desc_key": "condition.burn.desc",
+  "kind": "necrosis",
+  "max_severity": 100,
+  "decay_per_hour": 0.1,
+  "lethal": false,
+  "tags": ["tag:wound", "tag:thermal"]
+}

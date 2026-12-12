@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_wire",
+  "name_key": "recipe.make_wire",
+  "desc_key": "recipe.make_wire.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:copper", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:wire", "count": 4 }
+  ],
+  "work_seconds": 20,
+  "power_w": 150,
+  "skill": "skill:mechanics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics"]
+}
