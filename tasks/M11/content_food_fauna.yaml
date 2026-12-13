@@ -1,0 +1,23 @@
+id: M11-CONTENT-03
+owner: content
+milestone: M11
+title: "Новая фауна и еда: олень-лось, рысь, фермерская собака"
+goal: "Добавить 3 новых животных, 3 пищевых предмета и 3 рецепта, локализацию ru/en; данные проходят схемы и валидатор."
+zone:
+  - "data/creatures/**"
+  - "data/items/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "3 новых существа с body_plan/gaits/поведением по схеме"
+  - "3 пищевых предмета и 3 рецепта из существующих ресурсов"
+  - "ru/en для всех новых ключей"
+  - "validate-schemas 19 схем, data ok без unresolved/duplicate"
+report: "AGENTS.md §10"

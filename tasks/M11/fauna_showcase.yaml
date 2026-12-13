@@ -1,0 +1,23 @@
+id: M11-INT-05
+owner: integrator
+milestone: M11
+title: "Витрина: дикая фауна, охота и нападения"
+goal: "Добавить в showcase диких животных (олени/кабаны/волки), их блуждание, побег и нападение на жителей через Body/Health; статус и подсветка отражают фауну."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/combat.hpp"
+depends_on: ["M11-INT-01", "M11-CONTENT-02"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 600"
+acceptance:
+  - "на поверхности есть 3 вида животных, они двигаются детерминированно"
+  - "волк нападает на ближайшего жителя в радиусе и наносит раны через DamageEvent"
+  - "олень/кабан убегают от волка/жителей"
+  - "sc_animals/sc_wolves/sc_animal_attacks в get_status, глифы в кадре"
+  - "headless без ERROR, 20 Гц не блокируется"
+report: "AGENTS.md §10"
