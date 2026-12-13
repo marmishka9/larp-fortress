@@ -38,8 +38,8 @@ const POWER_KEYS := [
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
-## "chronicle", "production", "colony", "legends", "minimap", "journal"
-## или "help".
+## "chronicle", "production", "colony", "legends", "minimap", "journal",
+## "trade" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -130,6 +130,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_N:
 		toggle("journal")
+		return true
+	if code == KEY_T:
+		toggle("trade")
 		return true
 	return false
 
@@ -325,6 +328,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_minimap(data)
 	elif active == "journal":
 		text = _text_journal(data)
+	elif active == "trade":
+		text = _text_trade(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -538,6 +543,25 @@ func _text_journal(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+## Панель T: торговля и связанные запасы.
+func _text_trade(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ТОРГОВЛЯ [T] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("караваны   %s" % _num_text(status, "trade_caravans", 0))
+	lines.append("контракты  %s" % _num_text(status, "trade_contracts", 0))
+	lines.append("дни        %s" % _num_text(status, "trade_days", 0))
+	lines.append("")
+	lines.append("запасы")
+	lines.append("  слитки     %s" % _num_text(status, "sc_stock_bars", 0))
+	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
+	lines.append("  камень     %s" % _num_text(status, "sc_stone", 0))
+	lines.append("  дерево     %s" % _num_text(status, "sc_wood", 0))
+	lines.append("")
+	lines.append("T — торговля, Esc закрыть.")
+	return "\n".join(lines)
+
+
 func _text_minimap(status: Dictionary) -> String:
 	var slice: int = _slice_of(status)
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
@@ -682,6 +706,7 @@ func _text_help() -> String:
 	lines.append("Y          легенды")
 	lines.append("M          мини-карта")
 	lines.append("N          журнал")
+	lines.append("T          торговля")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)
