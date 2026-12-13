@@ -1,0 +1,21 @@
+id: M26-SAVE-03
+owner: integrator
+milestone: M26
+title: "Save v6: браки и дети"
+goal: "Sidecar v6 сохраняет браки (индексы жителей) и детей (возраст/родители), после load семьи восстанавливаются; v1–v5 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M22-INT-01", "M21-SAVE-02"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v6 сохраняет браки (a/b индексы) и детей (id/родители/age_days)"
+  - "после load sc_families/sc_children/sc_births соответствуют сохранённым"
+  - "v1–v5 читаются, семьи пустые/пересозданы"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
