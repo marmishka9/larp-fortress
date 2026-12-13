@@ -217,3 +217,25 @@ WIP: один агент — одна задача. Батч — не больш
 | M9-GAS-02 | Газ: диффузия и вентиляция | done | merge-wave | `src/world/gas/**<br>tests/world/gas/**` |
 | M9-PRESSURE-02 | Давление: выравнивание и пробоины | done | merge-wave | `src/world/pressure/**<br>tests/world/pressure/**` |
 | M9-RADIATION-02 | Радиация: дозы и защита | done | merge-wave | `src/world/radiation/**<br>tests/world/radiation/**` |
+
+## M12–M20 — DF-интерфейс и игровой цикл (2026-12-14)
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M12-UI-01 | DF-интерфейс: карта/меню/лог/курсор | done | m12-ui | `godot/ui/**` |
+| M12-MAIN-01 | Тайлы/курсор/DF-глифы/окно | done | m12-ui | `src/main.cpp`, `godot/main.tscn`, `godot/project.godot` |
+| M13-INT-01 | Погода и события колонии | done | m13 | `src/main.cpp` |
+| M13-UI-01 | Погода/петиции в UI, F1/F2 | done | m13 | `godot/ui/**` |
+| M13-CONTENT-01 | Локализация событий/погоды | done | m13 | `locales/**` |
+| M14-INT-01 | Назначения прямоугольником | done | m14 | `src/main.cpp` |
+| M14-UI-01 | Режимы 1/2/3/4 и драг | done | m14 | `godot/ui/**` |
+| M15-INT-01 | Склад камня/дерева, стена 2 камня | done | m15 | `src/main.cpp` |
+| M15-UI-02 | Запасы в меню | done | m15 | `godot/ui/**` |
+| M16-INT-01 | Добыча на склад, save v4 | done | m16 | `src/main.cpp` |
+| M16-UI-03 | Зум и панорама | done | m16 | `godot/ui/**` |
+| M17-UI-01 | Кликабельное DF-меню | done | m17 | `godot/ui/**` |
+| M18-WORK-01 | Очередь завершений работ | done | m18 | `src/sim/work/**` |
+| M18-UI-02 | Клик по жителю центрирует камеру | done | m18 | `godot/ui/**` |
+| M19-INT-01 | Еда по времени, могилы | done | m19 | `src/main.cpp` |
+| M19-UI-02 | Едят/могилы в UI | done | m19 | `godot/ui/**` |
+| M20-UI-01 | Панель торговли T | in_progress | m20 | `godot/ui/**` |
