@@ -227,6 +227,13 @@ struct Animal {
   Tick cooldown = 0;
 };
 
+// M25-INT-01: цель колонии (население/камень/слитки/семьи/рейд). Текст — для
+// UI, done ставится один раз при первом выполнении и живёт до rebuild/load.
+struct Milestone {
+  std::string text;
+  bool done = false;
+};
+
 // M11-INT-06: рост колонии и последствия потребностей.
 //   * kPopulationCap — жёсткая граница населения (1000), волна не превышает её;
 //   * kMigrantWaveTicks = 600 (30 с при 20 Гц) — витрина ускоряет рост в два
@@ -794,6 +801,9 @@ public:
   // M15-INT-01: склад камня/дерева и стройка.
   void setup_stockpile();
   void stockpile_add(DefId def, std::uint32_t count);
+  // M25-INT-01: цели колонии.
+  void setup_milestones();
+  void evaluate_milestones();
   // M22-INT-01: семьи/дети.
   void setup_family();
   void seed_relations();
@@ -955,6 +965,12 @@ private:
   FamilySystem family_;          // пары/браки/беременности/дети
   Rng family_rng_{kDefaultSeed}; // сид из seed_ в setup_family()
   std::int64_t sc_births_ = 0;   // родов за сессию
+
+  // --- M25-INT-01: цели колонии -------------------------------------------
+  std::vector<Milestone> milestones_;
+  std::int64_t sc_milestones_done_ = 0;
+  bool raid_happened_ = false; // рейд включали хотя бы раз
+  Tick raid_start_tick_ = 0;   // тик включения текущего рейда
 
   // --- M11-INT-07: еда/вода и легенды --------------------------------------
   std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
@@ -1328,6 +1344,66 @@ void NeonDepths::setup_work() {
         }
       }
     }
+  }
+}
+
+// --- M25-INT-01: цели колонии ---------------------------------------------
+
+// Десять целей витрины. Порядок фиксирован: индекс — ключ проверки в
+// evaluate_milestones(), текст уходит в UI как есть.
+void NeonDepths::setup_milestones() {
+  milestones_.clear();
+  milestones_.push_back(Milestone{"Население 10"});
+  milestones_.push_back(Milestone{"Население 50"});
+  milestones_.push_back(Milestone{"Население 100"});
+  milestones_.push_back(Milestone{"Население 500"});
+  milestones_.push_back(Milestone{"Камень 500"});
+  milestones_.push_back(Milestone{"Камень 1000"});
+  milestones_.push_back(Milestone{"Слитки 100"});
+  milestones_.push_back(Milestone{"Слитки 500"});
+  milestones_.push_back(Milestone{"Семьи 5"});
+  milestones_.push_back(Milestone{"Пережить рейд"});
+  sc_milestones_done_ = 0;
+  raid_happened_ = false;
+  raid_start_tick_ = 0;
+  evaluate_milestones();
+}
+
+// Раз в игровые сутки (и сразу после rebuild/load): проверяет цели и один раз
+// фиксирует выполнение — счётчик и строка «цель достигнута» в журнале.
+// Детерминировано: зависит только от состояния колонии и тика.
+void NeonDepths::evaluate_milestones() {
+  std::int64_t living = 0;
+  for (const ResidentVitals& vitals : resident_vitals_) {
+    if (!vitals.dead) {
+      ++living;
+    }
+  }
+  const auto population = static_cast<std::int64_t>(residents_.size());
+  const auto stone = static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId));
+  const auto bars = sc_stock_bars_;
+  const auto families = static_cast<std::int64_t>(family_.married_count());
+  // «Пережить рейд»: рейд включали, с его начала прошло >= 1200 тиков
+  // (игровые сутки), и в колонии есть живые.
+  const bool survived_raid =
+      raid_happened_ && clock_.tick >= raid_start_tick_ + kTicksPerDay && living > 0;
+  const bool checks[10] = {
+      population >= 10, population >= 50, population >= 100, population >= 500, stone >= 500,
+      stone >= 1000,    bars >= 100,      bars >= 500,       families >= 5,     survived_raid,
+  };
+  for (std::size_t i = 0; i < milestones_.size() && i < 10; ++i) {
+    if (milestones_[i].done || !checks[i]) {
+      continue;
+    }
+    milestones_[i].done = true;
+    ++sc_milestones_done_;
+    const std::string line = "[neon-depths] цель достигнута: " + milestones_[i].text;
+    event_log_.push_back(line);
+    if (event_log_.size() > 5) {
+      event_log_.erase(event_log_.begin());
+    }
+    godot::UtilityFunctions::print(to_godot_string(line));
+    set_io_message(line);
   }
 }
 
@@ -1738,6 +1814,8 @@ void NeonDepths::reset_extra_systems() {
   sc_graves_ = 0;
   // M22-INT-01: граф отношений и семьи — заново (worker_ids_ уже созданы).
   setup_family();
+  // M25-INT-01: цели создаются заново и проверяются на стартовом состоянии.
+  setup_milestones();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2140,6 +2218,8 @@ void NeonDepths::advance_clock() {
     sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase + fed_pop);
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
+    // M25-INT-01: раз в сутки проверяем цели колонии.
+    evaluate_milestones();
     // M22-INT-01: раз в день — пары по взаимному мнению, затем беременность/
     // роды/взросление. События пишем в журнал (виден в UI/статусе).
     {
@@ -3171,6 +3251,11 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
 
 void NeonDepths::toggle_raid() {
   raid_active_ = !raid_active_;
+  if (raid_active_) {
+    // M25-INT-01: цель «Пережить рейд» считается от начала текущего рейда.
+    raid_happened_ = true;
+    raid_start_tick_ = clock_.tick;
+  }
   set_io_message(raid_active_ ? "raid started" : "raid cancelled");
 }
 
@@ -3333,6 +3418,17 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_families"] = static_cast<std::int64_t>(family_.married_count());
   status["sc_children"] = static_cast<std::int64_t>(family_.child_count());
   status["sc_births"] = sc_births_;
+
+  // --- M25-INT-01: цели колонии -------------------------------------------
+  godot::Array milestone_text;
+  godot::Array milestone_done;
+  for (const Milestone& milestone : milestones_) {
+    milestone_text.push_back(to_godot_string(milestone.text));
+    milestone_done.push_back(milestone.done);
+  }
+  status["milestone_text"] = milestone_text;
+  status["milestone_done"] = milestone_done;
+  status["sc_milestones_done"] = sc_milestones_done_;
 
   godot::Array positions;
   for (const Resident& resident : residents_) {
@@ -3661,6 +3757,8 @@ bool NeonDepths::load(godot::String path) {
     setup_weather();
     // M22-INT-01: семьи/отношения не сериализуются — граф и пары заново.
     setup_family();
+    // M25-INT-01: цели не в sidecar — создаём заново по загруженному состоянию.
+    setup_milestones();
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();

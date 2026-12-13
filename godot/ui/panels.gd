@@ -19,6 +19,7 @@ const RULE := "------------------------------"
 const MAX_RESIDENTS_LINES := 14
 const MAX_HISTORY_LINES := 5
 const MAX_LEGEND_LINES := 5
+const MAX_MILESTONE_LINES := 24
 ## Журнал: длина io-строки в глифах; более длинный путь сохранения обрезается.
 const IO_MAX_CHARS := 34
 ## Мини-карта: сетка в глифах и масштаб (мировых тайлов на глиф). Срез z
@@ -39,7 +40,7 @@ const POWER_KEYS := [
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
 ## "chronicle", "production", "colony", "legends", "minimap", "journal",
-## "trade" или "help".
+## "trade", "milestones" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -133,6 +134,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_T:
 		toggle("trade")
+		return true
+	if code == KEY_O:
+		toggle("milestones")
 		return true
 	return false
 
@@ -330,6 +334,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_journal(data)
 	elif active == "trade":
 		text = _text_trade(data)
+	elif active == "milestones":
+		text = _text_milestones(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -565,6 +571,50 @@ func _text_trade(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+## Панель O: цели колонии [x]/[ ] и число выполненных.
+func _text_milestones(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ЦЕЛИ [O] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("выполнено  %s" % _num_text(status, "sc_milestones_done", 0))
+	lines.append("")
+	var texts_value: Variant = status.get("milestone_text", null)
+	if not (texts_value is Array):
+		lines.append("  %s (нет данных)" % DASH)
+		return "\n".join(lines)
+	var texts: Array = texts_value
+	if texts.is_empty():
+		lines.append("  целей нет")
+		return "\n".join(lines)
+	var done_value: Variant = status.get("milestone_done", null)
+	var done: Array = []
+	if done_value is Array:
+		done = done_value
+	var shown: int = mini(texts.size(), MAX_MILESTONE_LINES)
+	for index in shown:
+		var mark := "[ ]"
+		if index < done.size() and _truthy(done[index]):
+			mark = "[x]"
+		lines.append("  %s %s" % [mark, _recent_text(texts[index])])
+	if texts.size() > shown:
+		lines.append("  … ещё %d" % (texts.size() - shown))
+	return "\n".join(lines)
+
+
+func _truthy(value: Variant) -> bool:
+	if value == null:
+		return false
+	var kind := typeof(value)
+	if kind == TYPE_BOOL:
+		return bool(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT:
+		return int(value) != 0
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value).to_lower()
+		return text == "1" or text == "true" or text == "yes" or text == "done"
+	return false
+
+
 func _text_minimap(status: Dictionary) -> String:
 	var slice: int = _slice_of(status)
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
@@ -712,6 +762,7 @@ func _text_help() -> String:
 	lines.append("M          мини-карта")
 	lines.append("N          журнал")
 	lines.append("T          торговля")
+	lines.append("O          цели")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)

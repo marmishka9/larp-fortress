@@ -1201,6 +1201,8 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("M", "карта", "N", "журнал"))
 	click_rows[lines.size()] = ["panel:trade", "panel:help"]
 	lines.append(_menu_line("T", "торговля", "?", "помощь"))
+	click_rows[lines.size()] = ["panel:milestones"]
+	lines.append(_menu_line("O", "цели", "", ""))
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
 	click_rows[lines.size()] = ["pause", "speed_up"]
@@ -1269,11 +1271,8 @@ func _refresh_right_menu() -> void:
 	else:
 		lines.append("[color=#%s]нет событий[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]z-level[/color] [color=#%s]%d/%d[/color]" % [
-		DF_LCYAN, DF_WHITE, slice_z, world_z,
-	])
-	lines.append("[color=#%s]популяция[/color] [color=#%s]%d[/color]" % [
-		DF_LCYAN, DF_WHITE, population,
+	lines.append("[color=#%s]z[/color] [color=#%s]%d/%d[/color] · [color=#%s]поп.[/color] [color=#%s]%d[/color]" % [
+		DF_LCYAN, DF_WHITE, slice_z, world_z, DF_LCYAN, DF_WHITE, population,
 	])
 	_menu_click_rows = click_rows
 	var text := "\n".join(lines)
