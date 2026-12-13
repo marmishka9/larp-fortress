@@ -271,6 +271,11 @@ constexpr int kDesignationDig = 0;
 constexpr int kDesignationChop = 1;
 constexpr int kDesignationBuild = 2;
 constexpr int kDesignationRemove = 3;
+// M23-INT-01: остальные постройки — дверь/пол/лестница (по 1 камню).
+constexpr int kDesignationDoor = 4;
+constexpr int kDesignationFloor = 5;
+constexpr int kDesignationRamp = 6;
+constexpr std::uint16_t kBuildVariantStoneCost = 1;
 
 // M15-INT-01: склад камня/дерева и стоимость стены.
 //   * DefId заданы константами витрины: 1 — камень, 2 — дерево (реестр def
@@ -3003,6 +3008,16 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
     info["desc"] = to_godot_string(site_material_label(tile.material));
     return info;
   }
+  if (tile.type == kTileTypeDoor) {
+    info["kind"] = to_godot_string("door");
+    info["desc"] = to_godot_string("дверь");
+    return info;
+  }
+  if (tile.type == kTileTypeRamp) {
+    info["kind"] = to_godot_string("ramp");
+    info["desc"] = to_godot_string("лестница");
+    return info;
+  }
   if (tile.type == kTileTypeWall) {
     info["kind"] = to_godot_string("wall");
     info["desc"] = to_godot_string(site_material_label(tile.material));
@@ -3013,6 +3028,8 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
     if (z == site_surface_z(params_) &&
         tile.material == static_cast<std::uint16_t>(SiteMaterial::Soil)) {
       info["desc"] = to_godot_string("трава");
+    } else if (tile.material == 0) {
+      info["desc"] = to_godot_string("пол"); // построенный пол без материала
     } else {
       info["desc"] = to_godot_string(site_material_label(tile.material));
     }
@@ -3046,7 +3063,7 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
     set_io_message("designate: demo not started");
     return 0;
   }
-  if (kind < kDesignationDig || kind > kDesignationRemove) {
+  if (kind < kDesignationDig || kind > kDesignationRamp) {
     set_io_message("designate: bad kind " + std::to_string(kind));
     return 0;
   }
@@ -3068,12 +3085,25 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   const int min_y = std::clamp(raw_min_y, 0, static_cast<int>(world_.size.y) - 1);
   const int max_y = std::clamp(raw_max_y, 0, static_cast<int>(world_.size.y) - 1);
 
-  // M15-INT-01: стена стоит 2 камня (item 1), снос возвращает те же 2 камня.
+  // M15-INT-01/M23-INT-01: стена — 2 камня, дверь/пол/лестница — 1 камень;
+  // снос возвращает материалы по спецификации (2 камня, как и раньше).
   work::BuildSpec build_spec;
   if (kind == kDesignationBuild) {
     build_spec.tile_type = kTileTypeWall;
     build_spec.item = kStoneDefId;
     build_spec.item_count = kBuildWallStoneCost;
+  } else if (kind == kDesignationDoor) {
+    build_spec.tile_type = kTileTypeDoor;
+    build_spec.item = kStoneDefId;
+    build_spec.item_count = kBuildVariantStoneCost;
+  } else if (kind == kDesignationFloor) {
+    build_spec.tile_type = kTileTypeFloor;
+    build_spec.item = kStoneDefId;
+    build_spec.item_count = kBuildVariantStoneCost;
+  } else if (kind == kDesignationRamp) {
+    build_spec.tile_type = kTileTypeRamp;
+    build_spec.item = kStoneDefId;
+    build_spec.item_count = kBuildVariantStoneCost;
   } else if (kind == kDesignationRemove) {
     build_spec.item = kStoneDefId;
     build_spec.item_count = kBuildWallStoneCost;
@@ -3095,6 +3125,9 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
         job = work_->add_chop(pos);
         break;
       case kDesignationBuild:
+      case kDesignationDoor:
+      case kDesignationFloor:
+      case kDesignationRamp:
         job = work_->add_build(pos, build_spec);
         break;
       case kDesignationRemove:
@@ -3116,6 +3149,12 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
     kind_name = "build";
   } else if (kind == kDesignationRemove) {
     kind_name = "remove";
+  } else if (kind == kDesignationDoor) {
+    kind_name = "door";
+  } else if (kind == kDesignationFloor) {
+    kind_name = "floor";
+  } else if (kind == kDesignationRamp) {
+    kind_name = "ramp";
   }
   std::string message = "designate ";
   message += kind_name;
@@ -4159,6 +4198,16 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
       glyph.fg = static_cast<std::uint8_t>(
           base.material == static_cast<std::uint16_t>(SiteMaterial::Coal) ? DfColor::Brown
                                                                           : DfColor::Yellow);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (base.type == kTileTypeDoor) {
+      glyph.glyph = '+'; // дверь (M23-INT-01)
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Brown);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (base.type == kTileTypeRamp) {
+      glyph.glyph = '>'; // лестница/пандус
+      glyph.fg = static_cast<std::uint8_t>(DfColor::White);
       glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
       glyph.flags = 0;
     } else if (base.type == kTileTypeWall) {

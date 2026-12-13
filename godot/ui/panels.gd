@@ -694,6 +694,8 @@ func _text_help() -> String:
 	lines.append("R          рейд")
 	lines.append("1 / 2      копать / рубить")
 	lines.append("3 / 4      стена / снести")
+	lines.append("5 / 6      дверь / пол")
+	lines.append("7          лестница")
 	lines.append("0 / Esc    отменить режим")
 	lines.append("драг ЛКМ   прямоугольник")
 	lines.append("F1         принять событие")

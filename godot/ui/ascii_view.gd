@@ -460,6 +460,12 @@ func _designation_name(kind: String) -> String:
 			return "строить"
 		"remove":
 			return "сносить"
+		"door":
+			return "дверь"
+		"floor":
+			return "пол"
+		"stair":
+			return "лестница"
 	return "выкл"
 
 
@@ -473,6 +479,12 @@ func _designation_hex(kind: String) -> String:
 			return DF_YELLOW
 		"remove":
 			return DF_LRED
+		"door":
+			return DF_LBLUE
+		"floor":
+			return DF_BROWN
+		"stair":
+			return DF_LMAGENTA
 	return DF_DGRAY
 
 
@@ -486,6 +498,12 @@ func _designation_color(kind: String) -> Color:
 			return Color(1.0, 1.0, 0.333)
 		"remove":
 			return Color(1.0, 0.333, 0.333)
+		"door":
+			return Color(0.333, 0.333, 1.0)
+		"floor":
+			return Color(0.667, 0.333, 0.0)
+		"stair":
+			return Color(1.0, 0.333, 1.0)
 	return Color(0.667, 0.667, 0.667)
 
 
@@ -653,6 +671,12 @@ func _input(event: InputEvent) -> void:
 			_set_designation("build")
 		KEY_4:
 			_set_designation("remove")
+		KEY_5:
+			_set_designation("door")
+		KEY_6:
+			_set_designation("floor")
+		KEY_7:
+			_set_designation("stair")
 		KEY_0:
 			_set_designation("")
 		KEY_ESCAPE:
@@ -938,7 +962,8 @@ func _designate_rect(x0: int, y0: int, x1: int, y1: int, kind: String) -> void:
 	_sim.designate_rect(x0, y0, x1, y1, slice_z, _designation_index(kind))
 
 
-## C++ DesignationKind: Dig=0, Chop=1, Build=2, Remove=3.
+## C++ DesignationKind: Dig=0, Chop=1, Build=2, Remove=3, Door=4, Floor=5,
+## Stair=6 (C++ kDesignationRamp; в UI подпись «лестница»).
 func _designation_index(kind: String) -> int:
 	match kind:
 		"dig":
@@ -949,6 +974,12 @@ func _designation_index(kind: String) -> int:
 			return 2
 		"remove":
 			return 3
+		"door":
+			return 4
+		"floor":
+			return 5
+		"stair":
+			return 6
 	return 0
 
 
@@ -1187,11 +1218,12 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("1", "копать", "2", "рубить"))
 	click_rows[lines.size()] = ["design:build", "design:remove"]
 	lines.append(_menu_line("3", "стена", "4", "снести"))
-	lines.append("[color=#%s]стена: 2 камня[/color]" % DF_GRAY)
-	click_rows[lines.size()] = ["design:off"]
-	lines.append(_menu_line("0/Esc", "отмена", "", ""))
-	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color]" % [
-		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode),
+	click_rows[lines.size()] = ["design:door", "design:floor"]
+	lines.append(_menu_line("5", "дверь", "6", "пол"))
+	click_rows[lines.size()] = ["design:stair", "design:off"]
+	lines.append(_menu_line("7", "лестница", "0/Esc", "отмена"))
+	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color] [color=#%s]· стена: 2 камня[/color]" % [
+		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode), DF_DGRAY,
 	])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]СОСТОЯНИЕ[/color]" % DF_YELLOW)
