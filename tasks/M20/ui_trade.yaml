@@ -1,0 +1,20 @@
+id: M20-UI-01
+owner: coder
+milestone: M20
+title: "UI: панель торговли T"
+goal: "Панель T: караваны, контракты, дни торговли, слитки/запасы; горячая клавиша и кликабельная строка меню."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M17-UI-01", "M15-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "T открывает панель торговли, Esc закрывает"
+  - "показывает trade_caravans/contracts/days, sc_stock_bars, sc_stone/sc_wood"
+  - "кликабельная строка правого меню T работает"
+  - "headless без SCRIPT ERROR, панели не ломаются"
+report: "AGENTS.md §10"
