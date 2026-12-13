@@ -1,0 +1,20 @@
+id: M13-UI-01
+owner: coder
+milestone: M13
+title: "UI: погода и петиции в DF-интерфейсе"
+goal: "Показать погоду/сезон в верхней строке, событие колонии в правом меню/логе и добавить клавиши F1/F2 для принятия/отказа петиции."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M12-UI-01", "M13-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "TopBar показывает погоду/сезон/температуру"
+  - "при event_pending в меню/логе видно событие, людей/еду/важность"
+  - "F1 вызывает resolve_colony_event(true), F2 — false; Esc не ломается"
+  - "headless без SCRIPT ERROR, 11 панелей smoke OK"
+report: "AGENTS.md §10"

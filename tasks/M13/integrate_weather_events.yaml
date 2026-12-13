@@ -1,0 +1,25 @@
+id: M13-INT-01
+owner: integrator
+milestone: M13
+title: "Витрина: погода и события колонии (петиции)"
+goal: "Подключить WeatherSystem и EventGenerator к main: погода в статусе/UI, ежедневные события, петиции с Accept/Decline, применение дельт к населению/еде и запись в лог."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/economy.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M11-INT-07", "M8-EVENTS-01", "M9-WEATHER-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "погода тикает от seed/времени, ключи weather/weather_temp_dk/weather_wind_x/y/weather_precip"
+  - "раз в игровые сутки EventGenerator.poll(day) может выдать событие; оно видно в статусе"
+  - "resolve_colony_event(accept) применяет population/food/reputation дельты и очищает pending"
+  - "петиция о приёме добавляет мигрантов, отказ — нет; еда тратится"
+  - "CMake линкует sim_colony_events; headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
