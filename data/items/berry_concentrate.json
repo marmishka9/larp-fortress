@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:berry_concentrate",
+  "name_key": "item.berry_concentrate",
+  "desc_key": "item.berry_concentrate.desc",
+  "category": "food",
+  "mass_kg": 0.3,
+  "volume_l": 0.25,
+  "stack_max": 20,
+  "tags": ["tag:food", "tag:plant", "tag:preserved"],
+  "food": {
+    "calories_kcal": 300,
+    "water_ml": 40,
+    "spoilage_s": 5184000
+  }
+}

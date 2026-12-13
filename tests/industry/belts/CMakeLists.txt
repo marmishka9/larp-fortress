@@ -1,11 +1,12 @@
-# tests/industry/belts — тесты задачи M6-BELT-01 (зона tests/industry/belts/**).
+# tests/industry/belts — тесты задач M6-BELT-01 (ленты/вставки) и M6-BELT-02
+# (маршруты: фильтры, приоритеты, split/merge). Зона: tests/industry/belts/**.
 #
 # Цель industry_belts_tests собирается отдельно и регистрируется в CTest как
 # `industry_belts`, чтобы `ctest -R industry_belts` запускал именно эту зону.
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(industry_belts_tests test_belts.cpp)
+add_executable(industry_belts_tests test_belts.cpp test_routing.cpp)
 
 # belts.hpp — приватный заголовок зоны (публичный API контракта — только
 # include/contracts/**), поэтому путь добавляется явно.

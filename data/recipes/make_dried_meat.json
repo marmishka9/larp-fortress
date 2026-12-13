@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_dried_meat",
+  "name_key": "recipe.make_dried_meat",
+  "desc_key": "recipe.make_dried_meat.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:meat", "count": 2 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:dried_meat", "count": 3 }
+  ],
+  "heat_required_k": 333,
+  "work_seconds": 1800,
+  "power_w": 150,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

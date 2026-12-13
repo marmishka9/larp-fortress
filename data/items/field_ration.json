@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:field_ration",
+  "name_key": "item.field_ration",
+  "desc_key": "item.field_ration.desc",
+  "category": "food",
+  "mass_kg": 0.55,
+  "volume_l": 0.6,
+  "stack_max": 10,
+  "tags": ["tag:food", "tag:preserved", "tag:ration"],
+  "food": {
+    "calories_kcal": 900,
+    "water_ml": 60,
+    "spoilage_s": 10368000
+  }
+}

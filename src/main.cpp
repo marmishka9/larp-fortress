@@ -43,6 +43,14 @@
 // и sc_* счётчики сохраняются, история и караваны пересоздаются от seed (у их
 // систем нет публичного serialize), формат мира не менялся. v1 читается.
 //
+// M11-INT-05: в витрине появилась дикая фауна — 4 оленя, 2 кабана и 3 волка
+// на проходимых тайлах поверхности (детерминированно от seed). Травоядные
+// блуждают и убегают от волка/жителя в радиусе 5, волки идут к ближайшему
+// живому жителю в радиусе 12 и на дистанции <= 1 кусают через
+// health_system_.apply_damage (WoundType::Bite, cooldown 100 тиков), поэтому
+// укусы видны в sc_wounded/sc_animal_attacks и лечатся медиком. Животные не
+// входят в sidecar: после load они пересоздаются от seed (формат не менялся).
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -173,6 +181,33 @@ constexpr std::uint32_t kDemoStateMaxWounds = 4096;
 constexpr std::uint32_t kDemoStateMaxConditions = 4096;
 constexpr std::uint32_t kDemoStateMaxParts = 1024;
 
+// M11-INT-05: дикая фауна витрины.
+//   * виды: 0 deer, 1 boar, 2 wolf (числа входят в статус);
+//   * шаг — раз в kAnimalStepTicks тиков (с детерминированным сдвигом по
+//     индексу), волк видит жителя на 12 тайлов, добыча бежит от угрозы на 5;
+//   * укус — WoundType::Bite, 25 Дж, penetration 0.3, кулдаун 100 тиков;
+//   * животные в sidecar не входят и после load пересоздаются от seed.
+constexpr std::uint8_t kSpeciesDeer = 0;
+constexpr std::uint8_t kSpeciesBoar = 1;
+constexpr std::uint8_t kSpeciesWolf = 2;
+constexpr std::size_t kDeerCount = 4;
+constexpr std::size_t kBoarCount = 2;
+constexpr std::size_t kWolfCount = 3;
+constexpr Tick kAnimalStepTicks = 4;
+constexpr int kWolfSightTiles = 12;
+constexpr int kPreyFleeTiles = 5;
+constexpr Tick kAnimalBiteCooldownTicks = 100;
+constexpr float kAnimalBiteEnergyJ = 25.0f;
+constexpr float kAnimalBitePenetration = 0.3f;
+
+// Один зверь витрины: позиция в тайлах, вид, флаг жизни и тик готовности укуса.
+struct Animal {
+  Vec3i pos{};
+  std::uint8_t species = kSpeciesDeer;
+  bool alive = true;
+  Tick cooldown = 0;
+};
+
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
 struct Resident {
@@ -280,6 +315,39 @@ bool has_open_wound(const Health& health, float closed_size) noexcept {
     }
   }
   return false;
+}
+
+// Проходимый тайл для зверя: пол/пустота и нет жидкости. Та же проверка, что у
+// жителей (step_residents), поэтому животные не ходят в стены и в воду.
+bool animal_tile_walkable(const World& world, Vec3i pos) noexcept {
+  if (!world.in_bounds(pos)) {
+    return false;
+  }
+  const Tile& tile = world.at(pos);
+  if (tile.liquid != 0 && tile.liquid_level > 0) {
+    return false;
+  }
+  return tile.type == kTileTypeFloor || tile.type == kTileTypeEmpty;
+}
+
+// Детерминированный шум для расстановки/блуждания (splitmix-финализатор).
+std::uint64_t animal_noise(std::uint64_t seed, std::uint64_t index) noexcept {
+  std::uint64_t value = seed + index * 0x9E3779B97F4A7C15ull;
+  value ^= value >> 30u;
+  value *= 0xBF58476D1CE4E5B9ull;
+  value ^= value >> 27u;
+  value *= 0x94D049BB133111EBull;
+  value ^= value >> 31u;
+  return value;
+}
+
+// Расстояние по Чебышёву в тайлах (диагональ = 1 шаг).
+int chebyshev_distance(Vec3i a, Vec3i b) noexcept {
+  const int dx = a.x > b.x ? static_cast<int>(a.x) - static_cast<int>(b.x)
+                           : static_cast<int>(b.x) - static_cast<int>(a.x);
+  const int dy = a.y > b.y ? static_cast<int>(a.y) - static_cast<int>(b.y)
+                           : static_cast<int>(b.y) - static_cast<int>(a.y);
+  return dx > dy ? dx : dy;
 }
 
 const char* death_cause_name(body::DeathCause cause) noexcept {
@@ -501,6 +569,10 @@ private:
   // M11-INT-04: приёмник ленты (плавильня) и sidecar v2.
   void sink_belt_output();
   void smelt_step();
+  // M11-INT-05: дикая фауна, охота и укусы.
+  void place_animals();
+  void step_animals();
+  void animal_bite(Animal& animal, std::size_t resident);
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -565,6 +637,10 @@ private:
   // решает, сбрасывать ли новые поля (v1) или восстановить их (v2).
   std::uint32_t loaded_state_version_ = 0;
   std::uint32_t loaded_trade_days_ = 0; // trade_days_ из v2 до setup_trade()
+
+  // --- M11-INT-05: дикая фауна --------------------------------------------
+  std::vector<Animal> animals_;        // 4 оленя, 2 кабана, 3 волка
+  std::int64_t sc_animal_attacks_ = 0; // успешные укусы за сессию
 };
 
 void NeonDepths::_bind_methods() {
@@ -662,6 +738,30 @@ void NeonDepths::start_demo(std::int64_t seed) {
   industry_line += ", belt_unit_slot=";
   industry_line += std::to_string(kBeltSegmentLength);
   godot::UtilityFunctions::print(to_godot_string(industry_line));
+
+  // M11-INT-05: сводка фауны (видна в headless-логе без UI).
+  std::int64_t deer = 0;
+  std::int64_t boar = 0;
+  std::int64_t wolves = 0;
+  for (const Animal& animal : animals_) {
+    if (!animal.alive) {
+      continue;
+    }
+    if (animal.species == kSpeciesWolf) {
+      ++wolves;
+    } else if (animal.species == kSpeciesBoar) {
+      ++boar;
+    } else {
+      ++deer;
+    }
+  }
+  std::string fauna_line = "[neon-depths] fauna: animals=";
+  fauna_line += std::to_string(deer + boar + wolves);
+  fauna_line += ", deer=" + std::to_string(deer);
+  fauna_line += ", boar=" + std::to_string(boar);
+  fauna_line += ", wolf=" + std::to_string(wolves);
+  fauna_line += ", attacks=" + std::to_string(sc_animal_attacks_);
+  godot::UtilityFunctions::print(to_godot_string(fauna_line));
 }
 
 void NeonDepths::rebuild_world(std::uint64_t seed) {
@@ -716,6 +816,9 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   // M11-INT-03: энергосеть, добыча и лента строятся от готового мира (тайлы
   // уже нормализованы, но материал/жидкость сохранены — по ним и ищем руду).
   setup_industry();
+  // M11-INT-05: фауна ставится последней — ей нужен готовый мир с тайлами
+  // поверхности (проходимость проверяется по Tile::type/liquid).
+  place_animals();
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - started)
@@ -1441,6 +1544,9 @@ void NeonDepths::advance_clock() {
   }
   step_residents();
   step_raiders();
+  // M11-INT-05: звери шагают/кусают до медицинского прохода, чтобы укус в этом
+  // же тике был обработан медиком, а смерть посчитана update_deaths().
+  step_animals();
   // Рейд бьёт до медицинского прохода: рана успевает быть обработана в том же
   // тике, а смерти фиксируются после обоих проходов.
   step_raid_damage();
@@ -1468,6 +1574,258 @@ void NeonDepths::step_raiders() {
       ++pos.y;
     } else if (pos.y > cy) {
       --pos.y;
+    }
+  }
+}
+
+// --- M11-INT-05: дикая фауна -----------------------------------------------
+
+// Девять зверей вокруг центра поверхности: 4 оленя, 2 кабана, 3 волка.
+// Позиция выводится из seed (animal_noise) и проверяется по проходимости;
+// если шумовые попытки не нашли тайл, работает детерминированный обход колец.
+void NeonDepths::place_animals() {
+  animals_.clear();
+  sc_animal_attacks_ = 0;
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
+    return;
+  }
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+
+  const auto spawn = [&](std::uint8_t species, int min_radius, int max_radius) {
+    Vec3i tile{};
+    bool found = false;
+    const std::uint64_t base = static_cast<std::uint64_t>(animals_.size()) * 131u;
+    for (int attempt = 0; attempt < 256 && !found; ++attempt) {
+      const std::uint64_t noise = animal_noise(seed_, base + static_cast<std::uint64_t>(attempt));
+      const int radius =
+          min_radius +
+          static_cast<int>(noise % static_cast<std::uint64_t>(max_radius - min_radius + 1));
+      // 8 направлений без <cmath>: четвёрка осей и четвёрка диагоналей.
+      const int dir_x[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+      const int dir_y[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+      const int dir = static_cast<int>((noise >> 32u) % 8u);
+      const int jitter_x = static_cast<int>((noise >> 16u) % 5u) - 2;
+      const int jitter_y = static_cast<int>((noise >> 20u) % 5u) - 2;
+      const Vec3i candidate{
+          static_cast<std::int16_t>(std::clamp(cx + dir_x[dir] * radius + jitter_x, 0,
+                                               static_cast<int>(world_.size.x) - 1)),
+          static_cast<std::int16_t>(std::clamp(cy + dir_y[dir] * radius + jitter_y, 0,
+                                               static_cast<int>(world_.size.y) - 1)),
+          static_cast<std::int16_t>(surface)};
+      if (animal_tile_walkable(world_, candidate)) {
+        tile = candidate;
+        found = true;
+      }
+    }
+    if (!found) {
+      // Запасной путь: кольца вокруг центра, детерминированно.
+      for (int ring = 1; ring <= 40 && !found; ++ring) {
+        for (int dy = -ring; dy <= ring && !found; ++dy) {
+          for (int dx = -ring; dx <= ring && !found; ++dx) {
+            if (dx * dx + dy * dy > ring * ring) {
+              continue;
+            }
+            const Vec3i candidate{static_cast<std::int16_t>(
+                                      std::clamp(cx + dx, 0, static_cast<int>(world_.size.x) - 1)),
+                                  static_cast<std::int16_t>(
+                                      std::clamp(cy + dy, 0, static_cast<int>(world_.size.y) - 1)),
+                                  static_cast<std::int16_t>(surface)};
+            if (animal_tile_walkable(world_, candidate)) {
+              tile = candidate;
+              found = true;
+            }
+          }
+        }
+      }
+    }
+    if (!found) {
+      tile = Vec3i{static_cast<std::int16_t>(cx), static_cast<std::int16_t>(cy),
+                   static_cast<std::int16_t>(surface)};
+    }
+    Animal animal;
+    animal.pos = tile;
+    animal.species = species;
+    animal.alive = true;
+    animal.cooldown = 0;
+    animals_.push_back(animal);
+  };
+
+  for (std::size_t i = 0; i < kDeerCount; ++i) {
+    spawn(kSpeciesDeer, 8, 20);
+  }
+  for (std::size_t i = 0; i < kBoarCount; ++i) {
+    spawn(kSpeciesBoar, 6, 16);
+  }
+  for (std::size_t i = 0; i < kWolfCount; ++i) {
+    // Волки стартуют в пределах видимости (kWolfSightTiles = 12 от жителей,
+    // которые держатся центра), иначе они бы просто блуждали и не охотились.
+    spawn(kSpeciesWolf, 7, 11);
+  }
+}
+
+// Укус волка: тот же путь, что у рейда, — DamageEvent через body::HealthSystem.
+// Успех считается только при applied, кулдаун взводится на 100 тиков.
+void NeonDepths::animal_bite(Animal& animal, std::size_t resident) {
+  if (animal.cooldown > clock_.tick || resident >= resident_vitals_.size()) {
+    return;
+  }
+  ResidentVitals& vitals = resident_vitals_[resident];
+  if (vitals.dead) {
+    return;
+  }
+  const BodyPartId bite_parts[4] = {3, 4, 7, 8};
+  DamageEvent event;
+  event.target = kNoEntity;
+  event.part = bite_parts[(clock_.tick / kAnimalBiteCooldownTicks + resident) % 4u];
+  event.type = WoundType::Bite;
+  event.energy_j = kAnimalBiteEnergyJ;
+  event.penetration = kAnimalBitePenetration;
+  event.from = animal.pos;
+  event.tissue_layer = kNoTissueLayer; // слой выводит сама health-система
+  const body::DamageOutcome outcome =
+      health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+  if (outcome.applied) {
+    ++sc_animal_attacks_;
+    animal.cooldown = clock_.tick + kAnimalBiteCooldownTicks;
+  }
+}
+
+// Шаг фауны раз в kAnimalStepTicks тиков (со сдвигом по индексу, чтобы звери не
+// шагали синхронно). Волк идёт к ближайшему живому жителю и кусает на
+// дистанции <= 1; олень/кабан убегают от ближайшей угрозы (волк или житель) в
+// радиусе kPreyFleeTiles, иначе блуждают. В стены/воду звери не заходят.
+void NeonDepths::step_animals() {
+  if (animals_.empty()) {
+    return;
+  }
+  const auto nearest_resident = [&](Vec3i from, int max_distance) {
+    std::size_t best = resident_vitals_.size();
+    int best_distance = max_distance + 1;
+    for (std::size_t j = 0; j < residents_.size() && j < resident_vitals_.size(); ++j) {
+      if (resident_vitals_[j].dead) {
+        continue;
+      }
+      const int distance = chebyshev_distance(from, residents_[j].pos);
+      if (distance < best_distance) {
+        best_distance = distance;
+        best = j;
+      }
+    }
+    return best;
+  };
+  const auto nearest_wolf = [&](Vec3i from, int max_distance) {
+    std::size_t best = animals_.size();
+    int best_distance = max_distance + 1;
+    for (std::size_t j = 0; j < animals_.size(); ++j) {
+      if (!animals_[j].alive || animals_[j].species != kSpeciesWolf) {
+        continue;
+      }
+      const int distance = chebyshev_distance(from, animals_[j].pos);
+      if (distance < best_distance) {
+        best_distance = distance;
+        best = j;
+      }
+    }
+    return best;
+  };
+
+  for (std::size_t i = 0; i < animals_.size(); ++i) {
+    Animal& animal = animals_[i];
+    if (!animal.alive || (clock_.tick + static_cast<Tick>(i)) % kAnimalStepTicks != 0u) {
+      continue;
+    }
+    Vec3i next = animal.pos;
+    bool moved = false;
+
+    if (animal.species == kSpeciesWolf) {
+      const std::size_t target = nearest_resident(animal.pos, kWolfSightTiles);
+      if (target != resident_vitals_.size()) {
+        const Vec3i target_pos = residents_[target].pos;
+        const int distance = chebyshev_distance(animal.pos, target_pos);
+        if (distance <= 1) {
+          animal_bite(animal, target); // стоим и кусаем, не толкаемся
+          continue;
+        }
+        const int dx = static_cast<int>(target_pos.x) - static_cast<int>(animal.pos.x);
+        const int dy = static_cast<int>(target_pos.y) - static_cast<int>(animal.pos.y);
+        if (dx > 0) {
+          next.x = static_cast<std::int16_t>(next.x + 1);
+        } else if (dx < 0) {
+          next.x = static_cast<std::int16_t>(next.x - 1);
+        }
+        if (dy > 0) {
+          next.y = static_cast<std::int16_t>(next.y + 1);
+        } else if (dy < 0) {
+          next.y = static_cast<std::int16_t>(next.y - 1);
+        }
+        moved = true;
+      } else {
+        // Жителей рядом нет — волк блуждает как добыча.
+        const std::uint64_t noise = animal_noise(clock_.tick / kAnimalStepTicks + 17u, i);
+        const int directions[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        const int dir = static_cast<int>(noise % 4u);
+        next.x = static_cast<std::int16_t>(next.x + directions[dir][0]);
+        next.y = static_cast<std::int16_t>(next.y + directions[dir][1]);
+        moved = true;
+      }
+    } else {
+      // Добыча: ближайшая угроза — волк или житель в радиусе kPreyFleeTiles.
+      const std::size_t wolf = nearest_wolf(animal.pos, kPreyFleeTiles);
+      const std::size_t human = nearest_resident(animal.pos, kPreyFleeTiles);
+      Vec3i threat{};
+      bool has_threat = false;
+      if (wolf != animals_.size()) {
+        threat = animals_[wolf].pos;
+        has_threat = true;
+      }
+      if (human != resident_vitals_.size()) {
+        const Vec3i human_pos = residents_[human].pos;
+        if (!has_threat ||
+            chebyshev_distance(animal.pos, human_pos) < chebyshev_distance(animal.pos, threat)) {
+          threat = human_pos;
+          has_threat = true;
+        }
+      }
+      if (has_threat) {
+        // Убегаем: шаг по каждой оси от угрозы.
+        if (threat.x > animal.pos.x && next.x > 0) {
+          --next.x;
+        } else if (threat.x < animal.pos.x && next.x + 1 < world_.size.x) {
+          ++next.x;
+        }
+        if (threat.y > animal.pos.y && next.y > 0) {
+          --next.y;
+        } else if (threat.y < animal.pos.y && next.y + 1 < world_.size.y) {
+          ++next.y;
+        }
+        moved = true;
+      } else {
+        const std::uint64_t noise = animal_noise(clock_.tick / kAnimalStepTicks, i);
+        const int directions[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+        const int dir = static_cast<int>(noise % 4u);
+        next.x = static_cast<std::int16_t>(next.x + directions[dir][0]);
+        next.y = static_cast<std::int16_t>(next.y + directions[dir][1]);
+        moved = true;
+      }
+    }
+
+    if (!moved || (next.x == animal.pos.x && next.y == animal.pos.y)) {
+      continue;
+    }
+    // Диагональ может быть занята (стена/вода): пробуем по одной оси, иначе
+    // зверь остаётся на месте. Это же спасает волка от «залипания» у стены.
+    const Vec3i candidates[3] = {next, Vec3i{next.x, animal.pos.y, animal.pos.z},
+                                 Vec3i{animal.pos.x, next.y, animal.pos.z}};
+    for (const Vec3i& candidate : candidates) {
+      if (candidate.x == animal.pos.x && candidate.y == animal.pos.y) {
+        continue;
+      }
+      if (animal_tile_walkable(world_, candidate)) {
+        animal.pos = candidate;
+        break;
+      }
     }
   }
 }
@@ -1755,10 +2113,27 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_smelt_waste"] = sc_smelt_waste_;
   status["sc_smelters"] = sc_smelters_;
 
+  // --- M11-INT-05: дикая фауна --------------------------------------------
+  std::int64_t living_animals = 0;
+  std::int64_t living_wolves = 0;
+  for (const Animal& animal : animals_) {
+    if (!animal.alive) {
+      continue;
+    }
+    ++living_animals;
+    if (animal.species == kSpeciesWolf) {
+      ++living_wolves;
+    }
+  }
+  status["sc_animals"] = living_animals;
+  status["sc_wolves"] = living_wolves;
+  status["sc_animal_attacks"] = sc_animal_attacks_;
+
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
-      "L lamp C crate = belt & smelt sink | D drill W pump | ? loot ! power X ai | "
-      "V caravan r raider @ you | D dig Space pause +/- speed S/L save [ ] slice arrows pan");
+      "L lamp C crate = belt & smelt sink | D drill W pump | a deer b boar w wolf | "
+      "? loot ! power X ai | V caravan r raider @ you | "
+      "D dig Space pause +/- speed S/L save [ ] slice arrows pan");
   return status;
 }
 
@@ -1822,6 +2197,8 @@ bool NeonDepths::load(godot::String path) {
     reset_extra_systems();
     // M11-INT-03: power/mining/belts тоже пересоздаются от загруженного мира.
     setup_industry();
+    // M11-INT-05: животные в sidecar не входят — ставим их заново от seed.
+    place_animals();
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
@@ -1838,6 +2215,9 @@ bool NeonDepths::load(godot::String path) {
     reset_extra_systems();
   }
   setup_industry();
+  // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
+  // sidecar формат не расширяем — животные пересоздаются после load.
+  place_animals();
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -2185,6 +2565,31 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
         }
       }
     }
+  }
+
+  // 2b) Фауна (M11-INT-05): deer 'a', boar 'b', wolf 'w' — только живые, поверх
+  //     props и ленты, но под жителями (ниже — ранний return на юните).
+  for (const Animal& animal : self->animals_) {
+    if (!animal.alive) {
+      continue;
+    }
+    const Vec3i& pos = animal.pos;
+    if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
+      continue;
+    }
+    if (animal.species == kSpeciesWolf) {
+      glyph.glyph = 'w';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::LightRed);
+    } else if (animal.species == kSpeciesBoar) {
+      glyph.glyph = 'b';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Brown);
+    } else {
+      glyph.glyph = 'a';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::LightGreen);
+    }
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+    break;
   }
 
   // 3) Жители: 0 — игрок '@', остальные 'd', погибший — '%'.

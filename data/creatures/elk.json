@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "id": "creature:elk",
+  "name_key": "creature.elk",
+  "desc_key": "creature.elk.desc",
+  "body": "body:quadruped",
+  "size": 2.2,
+  "move_speed_m_s": 1.5,
+  "diet": "herbivore",
+  "need_rates": {
+    "hunger_per_hour": 8,
+    "thirst_per_hour": 7,
+    "sleep_per_hour": 4
+  },
+  "attacks": [
+    {
+      "verb": "gore",
+      "verb_plural": "gores",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 55,
+      "penetration_pct": 30,
+      "prepare_ticks": 10,
+      "recover_ticks": 16,
+      "priority": "main",
+      "flags": ["edge"]
+    },
+    {
+      "verb": "kick",
+      "verb_plural": "kicks",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "leg" },
+      "contact_pct": 55,
+      "penetration_pct": 25,
+      "prepare_ticks": 12,
+      "recover_ticks": 14,
+      "priority": "second",
+      "flags": ["edge"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.5, 6.5, 9, 0.2, 0, 1] }
+  ],
+  "max_age": 20,
+  "homeotherm_dk": 3116,
+  "comfort_band_dk": { "min_dk": 2581, "max_dk": 2931 },
+  "vision": { "range_m": 60, "low_light_m": 40 },
+  "breath": { "medium": "air", "capacity_l": 35 },
+  "traits": ["trait:skittish", "trait:aggressive"],
+  "tags": ["tag:animal", "tag:game"]
+}

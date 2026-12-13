@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "id": "creature:farm_dog",
+  "name_key": "creature.farm_dog",
+  "desc_key": "creature.farm_dog.desc",
+  "body": "body:quadruped",
+  "size": 0.3,
+  "move_speed_m_s": 1.3,
+  "diet": "omnivore",
+  "need_rates": {
+    "hunger_per_hour": 5,
+    "thirst_per_hour": 5,
+    "sleep_per_hour": 6,
+    "comfort_per_hour": 1,
+    "social_per_hour": 3,
+    "safety_per_hour": 1
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 70,
+      "penetration_pct": 15,
+      "prepare_ticks": 6,
+      "recover_ticks": 8,
+      "priority": "main",
+      "flags": ["latch"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.3, 5, 8, 0.2, 0, 1] }
+  ],
+  "max_age": 13,
+  "homeotherm_dk": 3116,
+  "comfort_band_dk": { "min_dk": 2781, "max_dk": 2981 },
+  "vision": { "range_m": 45, "low_light_m": 25 },
+  "breath": { "medium": "air", "capacity_l": 1.8 },
+  "traits": ["trait:pack_hunter"],
+  "tags": ["tag:animal", "tag:companion", "tag:livestock"]
+}

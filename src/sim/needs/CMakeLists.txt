@@ -1,4 +1,5 @@
-# Цель sim_needs (M5-NEEDS-01): потребности, настроение и стресс.
+# Цель sim_needs (M5-NEEDS-01/02): потребности, настроение, стресс и эффекты
+# дефицита.
 #
 # Зона файлов: src/sim/needs/**, src/sim/mood/** (AGENTS.md §2).
 # src/sim/CMakeLists.txt подключает этот файл автоматически
@@ -15,7 +16,8 @@
 # mood.cpp живёт в src/sim/mood/** (своя подзона задачи) и собирается в эту же
 # цель: needs и mood делят один бюджет и один контракт sim.hpp.
 
-add_library(sim_needs STATIC needs.cpp "${PROJECT_SOURCE_DIR}/src/sim/mood/mood.cpp")
+add_library(sim_needs STATIC needs.cpp need_effects.cpp
+                              "${PROJECT_SOURCE_DIR}/src/sim/mood/mood.cpp")
 
 target_include_directories(
     sim_needs

@@ -137,6 +137,10 @@ WIP: один агент — одна задача. Батч — не больш
 | M11-UI-03 | UI: панели здоровья и хроники | done | m11-wave-3 | `godot/ui/**` |
 | M11-INT-03 | Витрина: энергосеть/добыча/ленты | done | m11-wave-4 | `src/main.cpp` |
 | M11-CONTENT-01 | Тех-контент 2040-х | done | m11-wave-4 | `data/items/**`, `data/recipes/**`, `data/machines/**`, `locales/**` |
+| M11-INT-05 | Витрина: фауна и нападения | done | m11-wave-6 | `src/main.cpp` |
+| M5-NEEDS-02 | Эффекты потребностей | done | m11-wave-6 | `src/sim/needs/**` |
+| M6-BELT-02 | Сортировка и маршруты лент | done | m11-wave-6 | `src/industry/belts/**` |
+| M11-CONTENT-03 | Новая фауна и еда | done | m11-wave-6 | `data/creatures/**`, `data/items/**`, `data/recipes/**` |
 | M11-INT-04 | Витрина: плавильня, sidecar v2 | done | m11-wave-5 | `src/main.cpp` |
 | M11-UI-05 | UI: панель производства F | done | m11-wave-5 | `godot/ui/**` |
 | M8-LEGENDS-01 | Легенды-lite | done | m11-wave-5 | `src/worldgen/legends/**` |

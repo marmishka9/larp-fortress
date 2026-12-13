@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:dried_meat",
+  "name_key": "item.dried_meat",
+  "desc_key": "item.dried_meat.desc",
+  "category": "food",
+  "mass_kg": 0.3,
+  "volume_l": 0.35,
+  "stack_max": 20,
+  "tags": ["tag:food", "tag:meat", "tag:preserved"],
+  "food": {
+    "calories_kcal": 1000,
+    "water_ml": 30,
+    "spoilage_s": 7776000
+  }
+}

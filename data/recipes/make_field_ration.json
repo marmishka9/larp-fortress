@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_field_ration",
+  "name_key": "recipe.make_field_ration",
+  "desc_key": "recipe.make_field_ration.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:meat", "count": 1 },
+    { "kind": "item", "def": "item:grain", "count": 2 },
+    { "kind": "item", "def": "item:berry", "count": 2 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:field_ration", "count": 2 }
+  ],
+  "heat_required_k": 355,
+  "work_seconds": 600,
+  "power_w": 200,
+  "skill": "skill:cooking",
+  "skill_level": 2,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

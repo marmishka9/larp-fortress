@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "id": "creature:lynx",
+  "name_key": "creature.lynx",
+  "desc_key": "creature.lynx.desc",
+  "body": "body:quadruped",
+  "size": 0.25,
+  "move_speed_m_s": 1.3,
+  "diet": "carnivore",
+  "need_rates": {
+    "hunger_per_hour": 5,
+    "thirst_per_hour": 5,
+    "sleep_per_hour": 7
+  },
+  "attacks": [
+    {
+      "verb": "bite",
+      "verb_plural": "bites",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "head" },
+      "contact_pct": 75,
+      "penetration_pct": 30,
+      "prepare_ticks": 5,
+      "recover_ticks": 7,
+      "priority": "main",
+      "flags": ["latch"]
+    },
+    {
+      "verb": "claw",
+      "verb_plural": "claws",
+      "skill": "skill:melee",
+      "selector": { "by": "category", "category": "leg" },
+      "contact_pct": 50,
+      "penetration_pct": 15,
+      "prepare_ticks": 4,
+      "recover_ticks": 6,
+      "priority": "second",
+      "flags": ["edge"]
+    }
+  ],
+  "gaits": [
+    { "kind": "walk", "speed_m_s": [1.3, 5.5, 8, 0.2, 1.5, 0.6] }
+  ],
+  "max_age": 15,
+  "homeotherm_dk": 3116,
+  "comfort_band_dk": { "min_dk": 2531, "max_dk": 2931 },
+  "vision": { "range_m": 70, "low_light_m": 60 },
+  "breath": { "medium": "air", "capacity_l": 2.5 },
+  "abilities": ["climb"],
+  "traits": ["trait:nocturnal"],
+  "tags": ["tag:animal", "tag:predator"]
+}

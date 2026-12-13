@@ -1,7 +1,8 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/industry/belts/belts.hpp — конвейеры и вставки (M6-BELT-01).
+// src/industry/belts/belts.hpp — конвейеры, вставки и маршрутизация сети
+// (M6-BELT-01, M6-BELT-02).
 //
 // Зона: src/industry/belts/** (AGENTS.md §2). Контракт: contracts/industry.hpp.
 //
@@ -18,6 +19,11 @@
 //     item и tag_mask, перенос атомарный: сначала проверяется место в
 //     приёмнике и только потом предмет снимается с источника. Поэтому при
 //     полном приёмнике предмет остаётся на источнике — нет потерь и дублей;
+//   * маршрут (`Route`, M6-BELT-02) — «связь с фильтром и приоритетом»:
+//     маршруты источника рассматриваются по приоритету (1 — высший), внутри
+//     полосы — round-robin; предмет уходит на первый маршрут, который его
+//     пропускает (filter_item/tag_mask) и чей вход свободен. Если не подошёл
+//     ни один — предмет остаётся на источнике (пробка, потерь нет);
 //   * 50 Вт на вставку — константа; учёт энергии делает зона power
 //     (M6-POWER-01), belts работают и без сети.
 //
@@ -32,6 +38,7 @@
 // `tick` их не инвалидирует.
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -127,6 +134,41 @@ bool inserter_update(Inserter& inserter, float dt_seconds, BeltSegment& from,
                      std::vector<ItemStack>& dst, std::size_t capacity, TagMatcher matcher,
                      void* context) noexcept;
 
+// --- Маршруты сети ---------------------------------------------------------
+
+// Маршрут (M6-BELT-02): «предмет с конца `from` переезжает на вход `to`»,
+// если фильтр его пропускает. Обычная связь (`add_link`) — это маршрут без
+// фильтра с приоритетом 3, поэтому старые сети ведут себя как раньше.
+//
+// Фильтр повторяет фильтр вставки: `filter_item` (0 = любой предмет) и
+// `tag_mask` (0 = любой тег). Маска без `TagMatcher` не пропускает ничего:
+// проверить теги нечем.
+//
+// `priority` — 1 (высший) .. 5 (низший). Маршруты с меньшим числом
+// рассматриваются раньше; внутри одной полосы приоритета выходы чередуются
+// (round-robin). `enabled=false` маршрут не участвует, но остаётся в сети.
+struct Route {
+  static constexpr std::uint8_t kHighestPriority = 1;
+  static constexpr std::uint8_t kLowestPriority = 5;
+  static constexpr std::uint8_t kPriorityLevels = kLowestPriority; // полос 1..5
+  static constexpr std::uint8_t kDefaultPriority = 3;              // HaulRequest
+
+  std::uint32_t from = 0;
+  std::uint32_t to = 0;
+  DefId filter_item = kInvalidDef; // 0 = любой предмет
+  std::uint64_t tag_mask = 0;      // 0 = любой тег
+  std::uint8_t priority = kDefaultPriority;
+  bool enabled = true;
+};
+
+// Приоритет в допустимом диапазоне 1..5.
+bool valid_priority(std::uint8_t priority) noexcept;
+
+// Пропускает ли маршрут этот предмет (занятый слот + filter_item + tag_mask).
+// `enabled` здесь не проверяется: выключенные маршруты отсекает BeltSystem.
+bool route_accepts(const Route& route, const ItemStack& stack, TagMatcher matcher,
+                   void* context) noexcept;
+
 // --- Сеть лент ------------------------------------------------------------
 
 // Набор сегментов + связи между ними + статистика. Тик — 20 Гц.
@@ -135,8 +177,15 @@ bool inserter_update(Inserter& inserter, float dt_seconds, BeltSegment& from,
 // `to`». Несколько связей из одного сегмента — split (курсор чередует
 // выходы), несколько связей в один сегмент — merge (первый занявший вход
 // забирает предмет, остальные ждут; потерь нет).
+//
+// Маршруты (`add_route`) — то же плюс фильтр по предмету/тегу и приоритет.
+// `add_link(from, to)` эквивалентен `add_route(from, to)` без фильтра с
+// приоритетом 3.
 class BeltSystem {
 public:
+  using Route = belts::Route; // BeltSystem::Route — тот же тип, что belts::Route
+  static constexpr std::uint8_t kDefaultPriority = Route::kDefaultPriority;
+
   struct Stats {
     std::uint32_t segments = 0;     // сегментов в системе
     std::uint32_t stacks = 0;       // занятых слотов (на последнем тике)
@@ -158,11 +207,32 @@ public:
     return segments_.size();
   }
 
-  // Связь from -> to. false — индексы вне диапазона или from == to.
+  // Связь from -> to без фильтра, приоритет 3. false — индексы вне диапазона
+  // или from == to.
   bool add_link(std::uint32_t from, std::uint32_t to);
-  std::size_t link_count() const noexcept;
 
-  // Сдвиг всех сегментов, затем переносы по связям (по одному на источник).
+  // Маршрут from -> to с фильтром и приоритетом. false — индексы вне
+  // диапазона, from == to или priority вне 1..5. Порядок вызовов сохраняется
+  // внутри одной полосы приоритета (split чередует выходы именно в нём).
+  bool add_route(std::uint32_t from, std::uint32_t to, DefId filter_item = kInvalidDef,
+                 std::uint64_t tag_mask = 0, std::uint8_t priority = kDefaultPriority);
+
+  // Включить/выключить все маршруты from -> to. false — таких маршрутов нет.
+  bool set_route_enabled(std::uint32_t from, std::uint32_t to, bool enabled);
+
+  // Удалить все маршруты (связи add_link — тоже маршруты).
+  void clear_routes();
+
+  // Источник тегов для `tag_mask` маршрутов. nullptr — маршруты с маской
+  // ничего не принимают (как вставки без TagMatcher).
+  void set_tag_matcher(TagMatcher matcher, void* context) noexcept;
+
+  // Сколько всего маршрутов/связей (route_count — то же число, новее по имени).
+  std::size_t link_count() const noexcept;
+  std::size_t route_count() const noexcept;
+
+  // Сдвиг всех сегментов, затем переносы по связям: не больше одного
+  // предмета с источника за тик.
   void tick(float dt_seconds = kTickSeconds);
 
   const Stats& stats() const noexcept {
@@ -173,15 +243,28 @@ public:
   void recount() noexcept;
 
 private:
-  struct Outgoing {
-    std::uint32_t from = 0;
-    std::vector<std::uint32_t> to; // несколько выходов = split
-    std::uint32_t cursor = 0;      // чередование выходов
+  // Полоса приоритета внутри Group::routes: маршруты полосы лежат подряд.
+  struct Band {
+    std::uint32_t begin = 0;
+    std::uint32_t count = 0;
   };
+
+  // Маршруты одного источника, отсортированные по priority (стабильно).
+  struct Group {
+    std::uint32_t from = 0;
+    std::vector<Route> routes;
+    std::array<Band, Route::kPriorityLevels> bands{};
+    std::array<std::uint32_t, Route::kPriorityLevels> cursors{}; // round-robin
+  };
+
+  Group& group_for(std::uint32_t from);
+  static void rebuild_bands(Group& group) noexcept;
 
   std::vector<BeltSegment> segments_;
   std::vector<float> phases_;
-  std::vector<Outgoing> outgoing_;
+  std::vector<Group> groups_;
+  TagMatcher tag_matcher_ = nullptr;
+  void* tag_context_ = nullptr;
   Stats stats_{};
 };
 

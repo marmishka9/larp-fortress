@@ -1,13 +1,15 @@
-# tests/sim/needs — тесты задачи M5-NEEDS-01 (зона tests/sim/needs/**).
+# tests/sim/needs — тесты задач M5-NEEDS-01/02 (зона tests/sim/needs/**).
 #
 # Цель sim_needs_tests собирается отдельно и регистрируется в CTest как
-# `sim_needs`, чтобы `ctest -R sim_needs` запускал именно эту зону.
+# `sim_needs`, чтобы `ctest -R needs` запускал именно эту зону.
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
 add_executable(sim_needs_tests
     test_needs.cpp
     test_mood.cpp
+    test_need_effects.cpp
+    test_need_effects_perf.cpp
     test_perf.cpp)
 
 # Заголовки zone (needs.hpp, mood.hpp) уже PUBLIC у sim_needs, но перечислим

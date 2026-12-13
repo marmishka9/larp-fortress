@@ -1,4 +1,4 @@
-// src/industry/belts/belts.cpp — конвейеры и вставки (M6-BELT-01).
+// src/industry/belts/belts.cpp — конвейеры и вставки (M6-BELT-01, M6-BELT-02).
 //
 // Зона: src/industry/belts/** (AGENTS.md §2). Контракт: contracts/industry.hpp.
 //
@@ -15,10 +15,15 @@
 //     уехавший на конец ленты, может переехать на следующую в том же тике;
 //   * перенос атомарный: `insert_front` пишет приёмник и только после успеха
 //     источник очищается. Ни одной ветки, где предмет копируется без очистки
-//     или снимается без места в приёмнике.
+//     или снимается без места в приёмнике;
+//   * маршруты (M6-BELT-02): у каждого источника свой список маршрутов,
+//     отсортированный по приоритету; полосы приоритета лежат подряд, у
+//     каждой свой round-robin курсор. Обход: полосы 1 -> 5, внутри полосы —
+//     циклически от курсора. Один перенос на источник за тик, поэтому split,
+//     merge и фильтры не могут ни потерять, ни продублировать предмет.
 //
-// Аллокации в горячем пути: нет. Все векторы растут только в add_segment /
-// add_link; tick не выделяет память.
+// Аллокации в горячем пути: нет. Векторы растут в add_segment / add_route;
+// tick не выделяет память.
 
 #include "belts.hpp"
 
@@ -27,6 +32,31 @@
 
 namespace nd {
 namespace belts {
+
+namespace {
+
+// Общий фильтр маршрута и вставки: занятый слот, filter_item (0 = любой
+// предмет), tag_mask (0 = любой тег; без TagMatcher проверить нечем).
+bool filter_accepts(DefId filter_item, std::uint64_t tag_mask, const ItemStack& stack,
+                    TagMatcher matcher, void* context) noexcept {
+  if (!occupied(stack)) {
+    return false;
+  }
+  if (filter_item != kInvalidDef && stack.def != filter_item) {
+    return false;
+  }
+  if (tag_mask != 0) {
+    if (matcher == nullptr) {
+      return false; // маска без источника тегов: проверить нечем
+    }
+    if (!matcher(context, stack.def, tag_mask)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+} // namespace
 
 int segment_slots(const BeltSegment& segment) noexcept {
   const int length = segment.length > BeltSegment::MAX_LEN ? BeltSegment::MAX_LEN : segment.length;
@@ -175,21 +205,16 @@ ShiftResult recount(const BeltSegment& segment) noexcept {
 
 bool inserter_accepts(const Inserter& inserter, const ItemStack& stack, TagMatcher matcher,
                       void* context) noexcept {
-  if (!occupied(stack)) {
-    return false;
-  }
-  if (inserter.filter_item != kInvalidDef && stack.def != inserter.filter_item) {
-    return false;
-  }
-  if (inserter.tag_mask != 0) {
-    if (matcher == nullptr) {
-      return false; // маска без источника тегов: проверить нечем
-    }
-    if (!matcher(context, stack.def, inserter.tag_mask)) {
-      return false;
-    }
-  }
-  return true;
+  return filter_accepts(inserter.filter_item, inserter.tag_mask, stack, matcher, context);
+}
+
+bool valid_priority(std::uint8_t priority) noexcept {
+  return priority >= Route::kHighestPriority && priority <= Route::kLowestPriority;
+}
+
+bool route_accepts(const Route& route, const ItemStack& stack, TagMatcher matcher,
+                   void* context) noexcept {
+  return filter_accepts(route.filter_item, route.tag_mask, stack, matcher, context);
 }
 
 bool inserter_tick(Inserter& inserter, float dt_seconds) noexcept {
@@ -253,6 +278,7 @@ bool inserter_update(Inserter& inserter, float dt_seconds, BeltSegment& from,
 BeltSystem::BeltSystem(std::size_t segment_capacity) {
   segments_.reserve(segment_capacity);
   phases_.reserve(segment_capacity);
+  groups_.reserve(segment_capacity);
 }
 
 std::uint32_t BeltSystem::add_segment(const BeltSegment& segment) {
@@ -275,29 +301,106 @@ const BeltSegment* BeltSystem::segment(std::uint32_t index) const noexcept {
   return index < segments_.size() ? &segments_[index] : nullptr;
 }
 
+BeltSystem::Group& BeltSystem::group_for(std::uint32_t from) {
+  for (Group& group : groups_) {
+    if (group.from == from) {
+      return group;
+    }
+  }
+  Group created;
+  created.from = from;
+  groups_.push_back(std::move(created));
+  return groups_.back();
+}
+
+void BeltSystem::rebuild_bands(Group& group) noexcept {
+  // Маршруты отсортированы по priority, поэтому полоса — непрерывный отрезок.
+  std::size_t index = 0;
+  for (std::uint8_t band = 0; band < Route::kPriorityLevels; ++band) {
+    const std::uint8_t priority = static_cast<std::uint8_t>(band + 1);
+    const std::size_t begin = index;
+    while (index < group.routes.size() && group.routes[index].priority == priority) {
+      ++index;
+    }
+    group.bands[band].begin = static_cast<std::uint32_t>(begin);
+    group.bands[band].count = static_cast<std::uint32_t>(index - begin);
+    if (group.cursors[band] >= group.bands[band].count) {
+      group.cursors[band] = 0; // полоса сузилась — курсор по кругу
+    }
+  }
+}
+
 bool BeltSystem::add_link(std::uint32_t from, std::uint32_t to) {
+  return add_route(from, to, kInvalidDef, 0, kDefaultPriority);
+}
+
+bool BeltSystem::add_route(std::uint32_t from, std::uint32_t to, DefId filter_item,
+                           std::uint64_t tag_mask, std::uint8_t priority) {
   if (from == to || from >= segments_.size() || to >= segments_.size()) {
     return false;
   }
-  for (Outgoing& outgoing : outgoing_) {
-    if (outgoing.from == from) {
-      outgoing.to.push_back(to);
-      return true;
+  if (!valid_priority(priority)) {
+    return false;
+  }
+  Route route;
+  route.from = from;
+  route.to = to;
+  route.filter_item = filter_item;
+  route.tag_mask = tag_mask;
+  route.priority = priority;
+  route.enabled = true;
+
+  Group& group = group_for(from);
+  // Вставка перед первым маршрутом строго худшего приоритета: внутри полосы
+  // сохраняется порядок вызовов, то есть прежний порядок split-выходов.
+  std::size_t position = group.routes.size();
+  for (std::size_t i = 0; i < group.routes.size(); ++i) {
+    if (group.routes[i].priority > priority) {
+      position = i;
+      break;
     }
   }
-  Outgoing created;
-  created.from = from;
-  created.to.push_back(to);
-  outgoing_.push_back(std::move(created));
+  group.routes.insert(group.routes.begin() + static_cast<std::ptrdiff_t>(position), route);
+  rebuild_bands(group);
   return true;
 }
 
-std::size_t BeltSystem::link_count() const noexcept {
+bool BeltSystem::set_route_enabled(std::uint32_t from, std::uint32_t to, bool enabled) {
+  for (Group& group : groups_) {
+    if (group.from != from) {
+      continue;
+    }
+    bool touched = false;
+    for (Route& route : group.routes) {
+      if (route.to == to) {
+        route.enabled = enabled;
+        touched = true;
+      }
+    }
+    return touched;
+  }
+  return false;
+}
+
+void BeltSystem::clear_routes() {
+  groups_.clear();
+}
+
+void BeltSystem::set_tag_matcher(TagMatcher matcher, void* context) noexcept {
+  tag_matcher_ = matcher;
+  tag_context_ = context;
+}
+
+std::size_t BeltSystem::route_count() const noexcept {
   std::size_t count = 0;
-  for (const Outgoing& outgoing : outgoing_) {
-    count += outgoing.to.size();
+  for (const Group& group : groups_) {
+    count += group.routes.size();
   }
   return count;
+}
+
+std::size_t BeltSystem::link_count() const noexcept {
+  return route_count();
 }
 
 void BeltSystem::tick(float dt_seconds) {
@@ -316,30 +419,44 @@ void BeltSystem::tick(float dt_seconds) {
   stats_.stacks = stacks;
   stats_.units = units;
 
-  // Один перенос на источник за тик: сплиттер чередует выходы курсором,
-  // слияние забирает вход первым, кто успел, остальные ждут (пробка).
-  for (Outgoing& outgoing : outgoing_) {
-    const std::size_t outputs = outgoing.to.size();
-    if (outputs == 0) {
+  // Один перенос на источник за тик. Полосы приоритета идут от 1 к 5, внутри
+  // полосы выходы чередуются курсором. Первый маршрут, который пропустил
+  // предмет и нашёл свободный вход, забирает его; иначе предмет остаётся на
+  // источнике (пробка). Merge: первый успевший занимает вход, остальные ждут.
+  for (Group& group : groups_) {
+    if (group.routes.empty()) {
       continue;
     }
-    BeltSegment& from = segments_[outgoing.from];
-    for (std::size_t k = 0; k < outputs; ++k) {
-      const std::size_t choice = (outgoing.cursor + k) % outputs;
-      BeltSegment& to = segments_[outgoing.to[choice]];
-      const int index = front_index(from);
-      if (index < 0) {
-        break; // выходу конец ленты ещё не доехал
+    BeltSegment& from = segments_[group.from];
+    const int index = front_index(from);
+    if (index < 0) {
+      continue; // предмет ещё не доехал до конца ленты
+    }
+    const std::size_t slot = static_cast<std::size_t>(index);
+    const ItemStack stack = from.slots[slot];
+
+    bool transferred = false;
+    for (std::uint8_t band = 0; band < Route::kPriorityLevels && !transferred; ++band) {
+      const Band& range = group.bands[band];
+      if (range.count == 0) {
+        continue;
       }
-      const std::size_t slot = static_cast<std::size_t>(index);
-      const ItemStack stack = from.slots[slot];
-      if (!insert_front(to, stack)) {
-        continue; // этот выход занят — попробуем следующий (split)
+      std::uint32_t& cursor = group.cursors[band];
+      for (std::uint32_t k = 0; k < range.count; ++k) {
+        const std::uint32_t choice = range.begin + (cursor + k) % range.count;
+        const Route& route = group.routes[choice];
+        if (!route.enabled || !route_accepts(route, stack, tag_matcher_, tag_context_)) {
+          continue;
+        }
+        if (!insert_front(segments_[route.to], stack)) {
+          continue; // вход занят — пробка, пробуем следующий маршрут
+        }
+        from.slots[slot] = ItemStack{};
+        cursor = (cursor + k + 1) % range.count;
+        ++stats_.transfers;
+        transferred = true;
+        break;
       }
-      from.slots[slot] = ItemStack{};
-      outgoing.cursor = static_cast<std::uint32_t>((outgoing.cursor + k + 1) % outputs);
-      ++stats_.transfers;
-      break;
     }
   }
 

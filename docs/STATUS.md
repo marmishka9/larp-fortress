@@ -1,4 +1,4 @@
-# Статус проекта — 2026-12-13, 14:20
+# Статус проекта — 2026-12-13, 17:10
 
 ## Коротко
 
@@ -25,10 +25,20 @@
   целостность тканей), `sc_*` и `trade_days`, v1 читается и мигрирует; панель
   `F` «Производство»; зона `src/worldgen/legends` (герои/артефакты/осады);
   контент — **273 дефа**, исправлен `bear.body_plan`, +2 лечебных рецепта.
+- **m11-wave-6**: в витрине дикая фауна — 9 животных (4 оленя, 2 кабана,
+  3 волка), шаг 4 тика, волки кусают жителей через Body/Health
+  (`sc_animals/sc_wolves/sc_animal_attacks`, глифы `a`/`b`/`w`);
+  **M5-NEEDS-02** — `NeedEffects` (work_speed 0.2..1.0, `mood_delta`,
+  blood/consciousness только при 0..10) и `satisfy_need`, 22 теста;
+  **M6-BELT-02** — маршруты `Route` с `filter_item`/`tag_mask`/приоритетами,
+  20 кейсов; **M11-CONTENT-03** — `elk`/`lynx`/`farm_dog`, 3 пищевых предмета,
+  3 рецепта, контент — **282 дефа**, схемы 19/282.
 - Проверки M11: **CTest 61/61** Debug+ASan, Godot headless без ERROR, smoke
   **7 панелей**; рейд-проб 3000 тиков → 2 раненых, 16 перевязок, 1 смерть;
   промышленный проб 900 тиков → mined=180, litres=225, working=3; проб
-  плавки 900 тиков → ore=37, bars=37, smelted=37, belt=16, waste=0.
+  плавки 900 тиков → ore=37, bars=37, smelted=37, belt=16, waste=0; проб
+  фауны 1500 тиков → attacks=45, wounded=5, deaths=0, с рейдом за 3000 тиков
+  → attacks=90, deaths=1.
 
 ## Запуск
 
@@ -53,13 +63,14 @@ ctest --test-dir build/check --output-on-failure
 | Слой | Модули/тесты | Факты |
 |---|---|---|
 | Ядро | ECS, TaskPool+TaskGraph, Clock, RNG, EventBus, Profiler | 1000 сущностей × 1000 тиков, golden детерминизм, p95 в бюджете |
-| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 273 дефа (было 245), 19 схем, загрузка 9.17 мс, 0 unresolved; validate-schemas 19/273, data ok 273; ru/en локализация; data_loader перф — best-of-3 |
+| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 282 дефа (было 245), 19 схем, загрузка 9.17 мс, 0 unresolved; validate-schemas 19/282; ru/en локализация; data_loader перф — best-of-3 |
 | Мир | TileGrid 16³, site gen, global map, ASCII renderer, save | 256³ оценка ~192 МиБ; 20k глифов 2.05 мс; round-trip 1M тайлов |
 | Работы | Designations, construction, hauling, JobBoard | dig/build/remove, переноска на станки, p95 <1 мс |
-| Жители | Body/Health, Needs/Mood, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер |
-| Промышленность | Belts, Power, Fluids, Logic, Mining, Machines | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс. В showcase: генератор 5 кВт + батарея 2 МДж/2 кВт, 3 потребителя 600/400/200 Вт (`power_gen=5000, demand=1200, served=1200, battery=50%`), 2 буровые + насос на руде/воде (900 тиков: mined=180, litres=225, working=3), лента 16 тайлов с приёмником-плавильней в конце (900 тиков: ore=37, bars=37, smelted=37, belt=16, waste=0; 1 слиток/20 тиков, production-лог) |
+| Жители | Body/Health, Needs/Mood, NeedEffects, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер; NeedEffects (work_speed 0.2..1.0, mood_delta, blood/consciousness при 0..10, `satisfy_need`) — 22 теста, 1000 жителей p95 0.067 мс |
+| Промышленность | Belts, Power, Fluids, Logic, Mining, Machines | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс; маршруты `Route` (filter_item/tag_mask/priority, split/merge) — 20 кейсов, 20k+150 маршрутов p95 0.28–0.32 мс. В showcase: генератор 5 кВт + батарея 2 МДж/2 кВт, 3 потребителя 600/400/200 Вт (`power_gen=5000, demand=1200, served=1200, battery=50%`), 2 буровые + насос на руде/воде (900 тиков: mined=180, litres=225, working=3), лента 16 тайлов с приёмником-плавильней в конце (900 тиков: ore=37, bars=37, smelted=37, belt=16, waste=0; 1 слиток/20 тиков, production-лог) |
 | Бой | Ballistics, Damage/Armor, Squads, Threat, Hostile AI | 11+13+9+?+5 тестов; 200 снарядов 0.98 мс; 100 отрядов/объектов в бюджете |
 | Медицина | `src/entities/medical` | триаж, бинт/давление/жгут, антисептик, операции, заживление, причины смерти; 9 кейсов, p95 0.327 мс; по умолчанию кровь НЕ списывает (владелец — `body::HealthSystem`). В showcase: у 20 жителей своё Body/Health, рейд `R` ранит, медик бинтует раз в 10 с, считаются `sc_wounded/sc_treated/sc_deaths/sc_health_avg` |
+| Фауна | `src/main.cpp` (M11-INT-05) | 9 животных (4 оленя, 2 кабана, 3 волка), шаг 4 тика, детерминированно от seed; волки идут к ближайшему жителю (12 тайлов) и кусают через Body/Health (`WoundType::Bite`, 25 Дж, cooldown 100 тиков); проба 1500 тиков → attacks=45, wounded=5, deaths=0, с рейдом 3000 тиков → attacks=90, deaths=1; глифы `a`/`b`/`w`, ключи `sc_animals/sc_wolves/sc_animal_attacks` |
 | Экономика | Market, Trade/Caravans, Factions | 49 товаров; 100 караванов 0.0019 мс/день; 20 фракций 0.015 мс/день |
 | Торговля | `src/economy/trade` | полный цикл каравана, маршрут/опоздание, delivery только с товаром, ограбление проваливает Delivery/Escort; p95 0.0188 мс/день (1000 караванов). В showcase: 2 каравана + 1 контракт, `advance_day` ровно при смене суток (1200 тиков), ключи `trade_caravans/contracts/days` |
 | Среда | Fire, Gas, Pressure, Radiation, Ruins | 10k огня/газа/радиации и 40k жидкостей в Debug-бюджетах; руины с лутом/узлами |
@@ -96,15 +107,18 @@ ctest --test-dir build/check --output-on-failure
 12. **Дублирование типов**: `DeathCause` определён и в `body`, и в `medical`;
     контрактных типов `HistoryResult`/`Intent` нет — до задачи архитектора.
     `medical::DeathCause` использовать только внутри зоны медицины.
-13. **Не в showcase**: ML-классификатор не подключён к вводу игрока
-    (medical/history/trade уже в главном цикле).
+13. **Не в showcase**: ML-классификатор не подключён к вводу игрока,
+    NeedEffects — к работе/нуждам (medical/history/trade/фауна уже в главном
+    цикле).
 14. **UI-панели** (включая `V` здоровье и `C` хроника) используют demo
     `get_status`, а не `ui_bridge::query`/`SimApi`.
 15. **Trade `events_`** не ограничен по размеру — вызывающий должен
     периодически очищать/резервировать (follow-up задача).
 16. **Лента: один приёмник**: плавильня забирает только с последнего слота
-    сегмента; второго приёмника, сортировки/фильтров и сплиттеров в витрине
-    нет, поэтому не-руда идёт в брак (`sc_smelt_waste`).
+    сегмента; второго приёмника и сортировки в витрине нет — маршруты
+    `Route` из M6-BELT-02 в showcase пока не используются. Отдельно:
+    front-only маршрут — предмет, которому не подошёл ни один фильтр,
+    создаёт пробку на источнике (потерь нет, но и проезда нет).
 17. **Mining и учёт энергии**: буровая/насос питаются флагом `set_powered`, их
     ~500 Вт не входят в `sc_power_demand` — баланс витрины считает только
     «машинных» потребителей.
@@ -115,9 +129,14 @@ ctest --test-dir build/check --output-on-failure
     следующей правке данных.
 20. **Легенды** (`src/worldgen/legends`) собраны и покрыты 7 тестами, но не
     подключены ни к `src/main.cpp`, ни к UI-панелям.
-21. **Фауна**: базовые виды и синдромы уже были в baseline; новых видов не
-    добавляли, `bear.body_plan` исправлен, +2 лечебных рецепта.
-22. **ASan-perf**: `medical_perf` переведён на CPU-время/best-of-3 и бюджет
+21. **Фауна в витрине** — 3 вида (deer/boar/wolf из `src/main.cpp`);
+    `elk`/`lynx`/`farm_dog` из M11-CONTENT-03 в витрину не заспавнены.
+    Животные не входят в sidecar: после `load()` пересоздаются от seed,
+    `sc_animal_attacks` сбрасывается.
+22. **NeedEffects (M5-NEEDS-02)** — library-only: `work_speed`/`mood_delta`/
+    blood-loss не подключены к `src/main.cpp`/WorkSystem; нужен контракт
+    (`NeedEffects` в contracts/sim.hpp) или отдельная интеграционная задача.
+23. **ASan-perf**: `medical_perf` переведён на CPU-время/best-of-3 и бюджет
     ASan, `data_loader` — на best-of-3; остальные перф-тесты ещё меряют
     wall-clock.
 
