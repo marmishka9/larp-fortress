@@ -1,30 +1,74 @@
 extends Control
-## ASCII-вид «Глубины»: кадр из C++ рисуется моноширинным шрифтом (M8-UI-01).
+## ASCII-вид «Глубины» в стиле классического Dwarf Fortress (M12-UI-01).
 ##
-## Зона: godot/ui/** . Здесь только кэш для отображения и ввод; игровое
-## состояние живёт в NeonDepths (C++), см. docs/ARCHITECTURE.md §12.
+## Зона: godot/ui/** . Сцена godot/main.tscn принадлежит integrator, поэтому
+## весь DF-layout собирается здесь программно и раскладывается явными rect'ами.
+## Карта живёт в собственной клиппированной области, а TopBar / RightMenu /
+## BottomLog / StatusLine — непрозрачные чёрные полосы поверх неё.
+##
+## Раскладка:
+##   TopBar      — по центру «ГЛУБИНА», справа дата и Report: N;
+##   Frame       — карта в тонкой серой рамке, clip_contents;
+##   RightMenu   — непрозрачная чёрная панель с рамкой и цветным DF-меню;
+##   BottomLog   — 3 строки: io, тревога/хроника, легенды;
+##   StatusLine  — tick / скорость / FPS / seed / z / курсор.
 ##
 ## Управление:
-##   D       — копать в центре кадра (camera_x/camera_y из статуса, текущий z)
-##   Space   — пауза
-##   + / -   — скорость симуляции
-##   S / L   — сохранить / загрузить мир (user://neon_depths_demo.ndw)
-##   [ / ]   — срез по z (вниз / вверх)
-##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
+##   D       — копать в центре кадра
+##   Space   — пауза; + / - — скорость; S / L — save / load
+##   [ / ]   — срез по z; R — рейд; стрелки — панорама
+##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (panels.gd), Esc закрывает
+##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
-const FONT_SIZE := 18
-const SIDEBAR_FONT_SIZE := 16
-## Ширина правой панели-витрины и запас, на который уезжает Frame.
-const SIDEBAR_WIDTH := 340.0
-const SIDEBAR_RESERVE := 352.0
+const FONT_SIZE := 15
+const MENU_FONT_SIZE := 15
+const LOG_FONT_SIZE := 13
+const STATUS_FONT_SIZE := 13
+const TITLE_FONT_SIZE := 20
+
+const TOP_BAR_HEIGHT := 30.0
+const BOTTOM_LOG_HEIGHT := 60.0
+const STATUS_LINE_HEIGHT := 22.0
+## Ширина правой панели-меню в стиле DF.
+const RIGHT_MENU_WIDTH := 360.0
+const MARGIN := 8.0
+## Внутренний отступ рамки карты (PanelContainer content margin).
+const FRAME_CONTENT_MARGIN := 8.0
+const RIGHT_PANEL_PAD := 10.0
+const LOG_PANEL_PAD := 4.0
+const STATUS_PANEL_PAD := 2.0
+
 const MIN_COLUMNS := 40
 const MAX_COLUMNS := 160
 const MIN_ROWS := 15
 const MAX_ROWS := 60
 
-## Размер кадра в глифах (пересчитывается по размеру виджета и метрикам шрифта).
+## Две колонки меню: ширина в глифах под моноширинный шрифт.
+const MENU_COL_WIDTH := 17
+const BOTTOM_MAX_CHARS := 120
+
+## DF-палитра (BBCode hex). Заголовки — cyan/yellow, hotkeys — light green,
+## опасность — light red, подписи — white/gray.
+const DF_BLACK := "000000"
+const DF_DBLUE := "0000aa"
+const DF_GREEN := "00aa00"
+const DF_CYAN := "00aaaa"
+const DF_DRED := "aa0000"
+const DF_MAGENTA := "aa00aa"
+const DF_BROWN := "aa5500"
+const DF_GRAY := "aaaaaa"
+const DF_DGRAY := "555555"
+const DF_LBLUE := "5555ff"
+const DF_LGREEN := "55ff55"
+const DF_LCYAN := "55ffff"
+const DF_LRED := "ff5555"
+const DF_LMAGENTA := "ff55ff"
+const DF_YELLOW := "ffff55"
+const DF_WHITE := "ffffff"
+
+## Размер кадра в глифах (пересчитывается по размеру области карты).
 var columns: int = 80
 var rows: int = 25
 ## Срез z, который рисуется. Верхнюю границу зажимает main.gd по world_z.
@@ -34,12 +78,38 @@ var panels: Control = null
 
 var _sim: NeonDepths = null
 var _host: Node = null
-var _frame_label: RichTextLabel = null
-var _status_label: Label = null
-var _sidebar_label: Label = null
 var _mono_font: SystemFont = null
 var _advance: float = 0.0
 var _line_height: float = 0.0
+
+var _background: ColorRect = null
+var _top_panel: Panel = null
+var _title_label: Label = null
+var _top_right: RichTextLabel = null
+var _frame_panel: PanelContainer = null
+var _frame_label: RichTextLabel = null
+var _right_panel: Panel = null
+var _right_menu: RichTextLabel = null
+var _bottom_panel: Panel = null
+var _bottom_log: RichTextLabel = null
+var _status_panel: Panel = null
+var _status_label: Label = null
+var _cursor: ColorRect = null
+
+var _status: Dictionary = {}
+var _date_text: String = ""
+var _report_count: int = 0
+var _last_top: String = ""
+var _last_menu: String = ""
+var _last_log: String = ""
+
+var _hover_x: int = 0
+var _hover_y: int = 0
+var _hover_valid: bool = false
+var _cursor_cleared: bool = true
+var _last_sim_x: int = 0
+var _last_sim_y: int = 0
+var _last_sim_z: int = 0
 
 
 func _ready() -> void:
@@ -48,48 +118,196 @@ func _ready() -> void:
 	# выравнивание, поэтому список начинается с моноширинных семейств.
 	_mono_font = SystemFont.new()
 	_mono_font.font_names = PackedStringArray(FONT_NAMES)
+	mouse_filter = Control.MOUSE_FILTER_STOP
 
-	_frame_label = get_node_or_null("Frame") as RichTextLabel
-	_status_label = get_node_or_null("Status") as Label
-	if _frame_label != null:
-		_frame_label.add_theme_font_override("normal_font", _mono_font)
-		_frame_label.add_theme_font_size_override("normal_font_size", FONT_SIZE)
-		_frame_label.text = ""
-	if _status_label != null:
-		_status_label.add_theme_font_override("font", _mono_font)
-		_status_label.add_theme_font_size_override("font_size", FONT_SIZE)
-
-	_setup_sidebar()
+	_build_background()
+	_build_frame()
+	_build_cursor()
+	_build_top_bar()
+	_build_right_menu()
+	_build_bottom_log()
+	_build_status_line()
 	_setup_panels()
+
 	resized.connect(_on_resized)
+	mouse_exited.connect(_on_mouse_exited)
+	_apply_layout()
 	_recompute_grid()
 
 
-## Правая панель-витрина. В сцене (godot/main.tscn) узел Sidebar создаёт
-## integrator; если его ещё нет, панель поднимается здесь, чтобы витрина
-## работала и без правки общего файла сцены. Frame при этом уезжает влево на
-## ширину панели, Status остаётся внизу.
-func _setup_sidebar() -> void:
-	_sidebar_label = get_node_or_null("Sidebar") as Label
-	if _sidebar_label == null:
-		_sidebar_label = Label.new()
-		_sidebar_label.name = "Sidebar"
-		add_child(_sidebar_label)
-		_sidebar_label.anchor_left = 1.0
-		_sidebar_label.anchor_right = 1.0
-		_sidebar_label.anchor_bottom = 1.0
-		_sidebar_label.offset_left = -(SIDEBAR_WIDTH + 8.0)
-		_sidebar_label.offset_top = 8.0
-		_sidebar_label.offset_right = -8.0
-		_sidebar_label.offset_bottom = -40.0
-		_sidebar_label.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-		_sidebar_label.grow_vertical = Control.GROW_DIRECTION_BOTH
-	_sidebar_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_sidebar_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	_sidebar_label.add_theme_font_override("font", _mono_font)
-	_sidebar_label.add_theme_font_size_override("font_size", SIDEBAR_FONT_SIZE)
-	if _frame_label != null:
-		_frame_label.offset_right = -SIDEBAR_RESERVE
+## Чёрный фон на весь виджет: у DF нет «обоев», только глифы и рамки.
+func _build_background() -> void:
+	_background = ColorRect.new()
+	_background.name = "Background"
+	_background.color = Color(0.0, 0.0, 0.0)
+	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_background.z_index = -10
+	add_child(_background)
+
+
+## Тонкая рамка вокруг карты + отдельный клиппирующий контейнер.
+func _build_frame() -> void:
+	_frame_panel = PanelContainer.new()
+	_frame_panel.name = "FramePanel"
+	_frame_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frame_panel.clip_contents = true
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.0, 0.0, 0.0)
+	style.border_color = Color(0.667, 0.667, 0.667)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(0)
+	style.set_content_margin_all(FRAME_CONTENT_MARGIN)
+	_frame_panel.add_theme_stylebox_override("panel", style)
+	add_child(_frame_panel)
+
+	_frame_label = get_node_or_null("Frame") as RichTextLabel
+	if _frame_label == null:
+		_frame_label = RichTextLabel.new()
+		_frame_label.name = "Frame"
+	var old_parent: Node = _frame_label.get_parent()
+	if old_parent != null and old_parent != _frame_panel:
+		old_parent.remove_child(_frame_label)
+	if _frame_label.get_parent() == null:
+		_frame_panel.add_child(_frame_label)
+	_frame_label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_frame_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_frame_label.bbcode_enabled = true
+	_frame_label.scroll_active = false
+	_frame_label.fit_content = false
+	_frame_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_frame_label.clip_contents = true
+	_frame_label.add_theme_font_override("normal_font", _mono_font)
+	_frame_label.add_theme_font_size_override("normal_font_size", FONT_SIZE)
+	_frame_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_frame_label.text = ""
+
+
+## Курсор-подсветка тайла. Стоит поверх карты, но до непрозрачных полос,
+## поэтому меню/лог/статус рисуются выше и курсор их не перекрывает.
+func _build_cursor() -> void:
+	_cursor = ColorRect.new()
+	_cursor.name = "Cursor"
+	_cursor.color = Color(1.0, 1.0, 1.0, 0.0) # фон рисует C++ в кадре
+	_cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cursor.visible = false
+	add_child(_cursor)
+
+
+## Верхняя строка: непрозрачная чёрная полоса с нижней серой линией.
+func _build_top_bar() -> void:
+	_top_panel = Panel.new()
+	_top_panel.name = "TopBar"
+	_top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_panel.clip_contents = true
+	_top_panel.add_theme_stylebox_override("panel", _panel_style(0, 1, 0, Color(0.333, 0.333, 0.333), 0.0))
+	add_child(_top_panel)
+
+	_title_label = Label.new()
+	_title_label.name = "TitleBar"
+	_title_label.text = "ГЛУБИНА"
+	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_title_label.clip_text = true
+	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_label.add_theme_font_override("font", _mono_font)
+	_title_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
+	_title_label.add_theme_color_override("font_color", Color(0.333, 1.0, 1.0))
+	_top_panel.add_child(_title_label)
+
+	_top_right = RichTextLabel.new()
+	_top_right.name = "TopRight"
+	_top_right.bbcode_enabled = true
+	_top_right.scroll_active = false
+	_top_right.fit_content = false
+	_top_right.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_top_right.clip_contents = true
+	_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_top_right.add_theme_font_override("normal_font", _mono_font)
+	_top_right.add_theme_font_size_override("normal_font_size", 15)
+	_top_right.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_top_panel.add_child(_top_right)
+
+
+## Правое меню: непрозрачная чёрная панель с рамкой поверх карты.
+func _build_right_menu() -> void:
+	_right_panel = Panel.new()
+	_right_panel.name = "RightPanel"
+	_right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_panel.clip_contents = true
+	_right_panel.add_theme_stylebox_override("panel", _panel_style(1, 1, 1, Color(0.667, 0.667, 0.667), 0.0))
+	add_child(_right_panel)
+
+	_right_menu = RichTextLabel.new()
+	_right_menu.name = "RightMenu"
+	_right_menu.bbcode_enabled = true
+	_right_menu.scroll_active = false
+	_right_menu.fit_content = false
+	_right_menu.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_right_menu.clip_contents = true
+	_right_menu.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_right_menu.add_theme_font_override("normal_font", _mono_font)
+	_right_menu.add_theme_font_size_override("normal_font_size", MENU_FONT_SIZE)
+	_right_menu.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_right_panel.add_child(_right_menu)
+
+
+## Нижний лог: отдельная непрозрачная полоса, 3 цветные строки.
+func _build_bottom_log() -> void:
+	_bottom_panel = Panel.new()
+	_bottom_panel.name = "BottomPanel"
+	_bottom_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_panel.clip_contents = true
+	_bottom_panel.add_theme_stylebox_override("panel", _panel_style(1, 0, 0, Color(0.333, 0.333, 0.333), 0.0))
+	add_child(_bottom_panel)
+
+	_bottom_log = RichTextLabel.new()
+	_bottom_log.name = "BottomLog"
+	_bottom_log.bbcode_enabled = true
+	_bottom_log.scroll_active = false
+	_bottom_log.fit_content = false
+	_bottom_log.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_bottom_log.clip_contents = true
+	_bottom_log.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bottom_log.add_theme_font_override("normal_font", _mono_font)
+	_bottom_log.add_theme_font_size_override("normal_font_size", LOG_FONT_SIZE)
+	_bottom_log.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	_bottom_panel.add_child(_bottom_log)
+
+
+## Строка статуса: отдельная полоса на всю ширину; Label из сцены переезжает
+## внутрь неё (main.tscn не правим).
+func _build_status_line() -> void:
+	_status_panel = Panel.new()
+	_status_panel.name = "StatusPanel"
+	_status_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_panel.clip_contents = true
+	_status_panel.add_theme_stylebox_override("panel", _panel_style(1, 0, 0, Color(0.333, 0.333, 0.333), 0.0))
+	add_child(_status_panel)
+
+	_status_label = get_node_or_null("Status") as Label
+	if _status_label == null:
+		_status_label = Label.new()
+		_status_label.name = "StatusLine"
+	var old_parent: Node = _status_label.get_parent()
+	if old_parent != null and old_parent != _status_panel:
+		old_parent.remove_child(_status_label)
+	if _status_label.get_parent() == null:
+		_status_panel.add_child(_status_label)
+	_status_label.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	_status_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_status_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_status_label.clip_text = true
+	_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_override("font", _mono_font)
+	_status_label.add_theme_font_size_override("font_size", STATUS_FONT_SIZE)
+	_status_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
+	_status_label.text = ""
+
+	# Sidebar из старой сцены больше не нужен: меню рисует RightMenu.
+	var sidebar: Node = get_node_or_null("Sidebar")
+	if sidebar is Control:
+		(sidebar as Control).visible = false
+		(sidebar as Control).mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 
 ## Оверлеи-панели поднимаются из скрипта, а не из main.tscn: общий файл сцены
@@ -121,40 +339,145 @@ func set_status(text: String) -> void:
 		_status_label.text = text
 
 
-func set_sidebar(text: String) -> void:
-	if _sidebar_label != null:
-		_sidebar_label.text = text
+## Оставлено для совместимости со сценой M8: правое меню теперь строится из
+## status в _refresh_right_menu(), а не из простого текста Sidebar.
+func set_sidebar(_text: String) -> void:
+	pass
 
 
-## Прокидывает статус в открытую панель (main.gd зовёт его каждый кадр уже
-## после sim.get_status(), поэтому панели не делают собственных запросов).
+## Дата из main.gd: "Год N / Месяц N / День N".
+func set_date(text: String) -> void:
+	_date_text = text
+	_refresh_top_bar()
+
+
+## Report: N из main.gd (report_count или запасной history_events).
+func set_report(count: int) -> void:
+	_report_count = count
+	_refresh_top_bar()
+
+
+## Прокидывает статус в открытую панель и обновляет DF-меню/лог.
 ## Срез z живёт здесь, а не в статусе симуляции — мини-карте он нужен каждый кадр.
 func set_panels_status(status: Dictionary) -> void:
+	_status = status
 	if panels != null:
 		panels.set_slice(slice_z)
 		panels.update_status(status)
+	_refresh_right_menu()
+	_refresh_bottom_log()
 
 
 func _on_resized() -> void:
+	_apply_layout()
 	_recompute_grid()
+	_update_cursor()
 	if _host != null:
 		_host.request_frame()
 
 
-## Сколько глифов влезает в область кадра при текущем размере окна и шрифте.
-func _recompute_grid() -> void:
-	if _frame_label == null or _mono_font == null:
+func _on_mouse_exited() -> void:
+	_hide_cursor()
+
+
+## Явная раскладка: AsciiView занимает весь экран, все полосы получают
+## фиксированные rect'ы, а карта — только левую область между ними.
+func _apply_layout() -> void:
+	if _background == null or _top_panel == null:
 		return
-	_advance = _mono_font.get_string_size("M", HORIZONTAL_ALIGNMENT_LEFT, -1, FONT_SIZE).x
+	var view_size := _view_size()
+	var width := view_size.x
+	var height := view_size.y
+	var right_x := width - RIGHT_MENU_WIDTH - MARGIN
+	var map_right := right_x - MARGIN
+	if map_right < MARGIN + 120.0:
+		map_right = width - MARGIN
+	var map_top := TOP_BAR_HEIGHT + MARGIN
+	var status_y := height - STATUS_LINE_HEIGHT
+	var log_y := status_y - BOTTOM_LOG_HEIGHT
+	var map_bottom := log_y - MARGIN
+	var map_width := maxf(1.0, map_right - MARGIN)
+	var map_height := maxf(1.0, map_bottom - map_top)
+	var right_panel_height := maxf(1.0, status_y - MARGIN - map_top)
+
+	_background.position = Vector2.ZERO
+	_background.size = Vector2(width, height)
+
+	# TopBar — отдельная непрозрачная полоса на всю ширину.
+	_top_panel.position = Vector2.ZERO
+	_top_panel.size = Vector2(width, TOP_BAR_HEIGHT)
+	_title_label.position = Vector2(MARGIN, 0.0)
+	_title_label.size = Vector2(map_width, TOP_BAR_HEIGHT)
+	_top_right.position = Vector2(right_x, 0.0)
+	_top_right.size = Vector2(RIGHT_MENU_WIDTH, TOP_BAR_HEIGHT)
+
+	# Карта — только левая область.
+	_frame_panel.position = Vector2(MARGIN, map_top)
+	_frame_panel.size = Vector2(map_width, map_height)
+
+	# Правое меню — непрозрачная панель поверх всего правого края.
+	_right_panel.position = Vector2(right_x, map_top)
+	_right_panel.size = Vector2(RIGHT_MENU_WIDTH, right_panel_height)
+	_right_menu.position = Vector2(RIGHT_PANEL_PAD, RIGHT_PANEL_PAD)
+	_right_menu.size = Vector2(
+		max(1.0, RIGHT_MENU_WIDTH - RIGHT_PANEL_PAD * 2.0),
+		max(1.0, right_panel_height - RIGHT_PANEL_PAD * 2.0)
+	)
+
+	# Нижний лог — отдельная полоса под картой.
+	_bottom_panel.position = Vector2(MARGIN, log_y)
+	_bottom_panel.size = Vector2(map_width, BOTTOM_LOG_HEIGHT)
+	_bottom_log.position = Vector2(LOG_PANEL_PAD, LOG_PANEL_PAD)
+	_bottom_log.size = Vector2(
+		max(1.0, map_width - LOG_PANEL_PAD * 2.0),
+		max(1.0, BOTTOM_LOG_HEIGHT - LOG_PANEL_PAD * 2.0)
+	)
+
+	# Статус — отдельная полоса на всю ширину.
+	_status_panel.position = Vector2(0.0, status_y)
+	_status_panel.size = Vector2(width, STATUS_LINE_HEIGHT)
+	_status_label.position = Vector2(MARGIN + STATUS_PANEL_PAD, 0.0)
+	_status_label.size = Vector2(
+		max(1.0, width - MARGIN * 2.0 - STATUS_PANEL_PAD * 2.0),
+		STATUS_LINE_HEIGHT
+	)
+
+	if _cursor != null:
+		_cursor.size = Vector2(_advance, _line_height)
+
+
+func _view_size() -> Vector2:
+	var view_size := size
+	if view_size.x <= 1.0 or view_size.y <= 1.0:
+		view_size = get_viewport_rect().size
+	return view_size
+
+
+## Сколько глифов влезает в область карты при текущем размере окна и шрифте.
+## Считаем по внутренней области рамки, не дожидаясь layout дочернего Frame.
+func _recompute_grid() -> void:
+	if _frame_panel == null or _mono_font == null:
+		return
+	# Один "M" округляется до 10 px, реальный шаг RichTextLabel — дробный
+	# (≈9.03). Меряем длинную строку и делим: иначе сетка/курсор уезжают.
+	var advance_sample := "M".repeat(128)
+	_advance = _mono_font.get_string_size(advance_sample, HORIZONTAL_ALIGNMENT_LEFT, -1,
+		FONT_SIZE).x / 128.0
 	_line_height = _mono_font.get_height(FONT_SIZE)
-	var area: Vector2 = _frame_label.size
-	if _advance <= 0.0 or _line_height <= 0.0 or area.x <= 0.0 or area.y <= 0.0:
+	if _advance <= 0.0 or _line_height <= 0.0:
+		return
+	var area := _frame_panel.size - Vector2(FRAME_CONTENT_MARGIN * 2.0, FRAME_CONTENT_MARGIN * 2.0)
+	if area.x <= 0.0 or area.y <= 0.0:
 		return
 	# Один столбец про запас: RichTextLabel добавляет внутренние отступы и
 	# перенос последнего символа строки ломает сетку.
 	columns = clampi(int(floor(area.x / _advance)) - 1, MIN_COLUMNS, MAX_COLUMNS)
 	rows = clampi(int(floor(area.y / _line_height)), MIN_ROWS, MAX_ROWS)
+	if _cursor != null:
+		_cursor.size = Vector2(_advance, _line_height)
 
+
+## --- ввод ------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
 	if _sim == null or _host == null or not (event is InputEventKey):
@@ -196,6 +519,17 @@ func _input(event: InputEvent) -> void:
 			_pan(0, 1)
 
 
+## Мышь приходит сюда, потому что все дочерние Control имеют MOUSE_FILTER_IGNORE.
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_update_cursor()
+		return
+	if event is InputEventMouseButton:
+		var mouse := event as InputEventMouseButton
+		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
+			_dig_at_cursor()
+
+
 func _dig() -> void:
 	var status: Dictionary = _sim.get_status()
 	var dug: bool = _sim.dig(int(status["camera_x"]), int(status["camera_y"]), slice_z)
@@ -204,38 +538,335 @@ func _dig() -> void:
 	_host.request_frame()
 
 
-func _shift_slice(step: int) -> void:
-	slice_z = max(0, slice_z + step)
-	_host.request_frame()
-
-
-## Сдвиг камеры стрелками.
-func _pan(dx: int, dy: int) -> void:
-	_sim.move_camera(dx, dy)
-	_host.request_frame()
-
-
-## ЛКМ по карте: копать тайл под курсором.
-func _gui_input(event: InputEvent) -> void:
+func _dig_at_cursor() -> void:
 	if _sim == null or _host == null:
 		return
-	if not (event is InputEventMouseButton):
+	_update_cursor()
+	if not _hover_valid:
 		return
-	var mouse := event as InputEventMouseButton
-	if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
-		return
-	if _advance <= 0.0 or _line_height <= 0.0:
-		return
-	# Сцену может собрать integrator без узла Frame — тогда коорды клика брать не из чего.
-	if _frame_label == null:
+	_sim.dig(_hover_x, _hover_y, slice_z)
+	_host.request_frame()
+
+
+func _shift_slice(step: int) -> void:
+	slice_z = max(0, slice_z + step)
+	_cursor_cleared = true
+	_set_sim_cursor()
+	if _host != null:
+		_host.request_frame()
+
+
+## Сдвиг камеры стрелками. После сдвига координаты под курсором меняются,
+## поэтому статус перечитывается один раз на нажатие.
+func _pan(dx: int, dy: int) -> void:
+	_sim.move_camera(dx, dy)
+	var fresh: Variant = _sim.get_status()
+	if fresh is Dictionary:
+		_status = fresh
+	_update_cursor()
+	if _host != null:
+		_host.request_frame()
+
+
+## --- курсор ----------------------------------------------------------------
+
+func _update_cursor() -> void:
+	if _frame_label == null or _advance <= 0.0 or _line_height <= 0.0:
+		_hide_cursor()
 		return
 	var local: Vector2 = _frame_label.get_local_mouse_position()
-	var col: int = int(local.x / _advance)
-	var row: int = int(local.y / _line_height)
+	var col: int = int(floor(local.x / _advance))
+	var row: int = int(floor(local.y / _line_height))
 	if col < 0 or row < 0 or col >= columns or row >= rows:
+		_hide_cursor()
 		return
-	var status: Dictionary = _sim.get_status()
-	var x: int = int(status["camera_x"]) + col - columns / 2
-	var y: int = int(status["camera_y"]) + row - rows / 2
-	_sim.dig(x, y, slice_z)
-	_host.request_frame()
+	var cam_x := _stat_int("camera_x", 0)
+	var cam_y := _stat_int("camera_y", 0)
+	_hover_x = cam_x + col - columns / 2
+	_hover_y = cam_y + row - rows / 2
+	_hover_valid = true
+
+	var origin: Vector2 = _frame_label.get_global_rect().position - get_global_rect().position
+	_cursor.position = origin + Vector2(float(col) * _advance, float(row) * _line_height)
+	_cursor.size = Vector2(_advance, _line_height)
+	_cursor.visible = true
+	_set_sim_cursor()
+	if _host != null:
+		_host.request_frame()
+
+
+func _set_sim_cursor() -> void:
+	if _sim == null or not _hover_valid:
+		return
+	if not _cursor_cleared and _hover_x == _last_sim_x and _hover_y == _last_sim_y and slice_z == _last_sim_z:
+		return
+	if _sim.has_method("set_cursor"):
+		_sim.set_cursor(_hover_x, _hover_y, slice_z)
+	_last_sim_x = _hover_x
+	_last_sim_y = _hover_y
+	_last_sim_z = slice_z
+	_cursor_cleared = false
+
+
+func _hide_cursor() -> void:
+	_hover_valid = false
+	if _cursor != null:
+		_cursor.visible = false
+	if not _cursor_cleared:
+		if _sim != null and _sim.has_method("clear_cursor"):
+			_sim.clear_cursor()
+		_cursor_cleared = true
+		if _host != null:
+			_host.request_frame()
+
+
+## --- верхняя строка --------------------------------------------------------
+
+func _refresh_top_bar() -> void:
+	if _top_right == null:
+		return
+	var date_part := _date_text if _date_text != "" else "—"
+	var text := "[right][color=#%s]%s[/color]   [color=#%s]Report: %d[/color][/right]" % [
+		DF_LCYAN, date_part, DF_YELLOW, _report_count,
+	]
+	if text != _last_top:
+		_last_top = text
+		_top_right.text = text
+
+
+## --- правое меню -----------------------------------------------------------
+
+func _refresh_right_menu() -> void:
+	if _right_menu == null:
+		return
+	var population := _stat_int("sc_population", _stat_int("sc_residents", 0))
+	var food := _stat_int("sc_food", 0)
+	var water := _stat_int("sc_water", 0)
+	var served := _stat_int("sc_power_served", 0)
+	var demand := _stat_int("sc_power_demand", 0)
+	var bars := _stat_int("sc_stock_bars", 0)
+	var world_z := maxi(1, _stat_int("world_z", 1))
+	var raiders := _stat_int("sc_raiders", 0)
+	var season := clampi(_stat_int("season", 0), 0, 3)
+	var season_names := ["весна", "лето", "осень", "зима"]
+	var energy_color := DF_WHITE
+	if demand > 0 and served < demand:
+		energy_color = DF_LRED
+
+	var lines := PackedStringArray()
+	lines.append("[color=#%s]МЕНЮ[/color]" % DF_LCYAN)
+	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
+	lines.append("[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW)
+	lines.append(_menu_line("U", "жители", "K", "работы"))
+	lines.append(_menu_line("E", "энергия", "V", "здоровье"))
+	lines.append(_menu_line("C", "хроника", "F", "производство"))
+	lines.append(_menu_line("G", "колония", "Y", "легенды"))
+	lines.append(_menu_line("M", "карта", "N", "журнал"))
+	lines.append(_menu_line("?", "помощь", "", ""))
+	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
+	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
+	lines.append(_menu_line("Space", "пауза", "+/-", "скорость"))
+	lines.append(_menu_line("S", "сейв", "L", "загрузка"))
+	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
+	lines.append(_menu_line("R", "рейд", "", ""))
+	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
+	lines.append("[color=#%s]СОСТОЯНИЕ[/color]" % DF_YELLOW)
+	lines.append(_kv_line("население", str(population), DF_WHITE))
+	lines.append(_kv_line("еда", str(food), _stock_color(food)))
+	lines.append(_kv_line("вода", str(water), _stock_color(water)))
+	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
+	lines.append(_kv_line("слитки", str(bars), DF_WHITE))
+	lines.append(_kv_line("сезон", season_names[season], DF_LCYAN))
+	if raiders > 0:
+		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))
+	var alerts := _menu_alert_parts()
+	if alerts != "":
+		lines.append("[color=#%s]! %s[/color]" % [DF_LRED, alerts])
+	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
+	lines.append("[color=#%s]z-level[/color] [color=#%s]%d/%d[/color]" % [
+		DF_LCYAN, DF_WHITE, slice_z, world_z,
+	])
+	lines.append("[color=#%s]популяция[/color] [color=#%s]%d[/color]" % [
+		DF_LCYAN, DF_WHITE, population,
+	])
+	var text := "\n".join(lines)
+	if text != _last_menu:
+		_last_menu = text
+		_right_menu.text = text
+
+
+## Одна колонка меню: hotkey light green, подпись white, добивка пробелами
+## до фиксированной ширины (шрифт моноширинный).
+func _menu_cell(key: String, label: String, width: int) -> String:
+	var plain := key + " " + label
+	var padded := _pad_text(plain, width)
+	var spaces := padded.substr(plain.length())
+	return "[color=#%s]%s[/color] [color=#%s]%s[/color]%s" % [
+		DF_LGREEN, key, DF_WHITE, label, spaces,
+	]
+
+
+func _menu_line(key_left: String, label_left: String, key_right: String, label_right: String) -> String:
+	var left := _menu_cell(key_left, label_left, MENU_COL_WIDTH)
+	if key_right == "":
+		return left
+	return left + _menu_cell(key_right, label_right, MENU_COL_WIDTH)
+
+
+func _kv_line(label: String, value: String, value_color: String) -> String:
+	return "[color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, _pad_text(label, 12), value_color, value,
+	]
+
+
+## --- нижний лог ------------------------------------------------------------
+
+func _refresh_bottom_log() -> void:
+	if _bottom_log == null:
+		return
+	var io_text := _stat_str("io", "—")
+	var io_color := DF_GRAY
+	var lower := io_text.to_lower()
+	if lower.find("fail") != -1 or lower.find("error") != -1 or lower.find("out of bounds") != -1:
+		io_color = DF_LRED
+	var lines := PackedStringArray()
+	lines.append("[color=#%s]io[/color] [color=#%s]%s[/color]" % [
+		DF_YELLOW, io_color, _clip(io_text, BOTTOM_MAX_CHARS),
+	])
+	var alerts := _alert_parts()
+	if alerts != "":
+		lines.append("[color=#%s]! %s[/color]" % [DF_LRED, _clip(alerts, BOTTOM_MAX_CHARS)])
+	else:
+		lines.append(_recent_line("history_recent", "хроника", DF_CYAN))
+	lines.append(_recent_line("legend_recent", "легенды", DF_YELLOW))
+	var text := "\n".join(lines)
+	if text != _last_log:
+		_last_log = text
+		_bottom_log.text = text
+
+
+func _recent_line(key: String, title: String, color: String) -> String:
+	var entry := _stat_array_last(key)
+	if entry == "":
+		return "[color=#%s]%s[/color] [color=#%s]—[/color]" % [DF_DGRAY, title, DF_DGRAY]
+	return "[color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+		DF_DGRAY, title, color, _clip(entry, BOTTOM_MAX_CHARS - 14),
+	]
+
+
+## Короткие тревоги для правого меню: без чисел, чтобы не вылезать за 360px.
+func _menu_alert_parts() -> String:
+	var parts := PackedStringArray()
+	if bool(_status.get("sc_raid", false)):
+		parts.append("РЕЙД")
+	if _stat_int("sc_starving", 0) > 0:
+		parts.append("голод")
+	if _stat_int("sc_dehydrated", 0) > 0:
+		parts.append("жажда")
+	if _stat_int("sc_wounded", 0) > 0:
+		parts.append("раны")
+	var served := _stat_int("sc_power_served", 0)
+	var demand := _stat_int("sc_power_demand", 0)
+	if demand > 0 and served < demand:
+		parts.append("энергия")
+	return " · ".join(parts)
+
+
+func _alert_parts() -> String:
+	var parts := PackedStringArray()
+	if bool(_status.get("sc_raid", false)):
+		parts.append("РЕЙД")
+	var starving := _stat_int("sc_starving", 0)
+	if starving > 0:
+		parts.append("голод %d" % starving)
+	var dehydrated := _stat_int("sc_dehydrated", 0)
+	if dehydrated > 0:
+		parts.append("жажда %d" % dehydrated)
+	var wounded := _stat_int("sc_wounded", 0)
+	if wounded > 0:
+		parts.append("раненые %d" % wounded)
+	var served := _stat_int("sc_power_served", 0)
+	var demand := _stat_int("sc_power_demand", 0)
+	if demand > 0 and served < demand:
+		parts.append("энергия %d/%d" % [served, demand])
+	return " · ".join(parts)
+
+
+func _stock_color(value: int) -> String:
+	if value <= 0:
+		return DF_LRED
+	if value < 10:
+		return DF_YELLOW
+	return DF_WHITE
+
+
+func _clip(text: String, max_chars: int) -> String:
+	if max_chars <= 1:
+		return ""
+	if text.length() <= max_chars:
+		return text
+	return text.substr(0, max_chars - 1) + "…"
+
+
+func _pad_text(text: String, width: int) -> String:
+	if text.length() >= width:
+		return text
+	return text + " ".repeat(width - text.length())
+
+
+## --- чтение статуса --------------------------------------------------------
+
+func _stat_int(key: String, fallback: int = 0) -> int:
+	if not _status.has(key):
+		return fallback
+	var value: Variant = _status[key]
+	if value == null:
+		return fallback
+	var kind := typeof(value)
+	if kind == TYPE_INT or kind == TYPE_BOOL:
+		return int(value)
+	if kind == TYPE_FLOAT:
+		return int(round(float(value)))
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value)
+		if text.is_valid_int():
+			return int(text)
+	return fallback
+
+
+func _stat_str(key: String, fallback: String) -> String:
+	if not _status.has(key):
+		return fallback
+	var value: Variant = _status[key]
+	if value == null:
+		return fallback
+	return str(value)
+
+
+func _stat_array_last(key: String) -> String:
+	if not _status.has(key):
+		return ""
+	var value: Variant = _status[key]
+	if not (value is Array):
+		return ""
+	var entries: Array = value
+	if entries.is_empty():
+		return ""
+	return str(entries[entries.size() - 1])
+
+
+## --- стили -----------------------------------------------------------------
+
+## Стиль непрозрачной полосы: чёрный фон + рамка сверху/снизу/по бокам.
+func _panel_style(border_top: int, border_bottom: int, border_sides: int,
+		border_color: Color, pad: float) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.0, 0.0, 0.0)
+	style.border_color = border_color
+	style.border_width_top = border_top
+	style.border_width_bottom = border_bottom
+	style.border_width_left = border_sides
+	style.border_width_right = border_sides
+	style.set_corner_radius_all(0)
+	style.set_content_margin_all(pad)
+	return style

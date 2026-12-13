@@ -326,7 +326,11 @@ TEST_CASE("sim_relations: 1000 residents x 32 edges decay under 1 ms", "[sim_rel
   const auto elapsed =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  REQUIRE(elapsed < 5.0);
+#else
   REQUIRE(elapsed < 1.0);
+#endif
 
   // Шаг не теряет рёбра и память (вес 100 - 25 остаётся в памяти).
   REQUIRE(graph.edge_count() == kEntities * kEdgesPerEntity);

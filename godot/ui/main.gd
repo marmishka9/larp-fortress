@@ -27,7 +27,9 @@ var _frame_requested: bool = true
 func _ready() -> void:
 	# Витрина должна быть видна сразу: окно часто открывается позади браузера.
 	var window := get_window()
-	window.title = "Глубина — showcase 128×128×96"
+	window.title = "Глубина"
+	if DisplayServer.get_name() != "headless":
+		window.size = Vector2i(1440, 900)
 	DisplayServer.window_move_to_foreground()
 	window.grab_focus()
 	sim.start_demo(SEED)
@@ -65,7 +67,8 @@ func _refresh(force: bool) -> void:
 		_frame_requested = false
 		view.draw_frame(sim.get_frame_bbcode(view.columns, view.rows, view.slice_z))
 	view.set_status(_status_text(status))
-	view.set_sidebar(_sidebar_text(status))
+	view.set_date(_date_text(status))
+	view.set_report(_report_count(status))
 	view.set_panels_status(status)
 	if tick - _last_log_tick >= LOG_EVERY_TICKS:
 		_last_log_tick = tick
@@ -73,101 +76,62 @@ func _refresh(force: bool) -> void:
 
 
 func _status_text(status: Dictionary) -> String:
-	var tick_in_day: int = int(status["tick_in_day"])
-	var total_minutes: int = int(float(tick_in_day) / 1200.0 * 1440.0)
-	var clock := "%02d:%02d" % [total_minutes / 60, total_minutes % 60]
 	var speed_text := "paused" if paused else ("x%s" % str(speed))
-	return "tick %d · %d Hz %s · day %d %s · z=%d · FPS %d · seed %d · LMB/D dig · arrows pan · %s" % [
-		int(status["tick"]), int(status["tick_hz"]), speed_text,
-		int(status["day"]), clock, view.slice_z,
-		Engine.get_frames_per_second(), int(status["seed"]), str(status["io"]),
+	var world_z: int = maxi(1, _safe_int(status, "world_z", 1))
+	var parts := PackedStringArray()
+	parts.append("tick %d" % _safe_int(status, "tick"))
+	parts.append(speed_text)
+	parts.append("z=%d/%d" % [view.slice_z, world_z])
+	parts.append("FPS %d" % Engine.get_frames_per_second())
+	parts.append("seed %d" % _safe_int(status, "seed"))
+	var cursor := _cursor_text(status)
+	if cursor != "":
+		parts.append(cursor)
+	return " · ".join(parts)
+
+
+## Дата для верхней строки: "Год N / Месяц N / День N".
+func _date_text(status: Dictionary) -> String:
+	return "Год %d / Месяц %d / День %d" % [
+		_safe_int(status, "year"), _safe_int(status, "month"), _safe_int(status, "day"),
 	]
 
 
-## Текст правой панели-витрины: сводка мира и легенда глифов. Данные витрины
-## (sc_*) может ещё не отдавать вторая зона — недостающие ключи читаются как 0,
-## поэтому панель не падает, пока get_status() растёт.
-func _sidebar_text(status: Dictionary) -> String:
-	var tick_in_day: int = _safe_int(status, "tick_in_day")
-	var total_minutes: int = int(float(tick_in_day) / 1200.0 * 1440.0)
-	var clock := "%02d:%02d" % [total_minutes / 60, total_minutes % 60]
+## Report: N. M12-MAIN-01 отдаёт report_count; до него — число событий истории.
+func _report_count(status: Dictionary) -> int:
+	return _safe_int(status, "report_count", _safe_int(status, "history_events"))
 
-	var residents_count: int = _safe_int(status, "sc_residents")
-	if residents_count == 0:
-		var residents_value: Variant = status.get("residents", null)
-		if residents_value is Array:
-			residents_count = (residents_value as Array).size()
 
-	var lines := PackedStringArray()
-	lines.append("ГЛУБИНА — SHOWCASE")
-	lines.append("world %dx%dx%d · surface z=%d · seed %d" % [
-		_safe_int(status, "world_x"), _safe_int(status, "world_y"), _safe_int(status, "world_z"),
-		_safe_int(status, "surface_z"), _safe_int(status, "seed"),
-	])
-	lines.append("tick %d · day %d %s · z=%d · FPS %d" % [
-		_safe_int(status, "tick"), _safe_int(status, "day"), clock, view.slice_z,
-		Engine.get_frames_per_second(),
-	])
-	lines.append("residents %d · raiders %d · props %d" % [
-		residents_count, _safe_int(status, "sc_raiders"), _safe_int(status, "sc_props"),
-	])
-	lines.append("ore %d · water %d · ruins %d · loot %d · power %d" % [
-		_safe_int(status, "sc_ore"), _safe_int(status, "sc_water"), _safe_int(status, "sc_ruins"),
-		_safe_int(status, "sc_loot"), _safe_int(status, "sc_power"),
-	])
-	lines.append("machines %d · belts %d · raid %s" % [
-		_safe_int(status, "sc_machines"), _safe_int(status, "sc_belts"),
-		"YES" if bool(status.get("sc_raid", false)) else "no",
-	])
-	lines.append("hunger %d · thirst %d · sleep %d · stress %d" % [
-		_safe_int(status, "sc_hunger"), _safe_int(status, "sc_thirst"),
-		_safe_int(status, "sc_sleep"), _safe_int(status, "sc_stress"),
-	])
-	lines.append("power %d/%d W · battery %d%%" % [
-		_safe_int(status, "sc_power_served"), _safe_int(status, "sc_power_demand"),
-		_safe_int(status, "sc_battery_pct"),
-	])
-	lines.append("mined %d items · %d L · working %d" % [
-		_safe_int(status, "sc_mined_items"), _safe_int(status, "sc_mined_litres"),
-		_safe_int(status, "sc_mining_working"),
-	])
-	lines.append("belt items %d" % _safe_int(status, "sc_belt_items"))
-	lines.append("jobs %d · done %d" % [
-		_safe_int(status, "sc_jobs"), _safe_int(status, "sc_completed_jobs"),
-	])
-	lines.append("")
-	lines.append("LMB/D dig · arrows pan · R raid")
-	lines.append("Space pause · +/- speed")
-	lines.append("S/L save/load · [ ] z")
-	lines.append("U жители · K работы · E энергия")
-	lines.append("V здоровье · C хроника · M карта")
-	lines.append("F производство · G колония · N журнал")
-	lines.append("Y легенды · N журнал · ? справка")
-	lines.append("")
-	lines.append("@ вы · d житель · r рейдер")
-	lines.append("V караван · S/A/R/M станки")
-	lines.append("G/B энергия · T турель")
-	lines.append("= лента · P/O трубы/бак")
-	lines.append("D бур · W насос · ? лут")
-	lines.append("! питание · X ИИ · F огонь")
-	lines.append("~ газ · R радиация")
-	lines.append("# , . тайлы")
-	return "\n".join(lines)
+## Курсор из статуса: координаты и tile_desc, если integrator уже их отдал.
+func _cursor_text(status: Dictionary) -> String:
+	var sx: int = _safe_int(status, "selected_x", -1)
+	var sy: int = _safe_int(status, "selected_y", -1)
+	var sz: int = _safe_int(status, "selected_z", -1)
+	if sx < 0 or sy < 0:
+		return ""
+	var text := "x=%d y=%d z=%d" % [sx, sy, sz]
+	if status.has("tile_desc") and status["tile_desc"] != null:
+		var desc := str(status["tile_desc"])
+		if desc != "":
+			text += " " + desc
+	return text
 
 
 ## Читает целое из словаря статуса, не падая на отсутствующем/чужом ключе.
-func _safe_int(source: Dictionary, key: String) -> int:
+func _safe_int(source: Dictionary, key: String, fallback: int = 0) -> int:
 	if not source.has(key):
-		return 0
+		return fallback
 	var value: Variant = source[key]
 	if value == null:
-		return 0
+		return fallback
 	var value_type := typeof(value)
 	if value_type == TYPE_INT or value_type == TYPE_FLOAT or value_type == TYPE_BOOL:
 		return int(value)
 	if value_type == TYPE_STRING or value_type == TYPE_STRING_NAME:
-		return int(String(value))
-	return 0
+		var text := String(value)
+		if text.is_valid_int():
+			return int(text)
+	return fallback
 
 
 ## --- команды для AsciiView (ввод) -----------------------------------------

@@ -407,7 +407,11 @@ TEST_CASE("core_ecs: 1000-entity view pass stays under 1 ms", "[core_ecs]") {
   }
 
   REQUIRE(sink > 0);
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  REQUIRE(best_ms < 5.0);
+#else
   REQUIRE(best_ms < 1.0);
+#endif
   REQUIRE(ecs.size() == 1000);
 
   // Оценка архетипа — тоже один проход по 1000 сущностям, держим в том же

@@ -189,7 +189,7 @@ func _build() -> void:
 	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_label.add_theme_font_size_override("font_size", FONT_SIZE)
-	_label.add_theme_color_override("font_color", Color(0.75, 0.95, 0.90))
+	_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
 	if _font != null:
 		_label.add_theme_font_override("font", _font)
 	_panel.add_child(_label)
@@ -223,7 +223,7 @@ func _build_minimap() -> void:
 	_minimap_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_minimap_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_minimap_label.add_theme_font_size_override("font_size", MINIMAP_FONT_SIZE)
-	_minimap_label.add_theme_color_override("font_color", Color(0.75, 0.95, 0.90))
+	_minimap_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
 	if _font != null:
 		_minimap_label.add_theme_font_override("font", _font)
 	_minimap_panel.add_child(_minimap_label)
@@ -231,11 +231,12 @@ func _build_minimap() -> void:
 
 func _make_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.05, 0.07, 0.94)
-	style.border_color = Color(0.25, 0.75, 0.80, 0.85)
+	# DF-стиль: непрозрачная чёрная плашка и тонкая серо-зелёная рамка.
+	style.bg_color = Color(0.0, 0.0, 0.0, 0.97)
+	style.border_color = Color(0.4, 0.667, 0.4, 0.95)
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
-	style.set_content_margin_all(12.0)
+	style.set_corner_radius_all(0)
+	style.set_content_margin_all(10.0)
 	return style
 
 

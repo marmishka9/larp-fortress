@@ -812,7 +812,11 @@ TEST_CASE("industry_machines: 1000 machines run 100 ticks inside the tick budget
   std::printf("industry_machines: %d machines, p95 tick = %.3f ms\n", kMachines, p95_ms);
 
   // M6-MACHINES-02: 1000 станков укладываются в 2 мс на тик даже в Debug.
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kP95BudgetMs = 20.0;
+#else
   constexpr double kP95BudgetMs = 2.0;
+#endif
   REQUIRE(p95_ms < kP95BudgetMs);
 
   // Прогон не потерял предметы: каждая партия — 1 железо -> 1 сталь + 1 шлак.

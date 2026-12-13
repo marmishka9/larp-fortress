@@ -355,6 +355,84 @@ bool has_open_wound(const Health& health, float closed_size) noexcept {
 
 // Проходимый тайл для зверя: пол/пустота и нет жидкости. Та же проверка, что у
 // жителей (step_residents), поэтому животные не ходят в стены и в воду.
+// --- M12-MAIN-01: данные для DF-интерфейса --------------------------------
+
+// Русское имя материала тайла (SiteMaterial пишет generator; id стабильны).
+const char* site_material_label(std::uint16_t material) noexcept {
+  switch (static_cast<SiteMaterial>(material)) {
+  case SiteMaterial::None:
+    return "ничего";
+  case SiteMaterial::Soil:
+    return "почва";
+  case SiteMaterial::Loam:
+    return "суглинок";
+  case SiteMaterial::Sandstone:
+    return "песчаник";
+  case SiteMaterial::Limestone:
+    return "известняк";
+  case SiteMaterial::Granite:
+    return "гранит";
+  case SiteMaterial::IronOre:
+    return "железная руда";
+  case SiteMaterial::CopperOre:
+    return "медная руда";
+  case SiteMaterial::Coal:
+    return "уголь";
+  case SiteMaterial::Wood:
+    return "дерево";
+  case SiteMaterial::Rock:
+    return "валун";
+  case SiteMaterial::Sand:
+    return "песок";
+  case SiteMaterial::Clay:
+    return "глина";
+  }
+  return "материал";
+}
+
+// true, если материал — рудная жила (для kind="ore" и глифа '*').
+bool material_is_ore(std::uint16_t material) noexcept {
+  const auto value = static_cast<SiteMaterial>(material);
+  return value == SiteMaterial::IronOre || value == SiteMaterial::CopperOre ||
+         value == SiteMaterial::Coal;
+}
+
+// UTF-8 из кодпоинта: ASCII пишется байтом, DF-символы (♠ ≈ ☺ ☻) — 2–3
+// байта. get_frame_bbcode отдаёт их в RichTextLabel без маски 0x7F.
+void append_glyph_utf8(std::string& out, std::uint16_t codepoint) {
+  if (codepoint < 0x80u) {
+    out.push_back(static_cast<char>(codepoint));
+    return;
+  }
+  if (codepoint < 0x800u) {
+    out.push_back(static_cast<char>(0xC0u | (codepoint >> 6u)));
+    out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+    return;
+  }
+  out.push_back(static_cast<char>(0xE0u | (codepoint >> 12u)));
+  out.push_back(static_cast<char>(0x80u | ((codepoint >> 6u) & 0x3Fu)));
+  out.push_back(static_cast<char>(0x80u | (codepoint & 0x3Fu)));
+}
+
+// ASCII-фолбэк для get_frame(): DF-символы заменяются читаемыми ASCII.
+char glyph_ascii_fallback(std::uint16_t codepoint) noexcept {
+  switch (codepoint) {
+  case 0x2660: // ♠ дерево
+    return 'T';
+  case 0x2248: // ≈ вода
+    return '~';
+  case 0x263A: // ☺ житель
+    return '@';
+  case 0x263B: // ☻ рейдер
+    return 'r';
+  default:
+    break;
+  }
+  return codepoint < 0x80u ? static_cast<char>(codepoint) : '?';
+}
+
+// Проходимый тайл для зверя: пол/пустота и нет жидкости. Та же проверка, что у
+// жителей (step_residents), поэтому животные не ходят в стены и в воду.
 bool animal_tile_walkable(const World& world, Vec3i pos) noexcept {
   if (!world.in_bounds(pos)) {
     return false;
@@ -533,7 +611,9 @@ std::string to_std_string(const godot::String& value) {
 }
 
 godot::String to_godot_string(const std::string& value) {
-  return godot::String(value.c_str());
+  // M12-MAIN-01: строки витрины содержат UTF-8 (русские подписи и DF-символы
+  // ♠ ≈ ☺ ☻), поэтому декодируем как UTF-8, а не как Latin-1 байты.
+  return godot::String::utf8(value.c_str());
 }
 
 // Класс-мост: демо-мир, часы, жители и строковый кадр для GDScript.
@@ -560,6 +640,11 @@ public:
   bool dig(int x, int y, int z);
   // Сдвигает камеру на dx/dy тайлов (клампится по миру).
   void move_camera(int dx, int dy);
+  // M12-MAIN-01: данные тайла для DF-интерфейса и курсор.
+  // kind: wall/floor/empty/water/tree/ore/unit/building, вне мира — void.
+  godot::Dictionary get_tile_info(int x, int y, int z) const;
+  void set_cursor(int x, int y, int z);
+  void clear_cursor();
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -641,6 +726,11 @@ private:
   std::int64_t dig_count_ = 0;
   bool demo_started_ = false;
   bool raid_active_ = false;
+  // M12-MAIN-01: курсор DF-интерфейса (клик/клавиши). В сейв не входит.
+  int cursor_x_ = 0;
+  int cursor_y_ = 0;
+  int cursor_z_ = 0;
+  bool cursor_set_ = false;
   std::string io_message_ = "demo not started";
   // Счётчики витрины считаются один раз при rebuild_world, а не в каждом кадре
   // или вызове get_status.
@@ -699,6 +789,12 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("tick", "count"), &NeonDepths::tick);
   godot::ClassDB::bind_method(godot::D_METHOD("dig", "x", "y", "z"), &NeonDepths::dig);
   godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"), &NeonDepths::move_camera);
+  // M12-MAIN-01: данные тайла и курсор для DF-интерфейса.
+  godot::ClassDB::bind_method(godot::D_METHOD("get_tile_info", "x", "y", "z"),
+                              &NeonDepths::get_tile_info);
+  godot::ClassDB::bind_method(godot::D_METHOD("set_cursor", "x", "y", "z"),
+                              &NeonDepths::set_cursor);
+  godot::ClassDB::bind_method(godot::D_METHOD("clear_cursor"), &NeonDepths::clear_cursor);
   // Раньше R в godot/ui/ascii_view.gd звал toggle_raid(), но метод не был
   // забинжен — рейд из UI не запускался (M11-INT-01).
   godot::ClassDB::bind_method(godot::D_METHOD("toggle_raid"), &NeonDepths::toggle_raid);
@@ -827,7 +923,12 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   // Генерируем в свежий World: сначала участок, затем в нём вырезаем руины.
   // Оба генератора детерминированы от seed и не зависят от прошлого состояния.
   World generated;
-  const SiteGenerator generator(params_);
+  // Витрина: плоская поверхность (amplitude 0), чтобы DF-карта читалась и
+  // жители/здания не оказывались внутри холмов. Движок по-прежнему умеет
+  // рельеф — это только настройка демо-участка.
+  SiteConfig site_config = default_site_config(params_);
+  site_config.terrain_amplitude = 0;
+  const SiteGenerator generator(params_, site_config);
   generator.generate(generated);
 
   RuinsConfig ruins_config = default_ruins_config(params_);
@@ -2160,6 +2261,139 @@ void NeonDepths::move_camera(int dx, int dy) {
   set_io_message("camera " + std::to_string(cx) + "," + std::to_string(cy));
 }
 
+// --- M12-MAIN-01: данные тайла для DF-интерфейса --------------------------
+
+godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
+  godot::Dictionary info;
+  info["x"] = static_cast<std::int64_t>(x);
+  info["y"] = static_cast<std::int64_t>(y);
+  info["z"] = static_cast<std::int64_t>(z);
+  info["kind"] = to_godot_string("void");
+  info["material"] = static_cast<std::int64_t>(0);
+  info["liquid"] = static_cast<std::int64_t>(0);
+  info["unit"] = false;
+  info["desc"] = to_godot_string("вне мира");
+
+  if (x < 0 || y < 0 || z < 0 || x >= world_.size.x || y >= world_.size.y || z >= world_.size.z) {
+    return info;
+  }
+  const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                  static_cast<std::int16_t>(z)};
+  const Tile& tile = world_.at(pos);
+  info["material"] = static_cast<std::int64_t>(tile.material);
+  info["liquid"] = static_cast<std::int64_t>(tile.liquid);
+
+  // Юниты важнее зданий и террейна: тайл занят — показываем того, кто стоит.
+  std::string unit_desc;
+  bool unit = false;
+  for (std::size_t i = 0; i < residents_.size() && !unit; ++i) {
+    const Vec3i& resident = residents_[i].pos;
+    if (resident.x != pos.x || resident.y != pos.y || resident.z != pos.z) {
+      continue;
+    }
+    unit = true;
+    const bool dead = i < resident_vitals_.size() && resident_vitals_[i].dead;
+    if (dead) {
+      unit_desc = "погибший житель";
+    } else if (i == 0) {
+      unit_desc = "игрок";
+    } else {
+      unit_desc = "житель";
+    }
+  }
+  for (const Resident& raider : raiders_) {
+    if (unit) {
+      break;
+    }
+    if (raider.pos.x == pos.x && raider.pos.y == pos.y && raider.pos.z == pos.z) {
+      unit = true;
+      unit_desc = "рейдер";
+    }
+  }
+  for (const Animal& animal : animals_) {
+    if (unit) {
+      break;
+    }
+    if (!animal.alive || animal.pos.x != pos.x || animal.pos.y != pos.y || animal.pos.z != pos.z) {
+      continue;
+    }
+    unit = true;
+    if (animal.species == kSpeciesWolf) {
+      unit_desc = "волк";
+    } else if (animal.species == kSpeciesBoar) {
+      unit_desc = "кабан";
+    } else {
+      unit_desc = "олень";
+    }
+  }
+  info["unit"] = unit;
+  if (unit) {
+    info["kind"] = to_godot_string("unit");
+    info["desc"] = to_godot_string(unit_desc);
+    return info;
+  }
+
+  // Здание витрины (маркеры props_: станки, лента, руины, угрозы).
+  for (const DemoProp& prop : props_) {
+    if (prop.pos.x != pos.x || prop.pos.y != pos.y || prop.pos.z != pos.z) {
+      continue;
+    }
+    info["kind"] = to_godot_string("building");
+    info["desc"] = to_godot_string("здание: " + prop.label);
+    return info;
+  }
+
+  if (tile.liquid != 0 && tile.liquid_level > 0) {
+    info["kind"] = to_godot_string("water");
+    info["desc"] = to_godot_string("жидкость");
+    return info;
+  }
+  if (tile.material == static_cast<std::uint16_t>(SiteMaterial::Wood)) {
+    info["kind"] = to_godot_string("tree");
+    info["desc"] = to_godot_string("дерево");
+    return info;
+  }
+  if (material_is_ore(tile.material)) {
+    info["kind"] = to_godot_string("ore");
+    info["desc"] = to_godot_string(site_material_label(tile.material));
+    return info;
+  }
+  if (tile.type == kTileTypeWall) {
+    info["kind"] = to_godot_string("wall");
+    info["desc"] = to_godot_string(site_material_label(tile.material));
+    return info;
+  }
+  if (tile.type == kTileTypeFloor) {
+    info["kind"] = to_godot_string("floor");
+    if (z == site_surface_z(params_) &&
+        tile.material == static_cast<std::uint16_t>(SiteMaterial::Soil)) {
+      info["desc"] = to_godot_string("трава");
+    } else {
+      info["desc"] = to_godot_string(site_material_label(tile.material));
+    }
+    return info;
+  }
+  info["kind"] = to_godot_string("empty");
+  info["desc"] = to_godot_string("пустота");
+  return info;
+}
+
+void NeonDepths::set_cursor(int x, int y, int z) {
+  cursor_x_ = x;
+  cursor_y_ = y;
+  cursor_z_ = z;
+  cursor_set_ = true;
+  const godot::Dictionary info = get_tile_info(x, y, z);
+  std::string message = "cursor " + std::to_string(x) + "," + std::to_string(y) + "," +
+                        std::to_string(z) + ": " + to_std_string(info["kind"]);
+  set_io_message(std::move(message));
+}
+
+void NeonDepths::clear_cursor() {
+  cursor_set_ = false;
+  set_io_message("cursor cleared");
+}
+
 void NeonDepths::toggle_raid() {
   raid_active_ = !raid_active_;
   set_io_message(raid_active_ ? "raid started" : "raid cancelled");
@@ -2186,7 +2420,8 @@ godot::String NeonDepths::get_frame(int width, int height, int z) {
   text.reserve(static_cast<std::size_t>(columns + 1) * static_cast<std::size_t>(lines));
   for (int y = 0; y < lines; ++y) {
     for (int x = 0; x < columns; ++x) {
-      text.push_back(static_cast<char>(buffer.at(x, y).glyph & 0x7Fu));
+      // M12-MAIN-01: DF-символы (♠ ≈ ☺ ☻) в plain-кадре заменяются ASCII.
+      text.push_back(glyph_ascii_fallback(buffer.at(x, y).glyph));
     }
     text.push_back('\n');
   }
@@ -2204,6 +2439,15 @@ godot::String NeonDepths::get_frame_bbcode(int width, int height, int z) {
 
   std::string text;
   text.reserve(static_cast<std::size_t>(columns) * 32u * static_cast<std::size_t>(lines));
+  // Курсор рисуем фоном прямо в кадре: отдельный ColorRect в UI смещался
+  // относительно глифов из-за метрик RichTextLabel.
+  const int cursor_col =
+      cursor_set_ ? static_cast<int>(cursor_x_) - static_cast<int>(camera_.center.x) + columns / 2
+                  : -1;
+  const int cursor_row =
+      cursor_set_ ? static_cast<int>(cursor_y_) - static_cast<int>(camera_.center.y) + lines / 2
+                  : -1;
+  const bool cursor_on_slice = cursor_set_ && static_cast<int>(cursor_z_) == z;
   for (int y = 0; y < lines; ++y) {
     // Подряд идущие глифы одного цвета пишем одной парой тегов: кадр 120x40
     // остаётся в единицах килобайт вместо сотен.
@@ -2216,7 +2460,16 @@ godot::String NeonDepths::get_frame_bbcode(int width, int height, int z) {
         run = glyph.fg;
         append_bbcode_color(text, run);
       }
-      text.push_back(static_cast<char>(glyph.glyph & 0x7Fu));
+      const bool cursor_cell = cursor_on_slice && x == cursor_col && y == cursor_row;
+      if (cursor_cell) {
+        text += "[bgcolor=#5555aa]";
+      }
+      // M12-MAIN-01: DF-символы отдаём многобайтовым UTF-8 (без маски 0x7F),
+      // иначе ♠/≈/☺/☻ терялись бы до ASCII.
+      append_glyph_utf8(text, glyph.glyph);
+      if (cursor_cell) {
+        text += "[/bgcolor]";
+      }
     }
     text += "[/color]\n";
   }
@@ -2406,6 +2659,40 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_water"] = sc_water_stock_;
   status["sc_fed"] = sc_fed_;
   status["sc_watered"] = sc_watered_;
+
+  // --- M12-MAIN-01: DF-интерфейс (верхняя строка/лог) ---------------------
+  status["population"] = static_cast<std::int64_t>(residents_.size());
+  status["selected_x"] = static_cast<std::int64_t>(cursor_set_ ? cursor_x_ : -1);
+  status["selected_y"] = static_cast<std::int64_t>(cursor_set_ ? cursor_y_ : -1);
+  status["selected_z"] = static_cast<std::int64_t>(cursor_set_ ? cursor_z_ : -1);
+  if (cursor_set_) {
+    const godot::Dictionary info = get_tile_info(cursor_x_, cursor_y_, cursor_z_);
+    status["tile_desc"] = info["desc"];
+  } else {
+    status["tile_desc"] = to_godot_string(std::string());
+  }
+  // Отчёт = события истории + легенды (герои/артефакты/осады).
+  std::int64_t report_count = static_cast<std::int64_t>(history_.events.size());
+  report_count += static_cast<std::int64_t>(legends_.figures.size());
+  report_count += static_cast<std::int64_t>(legends_.artifacts.size());
+  report_count += static_cast<std::int64_t>(legends_.sieges.size());
+  status["report_count"] = report_count;
+  std::int64_t idle_count = 0;
+  if (work_) {
+    for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
+      if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+        continue;
+      }
+      const work::WorkerState* state =
+          worker_ids_[i] == kNoEntity ? nullptr : work_->worker(worker_ids_[i]);
+      if (state == nullptr || state->job == 0) {
+        ++idle_count;
+      }
+    }
+  }
+  status["idle_count"] = idle_count;
+  // Сезон: 12 месяцев по 3 → 0..3 (зима/весна/лето/осень от месяца 1).
+  status["season"] = static_cast<std::int64_t>((static_cast<std::int64_t>(clock_.month) - 1) / 3);
 
   status["legend_heroes"] = static_cast<std::int64_t>(legends_.figures.size());
   status["legend_artifacts"] = static_cast<std::int64_t>(legends_.artifacts.size());
@@ -2864,6 +3151,53 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     return;
   }
 
+  // 0) DF-террейн (M12-MAIN-01): тип/материал/жидкость. SiteTile после
+  //    normalize потерян, поэтому решаем по Tile::type + material + liquid.
+  if (self->world_.in_bounds(tile)) {
+    const Tile& base = self->world_.at(tile);
+    const bool water = base.liquid != 0 && base.liquid_level > 0;
+    const bool grass = !water && tile.z == site_surface_z(self->params_) &&
+                       base.type == kTileTypeFloor &&
+                       (base.material == static_cast<std::uint16_t>(SiteMaterial::Soil) ||
+                        base.material == static_cast<std::uint16_t>(SiteMaterial::Loam) ||
+                        base.material == static_cast<std::uint16_t>(SiteMaterial::Clay) ||
+                        base.material == static_cast<std::uint16_t>(SiteMaterial::Sand));
+    if (water) {
+      glyph.glyph = 0x2248; // ≈
+      glyph.fg = static_cast<std::uint8_t>(DfColor::LightBlue);
+      // В палитре DF нет DarkBlue: глубокая вода отличается жирностью.
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Blue);
+      glyph.flags = base.liquid_level >= 4 ? kGlyphFlagBold : 0;
+    } else if (base.material == static_cast<std::uint16_t>(SiteMaterial::Wood)) {
+      glyph.glyph = 0x2660; // ♠ дерево
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Green);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (material_is_ore(base.material)) {
+      glyph.glyph = '*';
+      glyph.fg = static_cast<std::uint8_t>(
+          base.material == static_cast<std::uint16_t>(SiteMaterial::Coal) ? DfColor::Brown
+                                                                          : DfColor::Yellow);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (base.type == kTileTypeWall) {
+      glyph.glyph = '#'; // стена/валун
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Gray);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (grass) {
+      glyph.glyph = '"';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Green);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else {
+      glyph.glyph = '.'; // пол/пустота
+      glyph.fg = static_cast<std::uint8_t>(DfColor::DarkGray);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    }
+  }
+
   // 1) Витрина: машины/конвейеры/руда/вода/руины/угрозы. Props рисуются
   //    первыми, чтобы живой юнит на том же тайле был виден поверх маркера.
   for (const DemoProp& prop : self->props_) {
@@ -2946,30 +3280,31 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     break;
   }
 
-  // 3) Жители: 0 — игрок '@', остальные 'd', погибший — '%'.
+  // 3) Жители: '☺' (игрок белым, остальные LightCyan), погибший — '%';
+  //    рейдер '☻' LightRed (M12-MAIN-01, DF-глифы).
   for (std::size_t i = 0; i < self->residents_.size(); ++i) {
     const Vec3i& pos = self->residents_[i].pos;
     if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
       continue;
     }
     const bool dead = i < self->resident_vitals_.size() && self->resident_vitals_[i].dead;
-    glyph.glyph = dead ? '%' : ((i == 0) ? '@' : 'd');
+    glyph.glyph = dead ? '%' : 0x263A; // ☺
     glyph.fg = dead ? static_cast<std::uint8_t>(DfColor::DarkGray)
-                    : (i == 0 ? static_cast<std::uint8_t>(DfColor::LightCyan)
-                              : static_cast<std::uint8_t>(DfColor::Yellow));
+                    : (i == 0 ? static_cast<std::uint8_t>(DfColor::White)
+                              : static_cast<std::uint8_t>(DfColor::LightCyan));
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
     return;
   }
 
-  // 3) Рейдеры стоят на месте: 'r' красным.
+  // 3) Рейдеры стоят на месте: '☻' (☻) красным.
   for (const Resident& raider : self->raiders_) {
     const Vec3i& pos = raider.pos;
     if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
       continue;
     }
-    glyph.glyph = 'r';
-    glyph.fg = static_cast<std::uint8_t>(DfColor::Red);
+    glyph.glyph = 0x263B; // ☻
+    glyph.fg = static_cast<std::uint8_t>(DfColor::LightRed);
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
     return;

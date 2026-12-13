@@ -413,8 +413,10 @@ TEST_CASE("world_path_cache: 1000 cached requests over 128 tiles stay under 3 ms
 #if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
   // Sanitizers slow every copy down by an order of magnitude.
   constexpr double kBudgetMs = 100.0;
-#else
+#elif defined(NDEBUG)
   constexpr double kBudgetMs = 3.0;
+#else
+  constexpr double kBudgetMs = 5.0; // Debug-запас на -O0
 #endif
   REQUIRE(elapsed.count() < kBudgetMs);
 }

@@ -126,7 +126,11 @@ TEST_CASE("combat_damage: 1000 damage events stay within budget", "[combat_damag
               best_ms, p50_ms, p95_ms);
 
   // Требование M7-DAMAGE-02: 1000 ударов укладываются в 2 мс даже в Debug.
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kBudgetMs = 20.0;
+#else
   constexpr double kBudgetMs = 2.0;
+#endif
 
   CHECK(best_ms < kBudgetMs);
 }

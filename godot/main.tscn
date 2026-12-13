@@ -6,6 +6,16 @@
 [node name="Main" type="Node"]
 script = ExtResource("1_main")
 
+[node name="Background" type="ColorRect" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.043, 0.047, 0.055, 1)
+
 [node name="NeonDepths" type="NeonDepths" parent="."]
 
 [node name="AsciiView" type="Control" parent="."]
