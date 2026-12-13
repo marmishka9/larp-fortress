@@ -116,10 +116,10 @@ namespace {
 // Демо-мир-витрина: 128x128x96 тайлов, поверхность на z = 64. Участок такого
 // размера покрывает все слои (трава, почва, песчаник, известняк, гранит, вода,
 // руды) и по высоте оставляет место над поверхностью и подземным руинам.
-constexpr std::int16_t kWorldSizeX = 128;
-constexpr std::int16_t kWorldSizeY = 128;
-constexpr std::int16_t kWorldSizeZ = 96;
-constexpr std::int16_t kDemoSurfaceZ = 64;
+constexpr std::int16_t kWorldSizeX = 256;
+constexpr std::int16_t kWorldSizeY = 256;
+constexpr std::int16_t kWorldSizeZ = 192;
+constexpr std::int16_t kDemoSurfaceZ = 160;
 constexpr std::uint64_t kDefaultSeed = 20261213ull;
 
 // Clock 20 Гц (include/contracts/core.hpp): 20 тиков в секунду, 1200 тиков в
