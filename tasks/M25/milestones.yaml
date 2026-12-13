@@ -1,0 +1,21 @@
+id: M25-INT-01
+owner: integrator
+milestone: M25
+title: "Цели колонии: milestones"
+goal: "Добавить простые цели/достижения (население, камень, слитки, семьи, рейд), статус прогресса и список для UI."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M22-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "6–8 целей: население 10/50/100/500, камень 500/1000, слитки 100/500, семьи 5, пережить рейд"
+  - "get_status: milestone_text (Array), milestone_done (Array bool), sc_milestones_done"
+  - "цели обновляются раз в сутки и детерминированы"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
