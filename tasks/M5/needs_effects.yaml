@@ -1,0 +1,22 @@
+id: M5-NEEDS-02
+owner: coder
+milestone: M5
+title: "Потребности: эффекты голода, жажды и сна"
+goal: "Добавить слой эффектов потребностей: множитель скорости работы, дельта настроения, урон здоровью от голода/жажды и восстановление при удовлетворении; детерминированные тесты."
+zone:
+  - "src/sim/needs/**"
+  - "tests/sim/needs/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-NEEDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-NEEDS-02 && cmake --build build/tasks/M5-NEEDS-02 --target sim_needs"
+  test: "ctest --test-dir build/tasks/M5-NEEDS-02 -R needs --output-on-failure"
+acceptance:
+  - "NeedEffects оценивает голод/жажду/сон в work_speed 0.2..1.0, mood_delta и damage_per_s"
+  - "apply_need_effects снижает blood/consciousness только при критических порогах"
+  - "пороговые значения и отсутствие NaN/деления на ноль покрыты тестами"
+  - "1000 жителей оцениваются < 0.5 мс Debug"
+report: "AGENTS.md §10"

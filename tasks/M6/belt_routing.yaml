@@ -1,0 +1,22 @@
+id: M6-BELT-02
+owner: coder
+milestone: M6
+title: "Конвейеры: сортировка, фильтры и приоритеты"
+goal: "Добавить маршрутизацию лент: фильтрованные выходы, приоритетные маршруты и split/merge без потери предметов; тесты на пробки и балансировку."
+zone:
+  - "src/industry/belts/**"
+  - "tests/industry/belts/**"
+contracts:
+  - "include/contracts/industry.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M6-BELT-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-BELT-02 && cmake --build build/tasks/M6-BELT-02 --target industry_belts"
+  test: "ctest --test-dir build/tasks/M6-BELT-02 -R belts --output-on-failure"
+acceptance:
+  - "фильтрованный выход принимает только item с указанным DefId/tag"
+  - "при полном приоритетном выходе предмет уходит на следующий подходящий"
+  - "split/merge не теряет и не дублирует предметы"
+  - "20k предметов/тик не выходят за существующий бюджет"
+report: "AGENTS.md §10"
