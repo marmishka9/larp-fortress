@@ -1,0 +1,19 @@
+id: M15-UI-02
+owner: coder
+milestone: M15
+title: "UI: запасы камня/дерева/слитков"
+goal: "Показать в правом меню/состоянии sc_stone, sc_wood, sc_stock_bars/sc_bars_smelted и подсказку стоимости стены."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M15-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "в СОСТОЯНИЕ видны камень/дерево/слитки"
+  - "в НАЗНАЧЕНИЯХ подсказка «стена: 2 камня»"
+  - "headless без SCRIPT ERROR, панели не ломаются"
+report: "AGENTS.md §10"

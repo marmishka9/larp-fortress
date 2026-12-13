@@ -1,0 +1,23 @@
+id: M15-INT-01
+owner: integrator
+milestone: M15
+title: "Стройка: склад камня/дерева и стоимость стен"
+goal: "Подключить work::Stockpile + ConstructionSystem к витрине: стартовые камень/дерево, стены стоят 2 камня, снос возвращает материалы, статус запасов."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/data.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M14-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "склад стартует с камнем/деревом; work_->set_construction указывает на него"
+  - "build wall через designate_rect требует 2 камня, remove возвращает материалы"
+  - "при нехватке камня build уходит в Blocked и не ставит стену"
+  - "sc_stone/sc_wood в get_status; после build/remove значения меняются"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
