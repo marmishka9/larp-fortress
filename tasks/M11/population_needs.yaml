@@ -1,0 +1,23 @@
+id: M11-INT-06
+owner: integrator
+milestone: M11
+title: "Витрина: рост колонии и последствия потребностей"
+goal: "Добавить постепенный приток мигрантов до 1000 жителей и реальные последствия голода/жажды/сна через NeedEffects: флаги, урон здоровью, остановка работ; статус и save/load учитывают население."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M11-INT-01", "M5-NEEDS-02", "M11-INT-05"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 900"
+acceptance:
+  - "каждые N тиков приходит волна мигрантов; население растёт до cap и не превышает его"
+  - "мигранты получают Body/Health/WorkSystem и учитываются в save/load"
+  - "NeedEffects реально влияет: starving/dehydrated/exhausted флаги, урон blood/consciousness, усталые не работают"
+  - "sc_population/sc_population_cap/sc_migrants/sc_starving/sc_dehydrated/sc_exhausted в get_status"
+  - "1000 жителей не ломают 20 Гц и headless без ERROR"
+report: "AGENTS.md §10"

@@ -1,0 +1,19 @@
+id: M11-UI-06
+owner: coder
+milestone: M11
+title: "UI: панель колонии G"
+goal: "Панель G показывает население, лимит, мигрантов, голод/жажду/сон, раненых/лечение/смерти; отсутствующие ключи — прочерк."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M8-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "G открывает панель: sc_population, sc_population_cap, sc_migrants, sc_starving, sc_dehydrated, sc_exhausted, sc_wounded, sc_treated, sc_deaths, sc_health_avg"
+  - "Esc закрывает, 8 панелей не конфликтуют"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"

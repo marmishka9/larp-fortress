@@ -1,0 +1,22 @@
+id: M11-CONTENT-04
+owner: content
+milestone: M11
+title: "Медицина: жаропонижающее, антирад, кислородная маска"
+goal: "Закрыть дыру лечения синдромов: 3 медицинских предмета, 3 рецепта из существующих ресурсов, ru/en локализация."
+zone:
+  - "data/items/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "item:antipyretic, item:antirad, item:oxygen_mask с корректными полями"
+  - "3 рецепта из существующих defs, без unresolved"
+  - "ru/en для всех новых ключей"
+  - "validate-schemas 19 схем, data ok"
+report: "AGENTS.md §10"
