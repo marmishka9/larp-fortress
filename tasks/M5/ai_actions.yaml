@@ -1,0 +1,18 @@
+id: M5-AI-02
+owner: coder
+milestone: M5
+title: "AI: выбор действий по потребностям"
+goal: "Utility AI выбирает eat/drink/sleep/work/social по потребностям, настроению и расписанию; веса объяснимы, детерминированы, без глобального состояния."
+zone: ["src/sim/ai/**", "tests/sim/ai/**"]
+contracts: ["include/contracts/sim.hpp", "include/contracts/data.hpp", "include/contracts/entities.hpp"]
+depends_on: ["M5-AI-01", "M5-NEEDS-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-AI-02 && cmake --build build/tasks/M5-AI-02 --target sim_ai -j 2"
+  test: "ctest --test-dir build/tasks/M5-AI-02 -R sim_ai --output-on-failure"
+acceptance:
+  - "голодный выбирает eat, жаждущий drink, усталый sleep, иначе work/social"
+  - "веса и tie-breaker детерминированы, без NaN"
+  - "стресс/срыв меняет приоритет действий"
+  - "1000 жителей <1 мс Debug"
+report: "AGENTS.md §10"

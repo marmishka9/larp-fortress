@@ -1,0 +1,17 @@
+id: M11-UI-09
+owner: coder
+milestone: M11
+title: "UI: журнал событий N"
+goal: "Панель N: последние события колонии/истории/легенд, io-сообщение, торговля и производство; без потери управления."
+zone: ["godot/ui/**"]
+contracts: ["include/contracts/ui_bridge.hpp"]
+depends_on: ["M8-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "N открывает журнал: io, history_recent, legend_recent, trade_*, sc_bars_smelted"
+  - "Esc закрывает, 10 панелей не конфликтуют"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"
