@@ -1,0 +1,20 @@
+id: M16-UI-03
+owner: coder
+milestone: M16
+title: "UI: зум колесом и панорама средней кнопкой"
+goal: "Добавить масштаб карты колесом (Ctrl/Shift+wheel) и панораму средней/правой кнопкой мыши; курсор и сетка остаются точными."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M14-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "колесо меняет размер шрифта/сетки в разумных пределах, курсор не уезжает"
+  - "средняя/правая кнопка панорамирует камеру, не копает"
+  - "ЛКМ/назначения/F1/F2/панели не ломаются"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"

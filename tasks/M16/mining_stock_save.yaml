@@ -1,0 +1,22 @@
+id: M16-INT-01
+owner: integrator
+milestone: M16
+title: "Добыча на склад и sidecar v4"
+goal: "Часть добычи направлять в склад камня/руды (чтобы стройка была устойчивой), а sidecar v4 сохранять камень/дерево/запасы/счётчики."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/data.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M15-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "часть выхода буровых попадает в Stockpile (sc_stone растёт), часть на ленту"
+  - "при заполненной ленте предметы не теряются, а идут на склад"
+  - "sidecar v4 сохраняет/восстанавливает камень/дерево и прежние v3-поля; v1-v3 читаются"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
