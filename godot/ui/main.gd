@@ -41,8 +41,14 @@ func _ready() -> void:
 		window.size = Vector2i(1440, 900)
 	DisplayServer.window_move_to_foreground()
 	window.grab_focus()
+	_setup_loading()
+	# 256^3 генерируется ~2 c: даём кадру показать заставку, иначе окно
+	# выглядит зависшим.
+	await get_tree().process_frame
+	await get_tree().process_frame
 	_setup_audio()
 	sim.start_demo(SEED)
+	_hide_loading()
 	view.setup(sim, self)
 	var status: Dictionary = sim.get_status()
 	view.slice_z = int(status["surface_z"])
@@ -206,6 +212,41 @@ func _status_flag(source: Dictionary, key: String) -> bool:
 
 ## Эмбиент — отдельный узел godot/audio/ambient.gd. Если скрипта ещё нет
 ## (зона audio не собрана/недоступна), игра идёт молча, без ошибок.
+## --- заставка генерации -----------------------------------------------------
+
+var _loading: Control = null
+
+
+func _setup_loading() -> void:
+	var root := Control.new()
+	root.name = "Loading"
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+	var bg := ColorRect.new()
+	bg.color = Color(0, 0, 0, 1)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.add_child(bg)
+	var label := Label.new()
+	label.text = "ГЛУБИНА\n\nГЕНЕРАЦИЯ МИРА 256×256×192…"
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	var font := SystemFont.new()
+	font.font_names = PackedStringArray(["Menlo", "DejaVu Sans Mono", "monospace"])
+	label.add_theme_font_override("font", font)
+	label.add_theme_font_size_override("font_size", 22)
+	label.add_theme_color_override("font_color", Color(0.65, 0.95, 0.85))
+	root.add_child(label)
+	_loading = root
+
+
+func _hide_loading() -> void:
+	if _loading != null:
+		_loading.queue_free()
+		_loading = null
+
+
 func _setup_audio() -> void:
 	if not ResourceLoader.exists(AMBIENT_SCRIPT_PATH):
 		return
