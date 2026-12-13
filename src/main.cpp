@@ -192,6 +192,9 @@ constexpr std::uint32_t kDemoStateVersionFood = 3;
 constexpr std::uint32_t kDemoStateVersionStockpile = 4;
 // M21-SAVE-02: v5 дописывает pending-петицию, event_log и могилы.
 constexpr std::uint32_t kDemoStateVersionEvents = 5;
+// M26-SAVE-03: v6 дописывает браки и детей (индексы жителей).
+constexpr std::uint32_t kDemoStateVersionFamily = 6;
+constexpr std::uint32_t kDemoStateMaxMarriages = 1024;
 constexpr std::uint16_t kDemoStateMaxString = 512;  // имя/строка лога/ключ причины
 constexpr std::uint32_t kDemoStateMaxLogLines = 5;  // event_log_ держит 5
 constexpr std::uint32_t kDemoStateMaxGraves = 1024; // ёмкость MemorialSystem
@@ -232,6 +235,19 @@ struct Animal {
 struct Milestone {
   std::string text;
   bool done = false;
+};
+
+// M26-SAVE-03: брак/ребёнок из sidecar v6 в виде индексов жителей.
+struct SavedMarriage {
+  std::uint32_t a = 0;
+  std::uint32_t b = 0;
+};
+
+struct SavedChild {
+  std::uint32_t child = 0;
+  std::uint32_t mother = 0xFFFFFFFFu; // 0xFFFFFFFF = родителя нет
+  std::uint32_t father = 0xFFFFFFFFu;
+  std::uint32_t age_days = 0;
 };
 
 // M11-INT-06: рост колонии и последствия потребностей.
@@ -989,6 +1005,9 @@ private:
   bool event_pending_ = false;
   // M21-SAVE-02: v5-поля читаются в load_demo_state, но применяются в load()
   // после setup_weather(), которая сбрасывает петицию и журнал.
+  bool loaded_family_valid_ = false;
+  std::vector<SavedMarriage> loaded_marriages_;
+  std::vector<SavedChild> loaded_children_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -3764,6 +3783,10 @@ bool NeonDepths::load(godot::String path) {
     reset_extra_systems();
   }
   setup_industry();
+  // M26-SAVE-03: worker_ids_ после load должны соответствовать residents_ 1:1
+  // (иначе индексы браков/детей из v6 и синхронизация позиций разъедутся).
+  // setup_work() пересоздаёт доску/воркеров на загруженном населении.
+  setup_work();
   // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
   // sidecar формат не расширяем — животные пересоздаются после load.
   place_animals();
@@ -3795,6 +3818,31 @@ bool NeonDepths::load(godot::String path) {
     }
     sc_graves_ = static_cast<std::int64_t>(memorial_.size());
   }
+  // M26-SAVE-03: браки и дети из v6 — индексы в worker_ids_ == residents_.
+  // Беременность не сохраняется (add_marriage создаёт «холостую» пару).
+  if (loaded_state_version_ >= kDemoStateVersionFamily && loaded_family_valid_) {
+    family_.clear();
+    for (const SavedMarriage& marriage : loaded_marriages_) {
+      if (marriage.a >= worker_ids_.size() || marriage.b >= worker_ids_.size()) {
+        continue;
+      }
+      (void)family_.add_marriage(worker_ids_[marriage.a], worker_ids_[marriage.b], clock_.tick);
+    }
+    for (const SavedChild& child : loaded_children_) {
+      if (child.child >= worker_ids_.size()) {
+        continue;
+      }
+      const EntityId mother = child.mother == 0xFFFFFFFFu || child.mother >= worker_ids_.size()
+                                  ? kNoEntity
+                                  : worker_ids_[child.mother];
+      const EntityId father = child.father == 0xFFFFFFFFu || child.father >= worker_ids_.size()
+                                  ? kNoEntity
+                                  : worker_ids_[child.father];
+      (void)family_.add_child(worker_ids_[child.child], mother, father, child.age_days);
+    }
+    // Счётчик родов не сериализуется: после load считаем известных детей.
+    sc_births_ = static_cast<std::int64_t>(family_.child_count());
+  }
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -3812,7 +3860,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionEvents;
+  std::uint32_t version = kDemoStateVersionFamily;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -3953,6 +4001,58 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&cause, sizeof(cause));
     put(&grave.site, sizeof(grave.site));
   }
+
+  // --- v6: браки и дети ----------------------------------------------------
+  // Пишем индексы в residents_/worker_ids_ (они выровнены 1:1), а не raw
+  // EntityId: после load сущности создаются заново. Браки/дети, чьих
+  // участников нет в worker_ids_, пропускаем — счётчик считаем по факту.
+  const auto index_of = [this](EntityId id) -> std::uint32_t {
+    for (std::size_t i = 0; i < worker_ids_.size(); ++i) {
+      if (worker_ids_[i] == id) {
+        return static_cast<std::uint32_t>(i);
+      }
+    }
+    return 0xFFFFFFFFu;
+  };
+  std::vector<SavedMarriage> marriages;
+  marriages.reserve(family_.married_count());
+  for (const Marriage& marriage : family_.marriages()) {
+    const std::uint32_t a = index_of(marriage.a);
+    const std::uint32_t b = index_of(marriage.b);
+    if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu) {
+      continue;
+    }
+    marriages.push_back(SavedMarriage{a, b});
+  }
+  const auto marriage_count = static_cast<std::uint32_t>(marriages.size());
+  put(&marriage_count, sizeof(marriage_count));
+  for (const SavedMarriage& marriage : marriages) {
+    put(&marriage.a, sizeof(marriage.a));
+    put(&marriage.b, sizeof(marriage.b));
+  }
+
+  std::vector<SavedChild> children;
+  children.reserve(family_.child_count());
+  for (const Child& child : family_.children()) {
+    const std::uint32_t index = index_of(child.id);
+    if (index == 0xFFFFFFFFu) {
+      continue;
+    }
+    SavedChild saved;
+    saved.child = index;
+    saved.mother = child.mother == kNoEntity ? 0xFFFFFFFFu : index_of(child.mother);
+    saved.father = child.father == kNoEntity ? 0xFFFFFFFFu : index_of(child.father);
+    saved.age_days = child.age_days;
+    children.push_back(saved);
+  }
+  const auto child_count = static_cast<std::uint32_t>(children.size());
+  put(&child_count, sizeof(child_count));
+  for (const SavedChild& child : children) {
+    put(&child.child, sizeof(child.child));
+    put(&child.mother, sizeof(child.mother));
+    put(&child.father, sizeof(child.father));
+    put(&child.age_days, sizeof(child.age_days));
+  }
   return out.good();
 }
 
@@ -3987,8 +4087,12 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_pending_key_.clear();
   loaded_event_log_.clear();
   loaded_graves_.clear();
+  loaded_family_valid_ = false;
+  loaded_marriages_.clear();
+  loaded_children_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
-      version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents) {
+      version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
+      version != kDemoStateVersionFamily) {
     return false;
   }
   loaded_state_version_ = version;
@@ -4241,6 +4345,9 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     return false; // могильник витрины вмещает 1024 записи
   }
   loaded_graves_.clear();
+  loaded_family_valid_ = false;
+  loaded_marriages_.clear();
+  loaded_children_.clear();
   for (std::uint32_t i = 0; i < grave_count; ++i) {
     Grave grave;
     if (!get_string(grave.name)) {
@@ -4256,6 +4363,57 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     grave.deceased = kNoEntity; // сущности после load живут заново
     loaded_graves_.push_back(std::move(grave));
   }
+
+  // v5 и старше: браков/детей в файле нет — семьи пересоздаются пустыми.
+  if (loaded_state_version_ < kDemoStateVersionFamily) {
+    loaded_family_valid_ = false;
+    return in.good() || in.eof();
+  }
+  // --- v6: браки и дети ----------------------------------------------------
+  const auto residents_count = static_cast<std::uint32_t>(residents_.size());
+  std::uint32_t marriage_count = 0;
+  get(&marriage_count, sizeof(marriage_count));
+  if (marriage_count > kDemoStateMaxMarriages || marriage_count > residents_count) {
+    return false; // битый файл: пар больше, чем жителей
+  }
+  loaded_marriages_.clear();
+  loaded_marriages_.reserve(marriage_count);
+  for (std::uint32_t i = 0; i < marriage_count; ++i) {
+    SavedMarriage marriage;
+    get(&marriage.a, sizeof(marriage.a));
+    get(&marriage.b, sizeof(marriage.b));
+    if (marriage.a >= residents_count || marriage.b >= residents_count ||
+        marriage.a == marriage.b) {
+      return false;
+    }
+    loaded_marriages_.push_back(marriage);
+  }
+
+  std::uint32_t child_count = 0;
+  get(&child_count, sizeof(child_count));
+  if (child_count > residents_count) {
+    return false; // битый файл: детей больше, чем жителей
+  }
+  loaded_children_.clear();
+  loaded_children_.reserve(child_count);
+  for (std::uint32_t i = 0; i < child_count; ++i) {
+    SavedChild child;
+    get(&child.child, sizeof(child.child));
+    get(&child.mother, sizeof(child.mother));
+    get(&child.father, sizeof(child.father));
+    get(&child.age_days, sizeof(child.age_days));
+    if (child.child >= residents_count) {
+      return false;
+    }
+    if (child.mother != 0xFFFFFFFFu && child.mother >= residents_count) {
+      return false;
+    }
+    if (child.father != 0xFFFFFFFFu && child.father >= residents_count) {
+      return false;
+    }
+    loaded_children_.push_back(child);
+  }
+  loaded_family_valid_ = true;
   return in.good() || in.eof();
 }
 
