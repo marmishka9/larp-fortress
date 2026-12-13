@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/world/fire/fire_system.hpp — огонь, дым и тепло на тайлах (M9-FIRE-01).
+// src/world/fire/fire_system.hpp — огонь, дым и тепло на тайлах (M9-FIRE-02).
 //
 // Зона: src/world/fire/** (AGENTS.md §2). Заголовок внутренний: контракт
 // world.hpp описывает только Tile/Chunk/World, поэтому `FireSystem` — API
@@ -32,12 +32,30 @@
 //   * тепло и дым идут только негорящим соседям: горящий сосед уже имеет
 //     собственный источник тепла и дыма, а передача огня проверяется отдельно.
 //
+// M9-FIRE-02 добавляет:
+//   * ветер (`set_wind()`, мировые оси x/y в м/с — те же единицы, что у
+//     WeatherSystem::wind()): вероятность передать огонь соседу умножается на
+//     1 + wind_spread_gain * dot(направление на соседа, направление ветра) *
+//     min(1, |ветер| / wind_full_speed_mps), зажатую в
+//     [wind_min_factor, wind_max_factor]. Вертикальные соседи от ветра не
+//     зависят. При нулевом ветре множитель ровно 1 — поведение M9-FIRE-01;
+//   * дым уносит по ветру: прирост концентрации соседа масштабируется тем же
+//     дот-произведением (wind_smoke_gain, wind_smoke_max_factor); после
+//     выгорания/тушения дым рассеивается по smoke_fade_per_tick за шаг;
+//   * топливо тайла (`set_tile_fuel()`): явное значение перекрывает
+//     MaterialFireProps::fuel; 0 = «топлива нет» — такой тайл загорается, но
+//     гаснет на первом шаге (BurnedOut) и не принимает огонь от соседей;
+//   * стены (`kFireTileFlagBlocking`, бит 0 `Tile::flags`) и мокрые тайлы
+//     (вода с liquid_level >= порога) непроницаемы для огня: сквозь них не
+//     идут ни воспламенение, ни дым, ни тепло. Камень не горит и без флага
+//     (ignition_k == 0), флаг закрывает случай явно горючего материала стены.
+//
 // Память: индекс «тайл -> ячейка» — плотный массив int32 по размеру сетки
 // (4 байта на тайл: 50 МБ для 256x256x192). Ячейки — компактный вектор,
 // который растёт только под активные тайлы. После прогрева шаг не аллоцирует.
 //
-// Сборка: cmake --build build/tasks/M9-FIRE-01 --target world_fire
-// Тесты:  ctest --test-dir build/tasks/M9-FIRE-01 -R world_fire
+// Сборка: cmake --build build/tasks/M9-FIRE-02 --target world_fire
+// Тесты:  ctest --test-dir build/tasks/M9-FIRE-02 -R world_fire
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
@@ -64,6 +82,30 @@ inline constexpr std::uint16_t kFireBurnHazardDk = 3332;
 // dropped_events(): очередь не растёт без границы, если вызывающий её не читает.
 inline constexpr std::size_t kFireMaxQueuedEvents = 65536;
 
+// Бит `Tile::flags` «непроницаемый тайл» (стена/камень). Значение совпадает с
+// path_cost.hpp, gas_system.hpp и pressure_system.hpp (бит 0); межмодульный
+// include из src/<module>/** запрещён (AGENTS.md §2), поэтому константа
+// продублирована здесь.
+inline constexpr std::uint16_t kFireTileFlagBlocking = 1u << 0;
+
+// «Топливо тайла не задано» для set_tile_fuel()/tile_fuel(). Любое значение
+// <= kNoTileFuel снимает переопределение.
+inline constexpr float kNoTileFuel = -1.0f;
+
+// Предел списка «затухающих» дымовых тайлов (M9-FIRE-02): после пожара дым
+// рассеивается только по этому списку. Дальше новые позиции не добавляются —
+// дым просто остаётся до следующего пожара, зато очередь не растёт без границы.
+inline constexpr std::size_t kFireMaxFadingSmoke = 16384;
+
+// Ветер в мировых осях x/y, м/с — те же единицы и знаки, что у
+// WeatherSystem::wind() (src/world/weather). z не учитывается: ветер задаёт
+// преимущественное направление по горизонтали, вертикальное распространение
+// остаётся изотропным.
+struct FireWind {
+  float x = 0.0f;
+  float y = 0.0f;
+};
+
 // Параметры горения одного материала. Значения задаёт content (data/*.json)
 // или sim; контракт data.hpp MaterialDef::ignition_k — единственное поле,
 // которое можно вывести автоматически.
@@ -86,6 +128,16 @@ struct FireOptions {
   std::uint8_t extinguish_liquid_level = 2; // ниже порога вода не тушит
   bool collapse_on_burnout = true;          // событие Collapsed для твёрдых тайлов
   bool consume_on_burnout = true;           // обнулять material/type выгоревшего тайла
+  // --- ветер и рассеивание дыма (M9-FIRE-02) -------------------------------
+  // Скорость (м/с), при которой ветер влияет на распространение полностью;
+  // выше неё нормированная скорость остаётся 1. 0 отключает влияние ветра.
+  float wind_full_speed_mps = 5.0f;
+  float wind_spread_gain = 2.0f;        // вклад дот-произведения в вероятность передачи огня
+  float wind_min_factor = 0.0f;         // нижняя граница множителя (0 = против ветра огонь не идёт)
+  float wind_max_factor = 4.0f;         // верхняя граница множителя
+  float wind_smoke_gain = 1.0f;         // вклад дот-произведения в перенос дыма
+  float wind_smoke_max_factor = 3.0f;   // верхняя граница множителя дыма
+  std::uint8_t smoke_fade_per_tick = 4; // убыль gas_conc у тайлов без огня за шаг
 };
 
 // Что случилось с тайлом. Порядок — часть внутреннего API зоны (sim маппит его
@@ -174,6 +226,32 @@ public:
     return water_fluid_;
   }
 
+  // --- ветер и топливо тайла (M9-FIRE-02) ----------------------------------
+  // Ветер на текущий шаг; меняется между тиками (погода обновляет его 1 Гц).
+  // При нулевом ветре распространение и дым ведут себя как до M9-FIRE-02.
+  void set_wind(const FireWind& wind) noexcept {
+    wind_ = wind;
+  }
+  void set_wind(float x_mps, float y_mps) noexcept {
+    wind_ = FireWind{x_mps, y_mps};
+  }
+  const FireWind& wind() const noexcept {
+    return wind_;
+  }
+  float wind_speed() const noexcept; // м/с, |(x, y)|
+
+  // Явное топливо тайла в единицах. Перекрывает MaterialFireProps::fuel и
+  // kForcedFuel при воспламенении. fuel <= kNoTileFuel снимает переопределение;
+  // 0 — «топлива нет»: тайл загорается, но гаснет на первом шаге, а соседний
+  // пожар такой тайл не зажигает. Переопределения привязаны к сетке: смена
+  // размера мира (ensure_grid) их сбрасывает, как и активное множество.
+  void set_tile_fuel(const World& world, Vec3i pos, float fuel);
+  // kNoTileFuel, если переопределения нет или позиция вне текущей сетки.
+  float tile_fuel(const World& world, Vec3i pos) const noexcept;
+  std::size_t tile_fuel_overrides() const noexcept {
+    return tile_fuel_.size();
+  }
+
   // --- запуск --------------------------------------------------------------
   // Зажигает тайл, если его материал горюч (или force). false — вне сетки,
   // уже горит или материал не горит без force.
@@ -218,8 +296,9 @@ public:
     return extinguishments_;
   }
 
-  // Сбрасывает активное множество, индекс, события и статистику. Настройки
-  // (options, материалы, реестр, seed) сохраняются — это «новый мир».
+  // Сбрасывает активное множество, индекс, топливные переопределения, очередь
+  // рассеивания дыма, события и статистику. Настройки (options, материалы,
+  // реестр, seed, ветер) сохраняются — это «новый мир».
   void reset();
 
 private:
@@ -240,16 +319,39 @@ private:
   // поэтому ссылки через вызовы не держим.
   MaterialEntry entry_for(DefId material);
 
+  // Переопределение топлива тайла. Список отсортирован по `slot`, поэтому
+  // поиск — binary search, а пустой список ничего не стоит в горячем пути.
+  struct TileFuelEntry {
+    std::size_t slot = 0;
+    float fuel = 0.0f;
+  };
+
   void step_once(World& world, float dt_seconds);
   void ensure_grid(const World& world);
 
   bool in_grid(Vec3i p) const noexcept;
   std::size_t linear(Vec3i p) const noexcept;
 
+  float lookup_tile_fuel(std::size_t slot) const noexcept;
+  bool blocking(const Tile& tile) const noexcept;
+  // Множитель вероятности распространения для горизонтального соседа (dx,dy):
+  // 1 + gain * dot * speed_norm, зажатый в [wind_min_factor, wind_max_factor].
+  // dir_x/dir_y — единичное направление ветра, speed_norm — |ветер| в долях
+  // wind_full_speed_mps (0..1), оба считаются один раз на шаг.
+  float spread_wind_factor(int dx, int dy, float dir_x, float dir_y,
+                           float speed_norm) const noexcept;
+  // Множитель переноса дыма к соседу (dx,dy) — та же геометрия, другие границы.
+  float smoke_wind_factor(int dx, int dy, float dir_x, float dir_y,
+                          float speed_norm) const noexcept;
+
   bool liquid_extinguishes(const Tile& tile) const noexcept;
   bool add_smoke(Tile& tile, std::uint8_t amount) const noexcept;
   bool conduct(Tile& tile, std::uint16_t source_dk) const noexcept;
   void raise_temperature(Tile& tile, float delta_dk) const noexcept;
+
+  // Рассеивание дыма после пожара и постановка тайлов в очередь рассеивания.
+  void decay_smoke(World& world);
+  void schedule_smoke_fade(Vec3i pos);
 
   void extinguish(World& world, std::size_t cell_index, Tile& tile);
   void burnout(World& world, std::size_t cell_index, Tile& tile);
@@ -267,13 +369,22 @@ private:
   DefId smoke_gas_ = kInvalidDef;
   DefId water_fluid_ = kInvalidDef;
 
+  FireWind wind_{};
+
   std::vector<MaterialEntry> by_material_;
+
+  // Топливо тайлов, заданное снаружи; отсортировано по slot.
+  std::vector<TileFuelEntry> tile_fuel_;
 
   // Активное множество и плотный индекс. index_[linear(p)] == cell index + 1,
   // 0 = тайл не горит.
   std::vector<FireCell> cells_;
   std::vector<std::int32_t> index_;
   Vec3i size_{};
+
+  // Тайлы, где дым должен рассеяться (позиции, не ячейки). Список ограничен
+  // kFireMaxFadingSmoke и очищается на reset()/смене сетки.
+  std::vector<Vec3i> fading_smoke_;
 
   std::vector<FireEvent> events_;
   std::uint32_t dropped_events_ = 0;

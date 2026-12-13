@@ -1,8 +1,8 @@
 // tests/combat/damage/test_damage_perf.cpp — бюджет M7-DAMAGE-01.
 //
-// 1000 DamageEvent за раз: Debug < 10 мс, Release/NDEBUG < 2 мс
-// (docs/PERFORMANCE.md §2, «раны, кровотечение, медицина» — 1 мс на тик,
-// запас на броню и merge). Берётся минимум из трёх прогонов, чтобы не
+// 1000 DamageEvent за раз: Debug < 2 мс, Release/NDEBUG < 2 мс (M7-DAMAGE-02;
+// docs/PERFORMANCE.md §2, «раны, кровотечение, медицина» — 1 мс на тик,
+// запас на броню и merge). Берётся минимум из kRuns прогонов, чтобы не
 // флейкать на загруженной машине (так же сделано в tests/entities/body).
 //
 // Сцена: тело из 5 частей, броня из двух слоёв с полным покрытием (Rng не
@@ -125,11 +125,8 @@ TEST_CASE("combat_damage: 1000 damage events stay within budget", "[combat_damag
   std::printf("[combat_damage] 1000 events (min of %d): %.3f ms (p50 %.3f, p95 %.3f)\n", kRuns,
               best_ms, p50_ms, p95_ms);
 
-#if defined(NDEBUG)
+  // Требование M7-DAMAGE-02: 1000 ударов укладываются в 2 мс даже в Debug.
   constexpr double kBudgetMs = 2.0;
-#else
-  constexpr double kBudgetMs = 10.0;
-#endif
 
   CHECK(best_ms < kBudgetMs);
 }

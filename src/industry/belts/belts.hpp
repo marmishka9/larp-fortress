@@ -1,8 +1,8 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/industry/belts/belts.hpp — конвейеры, вставки и маршрутизация сети
-// (M6-BELT-01, M6-BELT-02).
+// src/industry/belts/belts.hpp — конвейеры, вставки, маршрутизация сети и
+// подземные ленты (M6-BELT-01, M6-BELT-02, M6-BELT-03).
 //
 // Зона: src/industry/belts/** (AGENTS.md §2). Контракт: contracts/industry.hpp.
 //
@@ -24,6 +24,13 @@
 //     полосы — round-robin; предмет уходит на первый маршрут, который его
 //     пропускает (filter_item/tag_mask) и чей вход свободен. Если не подошёл
 //     ни один — предмет остаётся на источнике (пробка, потерь нет);
+//   * подземная лента (M6-BELT-03) — пара «вход/выход»: предмет уходит со
+//     входа, едет под землёй 1..4 тайла и появляется на выходе. Пока предмет
+//     в пути, вход занят; если выход забит — груз ждёт на выходе (пробка), а
+//     не пропадает. Максимум один ItemStack в пути на пару, поэтому перенос
+//     атомарен: ни потерь, ни дублей;
+//   * слияние (merge) — несколько связей/подземных лент в один сегмент:
+//     первый занявший вход забирает предмет, остальные ждут. Потерь нет;
 //   * 50 Вт на вставку — константа; учёт энергии делает зона power
 //     (M6-POWER-01), belts работают и без сети.
 //
@@ -134,6 +141,55 @@ bool inserter_update(Inserter& inserter, float dt_seconds, BeltSegment& from,
                      std::vector<ItemStack>& dst, std::size_t capacity, TagMatcher matcher,
                      void* context) noexcept;
 
+// --- Подземные ленты -------------------------------------------------------
+
+// Сдвиг тайла на `steps` по направлению: 0 = +x, 1 = +y, 2 = -x, 3 = -y
+// (та же конвенция, что у BeltSegment::direction и рендера). Направление вне
+// 0..3 оставляет тайл на месте, чтобы испорченные данные не «телепортировали»
+// вход/выход.
+Vec3i step_tile(Vec3i pos, std::uint8_t direction, int steps = 1) noexcept;
+
+// Подземная лента: вход и выход. Предмет входит в `entrance`, едет под землёй
+// и появляется в `exit`. Дальность — 1..4 тайла (docs/SPEC.md §10.3),
+// направление задаёт ось и знак. `cargo`/`progress`/`carrying` — состояние
+// транзита: в пути не больше одного ItemStack, поэтому предмет не может ни
+// потеряться, ни размножиться.
+struct UndergroundBelt {
+  static constexpr int kMaxDistanceTiles = 4;
+
+  Vec3i entrance{};
+  Vec3i exit{};
+  std::uint8_t direction = 0; // 0 +x, 1 +y, 2 -x, 3 -y
+  ItemStack cargo{};          // груз в пути (при carrying)
+  float progress = 0.0f;      // 0..1 пройденная доля пути
+  bool carrying = false;
+};
+
+// Расстояние вход -> выход в тайлах (1..kMaxDistanceTiles) или -1, если пара
+// не aligned по оси/знаку направления, лежит на разных z или дальше предела.
+int underground_distance(const UndergroundBelt& belt) noexcept;
+
+// underground_distance >= 0.
+bool underground_valid(const UndergroundBelt& belt) noexcept;
+
+// Положить предмет на вход. false — пара уже везёт груз (вход занят) или
+// предмет пустой. Вход и выход при этом не меняются.
+bool underground_insert(UndergroundBelt& belt, const ItemStack& stack) noexcept;
+
+// Шаг транзита. Возвращает true, если груз доехал и лёг во входной слот
+// `exit`. Пока `exit` полон, груз остаётся в пути с progress == 1 (пробка), а
+// не снимается: потерь нет. Повторный вызов после освобождения выхода выложит
+// груз.
+bool underground_update(UndergroundBelt& belt, float dt_seconds, BeltSegment& exit) noexcept;
+
+// Полный тик пары «лента -> подземная лента -> лента»: доставляет груз, затем,
+// если пара свободна, забирает предмет с конца `from`. true — груз выложен в
+// `to` на этом вызове. Предмет снимается с источника только после того, как
+// лёг в транзит, и выкладывается в приёмник только если там есть место —
+// перенос атомарный.
+bool underground_transfer(UndergroundBelt& belt, float dt_seconds, BeltSegment& from,
+                          BeltSegment& to) noexcept;
+
 // --- Маршруты сети ---------------------------------------------------------
 
 // Маршрут (M6-BELT-02): «предмет с конца `from` переезжает на вход `to`»,
@@ -187,12 +243,13 @@ public:
   static constexpr std::uint8_t kDefaultPriority = Route::kDefaultPriority;
 
   struct Stats {
-    std::uint32_t segments = 0;     // сегментов в системе
-    std::uint32_t stacks = 0;       // занятых слотов (на последнем тике)
-    std::uint64_t units = 0;        // единиц предметов (на последнем тике)
-    std::uint32_t moved_stacks = 0; // сдвинулось за последний тик
-    std::uint64_t transfers = 0;    // успешных переносов по связям всего
-    std::uint64_t ticks = 0;        // тиков выполнено
+    std::uint32_t segments = 0;               // сегментов в системе
+    std::uint32_t stacks = 0;                 // занятых слотов (на последнем тике)
+    std::uint64_t units = 0;                  // единиц предметов (на последнем тике)
+    std::uint32_t moved_stacks = 0;           // сдвинулось за последний тик
+    std::uint64_t transfers = 0;              // успешных переносов по связям всего
+    std::uint64_t underground_deliveries = 0; // выдач из-под земли всего
+    std::uint64_t ticks = 0;                  // тиков выполнено
   };
 
   BeltSystem() = default;
@@ -222,6 +279,21 @@ public:
 
   // Удалить все маршруты (связи add_link — тоже маршруты).
   void clear_routes();
+
+  // Подземная связь from -> to: предмет уходит с конца `from`, едет под
+  // землёй и появляется во входном слоте `to`. Геометрия проверяется по
+  // сегментам: `to.start` обязан лежать на оси направления `from` на 1..4
+  // тайла за его концом (вход = последний тайл from + 1). false — индексы вне
+  // диапазона, from == to, пустой/битый сегмент или недопустимая дальность.
+  bool add_underground(std::uint32_t from, std::uint32_t to);
+
+  // Сколько подземных связей и состояние одной из них (nullptr — вне
+  // диапазона). Нужно для отладки/тестов: груз в пути не лежит на сегментах,
+  // поэтому не входит в stats().stacks/units, пока не выложен.
+  std::size_t underground_count() const noexcept {
+    return underground_.size();
+  }
+  const UndergroundBelt* underground(std::size_t index) const noexcept;
 
   // Источник тегов для `tag_mask` маршрутов. nullptr — маршруты с маской
   // ничего не принимают (как вставки без TagMatcher).
@@ -260,9 +332,17 @@ private:
   Group& group_for(std::uint32_t from);
   static void rebuild_bands(Group& group) noexcept;
 
+  // Подземная связь: индексы сегментов + транзитное состояние пары.
+  struct UndergroundLink {
+    std::uint32_t from = 0;
+    std::uint32_t to = 0;
+    UndergroundBelt belt;
+  };
+
   std::vector<BeltSegment> segments_;
   std::vector<float> phases_;
   std::vector<Group> groups_;
+  std::vector<UndergroundLink> underground_;
   TagMatcher tag_matcher_ = nullptr;
   void* tag_context_ = nullptr;
   Stats stats_{};

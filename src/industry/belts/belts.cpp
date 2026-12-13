@@ -1,4 +1,5 @@
-// src/industry/belts/belts.cpp — конвейеры и вставки (M6-BELT-01, M6-BELT-02).
+// src/industry/belts/belts.cpp — конвейеры, вставки, маршруты и подземные
+// ленты (M6-BELT-01, M6-BELT-02, M6-BELT-03).
 //
 // Зона: src/industry/belts/** (AGENTS.md §2). Контракт: contracts/industry.hpp.
 //
@@ -21,6 +22,10 @@
 //     каждой свой round-robin курсор. Обход: полосы 1 -> 5, внутри полосы —
 //     циклически от курсора. Один перенос на источник за тик, поэтому split,
 //     merge и фильтры не могут ни потерять, ни продублировать предмет.
+//   * подземные ленты (M6-BELT-03): связь from -> to с транзитным буфером на
+//     один ItemStack. Предмет снимается с конца `from` только после того, как
+//     лёг в буфер, и выкладывается во вход `to` только если там есть место.
+//     Пока груз едет, вход занят; при полном выходе груз ждёт (пробка).
 //
 // Аллокации в горячем пути: нет. Векторы растут в add_segment / add_route;
 // tick не выделяет память.
@@ -273,12 +278,129 @@ bool inserter_update(Inserter& inserter, float dt_seconds, BeltSegment& from,
   return true;
 }
 
+// --- Подземные ленты -------------------------------------------------------
+
+Vec3i step_tile(Vec3i pos, std::uint8_t direction, int steps) noexcept {
+  switch (direction) {
+  case 0:
+    pos.x = static_cast<std::int16_t>(static_cast<int>(pos.x) + steps);
+    break;
+  case 1:
+    pos.y = static_cast<std::int16_t>(static_cast<int>(pos.y) + steps);
+    break;
+  case 2:
+    pos.x = static_cast<std::int16_t>(static_cast<int>(pos.x) - steps);
+    break;
+  case 3:
+    pos.y = static_cast<std::int16_t>(static_cast<int>(pos.y) - steps);
+    break;
+  default:
+    break; // направление вне 0..3: не двигаем
+  }
+  return pos;
+}
+
+int underground_distance(const UndergroundBelt& belt) noexcept {
+  if (belt.direction > 3 || belt.exit.z != belt.entrance.z) {
+    return -1;
+  }
+  const int dx = static_cast<int>(belt.exit.x) - static_cast<int>(belt.entrance.x);
+  const int dy = static_cast<int>(belt.exit.y) - static_cast<int>(belt.entrance.y);
+  int steps = -1;
+  switch (belt.direction) {
+  case 0:
+    if (dy == 0) {
+      steps = dx;
+    }
+    break;
+  case 1:
+    if (dx == 0) {
+      steps = dy;
+    }
+    break;
+  case 2:
+    if (dy == 0) {
+      steps = -dx;
+    }
+    break;
+  case 3:
+    if (dx == 0) {
+      steps = -dy;
+    }
+    break;
+  default:
+    break;
+  }
+  if (steps < 1 || steps > UndergroundBelt::kMaxDistanceTiles) {
+    return -1;
+  }
+  return steps;
+}
+
+bool underground_valid(const UndergroundBelt& belt) noexcept {
+  return underground_distance(belt) >= 0;
+}
+
+bool underground_insert(UndergroundBelt& belt, const ItemStack& stack) noexcept {
+  if (belt.carrying || !occupied(stack)) {
+    return false;
+  }
+  belt.cargo = stack;
+  belt.progress = 0.0f;
+  belt.carrying = true;
+  return true;
+}
+
+bool underground_update(UndergroundBelt& belt, float dt_seconds, BeltSegment& exit) noexcept {
+  if (!belt.carrying) {
+    return false;
+  }
+  const int distance = underground_distance(belt);
+  if (distance < 0) {
+    return false; // битая пара: груз стоит, но не теряется
+  }
+  const float transit_seconds = static_cast<float>(distance) / kSpeedTilesPerSec;
+  if (!(dt_seconds > 0.0f)) {
+    dt_seconds = 0.0f;
+  }
+  belt.progress += transit_seconds > 0.0f ? dt_seconds / transit_seconds : 1.0f;
+  if (belt.progress < 1.0f) {
+    return false;
+  }
+  belt.progress = 1.0f; // выход занят — ждём на выходе, не снимая груз
+  if (!insert_front(exit, belt.cargo)) {
+    return false;
+  }
+  belt.cargo = ItemStack{};
+  belt.progress = 0.0f;
+  belt.carrying = false;
+  return true;
+}
+
+bool underground_transfer(UndergroundBelt& belt, float dt_seconds, BeltSegment& from,
+                          BeltSegment& to) noexcept {
+  const bool delivered = underground_update(belt, dt_seconds, to);
+  if (&from == &to || belt.carrying) {
+    return delivered;
+  }
+  const int index = front_index(from);
+  if (index >= 0) {
+    const std::size_t slot = static_cast<std::size_t>(index);
+    const ItemStack stack = from.slots[slot];
+    if (underground_insert(belt, stack)) {
+      from.slots[slot] = ItemStack{}; // снимаем только после успешной укладки
+    }
+  }
+  return delivered;
+}
+
 // --- BeltSystem -----------------------------------------------------------
 
 BeltSystem::BeltSystem(std::size_t segment_capacity) {
   segments_.reserve(segment_capacity);
   phases_.reserve(segment_capacity);
   groups_.reserve(segment_capacity);
+  underground_.reserve(segment_capacity);
 }
 
 std::uint32_t BeltSystem::add_segment(const BeltSegment& segment) {
@@ -386,6 +508,44 @@ void BeltSystem::clear_routes() {
   groups_.clear();
 }
 
+bool BeltSystem::add_underground(std::uint32_t from, std::uint32_t to) {
+  if (from == to || from >= segments_.size() || to >= segments_.size()) {
+    return false;
+  }
+  const BeltSegment& source = segments_[from];
+  const BeltSegment& destination = segments_[to];
+  if (segment_slots(source) <= 0) {
+    return false; // пустой/битый сегмент: входа нет
+  }
+  if (source.direction > 3) {
+    return false;
+  }
+
+  // Вход — тайл сразу за концом источника; выход — первый тайл приёмника.
+  const int length = source.length > BeltSegment::MAX_LEN ? BeltSegment::MAX_LEN : source.length;
+  const int last_tile = length - 1;
+  const Vec3i entrance = step_tile(source.start, source.direction, last_tile + 1);
+
+  UndergroundBelt belt;
+  belt.entrance = entrance;
+  belt.exit = destination.start;
+  belt.direction = source.direction;
+  if (!underground_valid(belt)) {
+    return false; // не по оси, дальше 4 тайлов или другой z
+  }
+
+  UndergroundLink link;
+  link.from = from;
+  link.to = to;
+  link.belt = belt;
+  underground_.push_back(link);
+  return true;
+}
+
+const UndergroundBelt* BeltSystem::underground(std::size_t index) const noexcept {
+  return index < underground_.size() ? &underground_[index].belt : nullptr;
+}
+
 void BeltSystem::set_tag_matcher(TagMatcher matcher, void* context) noexcept {
   tag_matcher_ = matcher;
   tag_context_ = context;
@@ -418,6 +578,15 @@ void BeltSystem::tick(float dt_seconds) {
   stats_.moved_stacks = moved;
   stats_.stacks = stacks;
   stats_.units = units;
+
+  // Подземные ленты тикают до обычных маршрутов: у источника с подземной
+  // связью она имеет приоритет. Груз в пути не лежит на сегментах, поэтому в
+  // stats().stacks/units попадает только после выдачи на выход.
+  for (UndergroundLink& link : underground_) {
+    if (underground_transfer(link.belt, dt_seconds, segments_[link.from], segments_[link.to])) {
+      ++stats_.underground_deliveries;
+    }
+  }
 
   // Один перенос на источник за тик. Полосы приоритета идут от 1 к 5, внутри
   // полосы выходы чередуются курсором. Первый маршрут, который пропустил

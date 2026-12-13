@@ -1,4 +1,5 @@
-// tests/combat/threat/test_threat_perf.cpp — нагрузка и утечки M7-THREAT-01.
+// tests/combat/threat/test_threat_perf.cpp — нагрузка, бюджет и утечки
+// M7-THREAT-02.
 //
 // 500 тиков 1 Гц с коротким кулдауном: волны копятся до потолка 1000 юнитов,
 // затем истекают, освобождают слоты и юниты. Тест проверяет, что:
@@ -47,7 +48,7 @@ TEST_CASE("combat_threat: 100+ waves and 1000 units drain without leaks", "[comb
   // Волна раз в секунду, жизнь длинная: волны копятся и упираются в потолок.
   system.configure(nd::ThreatConfig{1, 1, 200});
   system.set_bounds(tile(-60, -60, 0), tile(60, 60, 4));
-  system.set_inputs(nd::ThreatInputs{60000.0f, 100.0f, nd::ThreatRegion::Wasteland});
+  system.set_inputs(nd::ThreatInputs{60000.0f, 1000.0f, 100.0f, nd::ThreatRegion::Wasteland});
   register_targets(system);
 
   const auto start = std::chrono::steady_clock::now();
@@ -103,4 +104,46 @@ TEST_CASE("combat_threat: 100+ waves and 1000 units drain without leaks", "[comb
   CHECK(system.live_units() == 0);
   CHECK(system.resolved_total() == resolved_before + 1);
   CHECK_FALSE(system.resolve_wave(id));
+}
+
+TEST_CASE("combat_threat: 1000 raid calculations stay under 1 ms in Debug",
+          "[combat_threat][perf]") {
+  nd::ThreatSystem system;
+  system.set_seed(424242);
+  system.set_bounds(tile(-60, -60, 0), tile(60, 60, 4));
+  system.set_inputs(nd::ThreatInputs{25000.0f, 400.0f, 60.0f, nd::ThreatRegion::Contested});
+  register_targets(system);
+
+  // 1000 расчётов масштаба: чистая арифметика без RNG и аллокаций.
+  std::uint64_t tier_sum = 0;
+  const auto tier_start = std::chrono::steady_clock::now();
+  for (int i = 0; i < 1000; ++i) {
+    const float wealth = static_cast<float>(i) * 17.0f;
+    const float population = static_cast<float>(i);
+    const float notoriety = static_cast<float>(i % 101);
+    const auto region = static_cast<nd::ThreatRegion>(i % 4);
+    const nd::ThreatInputs inputs{wealth, population, notoriety, region};
+    tier_sum += nd::ThreatSystem::threat_tier(inputs);
+  }
+  const auto tier_end = std::chrono::steady_clock::now();
+  const double tier_ms = std::chrono::duration<double, std::milli>(tier_end - tier_start).count();
+
+  // 1000 полных планов рейда: RNG, выбор фракции/сценария/цели и состав.
+  std::uint64_t plan_units = 0;
+  const auto plan_start = std::chrono::steady_clock::now();
+  for (int i = 0; i < 1000; ++i) {
+    nd::RaidPlan plan{};
+    if (system.plan_raid(plan)) {
+      plan_units += plan.units;
+    }
+  }
+  const auto plan_end = std::chrono::steady_clock::now();
+  const double plan_ms = std::chrono::duration<double, std::milli>(plan_end - plan_start).count();
+
+  std::printf("[combat_threat] 1000 tiers: %.3f ms, 1000 plans: %.3f ms\n", tier_ms, plan_ms);
+
+  CHECK(tier_sum > 0);
+  CHECK(plan_units > 0);
+  CHECK(tier_ms < 1.0);
+  CHECK(plan_ms < 1.0);
 }

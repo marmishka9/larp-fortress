@@ -39,6 +39,8 @@
 
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
+#include "glyph_palette.hpp"
+#include "glyph_ranges.hpp"
 
 namespace nd {
 
@@ -64,43 +66,18 @@ inline constexpr std::uint8_t kTileTypeRoad = 3;
 inline constexpr std::uint8_t kTileTypeRamp = 4;
 inline constexpr std::uint8_t kTileTypeDoor = 5;
 
-// DF 16-colour palette. GlyphInstance stores the index in fg/bg; the RGBA
-// table below is what the GPU side (or a screenshot test) resolves it to.
-enum class DfColor : std::uint8_t {
-  Black = 0,
-  Blue = 1,
-  Green = 2,
-  Cyan = 3,
-  Red = 4,
-  Magenta = 5,
-  Brown = 6,
-  Gray = 7,
-  DarkGray = 8,
-  LightBlue = 9,
-  LightGreen = 10,
-  LightCyan = 11,
-  LightRed = 12,
-  LightMagenta = 13,
-  Yellow = 14,
-  White = 15,
-};
-
-inline constexpr std::uint8_t kDfColorCount = 16;
-
-struct DfRgba {
-  std::uint8_t r = 0;
-  std::uint8_t g = 0;
-  std::uint8_t b = 0;
-  std::uint8_t a = 255;
-};
-
-// Classic DF palette, index == DfColor.
-inline constexpr DfRgba kDfPalette[kDfColorCount] = {
-    {0, 0, 0, 255},     {0, 0, 170, 255},    {0, 170, 0, 255},    {0, 170, 170, 255},
-    {170, 0, 0, 255},   {170, 0, 170, 255},  {170, 85, 0, 255},   {170, 170, 170, 255},
-    {85, 85, 85, 255},  {85, 85, 255, 255},  {85, 255, 85, 255},  {85, 255, 255, 255},
-    {255, 85, 85, 255}, {255, 85, 255, 255}, {255, 255, 85, 255}, {255, 255, 255, 255},
-};
+// Every built-in glyph is printable ASCII, hence inside the ASCII block of the
+// uint16/atlas glyph ranges (glyph_ranges.hpp). This keeps DF compatibility
+// while entity/item/UI glyphs later use the reserved blocks above 0x0100.
+static_assert(glyph_in_range(kGlyphEmpty, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphFloor, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphWall, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphRoad, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphRamp, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphDoor, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphLiquid, GlyphRangeId::Ascii) &&
+                  glyph_in_range(kGlyphGas, GlyphRangeId::Ascii),
+              "built-in glyphs must stay inside the ASCII glyph range");
 
 // Render bits stored in GlyphInstance::flags.
 inline constexpr std::uint8_t kGlyphFlagBold = 1u << 0;

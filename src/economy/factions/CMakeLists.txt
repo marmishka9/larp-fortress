@@ -1,12 +1,13 @@
-# Цель economy_factions (M8-FACTIONS-01): фракции, отношения и дипломатия.
+# Цель economy_factions (M8-FACTIONS-02): фракции, отношения, дипломатия,
+# влияние союзов/вражды на торговлю и рейды.
 #
 # Зона файла: src/economy/factions/** (AGENTS.md §2). src/economy/CMakeLists.txt
 # подключает этот файл автоматически (neon_add_module_subdirs) и линкует
 # economy_factions в модуль economy, поэтому цель собирается отдельно и не
 # трогает market/trade и src/economy/economy.cpp.
 #
-# Собирать: cmake --build build/tasks/M8-FACTIONS-01 --target economy_factions
-# Тест:     ctest --test-dir build/tasks/M8-FACTIONS-01 -R economy_factions
+# Собирать: cmake --build build/tasks/M8-FACTIONS-02 --target economy_factions
+# Тест:     ctest --test-dir build/tasks/M8-FACTIONS-02 -R factions
 # Видимые заголовки: include/contracts/** и EnTT (neon_deps).
 #
 # Задача просит линковать `economy core data`. По правилу

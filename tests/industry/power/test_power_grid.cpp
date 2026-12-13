@@ -123,6 +123,131 @@ TEST_CASE("power: battery charges from surplus and discharges into deficit", "[p
   CHECK_FALSE(info->powered);
 }
 
+TEST_CASE("power: solar generation follows the hour of day", "[power]") {
+  // Профиль часа проверяем напрямую: 0 до рассвета/после заката, синус днём.
+  CHECK(near(nd::solar_generation_factor(0.0f), 0.0f));
+  CHECK(near(nd::solar_generation_factor(5.9f), 0.0f));
+  CHECK(near(nd::solar_generation_factor(6.0f), 0.0f));
+  CHECK(near(nd::solar_generation_factor(18.0f), 0.0f));
+  CHECK(near(nd::solar_generation_factor(23.0f), 0.0f));
+  CHECK(near(nd::solar_generation_factor(12.0f), 1.0f));
+  CHECK(near(nd::solar_generation_factor(9.0f), 0.70710678f, 1e-3f));
+  CHECK(near(nd::solar_generation_factor(15.0f), 0.70710678f, 1e-3f));
+  // Ветер ночью не обнуляется, но фактор ограничен [0,1].
+  CHECK(nd::wind_generation_factor(0.0f) > 0.0f);
+  CHECK(nd::wind_generation_factor(0.0f) <= 1.0f);
+
+  Fixture f;
+  const nd::EntityId solar =
+      f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
+  f.impl.set_generator_profile(solar, nd::GeneratorProfile::Solar);
+
+  f.impl.set_time_of_day(12.0f);
+  f.grid.update(nd::kPowerTickSeconds);
+  CHECK(near(f.grid.available_at({0, 0, 0}), 100.0f));
+
+  f.impl.set_time_of_day(0.0f);
+  f.grid.update(nd::kPowerTickSeconds);
+  CHECK(near(f.grid.available_at({0, 0, 0}), 0.0f));
+
+  f.impl.set_time_of_day(9.0f);
+  f.grid.update(nd::kPowerTickSeconds);
+  CHECK(near(f.grid.available_at({0, 0, 0}), 100.0f * 0.70710678f, 0.1f));
+
+  // Constant-генератор не зависит от времени и сохраняет старое поведение.
+  const nd::EntityId diesel =
+      f.make_node(nd::PowerNodeKind::Generator, {20, 0, 0}, 0.0f, 0.0f, 80.0f);
+  f.impl.set_time_of_day(0.0f);
+  f.grid.update(nd::kPowerTickSeconds);
+  CHECK(f.impl.generator_profile(diesel) == nd::GeneratorProfile::Constant);
+  CHECK(near(f.grid.available_at({20, 0, 0}), 80.0f));
+}
+
+TEST_CASE("power: night solar deficit keeps high priority and drains battery", "[power]") {
+  Fixture f;
+  const nd::EntityId solar =
+      f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);
+  f.impl.set_generator_profile(solar, nd::GeneratorProfile::Solar);
+  const nd::EntityId battery =
+      f.make_node(nd::PowerNodeKind::Battery, {1, 0, 0}, 1000.0f, 50.0f, 40.0f, 20.0f);
+  const nd::EntityId high = f.make_consumer({2, 0, 0}, 30.0f, 1);
+  const nd::EntityId low = f.make_consumer({3, 0, 0}, 30.0f, 5);
+
+  f.impl.set_time_of_day(0.0f); // ночь: солнечная генерация 0
+  f.grid.update(nd::kPowerTickSeconds);
+
+  // Разряд ограничен 40 Вт: высокий приоритет обслужен полностью, низкий — 10 Вт.
+  const nd::PowerConsumerInfo* high_info = f.impl.consumer(high);
+  const nd::PowerConsumerInfo* low_info = f.impl.consumer(low);
+  REQUIRE(high_info != nullptr);
+  REQUIRE(low_info != nullptr);
+  CHECK(high_info->powered);
+  CHECK_FALSE(low_info->powered);
+  CHECK(near(low_info->served_w, 10.0f));
+  // Батарея отдала 40 Вт * 0.25 с = 10 Дж: 20 -> 10.
+  CHECK(near(f.component(battery).charge_j, 10.0f));
+}
+
+TEST_CASE("power: battery never exceeds capacity while charging", "[power]") {
+  Fixture f;
+  f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 1000.0f);
+  const nd::EntityId battery =
+      f.make_node(nd::PowerNodeKind::Battery, {1, 0, 0}, 5.0f, 1000.0f, 1000.0f, 0.0f);
+
+  for (int i = 0; i < 10; ++i) {
+    f.grid.update(nd::kPowerTickSeconds);
+    CHECK(f.component(battery).charge_j <= 5.0f);
+  }
+  // 5 Дж при запасе 5 Дж и dt 0.25 с — ровно capacity, дальше профицит теряется.
+  CHECK(near(f.component(battery).charge_j, 5.0f));
+
+  // Разряд не уводит заряд ниже нуля.
+  f.grid.remove_node(f.entities.front());
+  f.impl.add_consumer(f.registry.create(), {2, 0, 0}, 1000.0f, 1);
+  for (int i = 0; i < 40; ++i) {
+    f.grid.update(nd::kPowerTickSeconds);
+    CHECK(f.component(battery).charge_j >= 0.0f);
+  }
+  CHECK(near(f.component(battery).charge_j, 0.0f));
+}
+
+TEST_CASE("power: system forwards time of day to the grid", "[power]") {
+  entt::registry registry;
+  nd::PowerSystem system(registry);
+
+  const nd::EntityId solar = registry.create();
+  nd::PowerNode node;
+  node.kind = nd::PowerNodeKind::Generator;
+  node.pos = {0, 0, 0};
+  node.max_discharge_w = 100.0f;
+  registry.emplace<nd::PowerNode>(solar, node);
+  system.grid().add_node(solar);
+  system.set_generator_profile(solar, nd::GeneratorProfile::Solar);
+
+  const nd::EntityId consumer = registry.create();
+  nd::Machine machine;
+  machine.power_draw_w = 50.0f;
+  machine.state = 1;
+  registry.emplace<nd::Machine>(consumer, machine);
+  system.add_machine(consumer, {1, 0, 0});
+
+  system.set_time_of_day(12.0f);
+  CHECK(near(system.time_of_day(), 12.0f));
+  system.step();
+  // Днём питания хватает: система не трогает чужое рабочее состояние (1).
+  CHECK(registry.get<nd::Machine>(consumer).state == 1);
+  CHECK(near(system.report().generation_w, 100.0f));
+
+  system.set_time_of_day(0.0f); // ночь
+  system.step();
+  CHECK(near(system.report().generation_w, 0.0f));
+  CHECK(registry.get<nd::Machine>(consumer).state == 2);
+
+  system.set_time_of_day(12.0f); // снова день
+  system.step();
+  CHECK(registry.get<nd::Machine>(consumer).state == 0); // питание вернулось
+}
+
 TEST_CASE("power: brownout drops low priority consumers first", "[power]") {
   Fixture f;
   f.make_node(nd::PowerNodeKind::Generator, {0, 0, 0}, 0.0f, 0.0f, 100.0f);

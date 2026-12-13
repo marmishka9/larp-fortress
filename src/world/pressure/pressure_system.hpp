@@ -2,7 +2,7 @@
 
 // ---------------------------------------------------------------------------
 // src/world/pressure/pressure_system.hpp — клеточные жидкости и давление
-// (M9-PRESSURE-01).
+// (M9-PRESSURE-01, расширено в M9-PRESSURE-02).
 //
 // Зона: src/world/pressure/** (AGENTS.md §2). Заголовок внутренний: контракт
 // world.hpp владеет Tile/Chunk/World, поэтому `PressureSystem` — API модуля
@@ -38,7 +38,24 @@
 //     излишек вниз/в стороны, пустая комната заполняется до общего уровня;
 //   * стена (`type == kPressureTileTypeWall` или флаг
 //     `kPressureTileFlagBlocking`) жидкость не принимает и не отдаёт;
-//     прорыв — это замена стены пустым тайлом и `wake_region()` вокруг;
+//     прорыв — это замена стены пустым тайлом и `wake_region()` вокруг.
+//     Готовая операция — `breach()`: открывает бокс стен, будит окрестность и
+//     возвращает число открытых тайлов (M9-PRESSURE-02);
+//   * дверь (`type == kPressureTileTypeDoor` или флаг `kPressureTileFlagDoor`)
+//     проходима, но ограничивает пропускную способность: один перенос через
+//     дверной тайл несёт не больше `PressureOptions::door_units` единиц
+//     (0 — дверь герметична, 1 по умолчанию — «медленный» проход). Ограничение
+//     применяется и к переливам, и к гравитации, и к `equalize()`, поэтому
+//     затопление через дверь идёт заметно медленнее, чем через пролом;
+//   * утечка (`leak()`) убирает единицы из тайла: объём уходит из мира
+//     (трещина в корпусе, разгерметизация). Уровень не становится
+//     отрицательным, лишний объём не создаётся;
+//   * `equalize()` — детерминированное выравнивание одной пары соседних
+//     тайлов (половина разницы давлений, с учётом двери и `max_units`);
+//     `wet_tiles()` — сколько тайлов мира затоплено (скан O(тайлов), не тик);
+//   * давление и уровень никогда не отрицательны: `pressure_at()`/`level_at()`
+//     возвращают 0 для сухих и внешних тайлов, а `Tile::liquid_level` всегда
+//     0..kLiquidMaxLevel;
 //   * устоявшийся тайл (нет переносов `sleep_idle_steps` шагов подряд)
 //     усыпляется; 0 отключает сон (нужно бенчмарку и «горячим» сценам).
 //
@@ -46,8 +63,8 @@
 // газа; ячейки — компактный вектор под активные тайлы. В шаге аллокаций нет
 // (вектор только растёт при активации).
 //
-// Сборка: cmake --build build/tasks/M9-PRESSURE-01 --target world_pressure
-// Тесты:  ctest --test-dir build/tasks/M9-PRESSURE-01 -R world_pressure
+// Сборка: cmake --build build/tasks/M9-PRESSURE-02 --target world_pressure
+// Тесты:  ctest --test-dir build/tasks/M9-PRESSURE-02 -R world_pressure
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
@@ -82,12 +99,22 @@ inline constexpr int kPressureMaxHeadUnits = kLiquidMaxLevel * kPressureMaxHeadT
 inline constexpr std::uint8_t kPressureTileTypeWall = 2;
 inline constexpr std::uint16_t kPressureTileFlagBlocking = 1u << 0;
 
+// Дверь — проходимый тайл с ограниченной пропускной способностью. Бит совпадает
+// с конвенцией path (src/world/path/path_cost.hpp: bit 1 — door), тип — с
+// типом door из руин/стройки; модуль дублирует значения, потому что контракт
+// world.hpp ещё не морозил биты flags.
+inline constexpr std::uint8_t kPressureTileTypeDoor = 5;
+inline constexpr std::uint16_t kPressureTileFlagDoor = 1u << 1;
+
 // Настройки автомата. Меняются между тиками, в тике только читаются.
 struct PressureOptions {
   float tick_seconds = kPressureTickSeconds; // шаг автомата, с
   bool diagonal = false;                     // 26 соседей вместо 6
   std::uint8_t sleep_idle_steps = 3;         // 0 = не усыплять никогда
   std::uint8_t fall_units = kLiquidMaxLevel; // единиц вниз за шаг (0 = максимум)
+  // Единиц за один перенос через дверной тайл. 0 — дверь герметична
+  // (жидкость не проходит совсем), >kLiquidMaxLevel трактуется как максимум.
+  std::uint8_t door_units = 1;
 };
 
 // Счётчики одного мира. Переживают тики, сбрасываются reset().
@@ -97,6 +124,10 @@ struct PressureStats {
   std::uint64_t units_moved = 0; // единиц объёма перенесено
   std::uint64_t floods = 0;      // пустой тайл впервые получил жидкость
   std::uint64_t drains = 0;      // тайл высох полностью
+
+  std::uint64_t door_transfers = 0; // переносов, прошедших через дверной тайл
+  std::uint64_t leaked_units = 0;   // единиц объёма убрано leak()
+  std::uint64_t breaches = 0;       // тайлов открыто breach()
 };
 
 // Автомат жидкостей на тайлах. Не копируется и не переносится: ячейки и
@@ -136,6 +167,30 @@ public:
   // Перестраивает активное множество по всей сетке (загрузка мира).
   // Возвращает число активных тайлов.
   std::uint32_t rebuild(World& world);
+
+  // --- пробоина, утечка, выравнивание (M9-PRESSURE-02) ---------------------
+  // Пробоина: превращает стены/блоки в боксе [min, max] включительно в пустые
+  // тайлы и будит окрестность (бокс + 1 тайл), чтобы жидкость потекла в дыру.
+  // Жидкость в открываемых тайлах не трогается. Возвращает число открытых
+  // тайлов; 0 — стены в боксе не было (или бокс вне сетки).
+  std::uint32_t breach(World& world, Vec3i min, Vec3i max);
+
+  // Утечка: убирает до `units` единиц из тайла — объём уходит из мира. Уровень
+  // не становится отрицательным, тайл просыпается (соседи подтекают). Для
+  // сухого тайла и units <= 0 возвращает 0.
+  int leak(World& world, Vec3i pos, int units);
+
+  // Выравнивание одной пары тайлов (соседних или нет — важно только давление).
+  // Переносит половину разницы уровней, не больше `max_units` (<= 0 — без
+  // ограничения), не больше свободной ёмкости и не меньше 2 единиц разницы.
+  // Дверь ограничивает перенос `door_units` так же, как в тике. Возвращает
+  // фактически перенесённые единицы (0 — пара не выравнивается: стена, разные
+  // жидкости, сушь, герметичная дверь).
+  int equalize(World& world, Vec3i a, Vec3i b, int max_units = 0);
+
+  // Сколько тайлов мира содержат жидкость (затопление). Скан O(тайлов), не для
+  // тика: вызывать из отчётов, тестов и оверлея.
+  std::uint32_t wet_tiles(const World& world) const;
 
   // --- запуск --------------------------------------------------------------
   // Копит dt и запускает шаги по options().tick_seconds (10 Гц по умолчанию).
@@ -191,9 +246,13 @@ private:
   int head_above(const World& world, Vec3i pos, std::uint8_t fluid) const noexcept;
   int pressure_of(const World& world, Vec3i pos, const Tile& tile) const noexcept;
   static bool passable(const Tile& tile) noexcept;
+  static bool door(const Tile& tile) noexcept;
+  // Предел единиц за один перенос через дверной тайл; 0 — дверь герметична.
+  int door_cap() const noexcept;
 
   std::int32_t activate(World& world, Vec3i p);
   void deactivate(std::size_t cell_index);
+  std::int32_t cell_of(Vec3i p) const noexcept;
 
   // Перенос units единиц из from в to с проверкой ёмкости, жидкости и стен.
   // from_cell/to_cell — индексы ячеек в cells_ или -1, если тайл не активен

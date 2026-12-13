@@ -5,14 +5,18 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(core_rng_tests test_rng.cpp)
+add_executable(core_rng_tests test_rng.cpp test_rng_streams.cpp)
 
 target_include_directories(
     core_rng_tests
     PRIVATE "${PROJECT_SOURCE_DIR}/include"
             "${PROJECT_SOURCE_DIR}/src/core/rng")
 
-target_link_libraries(core_rng_tests PRIVATE core_rng)
+# core_rng — только генератор; Archive::bytes/string живут в цели `core`
+# (src/core/core.cpp), поэтому тестам replay-сериализации нужен и она.
+# `core` публично линкует `core_rng`, так что отдельная ссылка на него дала бы
+# duplicate-library warning у линковщика.
+target_link_libraries(core_rng_tests PRIVATE core)
 
 if(NEON_TESTS_USE_CATCH2)
     target_link_libraries(core_rng_tests PRIVATE Catch2::Catch2WithMain)

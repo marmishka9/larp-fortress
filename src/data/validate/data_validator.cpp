@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -84,9 +85,10 @@ private:
     return it == sources_.end() ? std::string{} : it->second;
   }
 
-  void add_issue(std::vector<ValidationIssue>& out, std::string_view key, std::string_view field,
-                 std::string message) const {
+  void add_issue(std::vector<ValidationIssue>& out, ValidationCode code, std::string_view key,
+                 std::string_view field, std::string message) const {
     ValidationIssue issue;
+    issue.code = code;
     issue.file = source_of(key);
     issue.field = std::string(field);
     issue.message = std::move(message);
@@ -94,12 +96,14 @@ private:
     out.push_back(std::move(issue));
   }
 
-  void error(std::string_view key, std::string_view field, std::string message) const {
-    add_issue(report_.errors, key, field, std::move(message));
+  void error(ValidationCode code, std::string_view key, std::string_view field,
+             std::string message) const {
+    add_issue(report_.errors, code, key, field, std::move(message));
   }
 
-  void warning(std::string_view key, std::string_view field, std::string message) const {
-    add_issue(report_.warnings, key, field, std::move(message));
+  void warning(ValidationCode code, std::string_view key, std::string_view field,
+               std::string message) const {
+    add_issue(report_.warnings, code, key, field, std::move(message));
   }
 
   [[nodiscard]] std::size_t count(DefKind kind) const {
@@ -117,7 +121,7 @@ private:
     message.append(def_kind_prefix(kind));
     message.append(" id ");
     message.append(std::to_string(id));
-    error(owner, field, std::move(message));
+    error(ValidationCode::UnresolvedReference, owner, field, std::move(message));
   }
 
   void check_any_ref(DefId id, std::string_view owner, std::string_view field) const {
@@ -134,7 +138,7 @@ private:
     std::string message = "unresolved reference: id ";
     message.append(std::to_string(id));
     message.append(" not found in item/material/fluid/gas");
-    error(owner, field, std::move(message));
+    error(ValidationCode::UnresolvedReference, owner, field, std::move(message));
   }
 
   void check_item_key(std::string_view owner, std::string_view field, std::string_view key) const {
@@ -146,7 +150,8 @@ private:
       if (view_.find(DefKind::Item, key) != kInvalidDef) {
         return;
       }
-      error(owner, field, "unresolved item reference '" + std::string(key) + "'");
+      error(ValidationCode::UnresolvedReference, owner, field,
+            "unresolved item reference '" + std::string(key) + "'");
       return;
     }
     const std::string_view prefix = key.substr(0, colon);
@@ -154,7 +159,8 @@ private:
       if (view_.find(DefKind::Item, key) != kInvalidDef) {
         return;
       }
-      error(owner, field, "unresolved item reference '" + std::string(key) + "'");
+      error(ValidationCode::UnresolvedReference, owner, field,
+            "unresolved item reference '" + std::string(key) + "'");
       return;
     }
     if (prefix == "ammo") {
@@ -163,10 +169,12 @@ private:
       if (view_.find(DefKind::Item, full) != kInvalidDef) {
         return;
       }
-      error(owner, field, "unresolved item reference '" + std::string(key) + "'");
+      error(ValidationCode::UnresolvedReference, owner, field,
+            "unresolved item reference '" + std::string(key) + "'");
       return;
     }
-    error(owner, field, "reference '" + std::string(key) + "' is not an item");
+    error(ValidationCode::InvalidReference, owner, field,
+          "reference '" + std::string(key) + "' is not an item");
   }
 
   void collect_machine_tags() {
@@ -235,7 +243,7 @@ private:
     if (std::any_of(body->parts.begin(), body->parts.end(), matches)) {
       return;
     }
-    warning(owner, field,
+    warning(ValidationCode::UnknownBodyPart, owner, field,
             "body selector part " + std::to_string(attack.selector.part) +
                 " is not declared in the body plan");
   }
@@ -267,8 +275,8 @@ private:
             check_ref(DefKind::BodyPlan, include, body.key,
                       "includes[" + std::to_string(index) + "]");
             if (include != kInvalidDef && static_cast<DefId>(body.id) == include) {
-              error(body.key, "includes[" + std::to_string(index) + "]",
-                    "body plan includes itself");
+              error(ValidationCode::SelfReference, body.key,
+                    "includes[" + std::to_string(index) + "]", "body plan includes itself");
             }
           }
           const auto has_part = [&body](BodyPartId id) {
@@ -279,7 +287,7 @@ private:
             const BodyPartDef& part = body.parts[index];
             const std::string prefix = "parts[" + std::to_string(index) + "]";
             if (part.parent != 0 && !has_part(part.parent)) {
-              error(body.key, prefix + ".parent",
+              error(ValidationCode::UnknownBodyPart, body.key, prefix + ".parent",
                     "unknown parent body part id " + std::to_string(part.parent));
             }
             for (std::size_t tissue_index = 0; tissue_index < part.tissues.size(); ++tissue_index) {
@@ -321,7 +329,7 @@ private:
           const bool machine_ok = recipe_has_machine(recipe);
           recipe_machine_ok_[static_cast<std::size_t>(recipe.id)] = machine_ok;
           if (!machine_ok) {
-            error(recipe.key, "machine_tags",
+            error(ValidationCode::RecipeWithoutMachine, recipe.key, "machine_tags",
                   "recipe '" + recipe.key + "' has no machine matching machine_tags");
           }
         });
@@ -343,12 +351,14 @@ private:
                       machine.key, "allowed_skills[" + std::to_string(index) + "]");
           }
           if (machine.size.x < 1 || machine.size.y < 1 || machine.size.z < 1) {
-            error(machine.key, "size", "machine size axes must be >= 1");
+            error(ValidationCode::InvalidSize, machine.key, "size",
+                  "machine size axes must be >= 1");
           }
           for (std::size_t index = 0; index < machine.ports.size(); ++index) {
             const MachinePort& port = machine.ports[index];
             if (port.capacity < 0.0f) {
-              error(machine.key, "ports[" + std::to_string(index) + "].capacity",
+              error(ValidationCode::InvalidCapacity, machine.key,
+                    "ports[" + std::to_string(index) + "].capacity",
                     "machine port capacity must be >= 0");
             }
           }
@@ -370,7 +380,8 @@ private:
           }
           for (std::size_t index = 0; index < faction.sites.size(); ++index) {
             if (faction.sites[index] == 0) {
-              warning(faction.key, "sites[" + std::to_string(index) + "]",
+              warning(ValidationCode::InvalidSite, faction.key,
+                      "sites[" + std::to_string(index) + "]",
                       "worldgen site id 0 is not a valid site");
             }
           }
@@ -392,17 +403,18 @@ private:
   }
 
   void check_interactions() const {
-    for_each_def<InteractionDef>(
-        view_, count(DefKind::Interaction), DefKind::Interaction,
-        [this](const InteractionDef& interaction) {
-          for (std::size_t index = 0; index < interaction.targets.size(); ++index) {
-            const InteractionTarget& target = interaction.targets[index];
-            if (target.kind == DefKind::Count && target.location == 0) {
-              warning(interaction.key, "targets[" + std::to_string(index) + "].location",
-                      "location target has no location id");
-            }
-          }
-        });
+    for_each_def<InteractionDef>(view_, count(DefKind::Interaction), DefKind::Interaction,
+                                 [this](const InteractionDef& interaction) {
+                                   for (std::size_t index = 0; index < interaction.targets.size();
+                                        ++index) {
+                                     const InteractionTarget& target = interaction.targets[index];
+                                     if (target.kind == DefKind::Count && target.location == 0) {
+                                       warning(ValidationCode::InvalidLocation, interaction.key,
+                                               "targets[" + std::to_string(index) + "].location",
+                                               "location target has no location id");
+                                     }
+                                   }
+                                 });
   }
 
   void check_plants() const {
@@ -659,10 +671,12 @@ private:
         continue;
       }
       report_.orphans.push_back(item->key);
-      warning(item->key, "",
+      warning(ValidationCode::UnreachableItem, item->key, "",
               "unreachable item '" + item->key +
                   "' (no reachable recipe produces it and it is not tagged raw/debug)");
     }
+    // Контракт поля: ключи по возрастанию, независимо от порядка DefId.
+    std::sort(report_.orphans.begin(), report_.orphans.end());
   }
 
   Registry view_;
@@ -684,7 +698,75 @@ std::string ValidationIssue::format() const {
     result.append(field);
   }
   result.append(": ");
+  if (code != ValidationCode::Count) {
+    result.push_back('[');
+    result.append(validation_code_name(code));
+    result.append("] ");
+  }
   result.append(message);
+  return result;
+}
+
+std::vector<ValidationCategory> ValidationReport::categories() const {
+  std::array<ValidationCategory, static_cast<std::size_t>(ValidationCode::Count)> counts{};
+  for (std::size_t index = 0; index < counts.size(); ++index) {
+    counts[index].code = static_cast<ValidationCode>(index);
+  }
+  const auto add = [&counts](const ValidationIssue& issue, bool is_error) {
+    const std::size_t index = static_cast<std::size_t>(issue.code);
+    if (index >= counts.size()) {
+      return;
+    }
+    if (is_error) {
+      ++counts[index].errors;
+    } else {
+      ++counts[index].warnings;
+    }
+  };
+  for (const ValidationIssue& issue : errors) {
+    add(issue, true);
+  }
+  for (const ValidationIssue& issue : warnings) {
+    add(issue, false);
+  }
+  std::vector<ValidationCategory> result;
+  for (const ValidationCategory& category : counts) {
+    if (category.total() != 0) {
+      result.push_back(category);
+    }
+  }
+  return result;
+}
+
+std::string ValidationReport::format_summary() const {
+  std::string result = "defs: ";
+  result.append(std::to_string(defs_checked));
+  result.append(", errors: ");
+  result.append(std::to_string(errors.size()));
+  result.append(", warnings: ");
+  result.append(std::to_string(warnings.size()));
+  const std::vector<ValidationCategory> by_category = categories();
+  if (!by_category.empty()) {
+    result.append(" (");
+    for (std::size_t index = 0; index < by_category.size(); ++index) {
+      if (index != 0) {
+        result.append(", ");
+      }
+      result.append(validation_code_name(by_category[index].code));
+      result.push_back('=');
+      result.append(std::to_string(by_category[index].total()));
+    }
+    result.push_back(')');
+  }
+  if (!orphans.empty()) {
+    result.append(", orphans: ");
+    result.append(std::to_string(orphans.size()));
+  }
+  if (elapsed_ms > 0.0) {
+    char elapsed[32];
+    std::snprintf(elapsed, sizeof(elapsed), ", %.1f ms", elapsed_ms);
+    result.append(elapsed);
+  }
   return result;
 }
 
@@ -700,7 +782,12 @@ ValidationReport DataValidator::validate(const RegistryStore& store, const TagTa
                                          const ValidationSources& sources) const {
   ValidationReport report;
   if (!store.finalized()) {
+    // Нефинализированный store: view() пуст, ссылки проверить нельзя.
+    // Пустой набор сюда не попадает по контракту validate_data(): у пустого
+    // набора нет версии (RegistryStore публикует её только при первом add_*),
+    // поэтому validate_data() возвращает пустой отчёт, не вызывая валидатор.
     ValidationIssue issue;
+    issue.code = ValidationCode::StoreNotFinalized;
     issue.message = "registry store is not finalized";
     report.errors.push_back(std::move(issue));
     return report;

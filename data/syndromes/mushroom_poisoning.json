@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:mushroom_poisoning",
+  "name_key": "syndrome.mushroom_poisoning",
+  "desc_key": "syndrome.mushroom_poisoning.desc",
+  "routes": ["ingested"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:poisoning",
+      "severity": 55,
+      "probability_pct": 75,
+      "start_ticks": 3600,
+      "peak_ticks": 259200,
+      "end_ticks": 1728000,
+      "resistable": true,
+      "size_dilutes": true
+    }
+  ],
+  "tags": ["tag:food", "tag:toxin", "tag:fungus"]
+}

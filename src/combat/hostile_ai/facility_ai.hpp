@@ -8,7 +8,8 @@
 //   * include/contracts/core.hpp — Tick/EntityId/SignalId/Vec3i;
 //   * include/contracts/industry.hpp — PowerGrid (питание) и SignalNetwork
 //     (внешние сигналы питания/тревоги);
-//   * include/contracts/world.hpp — тайловые координаты и kTileSize*.
+//   * include/contracts/world.hpp — тайловые координаты и kTileSize*;
+//   * include/contracts/combat.hpp — SquadOrder (приказы группы, M7-HOSTILE-02).
 //
 // Модель (docs/SPEC.md §13, docs/ROADMAP.md этап 9 «старый объект с турелями
 // и ИИ; отключение питания обезоруживает объект»):
@@ -27,6 +28,30 @@
 //   * кулдауны: турели, дроны и сирена имеют собственные таймеры в базовых
 //     тиках (20 Гц). tick() вызывается 20 Гц.
 //
+// M7-HOSTILE-02 расширяет модель тактикой:
+//   * укрытия — статические точки объекта (`FacilityCoverPoint`, 0..1). Каждое
+//     устройство на тике привязывается к лучшей точке в радиусе
+//     `cover_radius_tiles`; `incoming_hit_factor()` даёт множитель шанса
+//     попадания по устройству (1 - защита укрытия, зажато в 0.02..0.98 из
+//     docs/SPEC.md §12.2). Значение совместимо с `BallisticTarget::cover` из
+//     баллистики (M7-BALLISTICS-01): владелец вызывает сам, ИИ урон не считает;
+//   * фокус огня — при defense/lockdown стрелки объекта бьют по одной цели
+//     (`focus_target()`). Автовыбор пересматривается раз в
+//     `focus_refresh_ticks`, чтобы турели не дёргались между равными целями;
+//     `set_focus_target()` задаёт ручной фокус (координация извне);
+//   * отступление — потеря устройства (`report_device_lost`) приближает
+//     гарнизон к порогу `retreat_loss_limit`. При достижении порога объект
+//     входит в `FacilityState::Retreat`: огонь прекращается, двери
+//     разблокируются (свои уходят), дроны садятся. Через
+//     `retreat_hold_ticks` без новых потерь объект возвращается в строй;
+//   * координация группы — `set_order(SquadOrder)` принимает контрактные
+//     приказы combat.hpp: FocusFire включает фокус, Cover разрешает огонь
+//     только из укрытия, Retreat включает отступление; остальные приказы
+//     оставляют обычное поведение;
+//   * детерминизм — ни RNG, ни хеш-таблиц: решения идут по фиксированным
+//     массивам, ничьи разрешаются индексом слота, `digest()` даёт
+//     воспроизводимый отпечаток состояния для тестов и сохранений.
+//
 // Ёмкости фиксированные; tick() не аллоцирует, не бросает, не блокирует.
 // Владельцем PowerGrid::Impl и SignalNetwork::Impl остаётся industry; здесь
 // хранятся только заимствованные handle'ы. Значения Vec3i — тайлы (не метры).
@@ -36,6 +61,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "contracts/combat.hpp"
 #include "contracts/core.hpp"
 #include "contracts/industry.hpp"
 #include "contracts/world.hpp"
@@ -44,10 +70,15 @@ namespace nd {
 
 // Ёмкости объекта. 16 устройств покрывают двери/турели/дроны/сирену с
 // запасом; 16 целей — всех, кого объект видит одновременно; 8 узлов — сеть
-// питания/управления. Горячий путь tick() не аллоцирует.
+// питания/управления; 16 точек укрытия — позиции за баррикадами/стенами.
+// Горячий путь tick() не аллоцирует.
 inline constexpr std::size_t kMaxFacilityDevices = 16;
 inline constexpr std::size_t kMaxFacilityTargets = 16;
 inline constexpr std::size_t kMaxFacilityNodes = 8;
+inline constexpr std::size_t kMaxFacilityCoverPoints = 16;
+
+// Индекс «устройство вне укрытия».
+inline constexpr std::uint8_t kNoFacilityCover = 0xFF;
 
 inline constexpr std::size_t kFacilityDeviceKindCount = 4;
 inline constexpr std::size_t kFacilityTargetKindCount = 4;
@@ -56,13 +87,15 @@ inline constexpr std::size_t kFacilityTargetKindCount = 4;
 inline constexpr SignalId kNoFacilitySignal = 0;
 
 // Состояния объекта. Порядок важен для save/UI; используйте предикаты ниже,
-// а не сравнения значений.
+// а не сравнения значений. Retreat добавлен в конец, чтобы значения 0..3 не
+// сдвинулись (совместимость сохранений).
 enum class FacilityState : std::uint8_t {
   Idle = 0,
   Alert = 1,
   Defense = 2,
   Lockdown = 3,
-  Count = 4,
+  Retreat = 4,
+  Count = 5,
 };
 
 constexpr bool facility_alerted(FacilityState state) noexcept {
@@ -72,6 +105,12 @@ constexpr bool facility_alerted(FacilityState state) noexcept {
 
 constexpr bool facility_engaged(FacilityState state) noexcept {
   return state == FacilityState::Defense || state == FacilityState::Lockdown;
+}
+
+// Отступление: объект жив, но не воюет — устройства обесточены по управлению,
+// двери разблокированы, дроны возвращены.
+constexpr bool facility_retreating(FacilityState state) noexcept {
+  return state == FacilityState::Retreat;
 }
 
 // Чем управляет объект (docs/SPEC.md §13).
@@ -102,6 +141,21 @@ struct FacilityConfig {
   Tick drone_mission_ticks = 400;   // 20 с полёта дрона
   Tick siren_pulse_ticks = 20;      // 1 с между импульсами сирены
   float turret_range_tiles = 24.0f; // дальность турели в тайлах
+
+  // M7-HOSTILE-02.
+  bool focus_fire = true;              // сосредоточенный огонь по одной цели
+  Tick focus_refresh_ticks = 10;       // 0.5 с между пересмотрами фокуса
+  float cover_radius_tiles = 1.5f;     // радиус привязки укрытия к устройству
+  std::uint8_t retreat_loss_limit = 2; // потерянных устройств до отступления
+  Tick retreat_hold_ticks = 300;       // 15 с в отступлении без новых потерь
+};
+
+// Точка укрытия объекта: баррикада, угол стены, мешок с песком.
+// `protection` 0..1 — насколько позиция защищает от огня (0 = открыто).
+struct FacilityCoverPoint {
+  Vec3i pos{};
+  float protection = 0.0f;
+  bool registered = false;
 };
 
 // Одно устройство объекта. `actions` — счётчик выданных намерений
@@ -123,6 +177,11 @@ struct FacilityDevice {
   Tick mission = 0; // остаток миссии дрона
   std::uint32_t actions = 0;
   Tick last_action_tick = 0;
+
+  // Укрытие, к которому устройство привязано на последнем tick().
+  // `kNoFacilityCover` — открытая позиция; `cover_protection` 0..1.
+  std::uint8_t cover = kNoFacilityCover;
+  float cover_protection = 0.0f;
 };
 
 // Цель, известная объекту. `confirmed` отличает тревогу от подтверждённого
@@ -179,7 +238,7 @@ public:
 
   // --- внешние сигналы -----------------------------------------------------
   // Заимствованная сеть сигналов industry. Имена интернируются здесь (не в
-  // tick()), значения пишутся каждый тик: facility.alert/lockdown/power.
+  // tick()), значения пишутся каждый тик: facility.alert/lockdown/retreat/power.
   // facility.power_cut != 0 снаружи означает «питание снято».
   void attach_signals(SignalNetwork network);
   void detach_signals() noexcept;
@@ -195,6 +254,45 @@ public:
   std::size_t device_count() const noexcept;
   const FacilityDevice* device_at(std::size_t index) const noexcept;
   const FacilityDevice* find_device(EntityId entity) const noexcept;
+
+  // Уничтожение устройства: слот освобождается, потеря считается. Достигнув
+  // `retreat_loss_limit`, объект уходит в отступление (FacilityState::Retreat).
+  bool report_device_lost(EntityId entity) noexcept;
+  std::uint8_t losses() const noexcept {
+    return losses_;
+  }
+
+  // --- укрытия -------------------------------------------------------------
+  // Статическая точка укрытия; `protection` зажимается в 0..1 (NaN => 0).
+  // Возвращает false, когда слотов нет. Точки не двигаются: их ставит
+  // level/content, ИИ только привязывает к ним устройства.
+  bool add_cover_point(Vec3i pos, float protection) noexcept;
+  void clear_cover_points() noexcept;
+  std::size_t cover_point_count() const noexcept;
+  const FacilityCoverPoint* cover_point_at(std::size_t index) const noexcept;
+  // Лучшая защита среди точек в радиусе cover_radius_tiles от `pos` (0..1).
+  float cover_protection_at(Vec3i pos) const noexcept;
+  // Множитель шанса попадания по устройству: 1 - защита укрытия, зажатый в
+  // 0.02..0.98 (docs/SPEC.md §12.2). Для неизвестного устройства — 1.
+  float incoming_hit_factor(EntityId device) const noexcept;
+
+  // --- фокус огня и координация -------------------------------------------
+  // Текущая цель сосредоточенного огня (kNoEntity = нет фокуса).
+  EntityId focus_target() const noexcept {
+    return focus_target_;
+  }
+  // Ручной фокус: держится, пока цель активна. kNoEntity возвращает автовыбор.
+  bool set_focus_target(EntityId target) noexcept;
+  // Контрактный приказ группы (combat.hpp SquadOrder). FocusFire включает
+  // фокус, Cover разрешает огонь только из укрытия, Retreat уводит объект в
+  // отступление; Hold/Move/Guard/Attack оставляют обычное поведение.
+  bool set_order(SquadOrder order) noexcept;
+  SquadOrder order() const noexcept {
+    return order_;
+  }
+  bool hold_fire_for_cover() const noexcept {
+    return order_ == SquadOrder::Cover;
+  }
 
   // --- сенсоры -------------------------------------------------------------
   // Общая запись цели. Повторный отчёт по той же сущности обновляет позицию,
@@ -220,7 +318,8 @@ public:
 
   // --- тик -----------------------------------------------------------------
   // Один базовый тик 20 Гц. Сначала питание и память целей, затем состояние,
-  // затем устройства. Не блокирует, не аллоцирует, не бросает.
+  // затем фокус огня (координация) и устройства. Укрытие устройства
+  // пересчитывается перед его решением. Не блокирует, не аллоцирует, не бросает.
   void tick() noexcept;
 
   // --- чтение --------------------------------------------------------------
@@ -242,6 +341,10 @@ public:
   Tick last_target_tick() const noexcept {
     return last_target_tick_;
   }
+  // Детерминированный отпечаток состояния (FNV-1a по целочисленным полям и
+  // квантованному укрытию). Две одинаково настроенные машины после одинаковых
+  // тиков дают одинаковый digest — это и есть проверка детерминизма.
+  std::uint64_t digest() const noexcept;
 
 private:
   struct NodeState {
@@ -258,6 +361,7 @@ private:
   void enter_state(FacilityState next) noexcept;
   void expire_targets() noexcept;
   void update_state() noexcept;
+  void update_focus() noexcept;
   void update_devices() noexcept;
   void shutdown_devices() noexcept;
   void publish_signals(bool power_ok) noexcept;
@@ -265,13 +369,19 @@ private:
   std::size_t free_device_slot() const noexcept;
   std::size_t free_target_slot() const noexcept;
   std::size_t free_node_slot() const noexcept;
+  std::size_t free_cover_slot() const noexcept;
   static bool within_tiles(Vec3i a, Vec3i b, float radius) noexcept;
+
+  const FacilityTarget* find_active_target(EntityId entity) const noexcept;
+  const FacilityTarget* choose_fire_target(Vec3i from) const noexcept;
+  bool fire_allowed(const FacilityDevice& device) const noexcept;
 
   FacilityConfig config_{};
 
   std::array<FacilityDevice, kMaxFacilityDevices> devices_{};
   std::array<FacilityTarget, kMaxFacilityTargets> targets_{};
   std::array<NodeState, kMaxFacilityNodes> nodes_{};
+  std::array<FacilityCoverPoint, kMaxFacilityCoverPoints> cover_points_{};
 
   // Питание.
   PowerGrid grid_{};
@@ -290,9 +400,17 @@ private:
   SignalId signal_lockdown_ = kNoFacilitySignal;
   SignalId signal_power_ = kNoFacilitySignal;
   SignalId signal_power_cut_ = kNoFacilitySignal;
+  SignalId signal_retreat_ = kNoFacilitySignal;
 
   FacilityState state_ = FacilityState::Idle;
   bool disabled_ = false;
+
+  // Тактика.
+  SquadOrder order_ = SquadOrder::Guard;
+  EntityId focus_target_ = kNoEntity;
+  bool manual_focus_ = false;
+  Tick last_focus_tick_ = 0;
+  std::uint8_t losses_ = 0;
 
   Tick tick_ = 0;
   Tick state_since_tick_ = 0;

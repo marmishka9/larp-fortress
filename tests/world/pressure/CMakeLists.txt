@@ -1,4 +1,6 @@
-# tests/world/pressure — тесты клеточных жидкостей и давления (M9-PRESSURE-01).
+# tests/world/pressure — тесты клеточных жидкостей и давления
+# (M9-PRESSURE-01, расширено M9-PRESSURE-02: двери, пробоины, утечки,
+# выравнивание, затопление).
 #
 # Зона: tests/world/pressure/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
@@ -9,10 +11,10 @@
 # (world агрегирует world_pressure, поэтому обе цели идут рядом; world_pressure
 # первой, чтобы её ссылки на World резолвились из libworld).
 #
-# Собирать: cmake --build build/tasks/M9-PRESSURE-01 --target world_pressure_tests
-# Тест:     ctest --test-dir build/tasks/M9-PRESSURE-01 -R world_pressure
+# Собирать: cmake --build build/tasks/M9-PRESSURE-02 --target world_pressure_tests
+# Тест:     ctest --test-dir build/tasks/M9-PRESSURE-02 -R world_pressure
 
-add_executable(world_pressure_tests test_pressure.cpp)
+add_executable(world_pressure_tests test_pressure.cpp test_pressure_flow.cpp)
 
 target_include_directories(
     world_pressure_tests

@@ -9,6 +9,10 @@
 
 add_library(core STATIC core.cpp)
 
+# Archive::bytes is a hot bulk-copy path (saves); at -O0 libc++ vector
+# resize becomes a per-element loop. Keep core optimized even in Debug.
+target_compile_options(core PRIVATE $<$<CONFIG:Debug>:-O2>)
+
 target_include_directories(
     core
     PUBLIC "${PROJECT_SOURCE_DIR}/include"

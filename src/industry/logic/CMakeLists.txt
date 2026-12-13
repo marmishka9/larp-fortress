@@ -1,4 +1,5 @@
-# Цель industry_logic (M6-LOGIC-01): логические схемы.
+# Цель industry_logic (M6-LOGIC-01/02): логические схемы, сенсоры, таймеры,
+# счётчики и фронты.
 #
 # Зона: src/industry/logic/** (AGENTS.md §2). Подключается автоматически из
 # src/industry/CMakeLists.txt через neon_add_module_subdirs(industry) и
@@ -8,7 +9,7 @@
 # (include/contracts/industry.hpp): интернирование имён, int32-сигналы,
 # комбинаторы, датчики, исполнители и оценка 4 Гц в топологическом порядке.
 #
-# Собирать: cmake --build build/tasks/M6-LOGIC-01 --target industry_logic
+# Собирать: cmake --build build/tasks/M6-LOGIC-02 --target industry_logic
 # Видимые заголовки: include/contracts/** и EnTT (neon_deps).
 #
 # Почему нет `industry` в target_link_libraries: по правилу

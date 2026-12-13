@@ -113,14 +113,33 @@ bool same_siege(const nd::Siege& a, const nd::Siege& b) {
          a.year == b.year && a.duration_years == b.duration_years && a.outcome == b.outcome;
 }
 
+bool same_saga(const nd::Saga& a, const nd::Saga& b) {
+  return a.figure_id == b.figure_id && a.title == b.title && a.birth_year == b.birth_year &&
+         a.death_year == b.death_year && a.outcome == b.outcome &&
+         a.artifact_ids == b.artifact_ids && a.siege_ids == b.siege_ids;
+}
+
+bool same_lineage(const nd::Lineage& a, const nd::Lineage& b) {
+  return a.faction == b.faction && a.root_id == b.root_id && a.member_ids == b.member_ids;
+}
+
+bool same_edge(const nd::LineageEdge& a, const nd::LineageEdge& b) {
+  return a.parent_id == b.parent_id && a.child_id == b.child_id && a.generation == b.generation;
+}
+
 bool same_result(const nd::LegendsResult& a, const nd::LegendsResult& b) {
   if (a.stats.total_events != b.stats.total_events || a.stats.figures != b.stats.figures ||
       a.stats.artifacts != b.stats.artifacts || a.stats.sieges != b.stats.sieges ||
-      a.stats.factions_with_figures != b.stats.factions_with_figures) {
+      a.stats.factions_with_figures != b.stats.factions_with_figures ||
+      a.stats.sagas != b.stats.sagas || a.stats.lineages != b.stats.lineages ||
+      a.stats.lineage_edges != b.stats.lineage_edges ||
+      a.stats.linked_artifacts != b.stats.linked_artifacts ||
+      a.stats.linked_sieges != b.stats.linked_sieges) {
     return false;
   }
   if (a.figures.size() != b.figures.size() || a.artifacts.size() != b.artifacts.size() ||
-      a.sieges.size() != b.sieges.size()) {
+      a.sieges.size() != b.sieges.size() || a.sagas.size() != b.sagas.size() ||
+      a.lineages.size() != b.lineages.size() || a.lineage_edges.size() != b.lineage_edges.size()) {
     return false;
   }
   for (std::size_t index = 0; index < a.figures.size(); ++index) {
@@ -135,6 +154,21 @@ bool same_result(const nd::LegendsResult& a, const nd::LegendsResult& b) {
   }
   for (std::size_t index = 0; index < a.sieges.size(); ++index) {
     if (!same_siege(a.sieges[index], b.sieges[index])) {
+      return false;
+    }
+  }
+  for (std::size_t index = 0; index < a.sagas.size(); ++index) {
+    if (!same_saga(a.sagas[index], b.sagas[index])) {
+      return false;
+    }
+  }
+  for (std::size_t index = 0; index < a.lineages.size(); ++index) {
+    if (!same_lineage(a.lineages[index], b.lineages[index])) {
+      return false;
+    }
+  }
+  for (std::size_t index = 0; index < a.lineage_edges.size(); ++index) {
+    if (!same_edge(a.lineage_edges[index], b.lineage_edges[index])) {
       return false;
     }
   }
@@ -161,8 +195,11 @@ bool has_site(const nd::HistoryResult& history, std::uint32_t site) {
 
 bool result_is_empty(const nd::LegendsResult& result) {
   return result.figures.empty() && result.artifacts.empty() && result.sieges.empty() &&
+         result.sagas.empty() && result.lineages.empty() && result.lineage_edges.empty() &&
          result.stats.figures == 0 && result.stats.artifacts == 0 && result.stats.sieges == 0 &&
-         result.stats.factions_with_figures == 0;
+         result.stats.factions_with_figures == 0 && result.stats.sagas == 0 &&
+         result.stats.lineages == 0 && result.stats.lineage_edges == 0 &&
+         result.stats.linked_artifacts == 0 && result.stats.linked_sieges == 0;
 }
 
 } // namespace
@@ -252,6 +289,11 @@ TEST_CASE("worldgen_legends: all three entity kinds come from events", "[worldge
     REQUIRE(figure.death_year >= figure.birth_year);
     REQUIRE(figure.deeds != 0);
   }
+
+  // Саги и родословные покрывают ровно тех же героев.
+  REQUIRE(result.sagas.size() == result.figures.size());
+  REQUIRE_FALSE(result.lineages.empty());
+  REQUIRE(result.lineage_edges.size() + result.lineages.size() == result.figures.size());
 }
 
 TEST_CASE("worldgen_legends: siege sites belong to the defender when possible",
@@ -267,6 +309,135 @@ TEST_CASE("worldgen_legends: siege sites belong to the defender when possible",
   REQUIRE(result.sieges[1].site == 100);
 }
 
+TEST_CASE("worldgen_legends: sagas link heroes, artifacts and sieges", "[worldgen_legends]") {
+  const nd::HistoryResult history = make_rich_history();
+  const nd::LegendsResult result =
+      nd::LegendsGenerator(nd::LegendsConfig{7u, 64u, 64u, 64u}).build(history);
+
+  REQUIRE(result.sagas.size() == result.figures.size());
+  REQUIRE(result.stats.sagas == result.sagas.size());
+  REQUIRE(result.stats.sagas == result.stats.figures);
+
+  std::uint32_t linked_artifacts = 0;
+  std::uint32_t linked_sieges = 0;
+  for (std::size_t index = 0; index < result.sagas.size(); ++index) {
+    const nd::Saga& saga = result.sagas[index];
+    REQUIRE(saga.figure_id == index);
+    REQUIRE(saga.figure_id < result.figures.size());
+    REQUIRE_FALSE(saga.title.empty());
+
+    const nd::LegendaryFigure& figure = result.figures[saga.figure_id];
+    REQUIRE(result.figures[saga.figure_id].id == saga.figure_id);
+    REQUIRE(saga.birth_year == figure.birth_year);
+    REQUIRE(saga.death_year == figure.death_year);
+    REQUIRE(std::string(nd::saga_outcome_name(saga.outcome)) != "unknown");
+
+    const bool won = (figure.deeds & nd::kLegendDeedWonWar) != 0u;
+    const bool lost = (figure.deeds & nd::kLegendDeedLostWar) != 0u;
+    nd::SagaOutcome expected = nd::SagaOutcome::Enduring;
+    if (won && !lost) {
+      expected = nd::SagaOutcome::Triumph;
+    } else if (lost && !won) {
+      expected = nd::SagaOutcome::Tragedy;
+    }
+    REQUIRE(saga.outcome == expected);
+
+    // Ссылки не висят: каждый id существует, а фракция артефакта/участника
+    // осады совпадает с фракцией героя.
+    for (const std::uint32_t artifact_id : saga.artifact_ids) {
+      REQUIRE(artifact_id < result.artifacts.size());
+      REQUIRE(result.artifacts[artifact_id].owner_faction == figure.faction);
+      ++linked_artifacts;
+    }
+    for (const std::uint32_t siege_id : saga.siege_ids) {
+      REQUIRE(siege_id < result.sieges.size());
+      const nd::Siege& siege = result.sieges[siege_id];
+      REQUIRE((siege.attacker == figure.faction || siege.defender == figure.faction));
+      ++linked_sieges;
+    }
+  }
+
+  // В богатой истории у каждого участника есть герой: все артефакты и осады
+  // разложены по сагам ровно один раз.
+  REQUIRE(linked_artifacts == result.artifacts.size());
+  REQUIRE(linked_sieges == result.sieges.size());
+  REQUIRE(result.stats.linked_artifacts == linked_artifacts);
+  REQUIRE(result.stats.linked_sieges == linked_sieges);
+}
+
+TEST_CASE("worldgen_legends: genealogies are deterministic and consistent", "[worldgen_legends]") {
+  const nd::HistoryResult history = make_rich_history();
+  const nd::LegendsResult result =
+      nd::LegendsGenerator(nd::LegendsConfig{7u, 64u, 64u, 64u}).build(history);
+  const nd::LegendsResult again =
+      nd::LegendsGenerator(nd::LegendsConfig{7u, 64u, 64u, 64u}).build(history);
+
+  REQUIRE(result.stats.lineages == result.lineages.size());
+  REQUIRE(result.stats.lineage_edges == result.lineage_edges.size());
+  REQUIRE(result.lineages.size() == again.lineages.size());
+  REQUIRE(result.lineage_edges.size() == again.lineage_edges.size());
+  for (std::size_t index = 0; index < result.lineages.size(); ++index) {
+    REQUIRE(same_lineage(result.lineages[index], again.lineages[index]));
+  }
+  for (std::size_t index = 0; index < result.lineage_edges.size(); ++index) {
+    REQUIRE(same_edge(result.lineage_edges[index], again.lineage_edges[index]));
+  }
+
+  // Каждый герой входит ровно в одну родословную своей фракции, а внутри
+  // родословной поколения упорядочены по году рождения.
+  std::vector<std::uint32_t> membership(result.figures.size(), 0);
+  std::uint32_t member_total = 0;
+  for (std::size_t index = 0; index < result.lineages.size(); ++index) {
+    const nd::Lineage& lineage = result.lineages[index];
+    REQUIRE_FALSE(lineage.member_ids.empty());
+    REQUIRE(lineage.faction != 0);
+    REQUIRE(lineage.root_id == lineage.member_ids.front());
+    if (index > 0) {
+      REQUIRE(result.lineages[index - 1].faction < lineage.faction);
+    }
+    for (std::size_t member = 0; member < lineage.member_ids.size(); ++member) {
+      const std::uint32_t figure_id = lineage.member_ids[member];
+      REQUIRE(figure_id < result.figures.size());
+      REQUIRE(result.figures[figure_id].faction == lineage.faction);
+      REQUIRE(result.figures[figure_id].id == figure_id);
+      ++membership[figure_id];
+      ++member_total;
+      if (member > 0) {
+        const std::uint32_t previous = lineage.member_ids[member - 1];
+        REQUIRE(result.figures[previous].birth_year <= result.figures[figure_id].birth_year);
+      }
+    }
+  }
+  REQUIRE(member_total == result.figures.size());
+  for (const std::uint32_t count : membership) {
+    REQUIRE(count == 1);
+  }
+
+  // Связи — ровно соседние поколения каждой родословной.
+  std::vector<nd::LineageEdge> expected_edges;
+  for (const nd::Lineage& lineage : result.lineages) {
+    for (std::size_t generation = 1; generation < lineage.member_ids.size(); ++generation) {
+      expected_edges.push_back(nd::LineageEdge{lineage.member_ids[generation - 1],
+                                               lineage.member_ids[generation],
+                                               static_cast<std::uint32_t>(generation)});
+    }
+  }
+  std::sort(expected_edges.begin(), expected_edges.end(),
+            [](const nd::LineageEdge& a, const nd::LineageEdge& b) {
+              if (a.parent_id != b.parent_id) {
+                return a.parent_id < b.parent_id;
+              }
+              if (a.child_id != b.child_id) {
+                return a.child_id < b.child_id;
+              }
+              return a.generation < b.generation;
+            });
+  REQUIRE(expected_edges.size() == result.lineage_edges.size());
+  for (std::size_t index = 0; index < expected_edges.size(); ++index) {
+    REQUIRE(same_edge(expected_edges[index], result.lineage_edges[index]));
+  }
+}
+
 TEST_CASE("worldgen_legends: caps from config are respected", "[worldgen_legends]") {
   const nd::HistoryResult history = make_rich_history();
   const nd::LegendsResult result =
@@ -277,6 +448,27 @@ TEST_CASE("worldgen_legends: caps from config are respected", "[worldgen_legends
   REQUIRE(result.stats.figures == result.figures.size());
   REQUIRE(result.stats.artifacts == result.artifacts.size());
   REQUIRE(result.stats.sieges == result.sieges.size());
+
+  // Саги и родословные выводятся из усечённого набора и тоже валидны.
+  REQUIRE(result.sagas.size() == result.figures.size());
+  REQUIRE(result.stats.sagas == result.sagas.size());
+  REQUIRE(result.stats.lineages == result.lineages.size());
+  REQUIRE(result.stats.lineage_edges == result.lineage_edges.size());
+  std::uint32_t linked_artifacts = 0;
+  std::uint32_t linked_sieges = 0;
+  for (const nd::Saga& saga : result.sagas) {
+    REQUIRE(saga.figure_id < result.figures.size());
+    for (const std::uint32_t artifact_id : saga.artifact_ids) {
+      REQUIRE(artifact_id < result.artifacts.size());
+      ++linked_artifacts;
+    }
+    for (const std::uint32_t siege_id : saga.siege_ids) {
+      REQUIRE(siege_id < result.sieges.size());
+      ++linked_sieges;
+    }
+  }
+  REQUIRE(result.stats.linked_artifacts == linked_artifacts);
+  REQUIRE(result.stats.linked_sieges == linked_sieges);
 }
 
 TEST_CASE("worldgen_legends: history generator output feeds legends", "[worldgen_legends]") {
@@ -306,6 +498,20 @@ TEST_CASE("worldgen_legends: history generator output feeds legends", "[worldgen
     REQUIRE(has_faction(history, siege.attacker));
     REQUIRE(has_faction(history, siege.defender));
     REQUIRE(siege.duration_years >= 1);
+  }
+
+  // Саги и родословные строятся из тех же сущностей и не висят.
+  REQUIRE(result.sagas.size() == result.figures.size());
+  REQUIRE_FALSE(result.lineages.empty());
+  REQUIRE(result.lineage_edges.size() + result.lineages.size() == result.figures.size());
+  for (const nd::Saga& saga : result.sagas) {
+    REQUIRE(saga.figure_id < result.figures.size());
+    for (const std::uint32_t artifact_id : saga.artifact_ids) {
+      REQUIRE(artifact_id < result.artifacts.size());
+    }
+    for (const std::uint32_t siege_id : saga.siege_ids) {
+      REQUIRE(siege_id < result.sieges.size());
+    }
   }
 
   // Повторный прогон детерминирован и не зависит от предыдущего вызова.

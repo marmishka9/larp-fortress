@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/industry/machines/machines.hpp — станки и рецепты (задача M6-MACHINES-01).
+// src/industry/machines/machines.hpp — станки и рецепты (задачи M6-MACHINES-01/02).
 //
 // Зона: src/industry/machines/** (AGENTS.md §2). Контракт не меняется:
 //   * `nd::Machine`, `nd::HaulRequest`, `nd::ItemStack` — из
@@ -30,6 +30,13 @@
 //     получают одно качество;
 //   * заказы: Once (одна партия), Repeat (бесконечно), Until (повторять, пока
 //     на выходе не станет >= count единиц основного продукта);
+//   * приоритет заказа 1..5 (1 — самый высокий) выбирает, какую партию машина
+//     запустит следующей; при равном приоритете сохраняется порядок постановки.
+//     Приоритет также уходит в `HaulRequest::priority` при заявке на входы;
+//   * износ (`Runtime::wear`, 0..1) растёт только во время работы
+//     (`wear_per_second`, по умолчанию ~30 минут непрерывной работы на полный
+//     износ). При wear >= 1 станок ломается (`Machine::state == broken`),
+//     партия замораживается, входы не возвращаются; ремонт обнуляет износ;
 //   * гибридная логистика: станок только объявляет потребность
 //     (`pending_inputs`/`collect_demands`), Job создаёт sim. Доставка — запись
 //     в `Machine::input` (так делает sim/work); изъятие входов при старте
@@ -88,7 +95,16 @@ inline constexpr std::uint8_t kStateBlocked = 2;
 inline constexpr std::uint8_t kStateBroken = 3;
 
 inline constexpr std::uint8_t kDefaultHaulPriority = 3; // HaulRequest::priority 1..5
+inline constexpr std::uint8_t kMinOrderPriority = 1;    // 1 — самый высокий
+inline constexpr std::uint8_t kMaxOrderPriority = 5;    // 5 — самый низкий
+inline constexpr std::uint8_t kDefaultOrderPriority = kDefaultHaulPriority;
 inline constexpr std::size_t kNoOrder = static_cast<std::size_t>(-1);
+
+// Износ станка: 0 = новый, kMaxWear = ресурс исчерпан и станок ломается.
+inline constexpr float kMaxWear = 1.0f;
+// ~30 минут непрерывной работы до полного износа. Низкий темп специально:
+// станок не должен разваливаться за несколько партий, а ремонт — быть рутиной.
+inline constexpr float kDefaultWearPerSecond = 1.0f / 1800.0f;
 
 // --- Дефы ------------------------------------------------------------------
 
@@ -135,7 +151,8 @@ enum class OrderMode : std::uint8_t {
 struct MachineOrder {
   DefId recipe = kInvalidDef;
   OrderMode mode = OrderMode::Once;
-  std::uint32_t count = 1; // Until: целевое количество основного продукта
+  std::uint32_t count = 1;                       // Until: целевое количество продукта
+  std::uint8_t priority = kDefaultOrderPriority; // 1 (высокий) .. 5 (низкий)
 };
 
 // Одно списание из Machine::input внутри транзакции (для отката).
@@ -223,6 +240,7 @@ public:
     std::uint64_t crafts = 0;
     std::uint64_t produced_units = 0;
     std::uint64_t byproduct_units = 0;
+    std::uint64_t wear_failures = 0; // станков сломано исчерпанием износа
     std::uint64_t ticks = 0;
   };
 
@@ -263,7 +281,17 @@ public:
   // Лимит стеков в Machine::output (0 = без лимита). Лишнее ждёт в staging.
   bool set_output_limit(EntityId entity, std::uint32_t stacks);
   // Поломка/ремонт: broken станок не работает и не потребляет мощность.
+  // Ремонт (`false`) обнуляет износ — иначе станок с wear >= 1 сломался бы
+  // снова на следующем тике.
   bool set_broken(EntityId entity, bool broken);
+  // Скорость износа, единиц ресурса в секунду работы (>= 0).
+  bool set_wear_per_second(EntityId entity, float wear_per_second);
+  // Текущий износ 0..kMaxWear; для незарегистрированного станка — 0.
+  float wear(EntityId entity) const noexcept;
+  // Прямая установка износа (save/load, тесты, диагностика): клампится в
+  // 0..kMaxWear. Значение kMaxWear не ломает станок само по себе — это
+  // произойдёт на ближайшем рабочем тике.
+  bool set_wear(EntityId entity, float wear);
 
   // --- очередь заказов ---------------------------------------------------
   // false — станка/рецепта нет, рецепт несовместим с тегами станка или
@@ -304,6 +332,8 @@ private:
     std::uint8_t craft_quality = 0;
     float power_available_w = kUnlimitedPowerW;
     std::uint32_t output_limit = kUnlimitedStacks;
+    float wear = 0.0f;                             // 0..kMaxWear
+    float wear_per_second = kDefaultWearPerSecond; // темп износа
     bool broken = false;
     bool crafting = false; // входы списаны, партия идёт
     std::uint32_t crafts = 0;

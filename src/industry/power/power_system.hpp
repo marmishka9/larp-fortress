@@ -70,6 +70,16 @@ public:
   void add_inserter(EntityId inserter, Vec3i pos, std::uint8_t priority = 4);
   void remove_inserter(EntityId inserter);
 
+  // Суточный профиль генерации (M6-POWER-02), контракт не меняется.
+  // set_time_of_day — часы [0,24); влияет только на Solar/Wind-генераторы.
+  // set_generator_profile — пометить генератор; по умолчанию Constant, поэтому
+  // старые сценарии (M6-POWER-01) ведут себя как раньше.
+  void set_time_of_day(float hours) noexcept;
+  float time_of_day() const noexcept {
+    return impl_.time_of_day();
+  }
+  void set_generator_profile(EntityId generator, GeneratorProfile profile);
+
   // Накопительный тик: выполняет 4 Гц шаги, пока не исчерпан dt. Возвращает
   // true, если хотя бы один шаг выполнен.
   bool tick(float dt_seconds);

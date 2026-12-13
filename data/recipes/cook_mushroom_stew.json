@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "recipe:cook_mushroom_stew",
+  "name_key": "recipe.cook_mushroom_stew",
+  "desc_key": "recipe.cook_mushroom_stew.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:mushroom", "count": 3 },
+    { "kind": "fluid", "def": "fluid:water", "count": 2 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:mushroom_stew", "count": 2 }
+  ],
+  "heat_required_k": 373,
+  "work_seconds": 900,
+  "power_w": 200,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

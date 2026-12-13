@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/world/gas/gas_system.hpp — газы и вентиляция на тайлах (M9-GAS-01).
+// src/world/gas/gas_system.hpp — газы, вентиляция и утечки на тайлах (M9-GAS-02).
 //
 // Зона: src/world/gas/** (AGENTS.md §2). Заголовок внутренний: контракт
 // world.hpp описывает только Tile/Chunk/World, поэтому `GasSystem` — API
@@ -27,6 +27,14 @@
 //   * источники (`add_source`) добавляют rate единиц на тайл за шаг и могут
 //     исчерпаться по счётчику шагов; вентиляция (`set_vent`) — сток: вытягивает
 //     до extract единиц за шаг из своего тайла;
+//   * утечка (`add_leak`) — распределённый приток из трубы/ёмкости: rate
+//     делится поровну между самим тайлом (если он проходим) и проходимыми
+//     соседями, поэтому труба внутри стены тоже травит газ в комнату.
+//     Утечка, у которой нет ни одного проходимого приёмника, не добавляет газ;
+//   * масса учитывается целыми единицами: injected (emit + источники + утечки)
+//     минус extracted (вентиляция) минус discarded (газ, потерянный при смене
+//     размера мира) равен сумме концентраций. Диффузия только переносит
+//     единицы между тайлами, поэтому баланс точный (`mass_error() == 0`);
 //   * взрывоопасная смесь: газ с ignition_k/explosive и концентрацией выше
 //     порога рядом с источником огня (температура тайла или соседа не ниже
 //     ignition_k) порождает событие Explosive ОДИН раз; сам взрыв выполняет
@@ -42,8 +50,8 @@
 // огня: 4 байта на тайл), ячейки — компактный вектор под активные тайлы.
 // После прогрева шаг не аллоцирует.
 //
-// Сборка: cmake --build build/tasks/M9-GAS-01 --target world_gas
-// Тесты:  ctest --test-dir build/tasks/M9-GAS-01 -R world_gas
+// Сборка: cmake --build build/tasks/M9-GAS-02 --target world_gas
+// Тесты:  ctest --test-dir build/tasks/M9-GAS-02 -R world_gas
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -175,6 +183,20 @@ public:
   }
   std::uint8_t vent_rate(Vec3i pos) const;
 
+  // --- утечки (распределённый приток) --------------------------------------
+  // rate единиц газа за шаг в проходимые приёмники вокруг pos: сам pos (если
+  // не стена) и 6 соседей. Доля делится поровну, остаток получают первые
+  // приёмники по порядку 6-соседства. Утечка может стоять внутри стены
+  // (труба): стена сама газ не принимает, но соседние проходимые тайлы — да.
+  // ticks == 0 — бесконечно; иначе утечка исчерпывается после ticks шагов.
+  bool add_leak(Vec3i pos, DefId gas, std::uint8_t rate, std::uint32_t ticks = 0);
+
+  // Снимает все утечки в тайле; возвращает число снятых.
+  std::size_t clear_leaks(Vec3i pos);
+  std::size_t leak_count() const noexcept {
+    return leaks_.size();
+  }
+
   // --- прямая инъекция -----------------------------------------------------
   // Разово добавляет amount единиц газа (пожар, утечка, тесты). false — вне
   // сетки, в стене, нулевая доза или тайл уже полон.
@@ -216,6 +238,21 @@ public:
   std::uint64_t extracted_units() const noexcept {
     return extracted_units_;
   }
+  // Всё, что вошло в мир: emit() + источники + утечки.
+  std::uint64_t injected_units() const noexcept {
+    return injected_units_;
+  }
+  // Единицы, добавленные именно утечками (часть injected_units()).
+  std::uint64_t leaked_units() const noexcept {
+    return leaked_units_;
+  }
+  // Газ, потерянный при смене размера мира (часть, не ушедшая в вентиляцию).
+  std::uint64_t discarded_units() const noexcept {
+    return discarded_units_;
+  }
+  // injected - extracted - discarded - текущая сумма концентраций.
+  // Для диффузии, источников и вентиляции всегда 0: модель целочисленная.
+  std::int64_t mass_error() const noexcept;
 
   // Сбрасывает активное множество, индекс, источники, вентиляцию, события и
   // статистику. Настройки (options, свойства газов, реестр) сохраняются —
@@ -246,7 +283,16 @@ private:
     bool alive = true;
   };
 
-  // Одна ячейка активного множества. mask — какие слоты ненулевые.
+  struct GasLeak {
+    Vec3i pos{};
+    DefId gas = kInvalidDef;
+    std::uint8_t rate = 0;
+    std::uint32_t ticks_left = 0; // 0 = бесконечно
+    bool alive = true;
+  };
+
+  // Одна ячейка активного множества. mask — какие слоты ненулевые; total —
+  // кэш суммы концентраций (пересчитывать 8 слотов на каждый перенос дорого).
   struct GasCell {
     Vec3i pos{};
     std::array<std::uint8_t, kGasMaxTypes> conc{};
@@ -254,6 +300,7 @@ private:
     bool alive = true;
     bool hazard_reported = false;
     bool explosive_reported = false;
+    std::uint16_t total = 0;
   };
 
   void resolve_entry(GasEntry& entry);
@@ -269,6 +316,7 @@ private:
 
   void apply_sources(World& world);
   void apply_vents(World& world);
+  void apply_leaks(World& world);
   void diffuse(World& world);
   void detect_hazards(World& world);
   void sync_tiles(World& world);
@@ -278,6 +326,9 @@ private:
   bool ignition_near(World& world, Vec3i pos, std::uint16_t ignition_dk) const;
   static bool blocking(const Tile& tile) noexcept;
   static int total_of(const GasCell& cell) noexcept;
+  // Единственные точки изменения концентрации: держат mask/total в согласии.
+  static void add_units(GasCell& cell, int slot, int units) noexcept;
+  static void take_units(GasCell& cell, int slot, int units) noexcept;
   void push_event(const GasEvent& event);
 
   GasOptions options_{};
@@ -292,6 +343,7 @@ private:
 
   std::vector<GasSource> sources_;
   std::vector<GasVent> vents_;
+  std::vector<GasLeak> leaks_;
 
   // Активное множество и плотный индекс. index_[linear(p)] == cell index + 1,
   // 0 = газа в тайле нет.
@@ -306,6 +358,9 @@ private:
   std::uint64_t ticks_ = 0;
   std::uint64_t emitted_units_ = 0;
   std::uint64_t extracted_units_ = 0;
+  std::uint64_t injected_units_ = 0;
+  std::uint64_t leaked_units_ = 0;
+  std::uint64_t discarded_units_ = 0;
 };
 
 } // namespace nd

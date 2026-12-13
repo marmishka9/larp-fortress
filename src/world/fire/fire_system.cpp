@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// src/world/fire/fire_system.cpp — шаг автомата огня/дыма/тепла (M9-FIRE-01).
+// src/world/fire/fire_system.cpp — шаг автомата огня/дыма/тепла (M9-FIRE-02).
 //
 // Зона: src/world/fire/** (AGENTS.md §2). См. fire_system.hpp — модель.
 //
@@ -7,10 +7,16 @@
 // «тайл -> ячейка» — плотный массив по сетке, соседи читаются напрямую через
 // World::at. Удаление ячеек — swap-remove в конце шага, поэтому ссылки внутри
 // шага не держим (только индексы и локальные копии значений).
+//
+// M9-FIRE-02: ветер и его множители считаются один раз на шаг; топливо тайла
+// ищется binary search по отсортированному списку (пустой список — одна
+// проверка); рассеивание дыма идёт по ограниченной очереди позиций.
 // ---------------------------------------------------------------------------
 
 #include "fire_system.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 
 namespace nd {
@@ -118,6 +124,80 @@ FireSystem::MaterialEntry FireSystem::entry_for(DefId material) {
 }
 
 // ---------------------------------------------------------------------------
+// Ветер и топливо тайла (M9-FIRE-02)
+// ---------------------------------------------------------------------------
+
+float FireSystem::wind_speed() const noexcept {
+  return std::sqrt(wind_.x * wind_.x + wind_.y * wind_.y);
+}
+
+float FireSystem::spread_wind_factor(int dx, int dy, float dir_x, float dir_y,
+                                     float speed_norm) const noexcept {
+  if (speed_norm <= 0.0f) {
+    return 1.0f;
+  }
+  const float dot = static_cast<float>(dx) * dir_x + static_cast<float>(dy) * dir_y;
+  return clampf(1.0f + options_.wind_spread_gain * dot * speed_norm, options_.wind_min_factor,
+                options_.wind_max_factor);
+}
+
+float FireSystem::smoke_wind_factor(int dx, int dy, float dir_x, float dir_y,
+                                    float speed_norm) const noexcept {
+  if (speed_norm <= 0.0f) {
+    return 1.0f;
+  }
+  const float dot = static_cast<float>(dx) * dir_x + static_cast<float>(dy) * dir_y;
+  return clampf(1.0f + options_.wind_smoke_gain * dot * speed_norm, 0.0f,
+                options_.wind_smoke_max_factor);
+}
+
+float FireSystem::lookup_tile_fuel(std::size_t slot) const noexcept {
+  if (tile_fuel_.empty()) {
+    return kNoTileFuel;
+  }
+  const auto it = std::lower_bound(
+      tile_fuel_.begin(), tile_fuel_.end(), slot,
+      [](const TileFuelEntry& entry, std::size_t value) { return entry.slot < value; });
+  if (it == tile_fuel_.end() || it->slot != slot) {
+    return kNoTileFuel;
+  }
+  return it->fuel;
+}
+
+void FireSystem::set_tile_fuel(const World& world, Vec3i pos, float fuel) {
+  if (!world.in_bounds(pos)) {
+    return;
+  }
+  ensure_grid(world);
+  const std::size_t slot = linear(pos);
+  const auto it = std::lower_bound(
+      tile_fuel_.begin(), tile_fuel_.end(), slot,
+      [](const TileFuelEntry& entry, std::size_t value) { return entry.slot < value; });
+  const bool found = it != tile_fuel_.end() && it->slot == slot;
+
+  // NaN тоже снимает переопределение: сравнение с NaN ложно.
+  if (!(fuel > kNoTileFuel)) {
+    if (found) {
+      tile_fuel_.erase(it);
+    }
+    return;
+  }
+  if (found) {
+    it->fuel = fuel;
+    return;
+  }
+  tile_fuel_.insert(it, TileFuelEntry{slot, fuel});
+}
+
+float FireSystem::tile_fuel(const World& world, Vec3i pos) const noexcept {
+  if (world.size.x != size_.x || world.size.y != size_.y || world.size.z != size_.z ||
+      !in_grid(pos)) {
+    return kNoTileFuel;
+  }
+  return lookup_tile_fuel(linear(pos));
+}
+
+// ---------------------------------------------------------------------------
 // Запуск
 // ---------------------------------------------------------------------------
 
@@ -178,8 +258,27 @@ void FireSystem::tick(World& world) {
 void FireSystem::step_once(World& world, float dt_seconds) {
   ensure_grid(world);
   ++ticks_;
+
+  // Дым рассеивается независимо от того, остались ли горящие ячейки: после
+  // выгорания пожар закончился, а концентрация должна успеть скатиться.
+  decay_smoke(world);
+
   if (cells_.empty()) {
     return;
+  }
+
+  // Ветер на этот шаг: направление и нормированная скорость считаются один
+  // раз, а не на каждого соседа. При нулевом ветре множители равны 1.0f, и
+  // поведение совпадает с M9-FIRE-01.
+  const float wind_speed_mps = std::sqrt(wind_.x * wind_.x + wind_.y * wind_.y);
+  const float full_speed = options_.wind_full_speed_mps;
+  float wind_speed_norm = 0.0f;
+  float wind_dir_x = 0.0f;
+  float wind_dir_y = 0.0f;
+  if (wind_speed_mps > 0.0f && full_speed > 0.0f) {
+    wind_speed_norm = clampf(wind_speed_mps / full_speed, 0.0f, 1.0f);
+    wind_dir_x = wind_.x / wind_speed_mps;
+    wind_dir_y = wind_.y / wind_speed_mps;
   }
 
   // Новые ячейки (воспламенение соседей) обрабатываются со следующего шага:
@@ -246,7 +345,22 @@ void FireSystem::step_once(World& world, float dt_seconds) {
       }
       Tile& neighbour = world.at(next);
 
-      bool changed = add_smoke(neighbour, options_.smoke_spread);
+      // Стены/камень (`Tile::flags` бит 0) непроницаемы: сквозь них не идут ни
+      // дым, ни тепло, ни воспламенение — как у gas/pressure-модулей.
+      if (blocking(neighbour)) {
+        continue;
+      }
+
+      // Ветер задаёт преимущественное направление: вертикальные соседи
+      // (offset[2] != 0) от него не зависят.
+      const bool horizontal = offset[2] == 0;
+      const float smoke_factor = horizontal ? smoke_wind_factor(offset[0], offset[1], wind_dir_x,
+                                                                wind_dir_y, wind_speed_norm)
+                                            : 1.0f;
+      const int smoke_amount =
+          static_cast<int>(static_cast<float>(options_.smoke_spread) * smoke_factor + 0.5f);
+      bool changed =
+          add_smoke(neighbour, static_cast<std::uint8_t>(smoke_amount > 255 ? 255 : smoke_amount));
       if (conduct(neighbour, source_dk)) {
         changed = true;
       }
@@ -254,11 +368,28 @@ void FireSystem::step_once(World& world, float dt_seconds) {
         world.mark_dirty(next);
       }
 
+      // Мокрый тайл не зажигается: вода забирает тепло и глушит огонь, поэтому
+      // сквозь воду пожар не проходит (M9-FIRE-02).
+      if (liquid_extinguishes(neighbour)) {
+        continue;
+      }
+
+      // Тайл без топлива (`set_tile_fuel(..., 0)`) не принимает огонь.
+      if (lookup_tile_fuel(neighbour_slot) == 0.0f) {
+        continue;
+      }
+
       const MaterialEntry next_entry = entry_for(static_cast<DefId>(neighbour.material));
       if (!next_entry.flammable() || neighbour.temperature_dk < next_entry.ignition_dk) {
         continue;
       }
-      const float chance = next_entry.props.flammability * options_.spread_chance;
+      float chance = next_entry.props.flammability * options_.spread_chance;
+      if (!(chance > 0.0f)) {
+        continue;
+      }
+      if (horizontal) {
+        chance *= spread_wind_factor(offset[0], offset[1], wind_dir_x, wind_dir_y, wind_speed_norm);
+      }
       if (!(chance > 0.0f)) {
         continue;
       }
@@ -309,6 +440,8 @@ void FireSystem::reset() {
   cells_.clear();
   index_.clear();
   size_ = {};
+  tile_fuel_.clear();
+  fading_smoke_.clear();
   events_.clear();
   dropped_events_ = 0;
   accumulator_ = 0.0f;
@@ -328,6 +461,10 @@ void FireSystem::ensure_grid(const World& world) {
   }
   size_ = world.size;
   cells_.clear();
+  // Индекс линейный, поэтому переопределения топлива и очередь дыма при смене
+  // сетки невалидны — сбрасываем вместе с ячейками.
+  tile_fuel_.clear();
+  fading_smoke_.clear();
   std::size_t count = 0;
   if (size_.x > 0 && size_.y > 0 && size_.z > 0) {
     count = static_cast<std::size_t>(size_.x) * static_cast<std::size_t>(size_.y) *
@@ -402,6 +539,82 @@ void FireSystem::raise_temperature(Tile& tile, float delta_dk) const noexcept {
   tile.temperature_dk = round_dk(heated);
 }
 
+bool FireSystem::blocking(const Tile& tile) const noexcept {
+  return (tile.flags & kFireTileFlagBlocking) != 0;
+}
+
+void FireSystem::schedule_smoke_fade(Vec3i pos) {
+  const std::uint8_t fade = options_.smoke_fade_per_tick;
+  // Smoke must be a real GasId that fits Tile::gas (uint8).
+  if (smoke_gas_ == kInvalidDef || smoke_gas_ > 0xFF || fade == 0) {
+    return;
+  }
+  if (fading_smoke_.size() >= kFireMaxFadingSmoke) {
+    return;
+  }
+  fading_smoke_.push_back(pos);
+  for (const auto& offset : kNeighborOffsets) {
+    if (fading_smoke_.size() >= kFireMaxFadingSmoke) {
+      return;
+    }
+    const int nx = static_cast<int>(pos.x) + offset[0];
+    const int ny = static_cast<int>(pos.y) + offset[1];
+    const int nz = static_cast<int>(pos.z) + offset[2];
+    if (nx < 0 || ny < 0 || nz < 0 || nx >= size_.x || ny >= size_.y || nz >= size_.z) {
+      continue;
+    }
+    fading_smoke_.push_back(Vec3i{static_cast<std::int16_t>(nx), static_cast<std::int16_t>(ny),
+                                  static_cast<std::int16_t>(nz)});
+  }
+}
+
+void FireSystem::decay_smoke(World& world) {
+  const std::uint8_t fade = options_.smoke_fade_per_tick;
+  if (fading_smoke_.empty()) {
+    return;
+  }
+  // Дым выключен/сменили газ — очередь больше не нужна: чужие тайлы чистить
+  // нельзя, поэтому просто забываем позиции.
+  if (smoke_gas_ == kInvalidDef || smoke_gas_ > 0xFF || fade == 0 || index_.empty()) {
+    fading_smoke_.clear();
+    return;
+  }
+  const auto smoke = static_cast<std::uint8_t>(smoke_gas_);
+
+  std::size_t i = 0;
+  while (i < fading_smoke_.size()) {
+    const Vec3i pos = fading_smoke_[i];
+    if (!in_grid(pos)) {
+      fading_smoke_[i] = fading_smoke_.back();
+      fading_smoke_.pop_back();
+      continue;
+    }
+    // Снова горит — дым пишет сам огонь, рассеивать здесь нечего.
+    if (index_[linear(pos)] != 0) {
+      fading_smoke_[i] = fading_smoke_.back();
+      fading_smoke_.pop_back();
+      continue;
+    }
+    Tile& tile = world.at(pos);
+    if (tile.gas != smoke || tile.gas_conc == 0) {
+      fading_smoke_[i] = fading_smoke_.back();
+      fading_smoke_.pop_back();
+      continue;
+    }
+    if (tile.gas_conc <= fade) {
+      tile.gas_conc = 0;
+      tile.gas = 0;
+      world.mark_dirty(pos);
+      fading_smoke_[i] = fading_smoke_.back();
+      fading_smoke_.pop_back();
+      continue;
+    }
+    tile.gas_conc = static_cast<std::uint8_t>(tile.gas_conc - fade);
+    world.mark_dirty(pos);
+    ++i;
+  }
+}
+
 void FireSystem::extinguish(World& world, std::size_t cell_index, Tile& tile) {
   const Vec3i pos = cells_[cell_index].pos;
   cells_[cell_index].alive = false;
@@ -421,6 +634,7 @@ void FireSystem::extinguish(World& world, std::size_t cell_index, Tile& tile) {
 
   world.mark_dirty(pos);
   ++extinguishments_;
+  schedule_smoke_fade(pos);
   push_event(FireEvent{pos, FireEventKind::Extinguished, tile.temperature_dk, 0.0f});
 }
 
@@ -439,6 +653,8 @@ void FireSystem::burnout(World& world, std::size_t cell_index, Tile& tile) {
   if (structural && options_.collapse_on_burnout) {
     push_event(FireEvent{pos, FireEventKind::Collapsed, tile.temperature_dk, 0.0f});
   }
+  // Дым очага и его соседей рассеивается, когда огонь ушёл.
+  schedule_smoke_fade(pos);
 }
 
 bool FireSystem::ignite_cell(World& world, Vec3i pos, const MaterialEntry& entry,
@@ -450,7 +666,11 @@ bool FireSystem::ignite_cell(World& world, Vec3i pos, const MaterialEntry& entry
 
   FireCell cell;
   cell.pos = pos;
-  cell.fuel = entry.props.fuel > 0.0f ? entry.props.fuel : kForcedFuel;
+  // Явное топливо тайла (set_tile_fuel) перекрывает и материал, и force:
+  // 0 — «топлива нет», тайл гаснет на первом шаге.
+  const float override_fuel = lookup_tile_fuel(slot);
+  const float material_fuel = entry.props.fuel > 0.0f ? entry.props.fuel : kForcedFuel;
+  cell.fuel = override_fuel > kNoTileFuel ? override_fuel : material_fuel;
   cell.fuel_max = cell.fuel;
   cell.intensity = 1.0f;
   cell.burn_rate = entry.props.burn_rate;

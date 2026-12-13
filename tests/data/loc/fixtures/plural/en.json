@@ -1,0 +1,14 @@
+{
+  "item.count.one": "{count} item",
+  "item.count.few": "{count} items",
+  "item.count.many": "{count} items",
+  "item.count.other": "{count} items",
+  "item.gift.one": "{count} gift for {name}",
+  "item.gift.few": "{count} gifts for {name}",
+  "item.gift.many": "{count} gifts for {name}",
+  "unit.base": "{count} pcs",
+  "unit.fallback.one": "{count} fallback item",
+  "unit.fallback.few": "{count} fallback items",
+  "unit.fallback.many": "{count} fallback items",
+  "unit.fallback.other": "{count} fallback items"
+}

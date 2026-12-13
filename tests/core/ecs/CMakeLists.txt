@@ -1,14 +1,14 @@
-# tests/core/ecs — тесты обёртки ECS и горячих пулов (M1-ECS-01).
+# tests/core/ecs — тесты обёртки ECS, горячих пулов, view/group (M1-ECS-01/02).
 #
 # Зона: tests/core/ecs/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
 # трогается. Выбор Catch2 / mini-раннер наследуется переменной
 # NEON_TESTS_USE_CATCH2 из tests/CMakeLists.txt.
 #
-# Собирать: cmake --build build/tasks/M1-ECS-01 --target core_ecs_tests
-# Тест:     ctest --test-dir build/tasks/M1-ECS-01 -R core_ecs
+# Собирать: cmake --build build/tasks/M1-ECS-02 --target core_ecs_tests
+# Тест:     ctest --test-dir build/tasks/M1-ECS-02 -R ecs
 
-add_executable(core_ecs_tests test_ecs.cpp)
+add_executable(core_ecs_tests test_ecs.cpp test_views.cpp)
 
 # src/core/ecs — заголовок своей зоны; tests/integration — fallback mini_test.hpp.
 target_include_directories(

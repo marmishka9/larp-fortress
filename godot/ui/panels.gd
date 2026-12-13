@@ -1,14 +1,15 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
 ## здоровье (V), хроника (C), производство (F), колония (G), легенды (Y),
-## справка (?/H), M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07.
+## мини-карта (M), журнал (N), справка (?/H), M8-UI-02 / M11-UI-03 /
+## M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/H/?) и Esc. WASD,
-## стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше. Overlay
-## имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/M/N/H/?) и Esc.
+## WASD, стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше.
+## Overlay имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
@@ -18,6 +19,18 @@ const RULE := "------------------------------"
 const MAX_RESIDENTS_LINES := 14
 const MAX_HISTORY_LINES := 5
 const MAX_LEGEND_LINES := 5
+## Журнал: длина io-строки в глифах; более длинный путь сохранения обрезается.
+const IO_MAX_CHARS := 34
+## Мини-карта: сетка в глифах и масштаб (мировых тайлов на глиф). Срез z
+## приходит из вида (AsciiView.slice_z) — в статусе симуляции его нет.
+const MINIMAP_COLUMNS := 60
+const MINIMAP_ROWS := 24
+const MINIMAP_SCALE := 2
+const MINIMAP_FONT_SIZE := 12
+const MINIMAP_BACKGROUND := "."
+const MINIMAP_RESIDENT := "d"
+const MINIMAP_RAIDER := "r"
+const MINIMAP_CAMERA := "@"
 ## Ключи панели E: если хотя бы один не отдан, внизу печатается прочерк-пояснение.
 const POWER_KEYS := [
 	"sc_power_gen", "sc_power_demand", "sc_power_served", "sc_battery_pct",
@@ -25,14 +38,19 @@ const POWER_KEYS := [
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
-## "chronicle", "production", "colony", "legends" или "help".
+## "chronicle", "production", "colony", "legends", "minimap", "journal"
+## или "help".
 var active: String = ""
 
 var _sim: Object = null
 var _font: Font = null
 var _panel: PanelContainer = null
 var _label: Label = null
+var _minimap_panel: PanelContainer = null
+var _minimap_label: Label = null
 var _last_text: String = ""
+## Текущий срез z вида; асинхронный fallback, когда статус пришёл без slice_z.
+var _slice_z: int = 0
 
 
 func _ready() -> void:
@@ -41,6 +59,7 @@ func _ready() -> void:
 	_font = SystemFont.new()
 	(_font as SystemFont).font_names = PackedStringArray(FONT_NAMES)
 	_build()
+	_build_minimap()
 
 
 ## Связывается из AsciiView.setup(): sim нужен только для чтения статуса при
@@ -51,6 +70,13 @@ func setup(sim: Object, font: Font = null) -> void:
 		_font = font
 		if _label != null:
 			_label.add_theme_font_override("font", _font)
+		if _minimap_label != null:
+			_minimap_label.add_theme_font_override("font", _font)
+
+
+## Срез z рисуемого кадра: вид зовёт каждый кадр, мини-карта только читает.
+func set_slice(z: int) -> void:
+	_slice_z = z
 
 
 func is_open() -> bool:
@@ -96,6 +122,12 @@ func handle_key(key: InputEventKey) -> bool:
 	if code == KEY_Y:
 		toggle("legends")
 		return true
+	if code == KEY_M:
+		toggle("minimap")
+		return true
+	if code == KEY_N:
+		toggle("journal")
+		return true
 	return false
 
 
@@ -105,16 +137,23 @@ func toggle(panel: String) -> void:
 		return
 	active = panel
 	_last_text = ""
-	if _panel != null:
-		_panel.visible = true
+	_sync_visibility()
 	_render({})
 
 
 func close() -> void:
 	active = ""
 	_last_text = ""
+	_sync_visibility()
+
+
+## У мини-карты своя плашка (другая ширина/шрифт), поэтому видимость панелей
+## разводится по active, а не одним флагом.
+func _sync_visibility() -> void:
 	if _panel != null:
-		_panel.visible = false
+		_panel.visible = active != "" and active != "minimap"
+	if _minimap_panel != null:
+		_minimap_panel.visible = active == "minimap"
 
 
 ## main.gd зовёт каждый кадр с уже полученным статусом: лишний get_status не
@@ -142,13 +181,7 @@ func _build() -> void:
 	add_child(_panel)
 
 	# ASCII-стиль: тёмная плашка с тонкой бирюзовой рамкой, без ассетов.
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.03, 0.05, 0.07, 0.94)
-	style.border_color = Color(0.25, 0.75, 0.80, 0.85)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
-	style.set_content_margin_all(12.0)
-	_panel.add_theme_stylebox_override("panel", style)
+	_panel.add_theme_stylebox_override("panel", _make_style())
 
 	_label = Label.new()
 	_label.name = "Text"
@@ -162,14 +195,65 @@ func _build() -> void:
 	_panel.add_child(_label)
 
 
+## Мини-карта — отдельная плашка по центру: сетка 60×24 не влезает в узкую
+## колонку остальных панелей, а уменьшенный шрифт сохраняет выравнивание сетки.
+func _build_minimap() -> void:
+	_minimap_panel = PanelContainer.new()
+	_minimap_panel.name = "Minimap"
+	_minimap_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Точка-якорь в центре + GROW_BOTH: размер плашки задаёт содержимое, поэтому
+	# смещения не нужны, а окно любого размера держит её по центру экрана.
+	_minimap_panel.anchor_left = 0.5
+	_minimap_panel.anchor_top = 0.5
+	_minimap_panel.anchor_right = 0.5
+	_minimap_panel.anchor_bottom = 0.5
+	_minimap_panel.offset_left = 0.0
+	_minimap_panel.offset_top = 0.0
+	_minimap_panel.offset_right = 0.0
+	_minimap_panel.offset_bottom = 0.0
+	_minimap_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_minimap_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_minimap_panel.visible = false
+	_minimap_panel.add_theme_stylebox_override("panel", _make_style())
+	add_child(_minimap_panel)
+
+	_minimap_label = Label.new()
+	_minimap_label.name = "MinimapText"
+	_minimap_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_minimap_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_minimap_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_minimap_label.add_theme_font_size_override("font_size", MINIMAP_FONT_SIZE)
+	_minimap_label.add_theme_color_override("font_color", Color(0.75, 0.95, 0.90))
+	if _font != null:
+		_minimap_label.add_theme_font_override("font", _font)
+	_minimap_panel.add_child(_minimap_label)
+
+
+func _make_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.03, 0.05, 0.07, 0.94)
+	style.border_color = Color(0.25, 0.75, 0.80, 0.85)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(4)
+	style.set_content_margin_all(12.0)
+	return style
+
+
 func _render(status: Dictionary) -> void:
-	if _label == null or active == "":
+	if active == "":
+		return
+	var target: Label = _minimap_label if active == "minimap" else _label
+	if target == null:
 		return
 	var data: Dictionary = status
 	if data.is_empty() and _sim != null and _sim.has_method("get_status"):
 		var fetched: Variant = _sim.get_status()
 		if fetched is Dictionary:
 			data = fetched
+	# Срез z живёт в виде, а не в статусе симуляции: подставляем, если ключа нет.
+	if active == "minimap" and (not data.has("slice_z") or data["slice_z"] == null):
+		data = data.duplicate()
+		data["slice_z"] = _slice_z
 	var text := ""
 	if active == "residents":
 		text = _text_residents(data)
@@ -187,12 +271,16 @@ func _render(status: Dictionary) -> void:
 		text = _text_colony(data)
 	elif active == "legends":
 		text = _text_legends(data)
+	elif active == "minimap":
+		text = _text_minimap(data)
+	elif active == "journal":
+		text = _text_journal(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
 		return
 	_last_text = text
-	_label.text = text
+	target.text = text
 
 
 ## --- текст панелей ---------------------------------------------------------
@@ -292,19 +380,7 @@ func _text_chronicle(status: Dictionary) -> String:
 	lines.append("эпидемий   %s" % _num_text(status, "history_plagues", 0))
 	lines.append("")
 	lines.append("последние события:")
-	var recent: Variant = status.get("history_recent", null)
-	if not (recent is Array):
-		lines.append("  %s" % DASH)
-		return "\n".join(lines)
-	var events: Array = recent
-	if events.is_empty():
-		lines.append("  %s" % DASH)
-		return "\n".join(lines)
-	var shown: int = mini(events.size(), MAX_HISTORY_LINES)
-	for index in shown:
-		lines.append("  %d. %s" % [index + 1, _recent_text(events[index])])
-	if events.size() > shown:
-		lines.append("  … ещё %d" % (events.size() - shown))
+	lines.append_array(_recent_lines(status.get("history_recent", null), MAX_HISTORY_LINES))
 	return "\n".join(lines)
 
 
@@ -369,20 +445,148 @@ func _text_legends(status: Dictionary) -> String:
 	lines.append("осад       %s" % _num_text(status, "legend_sieges", 0))
 	lines.append("")
 	lines.append("последние предания:")
-	var recent: Variant = status.get("legend_recent", null)
-	if not (recent is Array):
-		lines.append("  %s" % DASH)
-		return "\n".join(lines)
-	var events: Array = recent
-	if events.is_empty():
-		lines.append("  %s" % DASH)
-		return "\n".join(lines)
-	var shown: int = mini(events.size(), MAX_LEGEND_LINES)
-	for index in shown:
-		lines.append("  %d. %s" % [index + 1, _recent_text(events[index])])
-	if events.size() > shown:
-		lines.append("  … ещё %d" % (events.size() - shown))
+	lines.append_array(_recent_lines(status.get("legend_recent", null), MAX_LEGEND_LINES))
 	return "\n".join(lines)
+
+
+## Журнал N: io-сообщение, торговля, производство и последние записи истории
+## и легенд — сводка того, что уже отдают history_recent/legend_recent.
+func _text_journal(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ЖУРНАЛ [N] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("io  %s" % _io_text(status))
+	lines.append("")
+	lines.append("торговля")
+	lines.append("  караваны   %s" % _num_text(status, "trade_caravans", 0))
+	lines.append("  контракты  %s" % _num_text(status, "trade_contracts", 0))
+	lines.append("  дни        %s" % _num_text(status, "trade_days", 0))
+	lines.append("")
+	lines.append("запасы и плавка")
+	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
+	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
+	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
+	lines.append("")
+	lines.append("события:")
+	lines.append_array(_recent_lines(status.get("history_recent", null), MAX_HISTORY_LINES))
+	lines.append("")
+	lines.append("легенды:")
+	lines.append_array(_recent_lines(status.get("legend_recent", null), MAX_LEGEND_LINES))
+	return "\n".join(lines)
+
+
+func _text_minimap(status: Dictionary) -> String:
+	var slice: int = _slice_of(status)
+	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
+	var cam_x: int = _int_of(status.get("camera_x", 0))
+	var cam_y: int = _int_of(status.get("camera_y", 0))
+	var cells: Array = _empty_grid()
+	var residents: int = _place_points(cells, status, "residents", MINIMAP_RESIDENT, slice, cam_x, cam_y, camera_shown)
+	var raiders: int = _place_points(cells, status, "raiders", MINIMAP_RAIDER, slice, cam_x, cam_y, camera_shown)
+	if camera_shown:
+		var line: Array = cells[MINIMAP_ROWS / 2]
+		line[MINIMAP_COLUMNS / 2] = MINIMAP_CAMERA
+
+	var lines := PackedStringArray()
+	lines.append("МИНИ-КАРТА [M] · z=%s · масштаб %d тайла/глиф · Esc закрыть" % [str(slice), MINIMAP_SCALE])
+	for row in cells:
+		var glyphs: PackedStringArray = PackedStringArray()
+		for cell in (row as Array):
+			glyphs.append(str(cell))
+		lines.append("".join(glyphs))
+	lines.append("%s центр · %s жители (%d) · %s рейдеры (%d)" % [
+		MINIMAP_CAMERA, MINIMAP_RESIDENT, residents, MINIMAP_RAIDER, raiders,
+	])
+	if not camera_shown:
+		lines.append("%s камера не отдана — сетка пустая" % DASH)
+	return "\n".join(lines)
+
+
+## Сетка 60×24 из фоновых глифов; ячейки меняются точками юнитов.
+func _empty_grid() -> Array:
+	var cells: Array = []
+	for row in MINIMAP_ROWS:
+		var line: Array = []
+		line.resize(MINIMAP_COLUMNS)
+		line.fill(MINIMAP_BACKGROUND)
+		cells.append(line)
+	return cells
+
+
+## Кладёт позиции из status[key] в сетку вокруг камеры. z сравнивается со
+## срезом: жители других слоёв в кадр не попадают. Возвращает число точек,
+## реально поставленных в сетку (за пределами кадра — не считаются).
+func _place_points(cells: Array, status: Dictionary, key: String, glyph: String,
+		slice: int, cam_x: int, cam_y: int, camera_shown: bool) -> int:
+	if not camera_shown:
+		return 0
+	var positions: Variant = status.get(key, null)
+	if not (positions is Array):
+		return 0
+	var half_col: int = MINIMAP_COLUMNS / 2
+	var half_row: int = MINIMAP_ROWS / 2
+	var placed: int = 0
+	for value in (positions as Array):
+		var parsed: Variant = _pos_of(value)
+		if parsed == null:
+			continue
+		var pos: Vector3i = parsed
+		if pos.z != slice:
+			continue
+		var col: int = half_col + int(floor(float(pos.x - cam_x) / float(MINIMAP_SCALE)))
+		var row: int = half_row + int(floor(float(pos.y - cam_y) / float(MINIMAP_SCALE)))
+		if col < 0 or row < 0 or col >= MINIMAP_COLUMNS or row >= MINIMAP_ROWS:
+			continue
+		var line: Array = cells[row]
+		var current: String = str(line[col])
+		# Рейдер важнее жителя, камера важнее всех (ставится после).
+		if current == MINIMAP_CAMERA or current == MINIMAP_RAIDER:
+			continue
+		line[col] = glyph
+		placed += 1
+	return placed
+
+
+## Vector3i/Vector3/[x,y,z] из статуса; null — элемент чужого формата.
+func _pos_of(value: Variant) -> Variant:
+	var kind := typeof(value)
+	if kind == TYPE_VECTOR3I:
+		return value
+	if kind == TYPE_VECTOR3:
+		var pos_f: Vector3 = value
+		return Vector3i(int(round(pos_f.x)), int(round(pos_f.y)), int(round(pos_f.z)))
+	if kind == TYPE_ARRAY:
+		var parts: Array = value
+		if parts.size() >= 2:
+			var z := 0
+			if parts.size() >= 3:
+				z = _int_of(parts[2])
+			return Vector3i(_int_of(parts[0]), _int_of(parts[1]), z)
+	return null
+
+
+func _has_value(status: Dictionary, key: String) -> bool:
+	return status.has(key) and status[key] != null
+
+
+## Срез z: из статуса, иначе последний переданный видом (AsciiView.slice_z).
+func _slice_of(status: Dictionary) -> int:
+	if _has_value(status, "slice_z"):
+		return _int_of(status["slice_z"])
+	return _slice_z
+
+
+func _int_of(value: Variant) -> int:
+	var kind := typeof(value)
+	if kind == TYPE_INT or kind == TYPE_BOOL:
+		return int(value)
+	if kind == TYPE_FLOAT:
+		return int(round(float(value)))
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value)
+		if text.is_valid_int():
+			return int(text)
+	return 0
 
 
 func _text_help() -> String:
@@ -405,6 +609,8 @@ func _text_help() -> String:
 	lines.append("F          производство")
 	lines.append("G          колония")
 	lines.append("Y          легенды")
+	lines.append("M          мини-карта")
+	lines.append("N          журнал")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)
@@ -466,6 +672,37 @@ func _recent_text(value: Variant) -> String:
 	if value == null:
 		return DASH
 	return str(value)
+
+
+## Список последних записей: "  1. текст", многоточие при обрезке, прочерк без
+## данных. Возвращает строки, чтобы не зависеть от семантики передачи
+## PackedStringArray; общий для хроники (C), легенд (Y) и журнала (N).
+func _recent_lines(value: Variant, limit: int) -> PackedStringArray:
+	var lines := PackedStringArray()
+	if not (value is Array):
+		lines.append("  %s" % DASH)
+		return lines
+	var entries: Array = value
+	if entries.is_empty():
+		lines.append("  %s" % DASH)
+		return lines
+	var shown: int = mini(entries.size(), limit)
+	for index in shown:
+		lines.append("  %d. %s" % [index + 1, _recent_text(entries[index])])
+	if entries.size() > shown:
+		lines.append("  … ещё %d" % (entries.size() - shown))
+	return lines
+
+
+## io-сообщение моста: путь сохранения бывает длинным, поэтому обрезаем по
+## глифам — панель не должна вылезать за плашку.
+func _io_text(status: Dictionary) -> String:
+	if not _has_value(status, "io"):
+		return DASH
+	var text := str(status["io"])
+	if text.length() <= IO_MAX_CHARS:
+		return text
+	return text.substr(0, IO_MAX_CHARS - 1) + "…"
 
 
 func _residents_count(status: Dictionary) -> String:

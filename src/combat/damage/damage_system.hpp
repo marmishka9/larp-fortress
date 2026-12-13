@@ -2,7 +2,7 @@
 
 // ---------------------------------------------------------------------------
 // src/combat/damage/damage_system.hpp — броня, пробитие и применение ран
-// (задача M7-DAMAGE-01).
+// (задачи M7-DAMAGE-01/02).
 //
 // Зона: src/combat/damage/** (AGENTS.md §2). Контракты
 // include/contracts/{combat,entities,data,core}.hpp не меняются: система
@@ -22,6 +22,13 @@
 //     по толщинам слоёв части. Health обновляется кровопотерей первого тика и
 //     суммарной болью; time-domain витал (shock/consciousness/свёртывание)
 //     остаются за тиком entities::body — здесь их нет, как и лечения;
+//   * M7-DAMAGE-02: контрактный WoundType отображается в физический класс
+//     урона (DamageClass: тупой/режущий/проникающий), и слой брони держит
+//     каждый класс по-своему (ArmorLayer::class_resistance). Перелом (v0.2)
+//     возникает у тупой/раздавливающей раны, дошедшей до структурного
+//     (последнего) слоя части выше порога энергии — ровно то, что проверяет
+//     entities::body::has_fracture; артерия — у проникающих/режущих ран выше
+//     порогов penetration/энергии/глубины. Пороги вынесены в DamageConfig;
 //   * броня деградирует: каждый слой теряет integrity пропорционально
 //     поглощённой энергии. Лечения брони нет, износ только накапливается;
 //   * система не лечит и не снимает раны: stop_bleeding/операции — медицина
@@ -57,6 +64,14 @@ namespace nd::combat {
 // Индекс раны, которой нет.
 inline constexpr std::size_t kNoWoundIndex = static_cast<std::size_t>(-1);
 
+// Физический класс контрактного типа раны. Отображение фиксировано, чтобы броня
+// и профили ран не расходились:
+//   * Blunt/Crush/Burn/Frostbite/Explosive — тупой (энергия/импульс);
+//   * Cut/Bite/Acid — режущий (край/химия поверхности);
+//   * Stab/Gunshot — проникающий (остриё/канал).
+// Count и неизвестные значения трактуются как тупой (безопасный дефолт).
+DamageClass damage_class_of(WoundType type) noexcept;
+
 // Что произошло с попаданием.
 enum class DamageStatus : std::uint8_t {
   Applied = 0,   // рана создана (или влита в существующую)
@@ -70,9 +85,11 @@ enum class DamageStatus : std::uint8_t {
 struct DamageConfig {
   // --- броня ---------------------------------------------------------------
   // resistance слоя = clamp01(hardness/reference_hardness *
-  //                           thickness_m/reference_thickness_m) * integrity.
-  // Твёрдость берётся из MaterialDef::hardness (Registry); если материала нет
-  // (DefId 0 или реестр не подключён) — default_hardness.
+  //                           thickness_m/reference_thickness_m *
+  //                           integrity * class_factor).
+  // class_factor — ArmorLayer::class_resistance для класса урона (M7-DAMAGE-02;
+  // по умолчанию 1.0). Твёрдость берётся из MaterialDef::hardness (Registry);
+  // если материала нет (DefId 0 или реестр не подключён) — default_hardness.
   float reference_hardness = 500.0f;    // hardness, дающая resistance 1 при опорной толщине
   float reference_thickness_m = 0.010f; // 10 мм: опорная толщина слоя
   float default_hardness = 200.0f;      // материал не задан / реестра нет
@@ -100,20 +117,43 @@ struct DamageConfig {
   float sever_energy_fraction = 0.75f; // damage для отделения части
   float sever_depth_fraction = 0.8f;   // depth/size для отделения части
 
+  // --- артерии (M7-DAMAGE-02) ---------------------------------------------
+  // Артерия вскрывается, только если рана достаточно глубокая и пробивная:
+  // penetration_out >= arterial_penetration, damage >= arterial_damage,
+  // depth >= size * arterial_depth_fraction. Значения — боевая оценка
+  // docs/SPEC.md §5.2; артериальное кровотечение умножается на
+  // arterial_multiplier.
+  float arterial_penetration = 0.5f;
+  float arterial_damage = 0.35f;
+  float arterial_depth_fraction = 0.45f;
+
+  // --- переломы (M7-DAMAGE-02) --------------------------------------------
+  // Перелом v0.2 = тупая/раздавливающая рана дошла до структурного
+  // (последнего) слоя части, т.е. до кости, и нанесла достаточно повреждений.
+  // Согласовано с entities::body::has_fracture (только Blunt/Crush).
+  float fracture_min_damage = 0.35f;
+  // Резервный путь для части без слоёв: depth >= size * эта доля.
+  float fracture_depth_fraction = 0.8f;
+
   std::uint32_t max_wounds = 64;                  // потолок ран на Health (иначе merge)
   std::uint64_t rng_seed = 0x9E3779B97F4A7C15ull; // покрытие слоёв < 1.0
 };
 
 // Результат одного слоя брони (для отладки, UI и тестов).
 struct ArmorLayerResult {
-  std::uint8_t layer = 0;  // индекс слоя в ArmorSpec
-  bool struck = false;     // слой покрыл локацию и был пробит/поглотил
-  float resistance = 0.0f; // 0..1 на момент удара (с учётом integrity)
-  float absorbed_j = 0.0f; // сколько энергии поглотил слой
-  float integrity = 0.0f;  // integrity после удара
+  std::uint8_t layer = 0;    // индекс слоя в ArmorSpec
+  bool struck = false;       // слой покрыл локацию и был пробит/поглотил
+  float resistance = 0.0f;   // 0..1 на момент удара (с учётом integrity и класса)
+  float class_factor = 1.0f; // множитель resistance по классу урона
+  float absorbed_j = 0.0f;   // сколько энергии поглотил слой
+  float integrity = 0.0f;    // integrity после удара
 };
 
 // Результат попадания.
+//
+// `damage_class` — физический класс, выбранный из DamageEvent::type; броня
+// применяет его class_resistance. `fracture` — перелом v0.2 (см.
+// entities::body::has_fracture), `arterial` — вскрытая артерия.
 struct DamageResult {
   DamageStatus status = DamageStatus::NoImpact;
   bool applied = false;  // рана создана/влита
@@ -121,6 +161,9 @@ struct DamageResult {
   bool stopped = false;  // броня погасила penetration полностью
   bool severed = false;  // попадание отделило часть
   bool arterial = false; // рана открыла артерию
+  bool fracture = false; // тупая рана дошла до кости (v0.2 has_fracture)
+
+  DamageClass damage_class = DamageClass::Blunt; // класс урона из WoundType
 
   float energy_in_j = 0.0f;     // энергия события
   float energy_out_j = 0.0f;    // энергия, дошедшая до тела

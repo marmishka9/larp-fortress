@@ -1,14 +1,16 @@
-# tests/economy/trade — тесты задач M8-TRADE-01 и M8-TRADE-02.
+# tests/economy/trade — тесты задач M8-TRADE-01..03.
 # Зона: tests/economy/trade/**.
 #
 # Цель economy_trade_tests собирается отдельно и регистрируется в CTest как
 # `economy_trade` (regex `trade` покрывает её). Дополнительная цель `trade_tests`
 # — совместимый алиас для проверок задачи M8-TRADE-02. Перф-тест вынесен в
 # отдельный исполняемый файл `trade_perf`, CTest-имя `trade_perf`.
+# M8-TRADE-03 добавил test_trade_graph.cpp (граф, расписание, переназначение
+# ETA) и второй сценарий перф-теста (1000 караванов по графу, 2 мс/день).
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(economy_trade_tests test_trade.cpp)
+add_executable(economy_trade_tests test_trade.cpp test_trade_graph.cpp)
 
 # trade.hpp — приватный заголовок зоны (публичный API контракта — только
 # include/contracts/**), поэтому путь добавляется явно.

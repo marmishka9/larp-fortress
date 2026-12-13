@@ -1,4 +1,4 @@
-# tests/data/tags — тесты TagTable (M2-TAGS-01).
+# tests/data/tags — тесты TagTable и TagIndex (M2-TAGS-01/02).
 #
 # Зона: tests/data/tags/** (AGENTS.md §2). Файл подключается автоматически
 # через tests/CMakeLists.txt (`tests/*/*/CMakeLists.txt`); корневой CMake и
@@ -7,7 +7,7 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: системный или
 # скачанный Catch2, иначе встроенный mini-раннер.
 
-add_executable(data_tags_tests test_tag_table.cpp)
+add_executable(data_tags_tests test_tag_table.cpp test_tag_index.cpp)
 
 target_include_directories(
     data_tags_tests

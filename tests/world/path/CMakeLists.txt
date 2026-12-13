@@ -1,4 +1,5 @@
-# tests/world/path — тесты задачи M4-PATH-01 (зона tests/world/path/**).
+# tests/world/path — тесты задач M4-PATH-01 и M4-PATH-02 (зона
+# tests/world/path/**).
 #
 # Цель world_path_tests собирается отдельно и регистрируется в CTest как
 # `world_path`, чтобы `ctest -R world_path` запускал именно эту зону.
@@ -8,7 +9,7 @@
 # `world` — модульная библиотека; она линкует `world_path` через
 # neon_add_module_subdirs(), поэтому тесту достаточно одной цели.
 
-add_executable(world_path_tests test_path.cpp)
+add_executable(world_path_tests test_path.cpp test_path_cache.cpp)
 
 target_include_directories(
     world_path_tests

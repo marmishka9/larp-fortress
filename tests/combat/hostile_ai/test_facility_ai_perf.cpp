@@ -90,3 +90,66 @@ TEST_CASE("combat_hostile_ai: 100 facilities x 100 ticks under budget",
     CHECK(turret->target == entity(100));
   }
 }
+
+TEST_CASE("combat_hostile_ai: 100 tactical agents under 2 ms per tick",
+          "[combat_hostile_ai][perf][tactics]") {
+  // Тактическая нагрузка M7-HOSTILE-02: укрытия, две цели, фокус огня, турели,
+  // дрон и двери на каждом из 100 объектов. Бюджет — 2 мс на тик для 100
+  // агентов в Debug (задание M7-HOSTILE-02).
+  std::array<nd::FacilityAI, kFacilities> facilities{};
+
+  for (nd::FacilityAI& ai : facilities) {
+    nd::FacilityConfig config;
+    config.alert_confirm_ticks = 1;
+    config.calm_down_ticks = 100;
+    config.target_memory_ticks = 10'000; // цели живут всю сцену (200 тиков)
+    config.turret_cooldown_ticks = 4;
+    config.turret_range_tiles = 32.0f;
+    config.focus_refresh_ticks = 5;
+    config.cover_radius_tiles = 1.5f;
+    config.retreat_loss_limit = 250; // сцену держим в бою, без отступления
+    ai.configure(config);
+    ai.set_core(entity(1000), tile(0, 0, 0), 0.0f);
+
+    REQUIRE(ai.add_cover_point(tile(0, 0, 0), 0.5f));
+    REQUIRE(ai.add_cover_point(tile(4, 0, 0), 0.3f));
+    REQUIRE(ai.add_device(nd::FacilityDeviceKind::Door, entity(1), tile(0, 0, 0)));
+    REQUIRE(ai.add_device(nd::FacilityDeviceKind::Turret, entity(2), tile(0, 0, 0)));
+    REQUIRE(ai.add_device(nd::FacilityDeviceKind::Turret, entity(3), tile(4, 0, 0)));
+    REQUIRE(ai.add_device(nd::FacilityDeviceKind::Drone, entity(4), tile(0, 0, 0)));
+    REQUIRE(
+        ai.report_target(entity(100), tile(8, 0, 0), nd::FacilityTargetKind::Intruder, 1, true));
+    REQUIRE(ai.report_target(entity(101), tile(16, 0, 0), nd::FacilityTargetKind::Heavy, 4, true));
+  }
+
+  // Прогрев: первый тик входит в defense, привязывает укрытия и фокус.
+  for (nd::FacilityAI& ai : facilities) {
+    ai.tick();
+  }
+
+  constexpr std::size_t kTacticalTicks = 200;
+  const auto start = std::chrono::steady_clock::now();
+  for (std::size_t tick = 0; tick < kTacticalTicks; ++tick) {
+    for (nd::FacilityAI& ai : facilities) {
+      ai.tick();
+    }
+  }
+  const auto end = std::chrono::steady_clock::now();
+  const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
+  const double per_tick_ms = elapsed_ms / static_cast<double>(kTacticalTicks);
+
+  std::printf("[combat_hostile_ai] %zu tactical agents x %zu ticks: %.3f ms/tick\n", kFacilities,
+              kTacticalTicks, per_tick_ms);
+
+  CHECK(per_tick_ms < 2.0);
+
+  for (const nd::FacilityAI& ai : facilities) {
+    CHECK(ai.state() == nd::FacilityState::Defense);
+    CHECK(ai.focus_target() != nd::kNoEntity);
+    const nd::FacilityDevice* turret = ai.find_device(entity(2));
+    REQUIRE(turret != nullptr);
+    CHECK(turret->cover_protection > 0.49f);
+    CHECK(turret->cover != nd::kNoFacilityCover);
+    CHECK(ai.incoming_hit_factor(entity(2)) < 0.98f);
+  }
+}

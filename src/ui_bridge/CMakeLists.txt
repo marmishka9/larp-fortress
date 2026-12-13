@@ -7,7 +7,7 @@
 # Видимые заголовки: include/contracts/** и EnTT (neon_deps).
 # Межмодульные включения из src/<module>/** запрещены (AGENTS.md §2).
 
-add_library(ui_bridge STATIC ui_bridge.cpp)
+add_library(ui_bridge STATIC ui_bridge.cpp concrete_sim_api.cpp)
 
 target_include_directories(
     ui_bridge

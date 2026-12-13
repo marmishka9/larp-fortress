@@ -1,4 +1,4 @@
-# tests/world/gas — тесты газов и вентиляции (M9-GAS-01).
+# tests/world/gas — тесты газов, вентиляции и утечек (M9-GAS-02).
 #
 # Зона: tests/world/gas/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
@@ -9,10 +9,10 @@
 # (world агрегирует world_gas, поэтому обе цели идут рядом; world_gas первой,
 # чтобы её ссылки на World резолвились из libworld).
 #
-# Собирать: cmake --build build/tasks/M9-GAS-01 --target world_gas_tests
-# Тест:     ctest --test-dir build/tasks/M9-GAS-01 -R world_gas
+# Собирать: cmake --build build/tasks/M9-GAS-02 --target world_gas_tests
+# Тест:     ctest --test-dir build/tasks/M9-GAS-02 -R world_gas
 
-add_executable(world_gas_tests test_gas.cpp)
+add_executable(world_gas_tests test_gas.cpp test_gas_vent.cpp)
 
 target_include_directories(
     world_gas_tests

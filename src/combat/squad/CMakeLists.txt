@@ -1,4 +1,4 @@
-# Цель субмодуля «combat_squad» (M7-SQUAD-01): отряды и приказы.
+# Цель субмодуля «combat_squad» (M7-SQUAD-01/02): отряды и приказы.
 #
 # Зона файлов: src/combat/squad/** (AGENTS.md §2). src/combat/CMakeLists.txt
 # подключает этот файл автоматически (neon_add_module_subdirs) и линкует

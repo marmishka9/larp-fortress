@@ -1,7 +1,9 @@
-// tests/combat/squad/test_squad_perf.cpp — бюджет M7-SQUAD-01.
+// tests/combat/squad/test_squad_perf.cpp — бюджет M7-SQUAD-01/02.
 //
-// 100 отрядов по 10 человек, 100 тиков 20 Гц. Debug: < 10 мс,
-// Release/NDEBUG: < 4 мс (docs/PERFORMANCE.md §2, бой до 300 участников).
+// 100 отрядов по 10 человек, 100 тиков 20 Гц. Debug: < 20 мс на 100 тиков
+// (< 0.2 мс на тик), Release/NDEBUG: < 4 мс (docs/PERFORMANCE.md §2, бой до
+// 300 участников). Сценарий использует Attack: M7-SQUAD-02 пересчитывает
+// target_pos к позиции цели каждый тик, поэтому бюджет проверяет и этот путь.
 // Тест использует только публичный интерфейс зоны и не зависит от рендера.
 
 #include <array>

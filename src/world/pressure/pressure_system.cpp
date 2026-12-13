@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// src/world/pressure/pressure_system.cpp — шаг клеточных жидкостей (M9-PRESSURE-01).
+// src/world/pressure/pressure_system.cpp — шаг клеточных жидкостей
+// (M9-PRESSURE-01, двери/пробоины/утечки — M9-PRESSURE-02).
 //
 // Зона: src/world/pressure/** (AGENTS.md §2). Модель — в pressure_system.hpp.
 //
@@ -7,7 +8,8 @@
 // после прогрева; каждая пара тайлов обрабатывается один раз (пара принадлежит
 // клетке с меньшим линейным индексом, если обе активны). Давление столба
 // считается при обходе нижней клеткой верхней пары (+z), поэтому боковые пары
-// того же шага уже видят напор.
+// того же шага уже видят напор. Дверь добавляет в pour() две проверки типа/
+// флага и min() — на 40k тайлов это шум в пределах бюджета.
 // ---------------------------------------------------------------------------
 
 #include "pressure_system.hpp"
@@ -32,6 +34,12 @@ constexpr int kNeighbors26[26][3] = {
     {1, 0, -1},  {1, 1, -1},  {1, -1, -1}, {0, 1, 0},    {0, -1, 0},  {0, 1, 1},  {0, -1, 1},
     {0, 1, -1},  {0, -1, -1}, {-1, 0, 0},  {-1, 1, 0},   {-1, -1, 0}, {-1, 0, 1}, {-1, 1, 1},
     {-1, -1, 1}, {-1, 0, -1}, {-1, 1, -1}, {-1, -1, -1}, {0, 0, -1}};
+
+// Координата тайла из целых (боксы пробоин/утечек считают в int).
+Vec3i tile_pos(int x, int y, int z) noexcept {
+  return Vec3i{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+               static_cast<std::int16_t>(z)};
+}
 
 } // namespace
 
@@ -336,6 +344,163 @@ std::uint32_t PressureSystem::rebuild(World& world) {
   return added;
 }
 
+// ---------------------------------------------------------------------------
+// Пробоина, утечка, выравнивание (M9-PRESSURE-02)
+// ---------------------------------------------------------------------------
+
+std::uint32_t PressureSystem::breach(World& world, Vec3i min, Vec3i max) {
+  ensure_grid(world);
+  if (size_.x <= 0 || size_.y <= 0 || size_.z <= 0) {
+    return 0;
+  }
+  const int x0 = std::max(0, std::min<int>(min.x, max.x));
+  const int y0 = std::max(0, std::min<int>(min.y, max.y));
+  const int z0 = std::max(0, std::min<int>(min.z, max.z));
+  const int x1 = std::min<int>(size_.x - 1, std::max<int>(min.x, max.x));
+  const int y1 = std::min<int>(size_.y - 1, std::max<int>(min.y, max.y));
+  const int z1 = std::min<int>(size_.z - 1, std::max<int>(min.z, max.z));
+  if (x1 < x0 || y1 < y0 || z1 < z0) {
+    return 0;
+  }
+
+  std::uint32_t opened = 0;
+  for (int z = z0; z <= z1; ++z) {
+    for (int y = y0; y <= y1; ++y) {
+      for (int x = x0; x <= x1; ++x) {
+        const Vec3i pos = tile_pos(x, y, z);
+        Tile& tile = world.at(pos);
+        if (passable(tile)) {
+          continue; // уже открыто: пробоина не трогает воздух и жидкость
+        }
+        tile.type = 0;
+        tile.flags = static_cast<std::uint16_t>(tile.flags & ~kPressureTileFlagBlocking);
+        world.mark_dirty(pos);
+        ++opened;
+      }
+    }
+  }
+  if (opened == 0) {
+    return 0;
+  }
+  stats_.breaches += opened;
+
+  // Будим окрестность дыры: спящий бак по соседству иначе не узнает о проломе.
+  wake_region(world, tile_pos(x0 - 1, y0 - 1, z0 - 1), tile_pos(x1 + 1, y1 + 1, z1 + 1));
+  return opened;
+}
+
+int PressureSystem::leak(World& world, Vec3i pos, int units) {
+  ensure_grid(world);
+  if (!in_grid(pos) || units <= 0) {
+    return 0;
+  }
+  Tile& tile = world.at(pos);
+  if (tile.liquid == 0 || tile.liquid_level == 0) {
+    return 0;
+  }
+
+  int removed = units;
+  if (removed > static_cast<int>(tile.liquid_level)) {
+    removed = static_cast<int>(tile.liquid_level);
+  }
+  // uint8 никогда не уходит в минус: removed <= liquid_level.
+  tile.liquid_level = static_cast<std::uint8_t>(tile.liquid_level - removed);
+  if (tile.liquid_level == 0) {
+    tile.liquid = 0;
+    ++stats_.drains;
+  }
+  world.mark_dirty(pos);
+  stats_.leaked_units += static_cast<std::uint64_t>(removed);
+
+  const std::int32_t slot = cell_of(pos);
+  if (slot >= 0) {
+    Cell& cell = cells_[static_cast<std::size_t>(slot)];
+    cell.fluid = tile.liquid;
+    cell.level = tile.liquid_level;
+    cell.idle = 0;
+    if (cell.level == 0) {
+      deactivate(static_cast<std::size_t>(slot)); // дыра высохла
+    }
+  } else if (tile.liquid_level > 0) {
+    activate(world, pos); // мокрый тайл обязан участвовать в обмене
+  }
+  return removed;
+}
+
+int PressureSystem::equalize(World& world, Vec3i a, Vec3i b, int max_units) {
+  ensure_grid(world);
+  if (!in_grid(a) || !in_grid(b)) {
+    return 0;
+  }
+  if (a.x == b.x && a.y == b.y && a.z == b.z) {
+    return 0;
+  }
+  Tile& ta = world.at(a);
+  Tile& tb = world.at(b);
+  if (!passable(ta) || !passable(tb)) {
+    return 0; // стена жидкость не принимает и не отдаёт
+  }
+
+  Vec3i hi_pos = a;
+  Vec3i lo_pos = b;
+  Tile* hi = &ta;
+  Tile* lo = &tb;
+  if (tb.liquid_level > ta.liquid_level) {
+    hi_pos = b;
+    lo_pos = a;
+    hi = &tb;
+    lo = &ta;
+  }
+  if (hi->liquid == 0 || hi->liquid_level == 0) {
+    return 0; // обе стороны сухие
+  }
+  if (lo->liquid != 0 && lo->liquid != hi->liquid) {
+    return 0; // жидкости не смешиваются
+  }
+
+  const int delta = static_cast<int>(hi->liquid_level) - static_cast<int>(lo->liquid_level);
+  if (delta < 2) {
+    return 0; // в 8-уровневом кванте это «поровну»
+  }
+  int move = delta / 2;
+  if (max_units > 0 && move > max_units) {
+    move = max_units;
+  }
+  const int free = kLiquidMaxLevel - static_cast<int>(lo->liquid_level);
+  if (move > free) {
+    move = free;
+  }
+  if (move > static_cast<int>(hi->liquid_level)) {
+    move = static_cast<int>(hi->liquid_level);
+  }
+  if (move <= 0) {
+    return 0;
+  }
+
+  const int before = static_cast<int>(hi->liquid_level);
+  pour(world, hi_pos, *hi, cell_of(hi_pos), lo_pos, *lo, cell_of(lo_pos), move);
+  // Оба тайла остаются в автомате: equalize() — не разовая замена тайлов, а
+  // один шаг выравнивания, после которого поток продолжает тик.
+  wake(world, hi_pos);
+  wake(world, lo_pos);
+  return before - static_cast<int>(hi->liquid_level);
+}
+
+std::uint32_t PressureSystem::wet_tiles(const World& world) const {
+  std::uint32_t wet = 0;
+  for (int z = 0; z < world.size.z; ++z) {
+    for (int y = 0; y < world.size.y; ++y) {
+      for (int x = 0; x < world.size.x; ++x) {
+        const Tile& tile = world.at(tile_pos(x, y, z));
+        if (tile.liquid != 0 && tile.liquid_level > 0) {
+          ++wet;
+        }
+      }
+    }
+  }
+  return wet;
+}
+
 void PressureSystem::reset() {
   cells_.clear();
   index_.clear();
@@ -488,6 +653,29 @@ bool PressureSystem::passable(const Tile& tile) noexcept {
   return (tile.flags & kPressureTileFlagBlocking) == 0;
 }
 
+bool PressureSystem::door(const Tile& tile) noexcept {
+  if (tile.type == kPressureTileTypeDoor) {
+    return true;
+  }
+  return (tile.flags & kPressureTileFlagDoor) != 0;
+}
+
+int PressureSystem::door_cap() const noexcept {
+  const int cap = static_cast<int>(options_.door_units);
+  if (cap <= 0) {
+    return 0; // герметичная дверь: жидкость не проходит
+  }
+  return cap > kLiquidMaxLevel ? kLiquidMaxLevel : cap;
+}
+
+std::int32_t PressureSystem::cell_of(Vec3i p) const noexcept {
+  if (index_.empty() || !in_grid(p)) {
+    return -1;
+  }
+  const std::int32_t slot = index_[linear(p)];
+  return slot != 0 ? slot - 1 : -1;
+}
+
 std::int32_t PressureSystem::activate(World& world, Vec3i p) {
   const std::size_t slot = linear(p);
   if (index_[slot] != 0) {
@@ -561,6 +749,19 @@ void PressureSystem::pour(World& world, Vec3i from_pos, Tile& from, std::int32_t
   if (move > free) {
     move = free;
   }
+  // Дверь ограничивает пропускную способность: один перенос несёт не больше
+  // door_units единиц (0 — герметична). Правило общее для боковых переливов,
+  // гравитации и equalize(), поэтому затопление через дверь медленнее пролома.
+  const bool through_door = door(from) || door(to);
+  if (through_door) {
+    const int cap = door_cap();
+    if (cap == 0) {
+      return;
+    }
+    if (move > cap) {
+      move = cap;
+    }
+  }
   if (move <= 0) {
     return;
   }
@@ -578,6 +779,9 @@ void PressureSystem::pour(World& world, Vec3i from_pos, Tile& from, std::int32_t
     ++stats_.floods;
   }
   ++stats_.transfers;
+  if (through_door) {
+    ++stats_.door_transfers;
+  }
   stats_.units_moved += static_cast<std::uint64_t>(move);
   world.mark_dirty(from_pos);
   world.mark_dirty(to_pos);

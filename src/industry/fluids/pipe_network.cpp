@@ -1,9 +1,24 @@
 // ---------------------------------------------------------------------------
-// src/industry/fluids/pipe_network.cpp — решатель давления/потока (M6-FLUIDS-01).
+// src/industry/fluids/pipe_network.cpp — решатель давления/потока
+// (M6-FLUIDS-01/02).
 //
 // Зона: src/industry/fluids/** (AGENTS.md §2). Здесь живут:
 //   * реализация `nd::PipeNetwork::Impl` helpers из fluids.hpp;
 //   * методы контрактного `nd::PipeNetwork` (add_pipe/update).
+//
+// M6-FLUIDS-02 добавляет к базовой модели (M6-FLUIDS-01):
+//   * поток в обе стороны: направление задаёт давление, а не порядок индексов
+//     узлов (раньше ребро (i, j) умело качать только i -> j);
+//   * напор насоса `pump_head`: прибавляется к давлению насоса, поэтому насос
+//     выталкивает жидкость в узел с давлением выше на величину напора;
+//   * утечку конкретного узла (`set_node_leak`, разрыв трубы) вдобавок к
+//     глобальной доле объёма труб (`set_leak_rate`);
+//   * приоритеты 1..5: список соседей узла отсортирован по приоритету соседа,
+//     поэтому при нехватке жидкости первыми обслуживаются высшие приоритеты
+//     (сортировка при изменении топологии, не в тике);
+//   * клампы и учёт: объём всегда в [0, capacity], давление >= 0, срезанный
+//     объём попадает в `FluidStats::purged_l`, поэтому сохраняется тождество
+//     total_volume + leaked_l + purged_l == исходная масса.
 //
 // Внимание интегратору: `src/industry/industry.cpp` всё ещё содержит
 // заглушки PipeNetwork::add_pipe/update. Пока в один линк не попадают
@@ -12,7 +27,7 @@
 // из industry.cpp при интеграции — так же, как это сделано для Registry в
 // src/data/data.cpp.
 //
-// Сборка: cmake --build build/tasks/M6-FLUIDS-01 --target industry_fluids
+// Сборка: cmake --build build/tasks/M6-FLUIDS-02 --target industry_fluids
 // ---------------------------------------------------------------------------
 
 #include "fluids.hpp"
@@ -30,29 +45,118 @@ constexpr int kNeighborDirs[6][3] = {
     {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
 };
 
+constexpr std::uint32_t kInvalidIndex = static_cast<std::uint32_t>(-1);
+
 inline std::uint32_t find_index(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
   const auto it = net.by_pos.find(pos_key(pos));
-  return it == net.by_pos.end() ? static_cast<std::uint32_t>(-1) : it->second;
+  return it == net.by_pos.end() ? kInvalidIndex : it->second;
 }
 
-// Двунаправленная связь без дублей. `a` != `b` гарантируется вызывающим.
-void link_both(PipeNetwork::Impl& net, std::uint32_t a, std::uint32_t b) {
-  auto& la = net.nodes[a].links;
-  if (std::find(la.begin(), la.end(), b) == la.end()) {
-    la.push_back(b);
+inline float clampf(float value, float lo, float hi) noexcept {
+  if (value < lo) {
+    return lo;
   }
-  auto& lb = net.nodes[b].links;
-  if (std::find(lb.begin(), lb.end(), a) == lb.end()) {
-    lb.push_back(a);
+  if (value > hi) {
+    return hi;
   }
+  return value;
 }
 
+inline std::uint8_t clamp_priority(std::uint8_t priority) noexcept {
+  if (priority < kFluidPriorityMin) {
+    return kFluidPriorityMin;
+  }
+  if (priority > kFluidPriorityMax) {
+    return kFluidPriorityMax;
+  }
+  return priority;
+}
+
+// Давление узла = доля заполнения, всегда в [0, 1]: объём клампится в
+// [0, capacity], а ёмкость положительна по построению.
 inline float node_pressure(const FluidNode& node) noexcept {
-  return node.capacity_l > 0.0f ? node.volume_l / node.capacity_l : 0.0f;
+  if (!(node.capacity_l > 0.0f)) {
+    return 0.0f;
+  }
+  const float pressure = node.volume_l / node.capacity_l;
+  if (!(pressure > 0.0f)) {
+    return 0.0f;
+  }
+  return pressure > 1.0f ? 1.0f : pressure;
+}
+
+// Напор учитывается только у насосов (у остальных kind поле всегда 0).
+inline float node_head(const FluidNode& node) noexcept {
+  return node.kind == FluidNodeKind::Pump ? node.pump_head : 0.0f;
 }
 
 inline bool valve_blocks(const FluidNode& node) noexcept {
   return node.kind == FluidNodeKind::Valve && !node.valve_open;
+}
+
+// Клампы узла: объём в [0, capacity], пустой узел теряет FluidId. Срезанный
+// объём не исчезает молча — он учитывается в `purged_l` (масса сходится).
+inline void clamp_node(FluidNode& node, FluidStats& st) noexcept {
+  if (node.volume_l > node.capacity_l) {
+    st.purged_l += node.volume_l - node.capacity_l;
+    node.volume_l = node.capacity_l;
+  } else if (node.volume_l < 0.0f) {
+    st.purged_l -= node.volume_l;
+    node.volume_l = 0.0f;
+  }
+  if (node.volume_l <= kVolumeEps) {
+    if (node.volume_l > 0.0f) {
+      st.purged_l += node.volume_l;
+    }
+    node.volume_l = 0.0f;
+    node.fluid = kInvalidDef;
+  }
+}
+
+// Вставляет `b` в список связей `a` по приоритету соседа (стабильно: равные
+// приоритеты сохраняют порядок добавления). Порядок влияет на раздачу
+// жидкости при нехватке, поэтому он фиксируется на изменении топологии, а не
+// пересортировывается в тике.
+void link_one(PipeNetwork::Impl& net, std::uint32_t a, std::uint32_t b) {
+  std::vector<std::uint32_t>& links = net.nodes[a].links;
+  if (std::find(links.begin(), links.end(), b) != links.end()) {
+    return;
+  }
+  const std::uint8_t priority = net.nodes[b].priority;
+  auto pos = links.begin();
+  while (pos != links.end() && net.nodes[*pos].priority <= priority) {
+    ++pos;
+  }
+  links.insert(pos, b);
+}
+
+// Двунаправленная связь без дублей. `a` != `b` гарантируется вызывающим.
+void link_both(PipeNetwork::Impl& net, std::uint32_t a, std::uint32_t b) {
+  link_one(net, a, b);
+  link_one(net, b, a);
+}
+
+// Утечки за шаг: глобальная доля для труб (M6-FLUIDS-01) и индивидуальная
+// доля узла (M6-FLUIDS-02, «разрыв»). Баки и клапаны глобальной утечкой не
+// затрагиваются — иначе вода исчезала бы из хранилищ.
+void apply_leaks(PipeNetwork::Impl& net, float scale) {
+  const float global_rate = net.leak_rate;
+  for (FluidNode& node : net.nodes) {
+    float rate = node.leak_rate;
+    if (node.kind == FluidNodeKind::Pipe && global_rate > rate) {
+      rate = global_rate;
+    }
+    if (!(rate > 0.0f) || node.fluid == kInvalidDef || !(node.volume_l > 0.0f)) {
+      continue;
+    }
+    const float leaked = std::min(node.volume_l * rate * scale, node.volume_l);
+    if (!(leaked > 0.0f)) {
+      continue;
+    }
+    node.volume_l -= leaked;
+    net.stats.leaked_l += leaked;
+    clamp_node(node, net.stats);
+  }
 }
 
 } // namespace
@@ -68,10 +172,20 @@ std::uint64_t pos_key(Vec3i p) noexcept {
 }
 
 std::uint32_t add_node(PipeNetwork::Impl& net, Vec3i pos, FluidNodeKind kind, float capacity_l,
-                       float throughput_l, float pump_boost, bool valve_open) {
+                       float throughput_l, float pump_boost, bool valve_open, float pump_head,
+                       std::uint8_t priority) {
   const std::uint64_t key = pos_key(pos);
   const auto existing = net.by_pos.find(key);
   if (existing != net.by_pos.end()) {
+    // Узел уже есть: обновляем настраиваемые параметры, не трогая объём и
+    // ёмкость (иначе повторный add_* терял бы накопленную жидкость).
+    FluidNode& node = net.nodes[existing->second];
+    node.kind = kind;
+    node.throughput_l = std::max(throughput_l, 0.0f);
+    node.pump_boost = std::max(pump_boost, 0.0f);
+    node.pump_head = clampf(pump_head, 0.0f, kMaxPumpHead);
+    node.valve_open = valve_open;
+    node.priority = clamp_priority(priority);
     return existing->second;
   }
 
@@ -81,7 +195,9 @@ std::uint32_t add_node(PipeNetwork::Impl& net, Vec3i pos, FluidNodeKind kind, fl
   node.capacity_l = capacity_l > 0.0f ? capacity_l : kDefaultPipeCapacityL;
   node.throughput_l = throughput_l >= 0.0f ? throughput_l : 0.0f;
   node.pump_boost = pump_boost > 0.0f ? pump_boost : 0.0f;
+  node.pump_head = clampf(pump_head, 0.0f, kMaxPumpHead);
   node.valve_open = valve_open;
+  node.priority = clamp_priority(priority);
 
   const auto index = static_cast<std::uint32_t>(net.nodes.size());
   net.nodes.push_back(node);
@@ -93,7 +209,7 @@ std::uint32_t add_node(PipeNetwork::Impl& net, Vec3i pos, FluidNodeKind kind, fl
                      static_cast<std::int16_t>(pos.y + dir[1]),
                      static_cast<std::int16_t>(pos.z + dir[2])};
     const std::uint32_t neighbor = find_index(net, npos);
-    if (neighbor != static_cast<std::uint32_t>(-1) && neighbor != index) {
+    if (neighbor != kInvalidIndex && neighbor != index) {
       link_both(net, index, neighbor);
     }
   }
@@ -121,9 +237,9 @@ std::uint32_t add_tank(PipeNetwork::Impl& net, Vec3i pos, DefId fluid, float cap
   return index;
 }
 
-std::uint32_t add_pump(PipeNetwork::Impl& net, Vec3i pos, float boost) {
+std::uint32_t add_pump(PipeNetwork::Impl& net, Vec3i pos, float boost, float head) {
   return add_node(net, pos, FluidNodeKind::Pump, kDefaultPipeCapacityL, kDefaultPipeThroughputL,
-                  boost, true);
+                  boost, true, head);
 }
 
 std::uint32_t add_valve(PipeNetwork::Impl& net, Vec3i pos, bool open) {
@@ -134,16 +250,30 @@ std::uint32_t add_valve(PipeNetwork::Impl& net, Vec3i pos, bool open) {
 bool connect(PipeNetwork::Impl& net, Vec3i a, Vec3i b) {
   const std::uint32_t ia = find_index(net, a);
   const std::uint32_t ib = find_index(net, b);
-  if (ia == static_cast<std::uint32_t>(-1) || ib == static_cast<std::uint32_t>(-1) || ia == ib) {
+  if (ia == kInvalidIndex || ib == kInvalidIndex || ia == ib) {
     return false;
   }
   link_both(net, ia, ib);
   return true;
 }
 
+bool set_pump(PipeNetwork::Impl& net, Vec3i pos, float boost, float head) {
+  const std::uint32_t index = find_index(net, pos);
+  if (index == kInvalidIndex) {
+    return false;
+  }
+  FluidNode& node = net.nodes[index];
+  if (node.kind != FluidNodeKind::Pump) {
+    return false;
+  }
+  node.pump_boost = std::max(boost, 0.0f);
+  node.pump_head = clampf(head, 0.0f, kMaxPumpHead);
+  return true;
+}
+
 bool set_valve(PipeNetwork::Impl& net, Vec3i pos, bool open) {
   const std::uint32_t index = find_index(net, pos);
-  if (index == static_cast<std::uint32_t>(-1)) {
+  if (index == kInvalidIndex) {
     return false;
   }
   FluidNode& node = net.nodes[index];
@@ -154,9 +284,39 @@ bool set_valve(PipeNetwork::Impl& net, Vec3i pos, bool open) {
   return true;
 }
 
+bool set_node_priority(PipeNetwork::Impl& net, Vec3i pos, std::uint8_t priority) {
+  const std::uint32_t index = find_index(net, pos);
+  if (index == kInvalidIndex) {
+    return false;
+  }
+  const std::uint8_t clamped = clamp_priority(priority);
+  if (net.nodes[index].priority == clamped) {
+    return true;
+  }
+  net.nodes[index].priority = clamped;
+
+  // Наш приоритет задаёт позицию в списках соседей — пересобираем их.
+  for (const std::uint32_t neighbour : net.nodes[index].links) {
+    std::vector<std::uint32_t>& links = net.nodes[neighbour].links;
+    std::stable_sort(links.begin(), links.end(), [&net](std::uint32_t lhs, std::uint32_t rhs) {
+      return net.nodes[lhs].priority < net.nodes[rhs].priority;
+    });
+  }
+  return true;
+}
+
+bool set_node_leak(PipeNetwork::Impl& net, Vec3i pos, float rate) {
+  const std::uint32_t index = find_index(net, pos);
+  if (index == kInvalidIndex) {
+    return false;
+  }
+  net.nodes[index].leak_rate = clampf(rate, 0.0f, kMaxLeakRate);
+  return true;
+}
+
 float inject(PipeNetwork::Impl& net, Vec3i pos, DefId fluid, float volume_l) {
   const std::uint32_t index = find_index(net, pos);
-  if (index == static_cast<std::uint32_t>(-1) || volume_l <= 0.0f) {
+  if (index == kInvalidIndex || !(volume_l > 0.0f)) {
     return 0.0f;
   }
   FluidNode& node = net.nodes[index];
@@ -183,25 +343,12 @@ void solve(PipeNetwork::Impl& net, float dt_seconds) {
   st.max_edge_flow_l = 0.0f;
   ++st.ticks;
 
-  if (net.nodes.empty() || dt_seconds <= 0.0f) {
+  if (net.nodes.empty() || !(dt_seconds > 0.0f)) {
     return;
   }
   const float scale = dt_seconds / kFluidTickSeconds;
 
-  // Утечки: доля объёма труб за шаг. Баки и клапаны не текут.
-  if (net.leak_rate > 0.0f) {
-    for (FluidNode& node : net.nodes) {
-      if (node.kind == FluidNodeKind::Pipe && node.fluid != kInvalidDef && node.volume_l > 0.0f) {
-        const float leaked = node.volume_l * net.leak_rate * scale;
-        node.volume_l -= leaked;
-        st.leaked_l += leaked;
-        if (node.volume_l <= kVolumeEps) {
-          node.volume_l = 0.0f;
-          node.fluid = kInvalidDef;
-        }
-      }
-    }
-  }
+  apply_leaks(net, scale);
 
   float moved = 0.0f;
   float max_flow = 0.0f;
@@ -222,15 +369,24 @@ void solve(PipeNetwork::Impl& net, float dt_seconds) {
         continue; // закрытый клапан перекрывает поток
       }
 
-      const float pa = node_pressure(a);
-      const float pb = node_pressure(b);
-      if (pa <= pb + kVolumeEps) {
-        continue; // поток идёт только от большего давления к меньшему
-      }
-
-      // Разные непустые жидкости не смешиваются.
+      // Разные непустые жидкости не смешиваются (проверяем до направления,
+      // чтобы ребро не перекачивало чужую жидкость ни в одну сторону).
       if (a.fluid != kInvalidDef && b.fluid != kInvalidDef && a.fluid != b.fluid) {
         continue;
+      }
+
+      // Эффективное давление = давление + напор насоса. Направление потока
+      // задаёт разность эффективных давлений, а не порядок индексов.
+      float delta = (node_pressure(a) + node_head(a)) - (node_pressure(b) + node_head(b));
+      FluidNode* src = &a;
+      FluidNode* dst = &b;
+      if (delta < 0.0f) {
+        delta = -delta;
+        src = &b;
+        dst = &a;
+      }
+      if (delta <= kVolumeEps) {
+        continue; // давления равны в пределах допуска
       }
 
       float throughput = std::min(a.throughput_l, b.throughput_l);
@@ -242,27 +398,31 @@ void solve(PipeNetwork::Impl& net, float dt_seconds) {
       }
 
       const float min_cap = std::min(a.capacity_l, b.capacity_l);
-      const float desired = (pa - pb) * kFlowGain * min_cap * scale;
-      float amount = std::min(desired, throughput * scale);
-      amount = std::min(amount, a.volume_l);
-      amount = std::min(amount, std::max(b.capacity_l - b.volume_l, 0.0f));
+      float amount = delta * kFlowGain * min_cap * scale;
+      amount = std::min(amount, throughput * scale);
+      amount = std::min(amount, src->volume_l);
+      amount = std::min(amount, std::max(dst->capacity_l - dst->volume_l, 0.0f));
       if (amount <= kVolumeEps) {
         continue;
       }
 
-      a.volume_l -= amount;
-      b.volume_l += amount;
-      if (b.fluid == kInvalidDef) {
-        b.fluid = a.fluid;
+      src->volume_l -= amount;
+      dst->volume_l += amount;
+      if (dst->fluid == kInvalidDef) {
+        dst->fluid = src->fluid;
       }
-      if (a.volume_l <= kVolumeEps) {
-        a.volume_l = 0.0f;
-        a.fluid = kInvalidDef;
-      }
+      clamp_node(*src, st);
+      clamp_node(*dst, st);
 
       moved += amount;
       max_flow = std::max(max_flow, amount);
     }
+  }
+
+  // Клампы после шага: объём в [0, capacity], давление >= 0, пустой узел без
+  // FluidId. Срезанный объём учтён в purged_l.
+  for (FluidNode& node : net.nodes) {
+    clamp_node(node, st);
   }
 
   st.moved_l = moved;
@@ -271,7 +431,7 @@ void solve(PipeNetwork::Impl& net, float dt_seconds) {
 
 const FluidNode* find_node(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
   const std::uint32_t index = find_index(net, pos);
-  if (index == static_cast<std::uint32_t>(-1)) {
+  if (index == kInvalidIndex) {
     return nullptr;
   }
   return &net.nodes[index];
@@ -290,6 +450,21 @@ float pressure_at(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
 DefId fluid_at(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
   const FluidNode* node = find_node(net, pos);
   return node != nullptr ? node->fluid : kInvalidDef;
+}
+
+float pump_head_at(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
+  const FluidNode* node = find_node(net, pos);
+  return node != nullptr ? node->pump_head : 0.0f;
+}
+
+float node_leak_at(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
+  const FluidNode* node = find_node(net, pos);
+  return node != nullptr ? node->leak_rate : 0.0f;
+}
+
+std::uint8_t priority_at(const PipeNetwork::Impl& net, Vec3i pos) noexcept {
+  const FluidNode* node = find_node(net, pos);
+  return node != nullptr ? node->priority : kFluidPriorityDefault;
 }
 
 std::uint32_t node_count(const PipeNetwork::Impl& net) noexcept {

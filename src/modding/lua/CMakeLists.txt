@@ -16,6 +16,10 @@
 # neon_lua — зафиксированная зависимость (ADR-0016,
 # cmake/NeonDepthsDependencies.cmake). Заголовки Lua наружу не выходят (pimpl),
 # поэтому связь PRIVATE: потребители видят только contracts/modding.hpp.
+#
+# data_registry — read-only API дефов из Lua (M10-MOD-03): хосту нужен Registry
+# view (contracts/data.hpp). Связь PRIVATE: наружу виден только контракт
+# modding.hpp, а заголовки data не протекают.
 
 add_library(modding_lua STATIC lua_mod_host.cpp)
 
@@ -24,7 +28,7 @@ target_include_directories(
     PUBLIC "${PROJECT_SOURCE_DIR}/include"
     PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts" "${CMAKE_CURRENT_SOURCE_DIR}")
 
-target_link_libraries(modding_lua PUBLIC core PRIVATE neon_lua)
+target_link_libraries(modding_lua PUBLIC core PRIVATE neon_lua data_registry)
 
 neon_set_warnings(modding_lua)
 

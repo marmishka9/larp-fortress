@@ -1,4 +1,5 @@
-# tests/world/tile — тесты задачи M3-TILE-01 (зона tests/world/tile/**).
+# tests/world/tile — тесты задач M3-TILE-01 и M3-CHUNK-02
+# (зона tests/world/tile/**).
 #
 # Цель world_tile_tests собирается отдельно и регистрируется в CTest как
 # `world_tile`, чтобы `ctest -R world_tile` запускал именно эту зону.
@@ -8,7 +9,7 @@
 # `world` — модульная библиотека; она линкует `world_tile` через
 # neon_add_module_subdirs(), поэтому тесту достаточно одной цели.
 
-add_executable(world_tile_tests test_tile_grid.cpp)
+add_executable(world_tile_tests test_tile_grid.cpp test_chunk_residency.cpp)
 
 target_include_directories(
     world_tile_tests

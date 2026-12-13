@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -114,10 +115,39 @@ std::uint64_t current_rss_kb() {
 #endif
 }
 
+// Пишет JSON-массив зон. parent — path родителя или пустая строка для корня;
+// сами отчёты берутся готовыми, чтобы не считать снимок дважды.
+void append_zone_array(std::ostringstream& out, const Profiler& profiler) {
+  const std::vector<ZoneReport> zones = profiler.zone_reports();
+  out << '[';
+  for (std::size_t i = 0; i < zones.size(); ++i) {
+    if (i != 0) {
+      out << ',';
+    }
+    const ZoneReport& row = zones[i];
+    const std::string parent =
+        row.parent == Profiler::kInvalidZone ? std::string{} : zones[row.parent].path;
+    out << "{\"path\":\"" << json_escape(row.path) << "\"";
+    out << ",\"name\":\"" << json_escape(row.name) << "\"";
+    out << ",\"parent\":\"" << json_escape(parent) << "\"";
+    out << ",\"depth\":" << row.depth;
+    out << ",\"calls\":" << row.calls;
+    out << ",\"total_ms\":" << row.total_ms;
+    out << ",\"self_ms\":" << row.self_ms;
+    out << ",\"mean_ms\":" << row.mean_ms;
+    out << ",\"max_ms\":" << row.max_ms;
+    out << ",\"last_ms\":" << row.last_ms;
+    out << '}';
+  }
+  out << ']';
+}
+
 } // namespace
 
 Profiler::Profiler(std::size_t ring_capacity)
-    : ring_capacity_(ring_capacity == 0 ? 1 : ring_capacity) {}
+    : ring_capacity_(ring_capacity == 0 ? 1 : ring_capacity) {
+  zone_stack_.reserve(kDefaultZoneStackDepth);
+}
 
 Profiler::SystemIndex Profiler::register_system(const char* name, SystemBudget budget) {
   if (name == nullptr || name[0] == '\0') {
@@ -173,6 +203,15 @@ void Profiler::clear() noexcept {
     state.begin_time = std::chrono::steady_clock::time_point{};
     state.timing = false;
   }
+  for (ZoneState& zone : zones_) {
+    zone.calls = 0;
+    zone.total_ms = 0.0;
+    zone.self_ms = 0.0;
+    zone.last_ms = 0.0;
+    zone.max_ms = 0.0;
+  }
+  zone_stack_.clear();
+  peak_zone_depth_ = 0;
 }
 
 void Profiler::begin(SystemIndex index) noexcept {
@@ -333,6 +372,181 @@ std::vector<SystemReport> Profiler::reports() const {
   return result;
 }
 
+Profiler::ZoneIndex Profiler::register_zone(const char* name, ZoneIndex parent) {
+  if (name == nullptr || name[0] == '\0') {
+    return kInvalidZone;
+  }
+  if (parent != kInvalidZone && parent >= zones_.size()) {
+    parent = kInvalidZone;
+  }
+
+  std::string path;
+  if (parent != kInvalidZone) {
+    path = zones_[parent].path;
+    path += '/';
+  }
+  path += name;
+
+  for (std::size_t i = 0; i < zones_.size(); ++i) {
+    if (zones_[i].path == path) {
+      return i;
+    }
+  }
+
+  ZoneState zone;
+  zone.name = name;
+  zone.path = std::move(path);
+  zone.parent = parent;
+  zone.depth = parent == kInvalidZone ? 0u : zones_[parent].depth + 1u;
+  zones_.push_back(std::move(zone));
+  return zones_.size() - 1;
+}
+
+Profiler::ZoneIndex Profiler::register_zone_path(const char* path) {
+  if (path == nullptr || path[0] == '\0') {
+    return kInvalidZone;
+  }
+  ZoneIndex parent = kInvalidZone;
+  const char* begin = path;
+  for (;;) {
+    const char* slash = std::strchr(begin, '/');
+    const std::size_t length =
+        slash == nullptr ? std::strlen(begin) : static_cast<std::size_t>(slash - begin);
+    if (length != 0) {
+      const std::string segment(begin, length);
+      parent = register_zone(segment.c_str(), parent);
+      if (parent == kInvalidZone) {
+        return kInvalidZone;
+      }
+    }
+    if (slash == nullptr) {
+      break;
+    }
+    begin = slash + 1;
+  }
+  return parent;
+}
+
+Profiler::ZoneIndex Profiler::find_zone(const char* path) const noexcept {
+  if (path == nullptr || path[0] == '\0') {
+    return kInvalidZone;
+  }
+  for (std::size_t i = 0; i < zones_.size(); ++i) {
+    if (zones_[i].path == path) {
+      return i;
+    }
+  }
+  return kInvalidZone;
+}
+
+const char* Profiler::zone_path(ZoneIndex index) const noexcept {
+  if (index >= zones_.size()) {
+    return "";
+  }
+  return zones_[index].path.c_str();
+}
+
+const char* Profiler::zone_name(ZoneIndex index) const noexcept {
+  if (index >= zones_.size()) {
+    return "";
+  }
+  return zones_[index].name.c_str();
+}
+
+void Profiler::zone_begin(ZoneIndex index) noexcept {
+  if (index >= zones_.size()) {
+    return;
+  }
+  ZoneFrame frame;
+  frame.zone = index;
+  frame.start = std::chrono::steady_clock::now();
+  zone_stack_.push_back(frame);
+  if (zone_stack_.size() > peak_zone_depth_) {
+    peak_zone_depth_ = zone_stack_.size();
+  }
+}
+
+void Profiler::zone_end(ZoneIndex index) noexcept {
+  if (zone_stack_.empty()) {
+    return;
+  }
+  ZoneFrame& frame = zone_stack_.back();
+  if (frame.zone != index) {
+    return; // нарушение LIFO: замер не пишем, стек не ломаем
+  }
+  const auto now = std::chrono::steady_clock::now();
+  const double elapsed_ms = std::chrono::duration<double, std::milli>(now - frame.start).count();
+  const double child_ms = frame.child_ms;
+  const double self_ms = elapsed_ms > child_ms ? elapsed_ms - child_ms : 0.0;
+
+  ZoneState& zone = zones_[index];
+  ++zone.calls;
+  zone.last_ms = elapsed_ms;
+  zone.total_ms += elapsed_ms;
+  zone.self_ms += self_ms;
+  if (elapsed_ms > zone.max_ms) {
+    zone.max_ms = elapsed_ms;
+  }
+
+  zone_stack_.pop_back();
+  if (!zone_stack_.empty()) {
+    zone_stack_.back().child_ms += elapsed_ms;
+  }
+}
+
+ZoneReport Profiler::zone_report(ZoneIndex index) const {
+  ZoneReport result;
+  if (index >= zones_.size()) {
+    return result;
+  }
+  const ZoneState& zone = zones_[index];
+  result.name = zone.name;
+  result.path = zone.path;
+  result.parent = zone.parent;
+  result.depth = zone.depth;
+  result.calls = zone.calls;
+  result.total_ms = zone.total_ms;
+  result.self_ms = zone.self_ms;
+  result.last_ms = zone.last_ms;
+  result.max_ms = zone.max_ms;
+  if (zone.calls != 0) {
+    result.mean_ms = zone.total_ms / static_cast<double>(zone.calls);
+  }
+  return result;
+}
+
+std::vector<ZoneReport> Profiler::zone_reports() const {
+  std::vector<ZoneReport> result;
+  result.reserve(zones_.size());
+  for (std::size_t i = 0; i < zones_.size(); ++i) {
+    result.push_back(zone_report(i));
+  }
+  return result;
+}
+
+std::string Profiler::zones_to_csv() const {
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(6);
+  out << "path,name,parent,depth,calls,total_ms,self_ms,mean_ms,max_ms,last_ms\n";
+  for (std::size_t i = 0; i < zones_.size(); ++i) {
+    const ZoneReport row = zone_report(i);
+    const std::string parent = row.parent == kInvalidZone ? std::string{} : zones_[row.parent].path;
+    out << csv_field(row.path) << ',' << csv_field(row.name) << ',' << csv_field(parent) << ','
+        << row.depth << ',' << row.calls << ',' << row.total_ms << ',' << row.self_ms << ','
+        << row.mean_ms << ',' << row.max_ms << ',' << row.last_ms << '\n';
+  }
+  return out.str();
+}
+
+std::string Profiler::zones_to_json() const {
+  std::ostringstream out;
+  out << std::fixed << std::setprecision(6);
+  out << "{\"zones\":";
+  append_zone_array(out, *this);
+  out << '}';
+  return out.str();
+}
+
 std::string Profiler::to_csv() const {
   std::ostringstream out;
   out << std::fixed << std::setprecision(6);
@@ -375,7 +589,9 @@ std::string Profiler::to_json() const {
     out << ",\"budget_exceeded\":" << (row.budget_exceeded ? "true" : "false");
     out << '}';
   }
-  out << "]}";
+  out << "],\"zones\":";
+  append_zone_array(out, *this);
+  out << '}';
   return out.str();
 }
 
@@ -383,6 +599,9 @@ ScopedTimer::ScopedTimer() noexcept : start_(std::chrono::steady_clock::now()) {
 
 ScopedTimer::ScopedTimer(Profiler& profiler, const char* system) noexcept
     : start_(std::chrono::steady_clock::now()), profiler_(&profiler), system_(system) {}
+
+ScopedTimer::ScopedTimer(Profiler& profiler, Profiler::SystemIndex system) noexcept
+    : start_(std::chrono::steady_clock::now()), profiler_(&profiler), system_index_(system) {}
 
 ScopedTimer::~ScopedTimer() {
   stop();
@@ -395,8 +614,12 @@ double ScopedTimer::stop() noexcept {
   const auto now = std::chrono::steady_clock::now();
   elapsed_ms_ = std::chrono::duration<double, std::milli>(now - start_).count();
   stopped_ = true;
-  if (profiler_ != nullptr && system_ != nullptr) {
-    profiler_->record(system_, elapsed_ms_);
+  if (profiler_ != nullptr) {
+    if (system_index_ != Profiler::kInvalidSystem) {
+      profiler_->record(system_index_, elapsed_ms_);
+    } else if (system_ != nullptr) {
+      profiler_->record(system_, elapsed_ms_);
+    }
   }
   return elapsed_ms_;
 }

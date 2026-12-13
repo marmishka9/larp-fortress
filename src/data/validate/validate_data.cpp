@@ -1,6 +1,7 @@
 #include "data_validator.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <iterator>
@@ -48,6 +49,8 @@ std::string relative_name(const fs::path& path, const fs::path& root) {
 
 ValidationSources scan_sources(const fs::path& data_root) {
   ValidationSources sources;
+  // Один парсер на проход: simdjson переиспользует буфер между файлами.
+  simdjson::dom::parser parser;
   for (const DirectoryMapping& mapping : kDirectories) {
     const fs::path directory = data_root / mapping.directory;
     std::error_code error;
@@ -67,7 +70,6 @@ ValidationSources scan_sources(const fs::path& data_root) {
     }
     std::sort(files.begin(), files.end());
     for (const fs::path& file : files) {
-      simdjson::dom::parser parser;
       simdjson::dom::element document;
       if (parser.load(file.string()).get(document) != simdjson::SUCCESS) {
         continue;
@@ -97,9 +99,11 @@ bool is_unresolved_reference_warning(std::string_view message) {
   return message.starts_with("unknown reference '") || message.starts_with("reference '");
 }
 
-void append_load_issues(std::vector<ValidationIssue>& out, const std::vector<LoadIssue>& issues) {
+void append_load_issues(std::vector<ValidationIssue>& out, const std::vector<LoadIssue>& issues,
+                        ValidationCode code) {
   for (const LoadIssue& issue : issues) {
     ValidationIssue converted;
+    converted.code = code;
     converted.file = issue.file;
     converted.field = issue.field;
     converted.message = issue.message;
@@ -107,9 +111,24 @@ void append_load_issues(std::vector<ValidationIssue>& out, const std::vector<Loa
   }
 }
 
+ValidationIssue convert_load_issue(const LoadIssue& issue, ValidationCode code) {
+  ValidationIssue converted;
+  converted.code = code;
+  converted.file = issue.file;
+  converted.field = issue.field;
+  converted.message = issue.message;
+  return converted;
+}
+
+double elapsed_ms_since(std::chrono::steady_clock::time_point started) {
+  const auto elapsed = std::chrono::steady_clock::now() - started;
+  return std::chrono::duration<double, std::milli>(elapsed).count();
+}
+
 } // namespace
 
 ValidationReport validate_data(const fs::path& data_root) {
+  const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
   ValidationReport report;
 
   DefLoader loader;
@@ -118,23 +137,24 @@ ValidationReport validate_data(const fs::path& data_root) {
   const LoadResult loaded = loader.load(data_root, store, tags);
   report.defs_checked = loaded.defs_loaded;
 
-  append_load_issues(report.errors, loaded.errors);
+  append_load_issues(report.errors, loaded.errors, ValidationCode::LoadError);
   for (const LoadIssue& issue : loaded.warnings) {
     if (is_unresolved_reference_warning(issue.message)) {
-      ValidationIssue converted;
-      converted.file = issue.file;
-      converted.field = issue.field;
-      converted.message = issue.message;
-      report.errors.push_back(std::move(converted));
+      report.errors.push_back(convert_load_issue(issue, ValidationCode::UnresolvedReference));
     } else {
-      ValidationIssue converted;
-      converted.file = issue.file;
-      converted.field = issue.field;
-      converted.message = issue.message;
-      report.warnings.push_back(std::move(converted));
+      report.warnings.push_back(convert_load_issue(issue, ValidationCode::LoadWarning));
     }
   }
   if (!loaded.ok()) {
+    report.elapsed_ms = elapsed_ms_since(started);
+    return report;
+  }
+
+  // Пустой набор: RegistryStore публикует версию только при первом add_*(),
+  // поэтому finalize() на пустом store — no-op и finalized() остаётся false.
+  // Проверять нечего: пустой набор валиден и даёт пустой отчёт без ошибок.
+  if (loaded.defs_loaded == 0) {
+    report.elapsed_ms = elapsed_ms_since(started);
     return report;
   }
 
@@ -148,6 +168,7 @@ ValidationReport validate_data(const fs::path& data_root) {
   report.warnings.insert(report.warnings.end(), std::make_move_iterator(checked.warnings.begin()),
                          std::make_move_iterator(checked.warnings.end()));
   report.orphans = std::move(checked.orphans);
+  report.elapsed_ms = elapsed_ms_since(started);
   return report;
 }
 

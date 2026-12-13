@@ -97,12 +97,21 @@ bool layouts_equal(const nd::RuinsLayout& a, const nd::RuinsLayout& b) {
   }
   if (!vecs_equal(a.doors, b.doors) || !vecs_equal(a.stairs, b.stairs) ||
       !vecs_equal(a.loot, b.loot) || !vecs_equal(a.power_nodes, b.power_nodes) ||
-      !vecs_equal(a.spawn_points, b.spawn_points)) {
+      !vecs_equal(a.spawn_points, b.spawn_points) || !vecs_equal(a.lights, b.lights)) {
     return false;
+  }
+  if (a.loot_kinds.size() != b.loot_kinds.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.loot_kinds.size(); ++i) {
+    if (a.loot_kinds[i] != b.loot_kinds[i]) {
+      return false;
+    }
   }
   for (std::size_t i = 0; i < a.rooms.size(); ++i) {
     if (!vec_equal(a.rooms[i].min, b.rooms[i].min) || !vec_equal(a.rooms[i].max, b.rooms[i].max) ||
-        a.rooms[i].floor_z != b.rooms[i].floor_z) {
+        a.rooms[i].floor_z != b.rooms[i].floor_z ||
+        a.rooms[i].room_template != b.rooms[i].room_template) {
       return false;
     }
   }
@@ -166,6 +175,33 @@ bool reachable(const std::vector<std::uint8_t>& visited, const nd::World& world,
   return visited[index_of(world, p)] != 0;
 }
 
+// Пересекаются ли два прямоугольника комнат (включая границы).
+bool rooms_overlap(const nd::RuinsRoom& a, const nd::RuinsRoom& b) {
+  return a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y &&
+         a.min.z <= b.max.z && b.min.z <= a.max.z;
+}
+
+bool has_duplicates(const std::vector<nd::Vec3i>& positions) {
+  for (std::size_t i = 0; i < positions.size(); ++i) {
+    for (std::size_t j = i + 1; j < positions.size(); ++j) {
+      if (vec_equal(positions[i], positions[j])) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool inside_any_room_floor(const std::vector<nd::RuinsRoom>& rooms, nd::Vec3i p) {
+  for (const nd::RuinsRoom& room : rooms) {
+    if (p.z == room.floor_z && p.x >= room.min.x && p.x <= room.max.x && p.y >= room.min.y &&
+        p.y <= room.max.y) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace
 
 TEST_CASE("worldgen_ruins: same seed is deterministic, different seed differs",
@@ -191,19 +227,28 @@ TEST_CASE("worldgen_ruins: same seed is deterministic, different seed differs",
 
 TEST_CASE("worldgen_ruins: ruins stay below the surface and leave it intact", "[worldgen_ruins]") {
   const nd::SiteParams params = make_params(32, 32, 32, 777, 24);
-  const Generated result = generate(params);
   const int surface = static_cast<int>(nd::site_surface_z(params));
 
-  REQUIRE(result.layout.generated);
-  REQUIRE_FALSE(result.layout.rooms.empty());
+  // Участок без руин — эталон для проверки «поверхность не тронута». Биомы и
+  // рельеф участка (M3-SITE-02) могут давать на surface_z разные тайлы, поэтому
+  // сравниваем с эталоном, а не с фиксированным Grass/Soil.
+  nd::World baseline;
+  nd::generate_site(baseline, params);
+
+  nd::World world;
+  nd::generate_site(world, params);
+  const nd::RuinsLayout layout = nd::generate_ruins(world, params);
+
+  REQUIRE(layout.generated);
+  REQUIRE_FALSE(layout.rooms.empty());
 
   int ruin_tiles = 0;
-  for (int z = 0; z < result.world.size.z; ++z) {
-    for (int y = 0; y < result.world.size.y; ++y) {
-      for (int x = 0; x < result.world.size.x; ++x) {
+  for (int z = 0; z < world.size.z; ++z) {
+    for (int y = 0; y < world.size.y; ++y) {
+      for (int x = 0; x < world.size.x; ++x) {
         const nd::Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                           static_cast<std::int16_t>(z)};
-        const std::uint8_t type = result.world.at(p).type;
+        const std::uint8_t type = world.at(p).type;
         if (nd::ruins_type_is_ruin(type)) {
           ++ruin_tiles;
           REQUIRE(z < surface);
@@ -213,13 +258,20 @@ TEST_CASE("worldgen_ruins: ruins stay below the surface and leave it intact", "[
   }
   REQUIRE(ruin_tiles > 0);
 
-  // Поверхность осталась травой/почвой — руины её не пробили.
-  for (int y = 0; y < result.world.size.y; ++y) {
-    for (int x = 0; x < result.world.size.x; ++x) {
-      const nd::Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
-                        static_cast<std::int16_t>(surface)};
-      const nd::SiteTile type = static_cast<nd::SiteTile>(result.world.at(p).type);
-      REQUIRE((type == nd::SiteTile::Grass || type == nd::SiteTile::Soil));
+  // Всё на номинальной поверхности и выше руины оставили как было.
+  for (int z = surface; z < world.size.z; ++z) {
+    for (int y = 0; y < world.size.y; ++y) {
+      for (int x = 0; x < world.size.x; ++x) {
+        const nd::Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                          static_cast<std::int16_t>(z)};
+        const nd::Tile& before = baseline.at(p);
+        const nd::Tile& after = world.at(p);
+        REQUIRE(after.type == before.type);
+        REQUIRE(after.material == before.material);
+        REQUIRE(after.light == before.light);
+        REQUIRE(after.liquid == before.liquid);
+        REQUIRE(after.liquid_level == before.liquid_level);
+      }
     }
   }
 }
@@ -353,5 +405,97 @@ TEST_CASE("worldgen_ruins: never writes out of bounds", "[worldgen_ruins]") {
     REQUIRE(room.max.x < result.world.size.x);
     REQUIRE(room.max.y < result.world.size.y);
     REQUIRE(room.max.z < result.world.size.z);
+  }
+}
+
+TEST_CASE("worldgen_ruins: room templates stay inside and do not overlap", "[worldgen_ruins]") {
+  const nd::SiteParams params = make_params(32, 32, 32, 13579, 24);
+  const Generated result = generate(params);
+
+  REQUIRE(result.layout.generated);
+  REQUIRE(result.layout.rooms.size() >= 2);
+
+  // Комнаты не пересекаются — шаблоны не могут «налезть» на соседнюю комнату.
+  for (std::size_t i = 0; i < result.layout.rooms.size(); ++i) {
+    for (std::size_t j = i + 1; j < result.layout.rooms.size(); ++j) {
+      REQUIRE_FALSE(rooms_overlap(result.layout.rooms[i], result.layout.rooms[j]));
+    }
+  }
+
+  for (const nd::RuinsRoom& room : result.layout.rooms) {
+    const int template_index = static_cast<int>(room.room_template);
+    REQUIRE(template_index >= 0);
+    REQUIRE(template_index < nd::kRuinsRoomTemplateCount);
+
+    // Центр комнаты (потенциальная лестница) всегда проходим.
+    REQUIRE(result.world.at(room.center).type != static_cast<std::uint8_t>(nd::RuinsTile::Wall));
+    REQUIRE(nd::ruins_type_is_passable(result.world.at(room.center).type));
+
+    // Любая колонна шаблона — строго внутри прямоугольника: периметр комнаты
+    // остаётся проходимым кольцом, поэтому шаблон не рвёт связность.
+    for (int z = room.min.z; z <= room.max.z; ++z) {
+      for (int y = room.min.y; y <= room.max.y; ++y) {
+        for (int x = room.min.x; x <= room.max.x; ++x) {
+          const nd::Vec3i p{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                            static_cast<std::int16_t>(z)};
+          if (result.world.at(p).type != static_cast<std::uint8_t>(nd::RuinsTile::Wall)) {
+            continue;
+          }
+          REQUIRE(x > room.min.x);
+          REQUIRE(x < room.max.x);
+          REQUIRE(y > room.min.y);
+          REQUIRE(y < room.max.y);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("worldgen_ruins: loot is deterministic, unique and typed", "[worldgen_ruins]") {
+  const nd::SiteParams params = make_params(32, 32, 32, 24680, 24);
+  const Generated first = generate(params);
+  const Generated second = generate(params);
+
+  REQUIRE(first.layout.generated);
+  REQUIRE_FALSE(first.layout.loot.empty());
+  REQUIRE(first.layout.loot.size() == first.layout.loot_kinds.size());
+  REQUIRE_FALSE(has_duplicates(first.layout.loot));
+
+  for (std::size_t i = 0; i < first.layout.loot.size(); ++i) {
+    const nd::Vec3i p = first.layout.loot[i];
+    REQUIRE(first.world.in_bounds(p));
+    REQUIRE(first.world.at(p).type == static_cast<std::uint8_t>(nd::RuinsTile::Loot));
+    REQUIRE(inside_any_room_floor(first.layout.rooms, p));
+    const int kind = static_cast<int>(first.layout.loot_kinds[i]);
+    REQUIRE(kind >= 0);
+    REQUIRE(kind < nd::kRuinsLootKindCount);
+  }
+
+  // Тот же seed даёт тот же лут и те же категории.
+  REQUIRE(vecs_equal(first.layout.loot, second.layout.loot));
+  REQUIRE(first.layout.loot_kinds == second.layout.loot_kinds);
+}
+
+TEST_CASE("worldgen_ruins: loot table is stable and has no repeats per room", "[worldgen_ruins]") {
+  for (int kind_index = 0; kind_index < nd::kRuinsRoomKindCount; ++kind_index) {
+    const nd::RuinsRoomKind kind = static_cast<nd::RuinsRoomKind>(kind_index);
+    std::vector<int> seen;
+    for (int ordinal = 0; ordinal < nd::kRuinsLootKindCount; ++ordinal) {
+      const int value = static_cast<int>(nd::ruins_loot_kind_for(kind, ordinal));
+      REQUIRE(value >= 0);
+      REQUIRE(value < nd::kRuinsLootKindCount);
+
+      bool duplicate = false;
+      for (int other : seen) {
+        if (other == value) {
+          duplicate = true;
+        }
+      }
+      REQUIRE_FALSE(duplicate);
+      seen.push_back(value);
+
+      // Таблица не зависит от seed: повторный вызов даёт тот же результат.
+      REQUIRE(nd::ruins_loot_kind_for(kind, ordinal) == nd::ruins_loot_kind_for(kind, ordinal));
+    }
   }
 }

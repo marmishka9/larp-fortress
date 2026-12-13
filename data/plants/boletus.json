@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "plant:boletus",
+  "name_key": "plant.boletus",
+  "desc_key": "plant.boletus.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 43200 },
+    { "stage": 2, "grow_ticks": 172800, "item": "item:mushroom" }
+  ],
+  "seasons": ["summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:mushroom", "count": 2 }
+  ],
+  "tags": ["tag:mushroom", "tag:food", "tag:wild"]
+}

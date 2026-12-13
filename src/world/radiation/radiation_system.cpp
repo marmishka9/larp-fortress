@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// src/world/radiation/radiation_system.cpp — шаг радиации и заражения
-// (M9-RADIATION-01).
+// src/world/radiation/radiation_system.cpp — шаг радиации, дозы и заражения
+// (M9-RADIATION-01/02).
 //
 // Зона: src/world/radiation/** (AGENTS.md §2). См. radiation_system.hpp — модель.
 //
@@ -36,6 +36,15 @@ constexpr float kBqKgToDoseRate = 1.0e-6f;
 
 float clampf(float value, float lo, float hi) noexcept {
   return value < lo ? lo : (value > hi ? hi : value);
+}
+
+// Линейный прогресс value из [lo, hi] в 0..1 (0 при value <= lo, 1 при hi).
+float ramp01(float value, float lo, float hi) noexcept {
+  if (!(hi > lo)) {
+    return value >= hi ? 1.0f : 0.0f;
+  }
+  const float t = (value - lo) / (hi - lo);
+  return clampf(t, 0.0f, 1.0f);
 }
 
 } // namespace
@@ -79,14 +88,14 @@ const RadiationMaterialProps* RadiationSystem::material(DefId material) {
   if (material == kInvalidDef) {
     return nullptr;
   }
-  (void)entry_for(material);
-  // entry_for() мог вырастить by_material_ — индексируем заново.
-  return &by_material_[material].props;
+  return &resolved_entry(material).props;
 }
 
-RadiationSystem::MaterialEntry RadiationSystem::entry_for(DefId material) {
+const RadiationSystem::MaterialEntry& RadiationSystem::resolved_entry(DefId material) {
+  // Материал 0/неизвестный: пустая запись без роста by_material_ (воздух).
+  static const MaterialEntry kEmpty{};
   if (material == kInvalidDef) {
-    return MaterialEntry{};
+    return kEmpty;
   }
   if (material >= by_material_.size()) {
     by_material_.resize(static_cast<std::size_t>(material) + 1);
@@ -111,12 +120,15 @@ RadiationSystem::MaterialEntry RadiationSystem::entry_for(DefId material) {
   return entry;
 }
 
+RadiationSystem::MaterialEntry RadiationSystem::entry_for(DefId material) {
+  return resolved_entry(material);
+}
+
 float RadiationSystem::material_shielding(DefId material) {
   if (material == kInvalidDef) {
     return 0.0f;
   }
-  const MaterialEntry entry = entry_for(material);
-  return clampf(entry.props.shielding, 0.0f, kMaxShielding);
+  return clampf(resolved_entry(material).props.shielding, 0.0f, kMaxShielding);
 }
 
 float RadiationSystem::tile_shielding(World& world, Vec3i pos) {
@@ -325,6 +337,15 @@ bool RadiationSystem::set_actor_position(EntityId id, Vec3i pos) {
   return true;
 }
 
+bool RadiationSystem::set_actor_shielding(EntityId id, float shielding) {
+  Actor* actor = find_actor(id);
+  if (actor == nullptr) {
+    return false;
+  }
+  actor->shielding = clampf(shielding, 0.0f, 1.0f);
+  return true;
+}
+
 bool RadiationSystem::remove_actor(EntityId id) {
   for (std::size_t i = 0; i < actors_.size(); ++i) {
     if (actors_[i].id != id) {
@@ -344,12 +365,111 @@ float RadiationSystem::actor_dose(EntityId id) const noexcept {
 
 float RadiationSystem::actor_dose_rate(EntityId id) const noexcept {
   const Actor* actor = find_actor(id);
-  return actor != nullptr ? actor->dose_rate : 0.0f;
+  if (actor == nullptr) {
+    return 0.0f;
+  }
+  // «Текущая мощность» считается из поля здесь и сейчас, а не из значения,
+  // закэшированного последним шагом: иначе getter врал бы после
+  // дезактивации тайла или смены защиты до следующего тика.
+  return dose_rate_at(actor->pos) * (1.0f - actor->shielding);
 }
 
 bool RadiationSystem::is_sick(EntityId id) const noexcept {
   const Actor* actor = find_actor(id);
-  return actor != nullptr && actor->dose >= options_.sickness_threshold;
+  if (actor == nullptr) {
+    return false;
+  }
+  // Гистерезис: эпизод держится, пока доза не упадёт ниже 80% порога, иначе
+  // is_sick() мигал бы на каждом шаге выведения.
+  if (actor->sickness_reported) {
+    return true;
+  }
+  return options_.sickness_threshold > 0.0f && actor->dose >= options_.sickness_threshold;
+}
+
+// ---------------------------------------------------------------------------
+// Доза: стадии и симптомы (M9-RADIATION-02)
+// ---------------------------------------------------------------------------
+
+RadiationDoseStage RadiationSystem::stage_for_dose(float dose) const noexcept {
+  if (!(dose > 0.0f)) {
+    return RadiationDoseStage::None;
+  }
+  const float mild = options_.mild_dose > 0.0f ? options_.mild_dose : kRadiationMildDose;
+  const float sick = options_.sickness_threshold > mild ? options_.sickness_threshold : mild;
+  const float lethal = options_.lethal_dose > sick ? options_.lethal_dose : sick;
+  const float severe = clampf(options_.severe_dose, sick, lethal);
+
+  if (dose >= lethal) {
+    return RadiationDoseStage::Lethal;
+  }
+  if (dose >= severe) {
+    return RadiationDoseStage::Severe;
+  }
+  if (dose >= sick) {
+    return RadiationDoseStage::Sick;
+  }
+  if (dose >= mild) {
+    return RadiationDoseStage::Mild;
+  }
+  return RadiationDoseStage::None;
+}
+
+RadiationDoseStage RadiationSystem::actor_stage(EntityId id) const noexcept {
+  const Actor* actor = find_actor(id);
+  return actor != nullptr ? stage_for_dose(actor->dose) : RadiationDoseStage::None;
+}
+
+RadiationSymptoms RadiationSystem::symptoms_for_dose(float dose) const noexcept {
+  RadiationSymptoms symptoms;
+  if (!(dose > 0.0f)) {
+    return symptoms;
+  }
+  const float mild = options_.mild_dose > 0.0f ? options_.mild_dose : kRadiationMildDose;
+  const float sick = options_.sickness_threshold > mild ? options_.sickness_threshold : mild;
+  const float lethal = options_.lethal_dose > sick ? options_.lethal_dose : sick;
+  const float severe = clampf(options_.severe_dose, sick, lethal);
+
+  if (dose >= lethal) {
+    // Летальная доза: сознание уходит полностью.
+    symptoms.dizziness = 1.0f;
+    symptoms.nausea = 1.0f;
+    symptoms.consciousness_loss = 1.0f;
+    return symptoms;
+  }
+
+  // Головокружение начинается на mild_dose и доходит до нормы к severe.
+  symptoms.dizziness =
+      clampf(0.6f * ramp01(dose, mild, sick) + 0.4f * ramp01(dose, sick, severe), 0.0f, 1.0f);
+  // Тошнота — от порога болезни к тяжёлой стадии.
+  symptoms.nausea = 0.9f * ramp01(dose, sick, severe);
+  // Потеря сознания — только от тяжёлой стадии к летальной.
+  symptoms.consciousness_loss = 0.75f * ramp01(dose, severe, lethal);
+  return symptoms;
+}
+
+RadiationSymptoms RadiationSystem::actor_symptoms(EntityId id) const noexcept {
+  const Actor* actor = find_actor(id);
+  return actor != nullptr ? symptoms_for_dose(actor->dose) : RadiationSymptoms{};
+}
+
+bool RadiationSystem::apply_symptoms(EntityId id, Health& health) const {
+  const RadiationSymptoms symptoms = actor_symptoms(id);
+  if (!(symptoms.dizziness > 0.0f) && !(symptoms.nausea > 0.0f) &&
+      !(symptoms.consciousness_loss > 0.0f)) {
+    return false;
+  }
+  if (symptoms.dizziness > health.dizziness) {
+    health.dizziness = clampf(symptoms.dizziness, 0.0f, 1.0f);
+  }
+  if (symptoms.nausea > health.nausea) {
+    health.nausea = clampf(symptoms.nausea, 0.0f, 1.0f);
+  }
+  const float consciousness = clampf(1.0f - symptoms.consciousness_loss, 0.0f, 1.0f);
+  if (consciousness < health.consciousness) {
+    health.consciousness = consciousness;
+  }
+  return true;
 }
 
 bool RadiationSystem::sync_health(EntityId id, Health& health) const {
@@ -357,14 +477,18 @@ bool RadiationSystem::sync_health(EntityId id, Health& health) const {
   if (actor == nullptr || sickness_condition_ == kInvalidDef) {
     return false;
   }
-  if (actor->dose < options_.sickness_threshold) {
+  float threshold = options_.sickness_threshold;
+  if (!(threshold > 0.0f)) {
+    threshold = kRadiationSicknessDose;
+  }
+  // Эпизод начался (sickness_reported) — условие держится и при частичном
+  // выводе дозы ниже порога.
+  if (!actor->sickness_reported && actor->dose < threshold) {
     return false;
   }
 
-  const float span = options_.lethal_dose > options_.sickness_threshold
-                         ? options_.lethal_dose - options_.sickness_threshold
-                         : 1.0f;
-  float severity = (actor->dose - options_.sickness_threshold) / span;
+  const float span = options_.lethal_dose > threshold ? options_.lethal_dose - threshold : 1.0f;
+  float severity = (actor->dose - threshold) / span;
   severity = clampf(severity, 0.0f, 1.0f);
   if (severity < 0.01f) {
     severity = 0.01f; // болезнь видна сразу после порога
@@ -662,10 +786,19 @@ void RadiationSystem::diffuse(World& world) {
         continue;
       }
 
-      const float shield = tile_shielding(world, next);
-      float transfer = (value - neighbour) * coefficient * (1.0f - shield);
+      // Потенциал переноса считается до обращения к материалу соседа: если он
+      // ниже eps, защита тайла (world.at + реестр) не нужна вовсе. На горячем
+      // пути бюджетного сценария это большинство пар.
+      float transfer = (value - neighbour) * coefficient;
       if (!(transfer > kFieldEpsilon)) {
         continue;
+      }
+      const float shield = tile_shielding(world, next);
+      if (shield > 0.0f) {
+        transfer *= (1.0f - shield);
+        if (!(transfer > kFieldEpsilon)) {
+          continue;
+        }
       }
       if (transfer > value) {
         transfer = value;
@@ -729,15 +862,40 @@ void RadiationSystem::detect_hazards() {
 }
 
 void RadiationSystem::step_actors(float dt_seconds) {
+  // Биологическое выведение: за шаг остаётся decay от накопленной дозы.
+  float decay = 1.0f;
+  if (options_.dose_half_life_s > 0.0f) {
+    decay = std::exp2(-dt_seconds / options_.dose_half_life_s);
+  }
+  float clear = 0.0f;
+  if (options_.sickness_threshold > 0.0f) {
+    clear = options_.sickness_threshold * kRadiationSicknessClearFraction;
+  }
+
   for (Actor& actor : actors_) {
-    const float field_rate = dose_rate_at(actor.pos);
-    actor.dose_rate = field_rate * (1.0f - actor.shielding);
-    actor.dose += actor.dose_rate * dt_seconds;
-    absorbed_dose_ += actor.dose_rate * dt_seconds;
+    const bool inside = in_grid(actor.pos);
+    // Поле тайла уже несёт ослабление материалом (стены), поэтому здесь
+    // учитывается только личная защита жителя.
+    const float field_rate = inside ? dose_rate_at(actor.pos) : 0.0f;
+    const float dose_rate = field_rate * (1.0f - actor.shielding);
+    const float absorbed = dose_rate * dt_seconds;
+    actor.dose += absorbed;
+    absorbed_dose_ += absorbed;
+
+    if (decay < 1.0f) {
+      actor.dose *= decay;
+      if (actor.dose <= kFieldEpsilon) {
+        actor.dose = 0.0f;
+      }
+    }
+
+    // Гистерезис эпизода: болезнь не мигает на границе порога.
+    if (actor.sickness_reported && actor.dose < clear) {
+      actor.sickness_reported = false;
+    }
     if (!actor.sickness_reported && actor.dose >= options_.sickness_threshold) {
       actor.sickness_reported = true;
-      push_event(
-          RadiationEvent{actor.pos, RadiationEventKind::Sickness, actor.dose_rate, actor.dose});
+      push_event(RadiationEvent{actor.pos, RadiationEventKind::Sickness, dose_rate, actor.dose});
     }
   }
 }

@@ -36,6 +36,22 @@ std::uint64_t bits(float value) noexcept {
   return static_cast<std::uint64_t>(std::bit_cast<std::uint32_t>(value));
 }
 
+// Нейтральный множитель торговли: 0 при отношении -100, 0.5 при 0, 1 при +100.
+float neutral_trade_factor(int attitude) noexcept {
+  const float normalized =
+      static_cast<float>(attitude) / static_cast<float>(kAttitudeMax - kAttitudeMin);
+  return clampf(kTradeNeutralBase + normalized, 0.0f, 1.0f);
+}
+
+// Детерминированный бросок рейда от seed/дня/пары. Не трогает Rng системы,
+// поэтому добавление рейдов не сдвигает поток отношений/миграций.
+float raid_roll(std::uint64_t seed, std::uint64_t day, FactionId a, FactionId b) noexcept {
+  std::uint64_t hash = mix(seed, day);
+  hash = mix(hash, (static_cast<std::uint64_t>(a) << 16u) | static_cast<std::uint64_t>(b));
+  hash = scramble64(hash);
+  return static_cast<float>(hash >> 40u) * (1.0f / 16777216.0f); // 24 бита -> [0,1)
+}
+
 FactionResponsibilityMask responsibility_mask(FactionResponsibility responsibility) noexcept {
   return static_cast<FactionResponsibilityMask>(responsibility);
 }
@@ -229,6 +245,16 @@ void FactionSystem::declare_war_at(std::size_t i, std::size_t j) noexcept {
   current.attitude = clampi(current.attitude - 20, kAttitudeMin, kAttitudeMax);
   write_relation(i, j, current);
   push_event(FactionEventKind::WarDeclared, factions_[i].id, factions_[j].id, -current.attitude);
+
+  // Союзник игрока вступает в войну: репутация игрока у противника падает.
+  if (players_[i].status == DiplomaticStatus::Alliance) {
+    players_[j].reputation =
+        clampi(players_[j].reputation - kAllyWarReputationPenalty, kAttitudeMin, kAttitudeMax);
+  }
+  if (players_[j].status == DiplomaticStatus::Alliance) {
+    players_[i].reputation =
+        clampi(players_[i].reputation - kAllyWarReputationPenalty, kAttitudeMin, kAttitudeMax);
+  }
 }
 
 void FactionSystem::make_peace_at(std::size_t i, std::size_t j) noexcept {
@@ -244,6 +270,16 @@ void FactionSystem::make_peace_at(std::size_t i, std::size_t j) noexcept {
       clampi(std::max(current.attitude, kPostWarAttitude), kAttitudeMin, kAttitudeMax);
   write_relation(i, j, current);
   push_event(FactionEventKind::PeaceMade, factions_[i].id, factions_[j].id, 0);
+
+  // Мир союзника игрока немного восстанавливает репутацию у обеих сторон.
+  if (players_[i].status == DiplomaticStatus::Alliance) {
+    players_[j].reputation =
+        clampi(players_[j].reputation + kAllyPeaceReputationBonus, kAttitudeMin, kAttitudeMax);
+  }
+  if (players_[j].status == DiplomaticStatus::Alliance) {
+    players_[i].reputation =
+        clampi(players_[i].reputation + kAllyPeaceReputationBonus, kAttitudeMin, kAttitudeMax);
+  }
 }
 
 void FactionSystem::form_alliance_at(std::size_t i, std::size_t j) noexcept {
@@ -348,6 +384,61 @@ std::size_t FactionSystem::alliance_count() const noexcept {
 }
 
 // ---------------------------------------------------------------------------
+// Влияние на торговлю и рейды
+// ---------------------------------------------------------------------------
+
+float FactionSystem::trade_factor_at(std::size_t i, std::size_t j) const noexcept {
+  const Relation& relation_ref = relations_[i * factions_.size() + j];
+  switch (relation_ref.status) {
+  case DiplomaticStatus::War:
+    return 0.0f;
+  case DiplomaticStatus::Alliance: {
+    const float common = std::min(factions_[i].trade, factions_[j].trade);
+    return 1.0f + kTradeAllianceBonus * (0.5f + common);
+  }
+  case DiplomaticStatus::Neutral:
+  case DiplomaticStatus::Count:
+    break;
+  }
+  return neutral_trade_factor(relation_ref.attitude);
+}
+
+float FactionSystem::raid_chance_at(std::size_t i, std::size_t j) const noexcept {
+  const Relation& relation_ref = relations_[i * factions_.size() + j];
+  if (relation_ref.status == DiplomaticStatus::Alliance || i == j) {
+    return 0.0f;
+  }
+  const float aggression = clampf(factions_[i].aggression, 0.0f, 1.0f);
+  if (relation_ref.status == DiplomaticStatus::War) {
+    return clampf(kRaidWarChance + kRaidWarAggression * aggression, 0.0f, kRaidMaxChance);
+  }
+  if (relation_ref.attitude > kRaidAttitude) {
+    return 0.0f;
+  }
+  const float hostility = static_cast<float>(kRaidAttitude - relation_ref.attitude) /
+                          static_cast<float>(kRaidAttitude - kAttitudeMin);
+  return clampf(kRaidNeutralChance * hostility * (0.5f + aggression), 0.0f, kRaidMaxChance);
+}
+
+float FactionSystem::trade_factor(FactionId a, FactionId b) const noexcept {
+  const std::size_t i = index_of(a);
+  const std::size_t j = index_of(b);
+  if (i == kInvalidIndex || j == kInvalidIndex || i == j) {
+    return 0.0f;
+  }
+  return trade_factor_at(i, j);
+}
+
+float FactionSystem::raid_chance(FactionId a, FactionId b) const noexcept {
+  const std::size_t i = index_of(a);
+  const std::size_t j = index_of(b);
+  if (i == kInvalidIndex || j == kInvalidIndex || i == j) {
+    return 0.0f;
+  }
+  return raid_chance_at(i, j);
+}
+
+// ---------------------------------------------------------------------------
 // Игрок
 // ---------------------------------------------------------------------------
 
@@ -376,6 +467,43 @@ bool FactionSystem::player_at_war(FactionId id) const noexcept {
 
 bool FactionSystem::player_allied(FactionId id) const noexcept {
   return player_status(id) == DiplomaticStatus::Alliance;
+}
+
+float FactionSystem::player_trade_factor(FactionId id) const noexcept {
+  const std::size_t index = index_of(id);
+  if (index == kInvalidIndex) {
+    return 0.0f;
+  }
+  const PlayerStanding& standing = players_[index];
+  if (standing.status == DiplomaticStatus::War) {
+    return 0.0f;
+  }
+  if (standing.status == DiplomaticStatus::Alliance) {
+    return 1.0f + kTradeAllianceBonus * (0.5f + factions_[index].trade);
+  }
+  return neutral_trade_factor(standing.reputation);
+}
+
+float FactionSystem::player_raid_chance(FactionId id) const noexcept {
+  const std::size_t index = index_of(id);
+  if (index == kInvalidIndex) {
+    return 0.0f;
+  }
+  const PlayerStanding& standing = players_[index];
+  if (standing.status == DiplomaticStatus::Alliance) {
+    return 0.0f;
+  }
+  const float aggression = clampf(factions_[index].aggression, 0.0f, 1.0f);
+  if (standing.status == DiplomaticStatus::War) {
+    return clampf(kRaidPlayerWarChance + kRaidPlayerWarAggression * aggression, 0.0f,
+                  kRaidMaxChance);
+  }
+  if (standing.reputation > kRaidAttitude) {
+    return 0.0f;
+  }
+  const float hostility = static_cast<float>(kRaidAttitude - standing.reputation) /
+                          static_cast<float>(kRaidAttitude - kAttitudeMin);
+  return clampf(kRaidNeutralChance * hostility * (0.5f + aggression), 0.0f, kRaidMaxChance);
 }
 
 ActionResult FactionSystem::diplo_action(FactionId id, FactionAction action) noexcept {
@@ -498,6 +626,14 @@ void FactionSystem::economy_pass() noexcept {
     if (players_[i].status == DiplomaticStatus::Alliance) {
       wealth_delta += 0.5f;
     }
+    // Торговый доход от партнёров: союз > нейтралитет, война обнуляет вклад.
+    float trade_partners = 0.0f;
+    for (std::size_t j = 0; j < n; ++j) {
+      if (j != i) {
+        trade_partners += trade_factor_at(i, j);
+      }
+    }
+    wealth_delta += kTradePartnerWealth * trade_partners;
     state_ref.wealth = clampf(state_ref.wealth + wealth_delta, 0.0f, wealth_cap);
 
     const float materials_cap = population * 6.0f + 8.0f;
@@ -621,6 +757,62 @@ void FactionSystem::relations_pass() noexcept {
   }
 }
 
+void FactionSystem::apply_raid(std::size_t raider, std::size_t target) noexcept {
+  FactionState& attacker = factions_[raider];
+  FactionState& victim = factions_[target];
+
+  // Добыча ограничена богатством жертвы: рейд не создаёт ресурсы из воздуха.
+  const float loot = std::min(victim.wealth, 1.0f + victim.trade * 2.0f);
+  victim.wealth =
+      clampf(victim.wealth - loot, 0.0f, static_cast<float>(victim.population) * 8.0f + 8.0f);
+  const float attacker_cap = static_cast<float>(attacker.population) * 8.0f + 8.0f;
+  attacker.wealth = clampf(attacker.wealth + loot * 0.5f, 0.0f, attacker_cap);
+
+  victim.materials =
+      clampf(victim.materials - 1.0f, 0.0f, static_cast<float>(victim.population) * 6.0f + 8.0f);
+  const std::uint32_t loss = std::max<std::uint32_t>(1u, victim.population / 200u);
+  if (victim.population > loss) {
+    victim.population -= loss;
+  }
+
+  push_event(FactionEventKind::Raid, attacker.id, victim.id,
+             static_cast<std::int32_t>(std::max(1.0f, loot)));
+}
+
+void FactionSystem::raids_pass() noexcept {
+  const std::size_t n = factions_.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t j = i + 1; j < n; ++j) {
+      if (relations_[i * n + j].status == DiplomaticStatus::Alliance) {
+        continue;
+      }
+      // Нападает более агрессивная сторона; при равенстве — меньший id.
+      const std::size_t raider = factions_[i].aggression >= factions_[j].aggression ? i : j;
+      const std::size_t target = raider == i ? j : i;
+      const float chance = raid_chance_at(raider, target);
+      if (chance <= 0.0f) {
+        continue;
+      }
+      if (raid_roll(seed_, day_, factions_[raider].id, factions_[target].id) < chance) {
+        apply_raid(raider, target);
+      }
+    }
+  }
+
+  // Налёты на караваны игрока: вражда/война без объявления войны.
+  for (std::size_t i = 0; i < n; ++i) {
+    const float chance = player_raid_chance(factions_[i].id);
+    if (chance <= 0.0f) {
+      continue;
+    }
+    if (raid_roll(seed_, day_, factions_[i].id, 0) < chance) {
+      const std::int32_t value =
+          static_cast<std::int32_t>(std::max<std::uint32_t>(1u, factions_[i].army / 50u));
+      push_event(FactionEventKind::Raid, factions_[i].id, 0, value);
+    }
+  }
+}
+
 void FactionSystem::player_pass() noexcept {
   const std::size_t n = factions_.size();
   for (std::size_t i = 0; i < n; ++i) {
@@ -636,9 +828,6 @@ void FactionSystem::player_pass() noexcept {
 
       if (standing.war_days < 65535u) {
         ++standing.war_days;
-      }
-      if (day_ % 20u == 0u) {
-        push_event(FactionEventKind::Raid, state_ref.id, 0, 1);
       }
       if ((standing.reputation >= kPlayerPeaceReputation &&
            standing.war_days >= kPlayerPeaceDays) ||
@@ -728,6 +917,7 @@ void FactionSystem::update_daily() noexcept {
   events_.clear();
   economy_pass();
   relations_pass();
+  raids_pass();
   player_pass();
 }
 

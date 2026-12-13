@@ -1,4 +1,4 @@
-# tests/world/fire — тесты огня, дыма и тепла (M9-FIRE-01).
+# tests/world/fire — тесты огня, дыма и тепла (M9-FIRE-01, M9-FIRE-02).
 #
 # Зона: tests/world/fire/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
@@ -9,10 +9,10 @@
 # (world агрегирует world_fire, поэтому обе цели идут рядом; world_fire первой,
 # чтобы её ссылки на World резолвились из libworld).
 #
-# Собирать: cmake --build build/tasks/M9-FIRE-01 --target world_fire_tests
-# Тест:     ctest --test-dir build/tasks/M9-FIRE-01 -R world_fire
+# Собирать: cmake --build build/tasks/M9-FIRE-02 --target world_fire_tests
+# Тест:     ctest --test-dir build/tasks/M9-FIRE-02 -R world_fire
 
-add_executable(world_fire_tests test_fire.cpp)
+add_executable(world_fire_tests test_fire.cpp test_fire_wind.cpp)
 
 target_include_directories(
     world_fire_tests

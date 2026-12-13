@@ -1,13 +1,14 @@
-# Цель data_tags (M2-TAGS-01): интернирование строк тегов в стабильные TagId.
+# Цель data_tags (M2-TAGS-01/02): интернирование строк тегов в стабильные TagId
+# и индекс для запросов по маске/категории.
 #
 # Зона файла: src/data/tags/** (AGENTS.md §2). Подключается автоматически из
 # src/data/CMakeLists.txt через neon_add_module_subdirs(data) и линкуется в
 # модульную библиотеку `data`.
 #
-# Собирать: cmake --build build/tasks/M2-TAGS-01 --target data_tags
+# Собирать: cmake --build build/tasks/M2-TAGS-02 --target data_tags
 # Видимые заголовки: include/contracts/** и EnTT (neon_deps).
 
-add_library(data_tags STATIC tag_table.cpp)
+add_library(data_tags STATIC tag_table.cpp tag_index.cpp)
 
 target_include_directories(
     data_tags

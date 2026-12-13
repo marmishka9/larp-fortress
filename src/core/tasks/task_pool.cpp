@@ -9,6 +9,8 @@
 #include <thread>
 #include <vector>
 
+#include "task_pool_control.hpp"
+
 namespace nd {
 namespace {
 
@@ -35,25 +37,40 @@ unsigned worker_count() {
   return count > 32u ? 32u : count;
 }
 
+constexpr std::size_t kPriorityCount = 3u;
+constexpr unsigned kNoSlot = 0xFFFFFFFFu;
+
 std::size_t priority_index(TaskPriority priority) noexcept {
   const auto raw = static_cast<std::size_t>(priority);
-  return raw < 3u ? raw : static_cast<std::size_t>(TaskPriority::Normal);
+  return raw < kPriorityCount ? raw : static_cast<std::size_t>(TaskPriority::Normal);
 }
+
+// Which pool/slot the calling thread owns, if it is one of that pool's
+// workers. A worker pushes nested work into its own bank (locality); any other
+// thread round-robins submissions so idle workers can steal from busy banks.
+thread_local const void* tls_owner = nullptr;
+thread_local unsigned tls_slot = kNoSlot;
 
 } // namespace
 
-// Worker queues live behind the contract's opaque handle. One FIFO per
-// TaskPriority; workers always drain High before Normal before Low.
+// Worker queues live behind the contract's opaque handle. Each worker owns a
+// bank of per-priority FIFOs; when it runs dry it steals from the other banks.
+// Within a bank, High drains before Normal before Low; across the pool a
+// worker always prefers the highest priority available before stealing.
 struct TaskPool::Impl {
   struct Job {
     TaskFn fn = nullptr;
     void* context = nullptr;
   };
 
-  explicit Impl(unsigned workers) {
+  struct Slot {
+    std::array<std::deque<Job>, kPriorityCount> queues;
+  };
+
+  explicit Impl(unsigned workers) : slots_(workers) {
     workers_.reserve(workers);
     for (unsigned i = 0; i < workers; ++i) {
-      workers_.emplace_back([this] { worker_loop(); });
+      workers_.emplace_back([this, i] { worker_loop(i); });
     }
   }
 
@@ -65,17 +82,55 @@ struct TaskPool::Impl {
   Impl& operator=(const Impl&) = delete;
 
   void submit(TaskFn fn, void* context, TaskPriority priority) {
+    const std::size_t prio = priority_index(priority);
     {
       std::lock_guard<std::mutex> lock(mutex_);
-      queues_[priority_index(priority)].push_back(Job{fn, context});
+
+      unsigned slot = tls_owner == this ? tls_slot : kNoSlot;
+      if (slot >= slots_.size()) {
+        // Keep the bank sizes even; `next_slot_` is only touched under mutex_.
+        slot = slots_.empty() ? 0u : static_cast<unsigned>(next_slot_++ % slots_.size());
+      }
+      slots_[slot].queues[prio].push_back(Job{fn, context});
       ++pending_;
     }
+    // One wake per submission: a woken worker that finds more work keeps
+    // draining without sleeping, so no wake-up is lost.
     work_cv_.notify_one();
   }
 
   void wait_all() {
     std::unique_lock<std::mutex> lock(mutex_);
     done_cv_.wait(lock, [this] { return pending_ == 0; });
+  }
+
+  // Drops queued-but-not-yet-claimed jobs. Jobs already taken by a worker are
+  // in flight and are not touched (they decrement pending_ on completion), so
+  // every submission is accounted exactly once.
+  std::size_t cancel_pending() {
+    std::size_t dropped = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      for (Slot& slot : slots_) {
+        for (std::deque<Job>& queue : slot.queues) {
+          dropped += queue.size();
+          queue.clear();
+        }
+      }
+      if (dropped > pending_) {
+        dropped = pending_; // defensive: never underflow the counter
+      }
+      pending_ -= dropped;
+      if (pending_ == 0) {
+        done_cv_.notify_all();
+      }
+    }
+    return dropped;
+  }
+
+  std::size_t pending() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return pending_;
   }
 
 private:
@@ -96,26 +151,57 @@ private:
   }
 
   bool has_work() const noexcept {
-    for (const std::deque<Job>& queue : queues_) {
-      if (!queue.empty()) {
-        return true;
+    for (const Slot& slot : slots_) {
+      for (const std::deque<Job>& queue : slot.queues) {
+        if (!queue.empty()) {
+          return true;
+        }
       }
     }
     return false;
   }
 
-  Job take_job() noexcept {
-    for (std::deque<Job>& queue : queues_) {
-      if (!queue.empty()) {
-        Job job = queue.front();
-        queue.pop_front();
-        return job;
+  // Highest priority first across all banks, own bank before stealing. The
+  // caller holds mutex_. Returns false when everything is empty.
+  bool take_job(unsigned self, Job& out) noexcept {
+    const std::size_t count = slots_.size();
+    const bool owns_slot = self < count;
+    for (std::size_t prio = 0; prio < kPriorityCount; ++prio) {
+      if (owns_slot && !slots_[self].queues[prio].empty()) {
+        out = slots_[self].queues[prio].front();
+        slots_[self].queues[prio].pop_front();
+        return true;
+      }
+      if (count == 0) {
+        continue;
+      }
+      const std::size_t start = owns_slot ? self : 0u;
+      for (std::size_t k = 0; k < count; ++k) {
+        const std::size_t index = (start + k) % count;
+        std::deque<Job>& queue = slots_[index].queues[prio];
+        if (!queue.empty()) {
+          out = queue.front();
+          queue.pop_front();
+          return true;
+        }
       }
     }
-    return Job{};
+    return false;
   }
 
-  void worker_loop() {
+  void complete_one() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (pending_ > 0) {
+      --pending_;
+    }
+    if (pending_ == 0) {
+      done_cv_.notify_all();
+    }
+  }
+
+  void worker_loop(unsigned index) {
+    tls_owner = this;
+    tls_slot = index;
     for (;;) {
       Job job;
       {
@@ -125,32 +211,26 @@ private:
           // stopping_ is set and every queue is drained.
           return;
         }
-        job = take_job();
+        if (!take_job(index, job)) {
+          return;
+        }
       }
 
       // TaskFn must not throw; nothing here catches exceptions on purpose.
       if (job.fn) {
         job.fn(job.context);
       }
-
-      {
-        std::lock_guard<std::mutex> lock(mutex_);
-        if (pending_ > 0) {
-          --pending_;
-        }
-        if (pending_ == 0) {
-          done_cv_.notify_all();
-        }
-      }
+      complete_one();
     }
   }
 
-  std::mutex mutex_;
+  mutable std::mutex mutex_;
   std::condition_variable work_cv_;
   std::condition_variable done_cv_;
-  std::array<std::deque<Job>, 3> queues_;
+  std::vector<Slot> slots_;
   std::vector<std::thread> workers_;
   std::size_t pending_ = 0;
+  std::size_t next_slot_ = 0;
   bool stopping_ = false;
 };
 
@@ -230,5 +310,27 @@ void TaskPool::wait_all() {
     pool->wait_all();
   }
 }
+
+namespace tasks_detail {
+
+std::size_t cancel_pending(TaskPool& pool) {
+  TaskPool::Impl* impl = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(pool_registry_mutex());
+    impl = pool.impl;
+  }
+  return impl != nullptr ? impl->cancel_pending() : 0;
+}
+
+std::size_t pending(const TaskPool& pool) {
+  TaskPool::Impl* impl = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(pool_registry_mutex());
+    impl = pool.impl;
+  }
+  return impl != nullptr ? impl->pending() : 0;
+}
+
+} // namespace tasks_detail
 
 } // namespace nd

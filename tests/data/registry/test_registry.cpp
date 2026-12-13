@@ -9,7 +9,10 @@
 //   * def(DefKind, id) с неверным/чужим видом -> nullopt, отсутствующий id ->
 //     nullptr/kInvalidDef;
 //   * повторный finalize не меняет DefId;
-//   * borrowed view живёт, пока жив store (в том числе после move store).
+//   * borrowed view живёт, пока жив store (в том числе после move store);
+//   * версии: atomic replace/clear_history, старые view и указатели на дефы
+//     живы после замены, нефинализированная замена отвергается;
+//   * поиск по key стабилен в пределах версии и на старом view после замены.
 //
 // Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 // иначе встроенный mini-раннер.
@@ -204,4 +207,206 @@ TEST_CASE("data_registry: view borrows store state for the store lifetime", "[da
   REQUIRE(iron_after != nullptr);
   CHECK(iron_after->key == "material:iron");
   CHECK(iron_after->id == 1);
+}
+
+TEST_CASE("data_registry: versions and atomic replacement keep old views alive",
+          "[data_registry]") {
+  nd::RegistryStore base;
+  base.add_material(make_material("material:iron", 7874.0f));
+  base.add_material(make_material("material:zinc", 7140.0f));
+  CHECK(base.version() == nd::kNoRegistryVersion);
+  CHECK_FALSE(base.finalized());
+  CHECK(base.history_size() == 0);
+
+  base.finalize();
+  const nd::RegistryVersion first = base.version();
+  REQUIRE(first != nd::kNoRegistryVersion);
+  CHECK(base.finalized());
+  CHECK(base.history_size() == 1);
+  CHECK(base.has_version(first));
+  CHECK_FALSE(base.has_version(nd::kNoRegistryVersion));
+
+  const nd::Registry old_view = base.view();
+  const nd::DefId iron_id = old_view.find("material:iron");
+  REQUIRE(iron_id != nd::kInvalidDef);
+  const nd::MaterialDef* old_iron = old_view.material(iron_id);
+  REQUIRE(old_iron != nullptr);
+  CHECK(old_iron->key == "material:iron");
+
+  // Замена собирается в отдельном store (как в загрузчике) и публикуется
+  // атомарно: iron + zinc + copper.
+  nd::RegistryStore staging;
+  staging.add_material(make_material("material:copper", 8960.0f));
+  staging.add_material(make_material("material:iron", 7874.0f));
+  staging.add_material(make_material("material:zinc", 7140.0f));
+  staging.finalize();
+
+  const nd::RegistryVersion second = base.replace(std::move(staging));
+  REQUIRE(second != nd::kNoRegistryVersion);
+  CHECK(second != first);
+  CHECK(base.version() == second);
+  CHECK(base.history_size() == 2);
+  CHECK(base.has_version(first));
+  CHECK(base.has_version(second));
+
+  // Старый view и его указатели живы и не видят новые дефы.
+  CHECK(old_view.material(iron_id) == old_iron);
+  CHECK(old_view.find("material:iron") == iron_id);
+  CHECK(old_view.find("material:copper") == nd::kInvalidDef);
+
+  // Активная и версионные view разрешают полный key в деф с тем же key.
+  const nd::Registry v1 = base.view(first);
+  const nd::Registry v2 = base.view(second);
+  CHECK(base.view().find("material:copper") != nd::kInvalidDef);
+  for (const char* key : {"material:iron", "material:zinc"}) {
+    const nd::DefId id1 = v1.find(key);
+    const nd::DefId id2 = v2.find(key);
+    REQUIRE(id1 != nd::kInvalidDef);
+    REQUIRE(id2 != nd::kInvalidDef);
+    REQUIRE(v1.material(id1) != nullptr);
+    REQUIRE(v2.material(id2) != nullptr);
+    CHECK(v1.material(id1)->key == key);
+    CHECK(v2.material(id2)->key == key);
+    CHECK(v1.find(nd::DefKind::Material, v1.material(id1)->key) == id1);
+    CHECK(v2.find(nd::DefKind::Material, v2.material(id2)->key) == id2);
+  }
+  CHECK(v1.find("material:copper") == nd::kInvalidDef);
+  CHECK(v2.find("material:copper") != nd::kInvalidDef);
+  CHECK(base.view(9999).find("material:iron") == nd::kInvalidDef);
+  CHECK(base.view(nd::kNoRegistryVersion).find("material:iron") == nd::kInvalidDef);
+}
+
+TEST_CASE("data_registry: replace rejects an unfinished set atomically", "[data_registry]") {
+  nd::RegistryStore store;
+  store.add_material(make_material("material:iron", 7874.0f));
+  store.finalize();
+  const nd::RegistryVersion version = store.version();
+  const std::size_t history = store.history_size();
+  const nd::Registry old_view = store.view();
+  const nd::DefId iron_id = old_view.find("material:iron");
+  REQUIRE(iron_id != nd::kInvalidDef);
+  const nd::MaterialDef* old_iron = old_view.material(iron_id);
+  REQUIRE(old_iron != nullptr);
+
+  // Нефинализированный набор не должен заменить текущий.
+  nd::RegistryStore draft;
+  draft.add_material(make_material("material:gold", 19300.0f));
+  CHECK_FALSE(draft.finalized());
+
+  CHECK(store.replace(std::move(draft)) == nd::kNoRegistryVersion);
+  CHECK(store.version() == version);
+  CHECK(store.history_size() == history);
+  CHECK(store.finalized());
+  CHECK(store.view().find("material:gold") == nd::kInvalidDef);
+  CHECK(old_view.material(iron_id) == old_iron);
+}
+
+TEST_CASE("data_registry: key lookup stays stable across versions", "[data_registry]") {
+  nd::RegistryStore store;
+  store.add_material(make_material("material:iron", 7874.0f));
+  store.add_material(make_material("material:zinc", 7140.0f));
+  store.finalize();
+  const nd::RegistryVersion first = store.version();
+
+  const nd::Registry v1 = store.view();
+  const nd::DefId iron_id = v1.find("material:iron");
+  const nd::DefId zinc_id = v1.find("material:zinc");
+  REQUIRE(iron_id != nd::kInvalidDef);
+  REQUIRE(zinc_id != nd::kInvalidDef);
+  CHECK(iron_id == 1);
+  CHECK(zinc_id == 2);
+
+  const nd::Registry old_view = store.view();
+
+  // Новый key сортируется после существующих, поэтому их DefId не сдвигаются.
+  nd::RegistryStore staging;
+  staging.add_material(make_material("material:iron", 7874.0f));
+  staging.add_material(make_material("material:zinc", 7140.0f));
+  staging.add_material(make_material("material:zirconium", 6511.0f));
+  staging.finalize();
+
+  const nd::RegistryVersion second = store.replace(std::move(staging));
+  REQUIRE(second != first);
+  const nd::Registry v2 = store.view();
+
+  CHECK(v2.find("material:iron") == iron_id);
+  CHECK(v2.find("material:zinc") == zinc_id);
+  CHECK(v2.find("material:zirconium") != nd::kInvalidDef);
+
+  // Полный key всегда разрешается в деф с тем же key в своей версии.
+  for (const char* key : {"material:iron", "material:zinc", "material:zirconium"}) {
+    const nd::DefId id = v2.find(key);
+    REQUIRE(id != nd::kInvalidDef);
+    REQUIRE(v2.material(id) != nullptr);
+    CHECK(v2.material(id)->key == key);
+  }
+
+  // Старый view не изменился и не знает новый key.
+  CHECK(old_view.find("material:iron") == iron_id);
+  CHECK(old_view.find("material:zinc") == zinc_id);
+  CHECK(old_view.find("material:zirconium") == nd::kInvalidDef);
+}
+
+TEST_CASE("data_registry: repeated finalize keeps version and history", "[data_registry]") {
+  nd::RegistryStore store;
+  store.add_material(make_material("material:iron", 7874.0f));
+  store.finalize();
+  const nd::RegistryVersion version = store.version();
+  const std::size_t history = store.history_size();
+
+  store.finalize();
+  CHECK(store.finalized());
+  CHECK(store.version() == version);
+  CHECK(store.history_size() == history);
+  CHECK(store.view().find("material:iron") == 1);
+}
+
+TEST_CASE("data_registry: move assignment adopts new set and keeps old views", "[data_registry]") {
+  nd::RegistryStore store;
+  store.add_material(make_material("material:iron", 7874.0f));
+  store.finalize();
+  const nd::RegistryVersion first = store.version();
+  const nd::Registry old_view = store.view();
+  const nd::DefId iron_id = old_view.find("material:iron");
+  REQUIRE(iron_id != nd::kInvalidDef);
+  const nd::MaterialDef* old_iron = old_view.material(iron_id);
+  REQUIRE(old_iron != nullptr);
+
+  nd::RegistryStore staging;
+  staging.add_material(make_material("material:iron", 7874.0f));
+  staging.add_material(make_material("material:zinc", 7140.0f));
+  staging.finalize();
+  store = std::move(staging);
+
+  CHECK(store.version() != first);
+  CHECK(store.has_version(first));
+  CHECK(store.has_version(store.version()));
+  CHECK(store.history_size() == 2);
+  CHECK(store.view().find("material:zinc") != nd::kInvalidDef);
+
+  // Старый view по-прежнему отдаёт старый набор.
+  CHECK(old_view.material(iron_id) == old_iron);
+  CHECK(old_view.find("material:zinc") == nd::kInvalidDef);
+}
+
+TEST_CASE("data_registry: clear_history keeps only the active version", "[data_registry]") {
+  nd::RegistryStore store;
+  store.add_material(make_material("material:iron", 7874.0f));
+  store.finalize();
+  const nd::RegistryVersion first = store.version();
+
+  nd::RegistryStore staging;
+  staging.add_material(make_material("material:iron", 7874.0f));
+  staging.add_material(make_material("material:zinc", 7140.0f));
+  staging.finalize();
+  const nd::RegistryVersion second = store.replace(std::move(staging));
+  REQUIRE(store.history_size() == 2);
+
+  store.clear_history();
+  CHECK(store.history_size() == 1);
+  CHECK_FALSE(store.has_version(first));
+  CHECK(store.has_version(second));
+  CHECK(store.version() == second);
+  CHECK(store.view().find("material:iron") != nd::kInvalidDef);
+  CHECK(store.view().find("material:zinc") != nd::kInvalidDef);
 }

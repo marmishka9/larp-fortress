@@ -65,6 +65,14 @@ void PowerSystem::remove_inserter(EntityId inserter) {
   remove_binding(inserter);
 }
 
+void PowerSystem::set_time_of_day(float hours) noexcept {
+  impl_.set_time_of_day(hours);
+}
+
+void PowerSystem::set_generator_profile(EntityId generator, GeneratorProfile profile) {
+  impl_.set_generator_profile(generator, profile);
+}
+
 void PowerSystem::refresh_demand() {
   for (const Binding& binding : bindings_) {
     float demand_w = 0.0f;

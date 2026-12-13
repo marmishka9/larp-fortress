@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/sim/skills/skills.hpp — навыки и опыт жителя (M5-SKILLS-01).
+// src/sim/skills/skills.hpp — навыки и опыт жителя (M5-SKILLS-02).
 //
 // Зона: src/sim/skills/** (AGENTS.md §2). Контракты: include/contracts/core.hpp
 // (SkillId), include/contracts/data.hpp (SkillDef, Registry).
@@ -22,12 +22,29 @@
 //   * rust (спад/ржавчина) вычитает опыт, но не ниже 0; уровень
 //     пересчитывается и не может стать отрицательным.
 //
+// Рост за работу и обучение (M5-SKILLS-02):
+//   * practice() — опыт за единицы работы: amount = work_units * xp_per_unit.
+//     Одна игровая операция поднимает уровень не более чем на 1, поэтому
+//     большой заказ не «проскакивает» несколько уровней;
+//   * learn_from_mentor() — ученик получает опыт, только если наставник строго
+//     выше по этому навыку; темп растёт с разницей уровней. Наставник не
+//     меняется, его SkillSystem передаётся константной ссылкой;
+//   * advance_idle() — течение времени без практики: после kRustGraceHours
+//     каждый час теряется rust_xp_per_hour(level) опыта. Чем выше уровень,
+//     тем медленнее ржавчина. Любая практика/опыт сбрасывают счётчик простоя
+//     этого навыка, поэтому ржавеют только непрактикуемые навыки.
+//
+// Легендарный навык — уровень kLegendarySkillLevel (глобальный потолок 20).
+// Он даёт дополнительный бонус к скорости и качеству сверх линейного.
+//
 // Бонусы: множители скорости работы и качества результата растут линейно от
 // уровня. Они не меняют состояние, поэтому безопасны в горячем пути.
 //
 // Глобального изменяемого состояния нет: всё состояние — поля SkillSystem,
-// таблица ключей навыков — immutable constexpr. Класс не аллоцирует память,
-// поэтому 10k действий не дают утечек (проверяется в tests/sim/skills/**).
+// таблица ключей навыков — immutable constexpr. Время приходит снаружи через
+// advance_idle(), собственных часов и статиков у системы нет. Класс не
+// аллоцирует память, поэтому 10k действий не дают утечек (проверяется в
+// tests/sim/skills/**).
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -49,6 +66,25 @@ inline constexpr std::uint32_t kBaseSkillXp = 100;
 // Бонусы за один уровень. На 20 уровне: скорость +40%, качество +30%.
 inline constexpr float kSkillSpeedPerLevel = 0.02f;
 inline constexpr float kSkillQualityPerLevel = 0.015f;
+
+// Ржавчина: первые kRustGraceHours игровых часов без практики бесплатны, затем
+// каждый час теряется kRustXpPerHour / (1 + kRustLevelResistance * level)
+// опыта, то есть высокие уровни ржавеют медленнее.
+inline constexpr float kRustGraceHours = 24.0f;
+inline constexpr float kRustXpPerHour = 4.0f;
+inline constexpr float kRustLevelResistance = 0.05f;
+
+// Наставник: ученик получает kMentorXpPerHour опыта в час, умноженные на
+// (1 + kMentorBonusPerLevel * разница уровней). Наставник обязан быть строго
+// выше ученика, иначе обучения нет.
+inline constexpr float kMentorXpPerHour = 6.0f;
+inline constexpr float kMentorBonusPerLevel = 0.1f;
+
+// Легендарный навык — глобальный потолок уровня; сверх линейного бонуса он
+// добавляет фиксированные проценты к скорости и качеству.
+inline constexpr std::uint8_t kLegendarySkillLevel = 20;
+inline constexpr float kLegendarySpeedBonus = 0.10f;
+inline constexpr float kLegendaryQualityBonus = 0.05f;
 
 // Фиксированный набор навыков docs/SPEC.md §7.1. Значение — стабильный
 // логический id 1..38; Skill::Count — граница массива, а не навык.
@@ -116,6 +152,10 @@ std::string_view skill_key(Skill skill) noexcept;
 // зажимаются: level 0 -> 0, level >= max_level -> порог max_level.
 std::uint32_t xp_for_level(std::uint8_t level, std::uint8_t max_level = kMaxSkillLevel) noexcept;
 
+// Темп ржавчины (опыт/час) для уровня level: kRustXpPerHour /
+// (1 + kRustLevelResistance * level). Чистая функция, не меняет состояние.
+float rust_xp_per_hour(std::uint8_t level) noexcept;
+
 // Множители, которые система отдаёт работе/качеству.
 struct SkillBonus {
   float speed = 1.0f;   // множитель скорости работы, >= 1
@@ -137,12 +177,40 @@ public:
 
   // Добавляет опыт. Возвращает число полученных уровней (0, если amount == 0,
   // навык невалиден или уровень уже на потолке). Опыт насыщается на пороге
-  // max_level, переполнения uint32 нет.
+  // max_level, переполнения uint32 нет. В отличие от practice(), это «сырое»
+  // начисление (эффекты, сейв, отладка) и может поднять сразу несколько
+  // уровней. Опыт считается практикой и сбрасывает счётчик ржавчины.
   std::uint8_t gain_xp(Skill skill, std::uint32_t amount) noexcept;
+
+  // Опыт за работу: amount = work_units * xp_per_unit (дробная часть
+  // отбрасывается). Уровень растёт не более чем на 1 за вызов; возвращает
+  // полученные уровни (0 или 1). Работа засчитывается как практика и
+  // сбрасывает простой навыка даже при amount < 1.
+  std::uint8_t practice(Skill skill, float work_units, float xp_per_unit) noexcept;
+
+  // Обучение у наставника: опыт ученика по навыку skill. Обучение идёт, только
+  // если наставник строго выше ученика; темп —
+  // kMentorXpPerHour * (1 + kMentorBonusPerLevel * разница уровней).
+  // Уровень ученика растёт не более чем на 1 за вызов; наставник не меняется.
+  std::uint8_t learn_from_mentor(Skill skill, const SkillSystem& mentor, float hours) noexcept;
 
   // Спад/ржавчина: убирает floor(game_hours * xp_per_hour) опыта, но не ниже 0.
   // Возвращает число потерянных уровней. Отрицательные/NaN аргументы — no-op.
   std::uint8_t rust(Skill skill, float game_hours, float xp_per_hour) noexcept;
+
+  // Течение времени без практики для всех 38 навыков сразу. После
+  // kRustGraceHours простоя каждый час теряется rust_xp_per_hour(level) опыта;
+  // накопленный простой насыщается на grace, поэтому повторные вызовы не
+  // теряют больше положенного. Возвращает суммарное число потерянных уровней
+  // (насыщается на 255). Отрицательные/NaN часы — no-op.
+  std::uint8_t advance_idle(float game_hours) noexcept;
+
+  // Игровые часы без практики, накопленные навыком (0..kRustGraceHours после
+  // первого срабатывания ржавчины). Для тестов/отладки.
+  float idle_hours(Skill skill) const noexcept;
+
+  // Легендарный навык: уровень достиг kLegendarySkillLevel (глобальный потолок).
+  bool is_legendary(Skill skill) const noexcept;
 
   std::uint8_t level(Skill skill) const noexcept;
   std::uint32_t xp(Skill skill) const noexcept;
@@ -169,7 +237,13 @@ private:
   struct Track {
     std::uint32_t xp = 0;
     std::uint8_t level = 0;
+    float idle_hours = 0.0f; // часы без практики, насыщаются на kRustGraceHours
   };
+
+  // Начисляет опыт с необязательным ограничением «не более +1 уровня».
+  // Возвращает полученные уровни.
+  std::uint8_t grant_xp(Track& track, std::uint8_t max_level, std::uint32_t amount,
+                        bool one_level_limit) noexcept;
 
   void recompute(Track& track, std::uint8_t max_level) noexcept;
 

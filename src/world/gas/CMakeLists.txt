@@ -1,4 +1,4 @@
-# Цель world_gas (M9-GAS-01): газы, источники/стоки, вентиляция, hazard.
+# Цель world_gas (M9-GAS-02): газы, источники/стоки, вентиляция, утечки, hazard.
 #
 # Зона файла: src/world/gas/** (AGENTS.md §2). Родительский
 # src/world/CMakeLists.txt подключает подкаталог через neon_add_module_subdirs()
@@ -10,7 +10,7 @@
 # причина, что у world_fire, M9-FIRE-01). Символы World::at/mark_dirty
 # приходят в финальный линк из `world`; тест линкует `world_gas world`.
 #
-# Собирать: cmake --build build/tasks/M9-GAS-01 --target world_gas
+# Собирать: cmake --build build/tasks/M9-GAS-02 --target world_gas
 
 add_library(world_gas STATIC gas_system.cpp)
 

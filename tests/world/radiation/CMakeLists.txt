@@ -1,4 +1,4 @@
-# tests/world/radiation — тесты радиации и заражения (M9-RADIATION-01).
+# tests/world/radiation — тесты радиации, заражения и доз (M9-RADIATION-01/02).
 #
 # Зона: tests/world/radiation/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
@@ -9,10 +9,10 @@
 # (world агрегирует world_radiation, поэтому обе цели идут рядом; world_radiation
 # первой, чтобы её ссылки на World резолвились из libworld).
 #
-# Собирать: cmake --build build/tasks/M9-RADIATION-01 --target world_radiation_tests
-# Тест:     ctest --test-dir build/tasks/M9-RADIATION-01 -R world_radiation
+# Собирать: cmake --build build/tasks/M9-RADIATION-02 --target world_radiation_tests
+# Тест:     ctest --test-dir build/tasks/M9-RADIATION-02 -R radiation
 
-add_executable(world_radiation_tests test_radiation.cpp)
+add_executable(world_radiation_tests test_radiation.cpp test_radiation_dose.cpp)
 
 target_include_directories(
     world_radiation_tests

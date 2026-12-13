@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:dried_mushrooms",
+  "name_key": "item.dried_mushrooms",
+  "desc_key": "item.dried_mushrooms.desc",
+  "category": "food",
+  "mass_kg": 0.16,
+  "volume_l": 0.25,
+  "stack_max": 30,
+  "tags": ["tag:food", "tag:preserved", "tag:mushroom"],
+  "food": {
+    "calories_kcal": 400,
+    "water_ml": 20,
+    "spoilage_s": 7776000
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "item.count.one": "{count} предмет",
+  "item.count.few": "{count} предмета",
+  "item.count.many": "{count} предметов",
+  "item.count.other": "{count} предмета",
+  "item.gift.one": "{count} подарок для {name}",
+  "item.gift.few": "{count} подарка для {name}",
+  "item.gift.many": "{count} подарков для {name}",
+  "unit.base": "штук: {count}"
+}

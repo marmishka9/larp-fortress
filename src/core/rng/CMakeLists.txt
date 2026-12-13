@@ -1,4 +1,4 @@
-add_library(core_rng STATIC rng.cpp)
+add_library(core_rng STATIC rng.cpp rng_streams.cpp)
 
 target_include_directories(
     core_rng

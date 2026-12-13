@@ -17,6 +17,13 @@
 //   * `tr(key, args)` дополнительно подставляет `{name}` из переданных пар.
 //     Аргумент без пары остаётся в тексте как есть (`{name}`), лишние пары
 //     игнорируются.
+//   * Множественные формы (M2-LOC-02) — соглашение над ключами, без изменения
+//     API LocaleTable: вариант хранится как `key.one` / `key.few` / `key.many`
+//     / `key.other`. `trn(table, key, count)` выбирает форму по CLDR-правилам
+//     активной локали (ru: 1/21 -> one, 2..4/22 -> few, 5..20 -> many; en:
+//     1 -> one, иначе other), ищет её в активной локали, затем в fallback, затем
+//     берёт базовый `key`, затем возвращает сам `key`. `trn_text` — вариант без
+//     форматирования, `trn` дополнительно подставляет `{count}` (и args).
 //
 // Ошибки загрузки не бросаются исключениями: путь/код возвращаются в
 // `LoadResult::error`. Исключения возможны только от `std::bad_alloc` при
@@ -29,6 +36,7 @@
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <initializer_list>
 #include <map>
@@ -49,6 +57,22 @@ struct LocaleArg {
   std::string_view name;
   std::string_view value;
 };
+
+// CLDR-категории множественного числа для целых count. Для русского это
+// one/few/many, для английского one/other; дробные формы не используются.
+enum class PluralCategory : std::uint8_t {
+  One = 0,
+  Few = 1,
+  Many = 2,
+  Other = 3,
+};
+
+// Категория для целого `count` в локали `locale` (по первичному коду; сейчас
+// распознаётся "ru", всё остальное считается английским). Чистая функция.
+PluralCategory plural_category(std::string_view locale, std::uint64_t count) noexcept;
+
+// Суффикс ключа варианта: "one" / "few" / "many" / "other".
+std::string_view plural_suffix(PluralCategory category) noexcept;
 
 class LocaleTable {
 public:
@@ -122,5 +146,22 @@ private:
   Locales locales_;
   std::string active_{kFallbackLocale};
 };
+
+// --- Множественные формы (M2-LOC-02) -------------------------------------
+//
+// Свободные функции, а не методы LocaleTable: API класса из M2-LOC-01 не
+// меняется, новые вызовы аддитивны. `key` — базовый ключ без суффикса формы.
+
+// Выбирает текст формы для `count` без форматирования. Возвращает view на текст
+// в таблице либо на сам `key`, если ни формы, ни базового ключа нет.
+std::string_view trn_text(const LocaleTable& table, std::string_view key, std::uint64_t count);
+
+// Как `trn_text`, но форматирует результат: `{count}` подставляется числом,
+// явный аргумент `count` в `args` имеет приоритет; прочие args подставляются
+// как в `LocaleTable::format`. Возвращает собственную строку.
+std::string trn(const LocaleTable& table, std::string_view key, std::uint64_t count,
+                std::span<const LocaleArg> args = {});
+std::string trn(const LocaleTable& table, std::string_view key, std::uint64_t count,
+                std::initializer_list<LocaleArg> args);
 
 } // namespace nd

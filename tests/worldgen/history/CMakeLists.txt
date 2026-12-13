@@ -1,4 +1,4 @@
-# tests/worldgen/history — тесты задачи M8-HIST-01
+# tests/worldgen/history — тесты задач M8-HIST-01 и M8-HISTORY-03
 # (зона tests/worldgen/history/**).
 #
 # Две цели:
@@ -9,7 +9,7 @@
 # Фреймворк выбирается как в tests/CMakeLists.txt: Catch2 при наличии, иначе
 # встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(worldgen_history_tests test_history.cpp)
+add_executable(worldgen_history_tests test_history.cpp test_history_names.cpp)
 
 target_include_directories(
     worldgen_history_tests

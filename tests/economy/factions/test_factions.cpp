@@ -1,4 +1,4 @@
-// tests/economy/factions/test_factions.cpp — тесты задачи M8-FACTIONS-01.
+// tests/economy/factions/test_factions.cpp — тесты задачи M8-FACTIONS-02.
 //
 // Зона: tests/economy/factions/** (AGENTS.md §2).
 //
@@ -8,15 +8,21 @@
 //   * беженцы и мирная миграция порождают события, население не теряется в 0;
 //   * репутация игрока влияет на решения (союз/мир принимаются только при
 //     достаточной репутации; ежедневный тик мирится при высокой репутации);
-//   * детерминизм по seed (одинаковый seed — одинаковый digest);
-//   * 20 фракций × 365 дней укладываются в бюджет (5 мс/день Release,
-//     10 мс/день Debug — docs/PERFORMANCE.md §2 «Мир и фракции»);
+//   * M8-FACTIONS-02: союз/война меняют trade_factor (и дневной доход),
+//     репутация открывает/закрывает торговлю игрока;
+//   * M8-FACTIONS-02: вражда (без войны) порождает рейды, союз их исключает,
+//     война повышает шанс налёта на игрока;
+//   * детерминизм по seed/дню: одинаковый seed — одинаковый digest и
+//     одинаковая последовательность событий/рейдов;
+//   * 20 фракций × 365 дней укладываются в бюджет (0,5 мс/день Release,
+//     1 мс/день Debug — docs/PERFORMANCE.md §2 «Мир и фракции» и acceptance);
 //   * RAII: копирование/уничтожение систем без утечек (ловит ASan-сборка).
 
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "factions.hpp"
@@ -115,6 +121,22 @@ std::uint64_t run_digest(std::uint64_t seed, int days) {
     system.update_daily();
   }
   return system.digest();
+}
+
+// Прирост богатства фракции 1 за один день: союз с фракцией 2 против
+// нейтралитета с тем же отношением. Всё остальное одинаково (тот же seed,
+// те же дефы), поэтому разница — вклад trade_factor.
+float daily_wealth_delta(bool allied) {
+  FactionSystem system(31);
+  const std::vector<FactionDef> defs = {make_traders(1), make_traders(2)};
+  add_all(system, defs);
+  system.set_attitude(1, 2, 0);
+  if (allied) {
+    REQUIRE(system.form_alliance(1, 2));
+  }
+  const float before = system.state(1)->wealth;
+  system.update_daily();
+  return system.state(1)->wealth - before;
 }
 
 } // namespace
@@ -276,6 +298,156 @@ TEST_CASE("economy_factions: deterministic by seed", "[economy_factions]") {
   REQUIRE(run_digest(42, 365) != run_digest(43, 365));
 }
 
+TEST_CASE("economy_factions: alliance raises trade, war blocks it", "[economy_factions]") {
+  FactionSystem system(29);
+  add_all(system, {make_traders(1), make_traders(2), make_militia(3)});
+
+  // Нейтралитет: множитель в [0, 1] и растёт с отношением.
+  system.set_attitude(1, 2, 0);
+  const float neutral = system.trade_factor(1, 2);
+  REQUIRE(neutral > 0.0f);
+  REQUIRE(neutral <= 1.0f);
+  system.set_attitude(1, 2, 40);
+  REQUIRE(system.trade_factor(1, 2) > neutral);
+
+  // Союз: торговля выгоднее нейтралитета.
+  REQUIRE(system.form_alliance(1, 2));
+  const float allied = system.trade_factor(1, 2);
+  REQUIRE(allied > 1.0f);
+  REQUIRE(system.allied(1, 2));
+  REQUIRE(system.trade_factor(2, 1) == allied); // симметрично
+
+  // Война полностью запрещает торговлю.
+  REQUIRE(system.declare_war(1, 3));
+  REQUIRE(system.trade_factor(1, 3) == 0.0f);
+  REQUIRE(system.trade_factor(3, 1) == 0.0f);
+
+  // И это видно в экономике: союзный день богаче нейтрального.
+  REQUIRE(daily_wealth_delta(true) > daily_wealth_delta(false));
+}
+
+TEST_CASE("economy_factions: hostility drives raids, alliance prevents them",
+          "[economy_factions]") {
+  // Вражда без войны: агрессия ниже kWarAggression, отношение -100.
+  FactionSystem hostile(37);
+  const std::vector<FactionDef> hostile_defs = {
+      make_faction(1, 0.49f, 0.0f, 120, mask(FactionResponsibility::Leadership)),
+      make_faction(2, 0.49f, 0.0f, 120, mask(FactionResponsibility::Leadership))};
+  add_all(hostile, hostile_defs);
+  hostile.set_attitude(1, 2, -100);
+  REQUIRE(hostile.raid_chance(1, 2) > 0.0f);
+  REQUIRE_FALSE(hostile.at_war(1, 2));
+
+  int faction_raids = 0;
+  for (int day = 0; day < 60; ++day) {
+    hostile.update_daily();
+    for (const auto& event : hostile.events()) {
+      if (event.kind == FactionEventKind::Raid && event.b != 0) {
+        ++faction_raids;
+      }
+    }
+  }
+  REQUIRE(faction_raids >= 1);
+  REQUIRE_FALSE(hostile.at_war(1, 2)); // вражда сама войну не объявляет
+  REQUIRE(hostile.state(1)->population > 0);
+  REQUIRE(hostile.state(2)->population > 0);
+
+  // Союзники не рейдят друг друга.
+  FactionSystem allied(37);
+  add_all(allied, {make_traders(1), make_traders(2)});
+  REQUIRE(allied.form_alliance(1, 2));
+  REQUIRE(allied.raid_chance(1, 2) == 0.0f);
+  REQUIRE(allied.raid_chance(2, 1) == 0.0f);
+
+  int allied_raids = 0;
+  for (int day = 0; day < 60; ++day) {
+    allied.update_daily();
+    for (const auto& event : allied.events()) {
+      if (event.kind == FactionEventKind::Raid) {
+        ++allied_raids;
+      }
+    }
+  }
+  REQUIRE(allied_raids == 0);
+  REQUIRE(allied.allied(1, 2));
+}
+
+TEST_CASE("economy_factions: reputation gates player trade and raids", "[economy_factions]") {
+  FactionSystem system(43);
+  add_all(system, {make_traders(1)});
+
+  // Нейтральная репутация: торговля частичная, рейдов нет.
+  REQUIRE(system.player_trade_factor(1) > 0.0f);
+  REQUIRE(system.player_trade_factor(1) < 1.0f);
+  REQUIRE(system.player_raid_chance(1) == 0.0f);
+
+  // Враждебная репутация: торговля закрыта, рейды открыты.
+  system.adjust_reputation(1, -100);
+  REQUIRE(system.player_trade_factor(1) == 0.0f);
+  REQUIRE(system.player_raid_chance(1) > 0.0f);
+
+  // Дружественная репутация: торговля почти полная.
+  system.adjust_reputation(1, 200);
+  REQUIRE(system.player_trade_factor(1) > 0.9f);
+
+  // Союз: торговля выгоднее единицы, рейдов нет.
+  REQUIRE(system.diplo_action(1, FactionAction::ProposeAlliance).ok);
+  REQUIRE(system.player_allied(1));
+  REQUIRE(system.player_trade_factor(1) > 1.0f);
+  REQUIRE(system.player_raid_chance(1) == 0.0f);
+
+  // Война: торговля 0, шанс налёта на караваны игрока положительный.
+  REQUIRE(system.diplo_action(1, FactionAction::DeclareWar).ok);
+  REQUIRE(system.player_trade_factor(1) == 0.0f);
+  REQUIRE(system.player_raid_chance(1) > 0.0f);
+}
+
+TEST_CASE("economy_factions: allied faction war changes player reputation", "[economy_factions]") {
+  FactionSystem system(47);
+  add_all(system, {make_militia(1), make_traders(2)});
+
+  system.adjust_reputation(2, 100);
+  REQUIRE(system.diplo_action(2, FactionAction::ProposeAlliance).ok);
+  REQUIRE(system.player_allied(2));
+
+  const std::int32_t before = system.reputation(1);
+  REQUIRE(system.declare_war(1, 2));
+  REQUIRE(system.at_war(2, 1));
+  REQUIRE(system.reputation(1) == before - 10); // союзник втянул игрока в войну
+
+  REQUIRE(system.make_peace(1, 2));
+  REQUIRE(system.reputation(1) == before - 10 + 5);
+}
+
+TEST_CASE("economy_factions: raids are deterministic by seed and day", "[economy_factions]") {
+  const auto run = [](std::uint64_t seed) {
+    FactionSystem system(seed);
+    const std::vector<FactionDef> defs = {
+        make_faction(1, 0.49f, 0.0f, 120, mask(FactionResponsibility::Leadership)),
+        make_faction(2, 0.49f, 0.0f, 120, mask(FactionResponsibility::Leadership)),
+        make_faction(3, 0.2f, 0.5f, 90, mask(FactionResponsibility::Leadership))};
+    add_all(system, defs);
+    system.set_attitude(1, 2, -100);
+    int raids = 0;
+    for (int day = 0; day < 120; ++day) {
+      system.update_daily();
+      for (const auto& event : system.events()) {
+        if (event.kind == FactionEventKind::Raid) {
+          ++raids;
+        }
+      }
+    }
+    return std::pair<std::uint64_t, int>{system.digest(), raids};
+  };
+
+  const auto first = run(55);
+  const auto second = run(55);
+  REQUIRE(first.first == second.first);
+  REQUIRE(first.second == second.second);
+  REQUIRE(first.second >= 1);
+  REQUIRE(run(56).first != first.first);
+}
+
 TEST_CASE("economy_factions: 20 factions x 365 days within budget", "[economy_factions]") {
   std::vector<FactionDef> defs;
   defs.reserve(20);
@@ -304,9 +476,9 @@ TEST_CASE("economy_factions: 20 factions x 365 days within budget", "[economy_fa
   const double per_day_ms = total_ms / static_cast<double>(kDays);
 
 #if defined(NDEBUG)
-  constexpr double kBudgetMs = 5.0;
+  constexpr double kBudgetMs = 0.5; // docs/PERFORMANCE.md §2 «Мир и фракции»
 #else
-  constexpr double kBudgetMs = 10.0; // Debug-запас (acceptance: Debug 10 мс)
+  constexpr double kBudgetMs = 1.0; // acceptance M8-FACTIONS-02: 20 фракций < 1 мс
 #endif
 
   std::printf("economy_factions: 20 factions x 365 days = %.3f ms total, %.5f ms/day "

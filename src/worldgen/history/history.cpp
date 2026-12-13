@@ -5,7 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace nd {
 namespace {
@@ -41,6 +44,80 @@ struct SplitMix64 {
     return static_cast<std::uint32_t>(next_u64() % static_cast<std::uint64_t>(bound));
   }
 };
+
+// --- процедурные имена (M8-HISTORY-03) -------------------------------------
+// Слоги/слова — генератор, а не контент: имя зависит только от seed-потока.
+// Общий used-набор гарантирует уникальность фракций, поселений и династий в
+// рамках одной истории; числовой суффикс — детерминированный fallback.
+
+constexpr const char* kNameFirst[] = {
+    "Kae", "Tor", "Vel", "Mor", "Sel", "Dra", "Ith", "Nyx", "Rae", "Vol", "Ser",  "Ash",
+    "Bel", "Cor", "Dun", "Fen", "Gal", "Hor", "Isk", "Jor", "Kel", "Lyr", "Mael", "Orin",
+};
+
+constexpr const char* kNameMiddle[] = {
+    "dra",  "ven",  "mor", "thal", "ric", "wyn", "nar",  "sael",
+    "grim", "loth", "var", "ken",  "mir", "dus", "thel", "rian",
+};
+
+constexpr const char* kNameLast[] = {
+    "Vorn", "Thal", "Dun",  "Mire",  "Karr", "Sael", "Rook", "Vale", "Grim",
+    "Ash",  "Nyx",  "Holt", "Brand", "Cor",  "Fen",  "Wren", "Sten", "Orl",
+};
+
+constexpr const char* kSettlementNoun[] = {
+    "Hold",  "Reach", "Deep",   "Gate",     "Haven", "Keep",  "Ford", "Rest",
+    "Watch", "Spire", "Hollow", "Crossing", "Falls", "Cairn", "Moor", "Bastion",
+};
+
+constexpr const char* kDynastyTitle[] = {
+    "Dynasty",
+    "Line",
+    "House",
+};
+
+enum class NameKind : std::uint8_t { Faction, Settlement, Dynasty };
+
+template <typename T, std::size_t N> constexpr std::uint32_t table_size(const T (&)[N]) {
+  return static_cast<std::uint32_t>(N);
+}
+
+bool name_used(const std::vector<std::string>& used, const std::string& name) {
+  return std::find(used.begin(), used.end(), name) != used.end();
+}
+
+std::string make_unique_name(SplitMix64& rng, std::vector<std::string>& used, NameKind kind) {
+  std::string base;
+  switch (kind) {
+  case NameKind::Faction:
+    base += kNameFirst[rng.below(table_size(kNameFirst))];
+    base += kNameMiddle[rng.below(table_size(kNameMiddle))];
+    base += ' ';
+    base += kNameLast[rng.below(table_size(kNameLast))];
+    break;
+  case NameKind::Settlement:
+    base += kNameLast[rng.below(table_size(kNameLast))];
+    base += ' ';
+    base += kSettlementNoun[rng.below(table_size(kSettlementNoun))];
+    break;
+  case NameKind::Dynasty:
+    base += kNameLast[rng.below(table_size(kNameLast))];
+    base += ' ';
+    base += kDynastyTitle[rng.below(table_size(kDynastyTitle))];
+    break;
+  }
+
+  std::string name = base;
+  std::uint32_t suffix = 1u;
+  while (name_used(used, name)) {
+    ++suffix;
+    name = base;
+    name += ' ';
+    name += std::to_string(suffix);
+  }
+  used.push_back(name);
+  return name;
+}
 
 std::int32_t cell_x(std::uint32_t cell, std::int32_t width) {
   return static_cast<std::int32_t>(cell % static_cast<std::uint32_t>(width));
@@ -114,6 +191,19 @@ bool events_before(const HistoryEvent& a, const HistoryEvent& b) {
   return a.payload < b.payload;
 }
 
+bool wars_before(const HistoryWar& a, const HistoryWar& b) {
+  if (a.start_year != b.start_year) {
+    return a.start_year < b.start_year;
+  }
+  if (a.attacker != b.attacker) {
+    return a.attacker < b.attacker;
+  }
+  if (a.defender != b.defender) {
+    return a.defender < b.defender;
+  }
+  return a.end_year < b.end_year;
+}
+
 } // namespace
 
 HistoryGenerator::HistoryGenerator(HistoryConfig config) : config_(config) {
@@ -164,6 +254,11 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
   // переиспользования фракций) дал бы другой массив событий.
   SplitMix64 seat_rng(derive_seed(seed, 0x4A15C0DEull));
   SplitMix64 event_rng(derive_seed(seed, 0xE7E17000ull));
+  // Отдельные потоки M8-HISTORY-03: имена и детали войн не сдвигают
+  // последовательность kind 1..5 (совместимость старых событий).
+  SplitMix64 name_rng(derive_seed(seed, 0x4E414D45ull));
+  SplitMix64 war_rng(derive_seed(seed, 0x57415244ull));
+  std::vector<std::string> used_names;
 
   // --- фракции: переиспользуем существующие id или генерируем новые -------
   bool reuse_factions = false;
@@ -266,12 +361,14 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
 
   const std::uint32_t faction_count = static_cast<std::uint32_t>(faction_ids.size());
   result.factions.resize(faction_count);
+  result.faction_names.resize(faction_count);
   std::vector<std::int32_t> id_to_index(65536, -1);
   for (std::uint32_t index = 0; index < faction_count; ++index) {
     HistoryFaction& faction = result.factions[index];
     faction.id = faction_ids[index];
     faction.seat = seats[index];
     id_to_index[faction.id] = static_cast<std::int32_t>(index);
+    result.faction_names[index] = make_unique_name(name_rng, used_names, NameKind::Faction);
   }
 
   // --- поселения: лучшая клетка региона + минимальная дистанция ----------
@@ -410,6 +507,7 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
   // --- поселения: население и год основания ------------------------------
   const std::uint32_t settlement_count = static_cast<std::uint32_t>(accepted.size());
   result.settlements.resize(settlement_count);
+  result.settlement_names.resize(settlement_count);
   const std::uint32_t initial_count = std::max<std::uint32_t>(1u, settlement_count / 3u);
   for (std::uint32_t index = 0; index < settlement_count; ++index) {
     const std::uint32_t cell_index_value = accepted[index];
@@ -423,6 +521,7 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
     population += static_cast<std::uint64_t>(event_rng.below(120u));
     settlement.population = population;
     settlement.founded_year = index < initial_count ? 0u : event_rng.below(years);
+    result.settlement_names[index] = make_unique_name(name_rng, used_names, NameKind::Settlement);
   }
 
   // Основание поселений: события. Учёт населения/поселений по фракциям — в
@@ -432,6 +531,34 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
         std::min<std::uint64_t>(settlement.population, std::numeric_limits<std::uint32_t>::max()));
     result.events.push_back(make_event(settlement.founded_year, kHistoryEventSettlementFounded,
                                        settlement.owner, 0, settlement.site, payload));
+  }
+
+  // --- династии: по одной на фракцию с поселением ------------------------
+  // Престол — самое раннее поселение фракции (founded_year, затем site).
+  // Событие kHistoryEventDynastyFounded связывает династию с поселением.
+  for (const HistoryFaction& faction : result.factions) {
+    const HistorySettlement* seat = nullptr;
+    for (const HistorySettlement& settlement : result.settlements) {
+      if (settlement.owner != faction.id) {
+        continue;
+      }
+      if (seat == nullptr || settlement.founded_year < seat->founded_year ||
+          (settlement.founded_year == seat->founded_year && settlement.site < seat->site)) {
+        seat = &settlement;
+      }
+    }
+    if (seat == nullptr) {
+      continue;
+    }
+    HistoryDynasty dynasty;
+    dynasty.id = static_cast<std::uint32_t>(result.dynasties.size()) + 1u;
+    dynasty.name = make_unique_name(name_rng, used_names, NameKind::Dynasty);
+    dynasty.faction = faction.id;
+    dynasty.seat_site = seat->site;
+    dynasty.founded_year = seat->founded_year;
+    result.events.push_back(make_event(dynasty.founded_year, kHistoryEventDynastyFounded,
+                                       dynasty.faction, 0, dynasty.seat_site, dynasty.id));
+    result.dynasties.push_back(std::move(dynasty));
   }
 
   // --- инциденты: эпидемии/миграции/войны --------------------------------
@@ -463,8 +590,8 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
                                        static_cast<std::uint32_t>(movers)));
   };
 
-  const auto apply_war = [&result, &event_rng, years](std::uint32_t start_year, FactionId attacker,
-                                                      FactionId defender) {
+  const auto apply_war = [&result, &event_rng, &war_rng,
+                          years](std::uint32_t start_year, FactionId attacker, FactionId defender) {
     if (start_year + 1u >= years) {
       return;
     }
@@ -476,17 +603,54 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
     if (end_year <= start_year) {
       return;
     }
-    // Число поселений агрессора, основанных к году начала войны (<= года).
+    // Число поселений сторон, основанных к году начала войны (<= года).
     std::uint32_t attacker_settlements = 0u;
+    std::uint32_t defender_settlements = 0u;
     for (const HistorySettlement& settlement : result.settlements) {
-      if (settlement.owner == attacker && settlement.founded_year <= start_year) {
+      if (settlement.founded_year > start_year) {
+        continue;
+      }
+      if (settlement.owner == attacker) {
         ++attacker_settlements;
+      } else if (settlement.owner == defender) {
+        ++defender_settlements;
       }
     }
+
+    // Детали (отдельный поток war_rng): причина и итог. Старые события
+    // WarStart/WarEnd сохраняют прежний payload.
+    const WarCause cause =
+        static_cast<WarCause>(war_rng.below(static_cast<std::uint32_t>(WarCause::Count)));
+    const std::uint32_t attacker_power = attacker_settlements * 10u + war_rng.below(25u);
+    const std::uint32_t defender_power = defender_settlements * 12u + war_rng.below(25u) + 4u;
+    WarOutcome outcome = WarOutcome::Stalemate;
+    if (attacker_power > defender_power + 8u) {
+      outcome = WarOutcome::AttackerVictory;
+    } else if (defender_power > attacker_power + 8u) {
+      outcome = WarOutcome::DefenderVictory;
+    } else if (war_rng.below(2u) == 0u) {
+      outcome = WarOutcome::Ceasefire;
+    }
+
     result.events.push_back(
         make_event(start_year, kHistoryEventWarStart, attacker, defender, 0, attacker_settlements));
+    result.events.push_back(make_event(start_year, kHistoryEventWarCause, attacker, defender, 0,
+                                       static_cast<std::uint32_t>(cause)));
     result.events.push_back(
         make_event(end_year, kHistoryEventWarEnd, attacker, defender, 0, end_year - start_year));
+    result.events.push_back(make_event(end_year, kHistoryEventWarOutcome, attacker, defender, 0,
+                                       static_cast<std::uint32_t>(outcome)));
+
+    HistoryWar war;
+    war.attacker = attacker;
+    war.defender = defender;
+    war.start_year = start_year;
+    war.end_year = end_year;
+    war.cause = cause;
+    war.outcome = outcome;
+    war.attacker_settlements = attacker_settlements;
+    war.duration_years = end_year - start_year;
+    result.wars.push_back(war);
   };
 
   // Гарантированное ядро: по одному событию каждого типа (параметры из seed,
@@ -541,6 +705,7 @@ HistoryResult HistoryGenerator::generate(WorldMap& map) const {
 
   // --- сортировка и согласованная статистика -----------------------------
   std::sort(result.events.begin(), result.events.end(), events_before);
+  std::sort(result.wars.begin(), result.wars.end(), wars_before);
 
   for (HistoryFaction& faction : result.factions) {
     faction.population = 0u;
@@ -587,12 +752,43 @@ std::vector<HistoryEvent> HistoryResult::events_at_site(std::uint32_t site) cons
     }
     // site == 0 — sentinel для событий без конкретного места (войны). Запрос по
     // сайту 0 их не возвращает; реальные события в клетке 0 остаются.
-    if (site == 0u && (event.kind == kHistoryEventWarStart || event.kind == kHistoryEventWarEnd)) {
+    if (site == 0u &&
+        (event.kind == kHistoryEventWarStart || event.kind == kHistoryEventWarEnd ||
+         event.kind == kHistoryEventWarCause || event.kind == kHistoryEventWarOutcome)) {
       continue;
     }
     selected.push_back(event);
   }
   return selected;
+}
+
+std::string_view HistoryResult::faction_name(FactionId id) const {
+  const std::size_t count = std::min(factions.size(), faction_names.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    if (factions[index].id == id) {
+      return faction_names[index];
+    }
+  }
+  return {};
+}
+
+std::string_view HistoryResult::settlement_name(std::uint32_t site) const {
+  const std::size_t count = std::min(settlements.size(), settlement_names.size());
+  for (std::size_t index = 0; index < count; ++index) {
+    if (settlements[index].site == site) {
+      return settlement_names[index];
+    }
+  }
+  return {};
+}
+
+const HistoryDynasty* HistoryResult::dynasty_of(FactionId id) const {
+  for (const HistoryDynasty& dynasty : dynasties) {
+    if (dynasty.faction == id) {
+      return &dynasty;
+    }
+  }
+  return nullptr;
 }
 
 HistoryStats tally_history_events(const std::vector<HistoryEvent>& events) {
@@ -615,6 +811,15 @@ HistoryStats tally_history_events(const std::vector<HistoryEvent>& events) {
     case kHistoryEventMigration:
       ++stats.migrations;
       break;
+    case kHistoryEventDynastyFounded:
+      ++stats.dynasties_founded;
+      break;
+    case kHistoryEventWarCause:
+      ++stats.war_causes;
+      break;
+    case kHistoryEventWarOutcome:
+      ++stats.war_outcomes;
+      break;
     default:
       break;
     }
@@ -634,7 +839,49 @@ const char* history_event_kind_name(std::uint16_t kind) noexcept {
     return "plague";
   case kHistoryEventMigration:
     return "migration";
+  case kHistoryEventDynastyFounded:
+    return "dynasty_founded";
+  case kHistoryEventWarCause:
+    return "war_cause";
+  case kHistoryEventWarOutcome:
+    return "war_outcome";
   default:
+    break;
+  }
+  return "unknown";
+}
+
+const char* war_cause_name(WarCause cause) noexcept {
+  switch (cause) {
+  case WarCause::Border:
+    return "border";
+  case WarCause::Trade:
+    return "trade";
+  case WarCause::Succession:
+    return "succession";
+  case WarCause::Faith:
+    return "faith";
+  case WarCause::Resources:
+    return "resources";
+  case WarCause::Revenge:
+    return "revenge";
+  case WarCause::Count:
+    break;
+  }
+  return "unknown";
+}
+
+const char* war_outcome_name(WarOutcome outcome) noexcept {
+  switch (outcome) {
+  case WarOutcome::AttackerVictory:
+    return "attacker_victory";
+  case WarOutcome::DefenderVictory:
+    return "defender_victory";
+  case WarOutcome::Stalemate:
+    return "stalemate";
+  case WarOutcome::Ceasefire:
+    return "ceasefire";
+  case WarOutcome::Count:
     break;
   }
   return "unknown";

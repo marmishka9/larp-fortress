@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/combat/squad/squad.hpp — отряды и приказы (M7-SQUAD-01).
+// src/combat/squad/squad.hpp — отряды и приказы (M7-SQUAD-01, M7-SQUAD-02).
 //
 // Зона: src/combat/squad/** (AGENTS.md §2). Контракт: include/contracts/combat.hpp
 // (SquadOrder/Squad) и include/contracts/world.hpp (Vec3i).
@@ -9,12 +9,20 @@
 // Назначение (docs/SPEC.md §12.5):
 //   * отряды 1..10 человек, роли и построения;
 //   * приказы move/hold/guard/attack/focus fire/retreat/cover + escort/patrol;
+//   * построения поворачиваются по направлению (SquadFacing): строй занимает
+//     слоты вокруг якоря с учётом ориентации;
+//   * attack/focus fire ведут отряд к позиции выбранной цели (move/retreat —
+//     к точке приказа), hold/guard стоят на месте;
 //   * патруль и тревога;
 //   * мораль и слаженность: потери, ранения и разброс снижают, строй и тревога
-//     восстанавливают;
+//     восстанавливают; каждая следующая потеря бьёт по морали сильнее;
 //   * выдача целей (EntityId) и позиций (Vec3i) каждому живому члену;
 //   * без рендера и без глобального состояния: всё живёт в SquadSystem,
 //     tick() вызывается 20 Гц (один базовый тик).
+//
+// Детерминизм: выбор врага не зависит от порядка set_enemies — при равной
+// дистанции побеждает меньший EntityId; построения и Scatter хешируются только
+// от EntityId/индекса; tick() не читает время и не аллоцирует.
 //
 // SquadSystem не двигает членов сам: движение остаётся за системами движения.
 // Он только публикует цель перемещения (`SquadMember::target_pos`), цель боя
@@ -55,6 +63,9 @@ inline constexpr std::uint8_t kSquadCasualtyMoraleLoss = 25;
 inline constexpr std::uint8_t kSquadCasualtyCohesionLoss = 15;
 inline constexpr std::uint8_t kSquadWoundMoraleLoss = 5; // на единицу severity
 inline constexpr std::uint8_t kSquadWoundCohesionLoss = 2;
+// Каждая следующая потеря давит на мораль сильнее: 25, 28, 31, ... Пока
+// отряд мал, потери заметнее; коэффициент мал, чтобы ряд не «схлопывался».
+inline constexpr std::uint8_t kSquadLossMoraleBias = 3;
 
 // Дальность обнаружения целей (тайлы, евклидово расстояние).
 inline constexpr std::int32_t kSquadEngagementRange = 64;
@@ -87,6 +98,23 @@ enum class SquadFormation : std::uint8_t {
   Scatter = 4,
   Count = 5,
 };
+
+// Ориентация строя: куда смотрит «перед» отряда (локальная +x). Построения
+// поворачиваются на 90°, чтобы Line/Column/Wedge/File смотрели в нужную
+// сторону, не меняя геометрию. East — значение по умолчанию, поэтому старые
+// тесты и сохранения (без поля facing) ведут себя как раньше.
+enum class SquadFacing : std::uint8_t {
+  East = 0,
+  South = 1,
+  West = 2,
+  North = 3,
+  Count = 4,
+};
+
+constexpr bool valid_facing(SquadFacing facing) noexcept {
+  return facing == SquadFacing::East || facing == SquadFacing::South ||
+         facing == SquadFacing::West || facing == SquadFacing::North;
+}
 
 // Расширение контрактного SquadOrder: escort и patrol не входят в замороженный
 // enum, но нужны по §12.5. Для контрактного `Squad::order` они отображаются в
@@ -163,6 +191,11 @@ constexpr bool command_wants_targets(SquadCommand command) noexcept {
   return false;
 }
 
+// Приказы, для которых цель перемещения — позиция врага, а не точка приказа.
+constexpr bool command_advances_to_target(SquadCommand command) noexcept {
+  return command == SquadCommand::Attack || command == SquadCommand::FocusFire;
+}
+
 constexpr bool tile_equal(Vec3i a, Vec3i b) noexcept {
   return a.x == b.x && a.y == b.y && a.z == b.z;
 }
@@ -194,6 +227,7 @@ struct SquadState {
   EntityId focus_target = kNoEntity;
   EntityId escort_target = kNoEntity;
   SquadFormation formation = SquadFormation::Line;
+  SquadFacing facing = SquadFacing::East;
 
   std::uint8_t morale = kSquadMoraleMax;
   std::uint8_t cohesion = kSquadInitialCohesion;
@@ -237,6 +271,8 @@ public:
   bool set_order(SquadId id, SquadOrder order, Vec3i pos) noexcept;
   bool set_command(SquadId id, SquadCommand command, Vec3i pos) noexcept;
   bool set_formation(SquadId id, SquadFormation formation) noexcept;
+  // Поворот строя. Count — недопустимое значение (возвращает false).
+  bool set_facing(SquadId id, SquadFacing facing) noexcept;
 
   // Назначить цель сосредоточенного огня. Включает приказ FocusFire.
   bool set_focus_target(SquadId id, EntityId target) noexcept;
@@ -266,6 +302,13 @@ public:
   SquadId find_member(EntityId entity) const noexcept;
   std::uint8_t morale(SquadId id) const noexcept;
   std::uint8_t cohesion(SquadId id) const noexcept;
+  // Сколько членов ещё живо (0 для неактивного отряда).
+  std::uint8_t alive_count(SquadId id) const noexcept;
+  // Доля живых 0..100 (0 для пустого/неактивного отряда). Удобно для UI,
+  // save и проверки «мораль падает от потерь».
+  std::uint8_t strength_ratio(SquadId id) const noexcept;
+  // Отряд полностью потерян (был хотя бы один член, все мертвы).
+  bool wiped(SquadId id) const noexcept;
   bool routed(SquadId id) const noexcept;
   Tick tick_count() const noexcept {
     return tick_;
@@ -281,7 +324,11 @@ private:
 
   Vec3i squad_anchor(const SquadState& state) const noexcept;
   Vec3i formation_slot(const SquadState& state, std::size_t index, Vec3i anchor) const noexcept;
+  Vec3i rotate_slot(SquadFacing facing, int dx, int dy, Vec3i anchor) const noexcept;
+  Vec3i attack_goal(const SquadState& state, const SquadMember& member, std::size_t index,
+                    Vec3i fallback) const noexcept;
   EntityId nearest_enemy(Vec3i from) const noexcept;
+  bool enemy_position(EntityId id, Vec3i& out) const noexcept;
   bool tracked_position(EntityId id, Vec3i& out) const noexcept;
 
   void refresh_targets(SquadState& state) noexcept;

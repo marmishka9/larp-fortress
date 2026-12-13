@@ -1,4 +1,4 @@
-# Цель субмодуля «combat_threat» (M7-THREAT-01): угрозы и рейды.
+# Цель субмодуля «combat_threat» (M7-THREAT-02): угрозы и рейды.
 #
 # Зона файлов: src/combat/threat/** (AGENTS.md §2). src/combat/CMakeLists.txt
 # подключает этот файл автоматически (neon_add_module_subdirs) и линкует
@@ -6,8 +6,8 @@
 # трогая src/combat/combat.cpp и соседние подзоны.
 #
 # Собирать:
-#   bash scripts/configure-task.sh M7-THREAT-01
-#   cmake --build build/tasks/M7-THREAT-01 --target combat_threat
+#   bash scripts/configure-task.sh M7-THREAT-02
+#   cmake --build build/tasks/M7-THREAT-02 --target combat_threat
 #
 # Зависимости (по заданию):
 #   * combat — контрактные типы боя (волны стыкуются с отрядами/снарядами);

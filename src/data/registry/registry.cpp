@@ -202,93 +202,202 @@ template <typename Def>
 
 } // namespace data_registry_detail
 
-RegistryStore::RegistryStore() : impl_(std::make_unique<Registry::Impl>()) {}
+RegistryStore::RegistryStore() = default;
 
 RegistryStore::~RegistryStore() = default;
 
 RegistryStore::RegistryStore(RegistryStore&&) noexcept = default;
-RegistryStore& RegistryStore::operator=(RegistryStore&&) noexcept = default;
+
+RegistryStore& RegistryStore::operator=(RegistryStore&& other) noexcept {
+  if (this == &other) {
+    return *this;
+  }
+
+  // Незавершённый рабочий набор этого store отбрасывается: активным станет
+  // набор из `other`, а всё опубликованное уходит в историю.
+  working_.reset();
+
+  if (other.history_.empty() && other.working_ == nullptr) {
+    history_.clear();
+    other.next_version_ = 1;
+    return *this;
+  }
+
+  absorb(std::move(other));
+  return *this;
+}
 
 void RegistryStore::add_material(MaterialDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_item(ItemDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_creature(CreatureDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_recipe(RecipeDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_machine(MachineDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_faction(FactionDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_body_plan(BodyPlanDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_condition(ConditionDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_thought(ThoughtDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_skill(SkillDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_fluid(FluidDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_gas(GasDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_tool(ToolDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_event(EventDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_syndrome(SyndromeDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_interaction(InteractionDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 void RegistryStore::add_plant(PlantDef def) {
-  data_registry_detail::store_add(impl_, std::move(def));
+  data_registry_detail::store_add(working_, std::move(def));
 }
 
 void RegistryStore::finalize() {
-  if (impl_ == nullptr) {
-    impl_ = std::make_unique<Registry::Impl>();
+  if (working_ != nullptr) {
+    // Публикуем рабочий набор как новую неизменяемую версию. Импл не
+    // копируется: активным становится он же, а прежняя версия остаётся в
+    // истории, поэтому старые view и указатели на дефы живы.
+    working_->finalize_all();
+    Committed committed;
+    committed.version = next_version_++;
+    committed.impl = std::move(working_);
+    history_.push_back(std::move(committed));
+    return;
   }
-  impl_->finalize_all();
+
+  // Повторный finalize без новых дефов: пересобираем индексы активной версии
+  // на месте. Сортировка уже отсортированного вектора не меняет адреса дефов,
+  // поэтому DefId и view стабильны.
+  if (!history_.empty()) {
+    history_.back().impl->finalize_all();
+  }
 }
 
 bool RegistryStore::finalized() const noexcept {
-  return impl_ != nullptr && impl_->finalized;
+  return !history_.empty() && history_.back().impl->finalized;
+}
+
+Registry::Impl* RegistryStore::active_impl() noexcept {
+  return history_.empty() ? nullptr : history_.back().impl.get();
+}
+
+const Registry::Impl* RegistryStore::active_impl() const noexcept {
+  return history_.empty() ? nullptr : history_.back().impl.get();
 }
 
 Registry RegistryStore::view() const noexcept {
-  return Registry(impl_.get());
+  return Registry(active_impl());
+}
+
+Registry RegistryStore::view(RegistryVersion version) const noexcept {
+  for (const Committed& committed : history_) {
+    if (committed.version == version) {
+      return Registry(committed.impl.get());
+    }
+  }
+  return Registry();
+}
+
+RegistryVersion RegistryStore::version() const noexcept {
+  return history_.empty() ? kNoRegistryVersion : history_.back().version;
+}
+
+bool RegistryStore::has_version(RegistryVersion version) const noexcept {
+  if (version == kNoRegistryVersion) {
+    return false;
+  }
+  for (const Committed& committed : history_) {
+    if (committed.version == version) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::size_t RegistryStore::history_size() const noexcept {
+  return history_.size();
+}
+
+RegistryVersion RegistryStore::replace(RegistryStore&& next) {
+  // Атомарность: нефинализированный набор (или замена store самим собой) не
+  // заменяет текущий и не трогает ни историю, ни рабочий набор этого store.
+  if (&next == this || next.history_.empty()) {
+    return kNoRegistryVersion;
+  }
+
+  working_.reset();
+  next.working_.reset(); // недоделанный набор замены не применяем
+  absorb(std::move(next));
+  return version();
+}
+
+void RegistryStore::clear_history() {
+  if (history_.size() <= 1) {
+    return;
+  }
+  Committed keep = std::move(history_.back());
+  history_.clear();
+  history_.push_back(std::move(keep));
+}
+
+void RegistryStore::absorb(RegistryStore&& other) noexcept {
+  // Прежние версии этого store остаются: так view, взятые до замены, живы.
+  history_.reserve(history_.size() + other.history_.size());
+  for (Committed& committed : other.history_) {
+    committed.version = next_version_++;
+    history_.push_back(std::move(committed));
+  }
+  other.history_.clear();
+
+  if (other.working_ != nullptr) {
+    working_ = std::move(other.working_);
+  }
+  other.working_.reset();
+  other.next_version_ = 1;
 }
 
 std::size_t RegistryStore::size(DefKind kind) const noexcept {
-  if (impl_ == nullptr || !is_valid_def_kind(kind)) {
+  const Registry::Impl* impl = active_impl();
+  if (impl == nullptr || !is_valid_def_kind(kind)) {
     return 0;
   }
-  return impl_->table(kind).count();
+  return impl->table(kind).count();
 }
 
 std::size_t RegistryStore::size() const noexcept {
-  if (impl_ == nullptr) {
+  const Registry::Impl* impl = active_impl();
+  if (impl == nullptr) {
     return 0;
   }
   std::size_t total = 0;
-  for (const data_registry_detail::DefTableBase* table : impl_->table_slots) {
+  for (const data_registry_detail::DefTableBase* table : impl->table_slots) {
     total += table->count();
   }
   return total;

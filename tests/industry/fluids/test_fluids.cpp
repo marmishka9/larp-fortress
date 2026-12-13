@@ -1,9 +1,10 @@
-// tests/industry/fluids/test_fluids.cpp — тесты M6-FLUIDS-01 (трубы, давление).
+// tests/industry/fluids/test_fluids.cpp — тесты M6-FLUIDS-01/02
+// (трубы, давление, насосы, клапаны, утечки, приоритеты).
 //
 // Зона: tests/industry/fluids/** (AGENTS.md §2). Фреймворк выбирается так же,
 // как в tests/CMakeLists.txt: Catch2 при наличии, иначе встроенный mini-раннер.
 //
-// Покрытие (acceptance задачи):
+// Покрытие M6-FLUIDS-01 (acceptance):
 //   * бак -> труба -> бак: объём сохраняется на каждом тике, жидкость доходит;
 //   * давление выравнивается, поток не превышает пропускную способность;
 //   * закрытый клапан перекрывает поток, открытый — пропускает;
@@ -11,10 +12,21 @@
 //   * насос (pump boost) увеличивает поток относительно обычной трубы;
 //   * перелив (overflow) и утечки (leak) учитываются в статистике;
 //   * FluidSystem тикает ровно на 10 Гц и считает активные сети;
-//   * 10k труб, 10 Гц — в пределах бюджета (Debug 10 мс, Release 4 мс).
+//   * 10k труб, 10 Гц — в пределах бюджета (acceptance M6-FLUIDS-02:
+//     Debug < 5 мс; Release-запас 4 мс).
 //
-// Собирать: cmake --build build/tasks/M6-FLUIDS-01 --target industry_fluids_tests
-// Тест:     ctest --test-dir build/tasks/M6-FLUIDS-01 -R industry_fluids
+// Покрытие M6-FLUIDS-02:
+//   * поток идёт по давлению, а не по порядку индексов узлов (обе стороны);
+//   * напор насоса поднимает жидкость в бак с большим давлением;
+//   * закрытый клапан держит нагнетание насоса, открытый — пропускает;
+//   * масса сохраняется через сеть насос/клапан (включая purged_l/leaked_l);
+//   * отрицательный объём и перелив клампятся, давление всегда в [0, 1];
+//   * утечка узла (разрыв трубы) уменьшает объём и учитывается точно;
+//     глобальная утечка не трогает баки;
+//   * приоритет 1..5 задаёт порядок раздачи, значения зажимаются в [1, 5].
+//
+// Собирать: cmake --build build/tasks/M6-FLUIDS-02 --target industry_fluids_tests
+// Тест:     ctest --test-dir build/tasks/M6-FLUIDS-02 -R fluids
 
 #include <algorithm>
 #include <chrono>
@@ -230,6 +242,242 @@ TEST_CASE("industry_fluids: FluidSystem ticks at 10 Hz and counts active network
   REQUIRE(nd::fluids::node_count(system.impl()) == 4u);
 }
 
+// --- M6-FLUIDS-02 ----------------------------------------------------------
+
+TEST_CASE("industry_fluids: flow follows pressure, not node index order", "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  nd::PipeNetwork net(&impl);
+
+  const nd::Vec3i low = tile(0);  // индекс 0
+  const nd::Vec3i high = tile(1); // индекс 1
+
+  net.add_pipe(low);
+  net.add_pipe(high);
+
+  // Заполняем узел с БОЛЬШИМ индексом: решатель M6-FLUIDS-01 качал только по
+  // возрастанию индексов и в этом случае не переносил бы ничего.
+  REQUIRE(approx(nd::fluids::inject(impl, high, kWater, nd::kDefaultPipeCapacityL),
+                 nd::kDefaultPipeCapacityL));
+  net.update(0.1f);
+  REQUIRE(nd::fluids::volume_at(impl, low) > 0.0f);
+
+  for (int t = 0; t < 50; ++t) {
+    net.update(0.1f);
+  }
+  REQUIRE(approx(nd::fluids::pressure_at(impl, low), nd::fluids::pressure_at(impl, high)));
+  REQUIRE(approx(nd::fluids::total_volume(impl), nd::kDefaultPipeCapacityL, 1e-2f));
+}
+
+TEST_CASE("industry_fluids: pump head lifts fluid into a higher-pressure tank",
+          "[industry_fluids]") {
+  // Насос нагнетает в почти полный бак: без напора перепад давления мал,
+  // с напором перекачивается заметный объём.
+  const auto pumped_volume = [](float head) {
+    nd::PipeNetwork::Impl impl;
+    nd::PipeNetwork net(&impl);
+    const nd::Vec3i tank = tile(0);
+    const nd::Vec3i pump = tile(1);
+
+    nd::fluids::add_tank(impl, tank, kWater, 1000.0f, 990.0f);
+    nd::fluids::add_pump(impl, pump, 0.0f, head);
+    // Насос питается через инжектор (вход от трубы/машины): насос с напором
+    // не всосёт жидкость сам, если входное давление ниже напора.
+    REQUIRE(approx(nd::fluids::inject(impl, pump, kWater, nd::kDefaultPipeCapacityL),
+                   nd::kDefaultPipeCapacityL));
+
+    for (int t = 0; t < 20; ++t) {
+      net.update(0.1f);
+    }
+    return nd::fluids::volume_at(impl, tank) - 990.0f;
+  };
+
+  const float passive = pumped_volume(0.0f);
+  const float lifted = pumped_volume(1.0f);
+  REQUIRE(passive >= 0.0f);
+  REQUIRE(lifted > passive + 1.0f);
+}
+
+TEST_CASE("industry_fluids: closed valve stops pump discharge", "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  nd::PipeNetwork net(&impl);
+
+  const nd::Vec3i pump = tile(0);
+  const nd::Vec3i valve = tile(1);
+  const nd::Vec3i tank = tile(2);
+
+  nd::fluids::add_pump(impl, pump, 0.0f, 1.0f);
+  nd::fluids::add_valve(impl, valve, false);
+  nd::fluids::add_tank(impl, tank, kWater, 1000.0f, 500.0f);
+  nd::fluids::inject(impl, pump, kWater, nd::kDefaultPipeCapacityL);
+
+  for (int t = 0; t < 20; ++t) {
+    net.update(0.1f);
+  }
+
+  // Клапан закрыт: нагнетание не проходит, насос держит свой объём.
+  REQUIRE(approx(nd::fluids::volume_at(impl, tank), 500.0f));
+  REQUIRE(approx(nd::fluids::volume_at(impl, valve), 0.0f));
+  REQUIRE(approx(nd::fluids::volume_at(impl, pump), nd::kDefaultPipeCapacityL));
+
+  REQUIRE(nd::fluids::set_valve(impl, valve, true));
+  for (int t = 0; t < 40; ++t) {
+    net.update(0.1f);
+  }
+  REQUIRE(nd::fluids::volume_at(impl, tank) > 500.0f);
+  REQUIRE(nd::fluids::fluid_at(impl, tank) == kWater);
+}
+
+TEST_CASE("industry_fluids: mass is conserved through pump and valve network",
+          "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  nd::PipeNetwork net(&impl);
+
+  const nd::Vec3i tank_a = tile(0);
+  const nd::Vec3i pump = tile(1);
+  const nd::Vec3i valve = tile(2);
+  const nd::Vec3i tank_b = tile(3);
+
+  nd::fluids::add_tank(impl, tank_a, kWater, 1000.0f, 500.0f);
+  nd::fluids::add_pump(impl, pump, 1.0f, 0.0f);
+  nd::fluids::add_valve(impl, valve, true);
+  nd::fluids::add_tank(impl, tank_b, kWater, 1000.0f, 0.0f);
+
+  const float initial = nd::fluids::total_volume(impl);
+  REQUIRE(approx(initial, 500.0f));
+
+  for (int t = 0; t < 200; ++t) {
+    net.update(0.1f);
+    // Масса = объём + утечка + срез клампом; ни один литр не появляется.
+    const nd::FluidStats& s = nd::fluids::stats(impl);
+    REQUIRE(approx(nd::fluids::total_volume(impl) + s.leaked_l + s.purged_l, initial, 5e-2f));
+  }
+
+  REQUIRE(nd::fluids::volume_at(impl, tank_b) > 0.0f);
+  REQUIRE(approx(nd::fluids::total_volume(impl, kWater) + nd::fluids::stats(impl).purged_l, initial,
+                 5e-2f));
+  REQUIRE(approx(nd::fluids::stats(impl).leaked_l, 0.0f));
+}
+
+TEST_CASE("industry_fluids: negative volume is rejected, pressure stays in [0, 1]",
+          "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  const nd::Vec3i pipe = tile(0);
+  nd::fluids::add_pipe(impl, pipe);
+
+  // Отрицательная инъекция ничего не создаёт.
+  REQUIRE(approx(nd::fluids::inject(impl, pipe, kWater, -5.0f), 0.0f));
+  REQUIRE(approx(nd::fluids::volume_at(impl, pipe), 0.0f));
+  REQUIRE(approx(nd::fluids::pressure_at(impl, pipe), 0.0f));
+
+  // Перелив сверх ёмкости срезается и учитывается.
+  REQUIRE(approx(nd::fluids::inject(impl, pipe, kWater, 15.0f), nd::kDefaultPipeCapacityL));
+  REQUIRE(approx(nd::fluids::volume_at(impl, pipe), nd::kDefaultPipeCapacityL));
+  REQUIRE(nd::fluids::stats(impl).overflow_events >= 1u);
+
+  // Абсурдная утечка зажимается в kMaxLeakRate: объём не уходит в минус,
+  // давление остаётся в [0, 1], масса сходится через leaked_l/purged_l.
+  REQUIRE(nd::fluids::set_node_leak(impl, pipe, 5.0f));
+  REQUIRE(approx(nd::fluids::node_leak_at(impl, pipe), nd::kMaxLeakRate));
+  nd::fluids::solve(impl, 1.0f); // scale = 10
+
+  const float pressure = nd::fluids::pressure_at(impl, pipe);
+  REQUIRE(nd::fluids::volume_at(impl, pipe) >= 0.0f);
+  REQUIRE(pressure >= 0.0f);
+  REQUIRE(pressure <= 1.0f + 1e-6f);
+  REQUIRE(nd::fluids::volume_at(impl, pipe) == 0.0f);
+
+  const nd::FluidStats& s = nd::fluids::stats(impl);
+  REQUIRE(approx(nd::fluids::total_volume(impl) + s.leaked_l + s.purged_l, 10.0f));
+}
+
+TEST_CASE("industry_fluids: node leak reduces volume, global leak spares tanks",
+          "[industry_fluids]") {
+  // Разрыв конкретной трубы: теряется ровно доля её объёма.
+  nd::PipeNetwork::Impl burst;
+  const nd::Vec3i pipe = tile(0);
+  nd::fluids::add_pipe(burst, pipe);
+  nd::fluids::inject(burst, pipe, kWater, nd::kDefaultPipeCapacityL);
+  REQUIRE(nd::fluids::set_node_leak(burst, pipe, 0.25f));
+  nd::fluids::solve(burst, 0.1f);
+
+  REQUIRE(approx(nd::fluids::volume_at(burst, pipe), 7.5f));
+  REQUIRE(approx(nd::fluids::stats(burst).leaked_l, 2.5f));
+  REQUIRE(approx(nd::fluids::volume_at(burst, pipe) + nd::fluids::stats(burst).leaked_l,
+                 nd::kDefaultPipeCapacityL));
+
+  // Глобальная утечка действует на трубы, но не на баки.
+  nd::PipeNetwork::Impl tank_impl;
+  const nd::Vec3i tank = tile(10);
+  nd::fluids::add_tank(tank_impl, tank, kWater, 100.0f, 100.0f);
+  nd::fluids::set_leak_rate(tank_impl, 0.5f);
+  nd::fluids::solve(tank_impl, 0.1f);
+  REQUIRE(approx(nd::fluids::volume_at(tank_impl, tank), 100.0f));
+  REQUIRE(approx(nd::fluids::stats(tank_impl).leaked_l, 0.0f));
+}
+
+TEST_CASE("industry_fluids: node priority orders who is served first", "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  nd::PipeNetwork net(&impl);
+
+  // Звезда: источник в (0,0,0), три ветки по разным осям, чтобы ветки были
+  // соседями только источника (6-соседство не связывает их между собой).
+  const nd::Vec3i source{0, 0, 0};
+  const nd::Vec3i low{1, 0, 0};  // добавлен первым, приоритет 5
+  const nd::Vec3i mid{0, 1, 0};  // приоритет 3
+  const nd::Vec3i high{0, 0, 1}; // добавлен последним, приоритет 1
+
+  nd::fluids::add_tank(impl, source, kWater, 1000.0f, 1000.0f);
+  nd::fluids::add_node(impl, low, nd::FluidNodeKind::Pipe, nd::kDefaultPipeCapacityL,
+                       nd::kDefaultPipeThroughputL, 0.0f, true, 0.0f, 5);
+  nd::fluids::add_node(impl, mid, nd::FluidNodeKind::Pipe, nd::kDefaultPipeCapacityL,
+                       nd::kDefaultPipeThroughputL, 0.0f, true, 0.0f, 3);
+  nd::fluids::add_node(impl, high, nd::FluidNodeKind::Pipe, nd::kDefaultPipeCapacityL,
+                       nd::kDefaultPipeThroughputL, 0.0f, true, 0.0f, 1);
+
+  REQUIRE(nd::fluids::priority_at(impl, low) == static_cast<std::uint8_t>(5));
+  REQUIRE(nd::fluids::priority_at(impl, mid) == static_cast<std::uint8_t>(3));
+  REQUIRE(nd::fluids::priority_at(impl, high) == static_cast<std::uint8_t>(1));
+
+  net.update(0.1f);
+
+  // Источник отдаёт сначала высшему приоритету (1), хотя узел добавлен
+  // последним; низший (5) получает остаток.
+  REQUIRE(nd::fluids::volume_at(impl, high) > nd::fluids::volume_at(impl, mid));
+  REQUIRE(nd::fluids::volume_at(impl, mid) > nd::fluids::volume_at(impl, low));
+
+  // Приоритет зажимается в [1, 5].
+  REQUIRE(nd::fluids::set_node_priority(impl, low, 0));
+  REQUIRE(nd::fluids::priority_at(impl, low) == nd::kFluidPriorityMin);
+  REQUIRE(nd::fluids::set_node_priority(impl, low, 9));
+  REQUIRE(nd::fluids::priority_at(impl, low) == nd::kFluidPriorityMax);
+  REQUIRE_FALSE(nd::fluids::set_node_priority(impl, tile(50), 1));
+}
+
+TEST_CASE("industry_fluids: pump settings are clamped and typed", "[industry_fluids]") {
+  nd::PipeNetwork::Impl impl;
+  const nd::Vec3i pump = tile(0);
+  const nd::Vec3i pipe = tile(1);
+
+  nd::fluids::add_pump(impl, pump, 1.0f, 0.5f);
+  REQUIRE(approx(nd::fluids::pump_head_at(impl, pump), 0.5f));
+
+  // Напор зажимается в [0, kMaxPumpHead], boost неотрицателен.
+  REQUIRE(nd::fluids::set_pump(impl, pump, -2.0f, 99.0f));
+  REQUIRE(approx(nd::fluids::pump_head_at(impl, pump), nd::kMaxPumpHead));
+  const nd::FluidNode* pump_node = nd::fluids::find_node(impl, pump);
+  REQUIRE(pump_node != nullptr);
+  REQUIRE(approx(pump_node->pump_boost, 0.0f));
+
+  nd::fluids::add_pipe(impl, pipe);
+  // set_pump/set_valve на обычной трубе — false: тип узла не подменяется.
+  REQUIRE_FALSE(nd::fluids::set_pump(impl, pipe, 1.0f, 1.0f));
+  REQUIRE_FALSE(nd::fluids::set_valve(impl, pipe, false));
+  REQUIRE_FALSE(nd::fluids::set_pump(impl, tile(50), 1.0f, 1.0f));
+  REQUIRE_FALSE(nd::fluids::set_node_leak(impl, tile(50), 0.5f));
+  REQUIRE(nd::fluids::pump_head_at(impl, tile(50)) == 0.0f);
+  REQUIRE(nd::fluids::priority_at(impl, tile(50)) == nd::kFluidPriorityDefault);
+}
+
 TEST_CASE("industry_fluids: 10k pipes within the 10 Hz budget", "[industry_fluids]") {
   nd::PipeNetwork::Impl impl;
   nd::PipeNetwork net(&impl);
@@ -268,7 +516,7 @@ TEST_CASE("industry_fluids: 10k pipes within the 10 Hz budget", "[industry_fluid
 #if defined(NDEBUG)
   constexpr double kBudgetMs = 4.0;
 #else
-  constexpr double kBudgetMs = 10.0; // Debug-запас (acceptance: Debug 10 мс)
+  constexpr double kBudgetMs = 5.0; // acceptance M6-FLUIDS-02: Debug < 5 мс
 #endif
 
   std::printf("industry_fluids: 10k pipes avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n", avg_ms,

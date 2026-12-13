@@ -1,0 +1,304 @@
+// src/sim/justice/justice.cpp — реализация правосудия (M5-JUSTICE-01).
+//
+// Зона: src/sim/justice/**. Контракты: contracts/core.hpp. Устройство и
+// инварианты — в justice.hpp.
+//
+// Почему всё чистыми функциями: следствие и приговор должны быть
+// воспроизводимы в replay/save без скрытого состояния. JusticeSystem хранит
+// только сами дела и уже вынесенные результаты; повторный разбор дела не
+// зависит от предыдущего приговора (апелляция пересчитывает всё с нуля).
+// Аллокаций в горячем пути нет: CaseResult — плоская структура, а списки
+// свидетелей/улик обходятся без копирования.
+
+#include "justice.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <utility>
+
+namespace nd {
+
+namespace {
+
+using RawEntity = std::uint32_t;
+
+RawEntity raw_entity(EntityId entity) noexcept {
+  return static_cast<RawEntity>(entity);
+}
+
+int clamp_opinion(int value) noexcept {
+  if (value < -100) {
+    return -100;
+  }
+  if (value > 100) {
+    return 100;
+  }
+  return value;
+}
+
+std::int16_t to_opinion(int value) noexcept {
+  return static_cast<std::int16_t>(clamp_opinion(value));
+}
+
+// Свидетель учитывается, только если это заданная сущность, не обвиняемый, не
+// жертва и не повтор. Ограничение O(n^2) безопасно: n <= kMaxWitnesses.
+bool witness_is_countable(const CrimeRecord& crime, std::size_t index) noexcept {
+  const EntityId witness = crime.witnesses[index];
+  if (witness == kNoEntity || witness == crime.accused || witness == crime.victim) {
+    return false;
+  }
+  const RawEntity raw = raw_entity(witness);
+  for (std::size_t i = 0; i < index; ++i) {
+    if (raw_entity(crime.witnesses[i]) == raw) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Улика — DefId ItemDef'а. 0 (kInvalidDef) не улика; повтор не считается дважды.
+bool evidence_is_countable(const CrimeRecord& crime, std::size_t index) noexcept {
+  const DefId evidence = crime.evidence[index];
+  if (evidence == kInvalidDef) {
+    return false;
+  }
+  for (std::size_t i = 0; i < index; ++i) {
+    if (crime.evidence[i] == evidence) {
+      return false;
+    }
+  }
+  return true;
+}
+
+int base_suspicion(CrimeType type) noexcept {
+  switch (type) {
+  case CrimeType::Assault:
+    return 20;
+  case CrimeType::Theft:
+    return 15;
+  case CrimeType::Trespass:
+    return 10;
+  case CrimeType::Disobedience:
+    return 5;
+  case CrimeType::Count:
+    break;
+  }
+  return 0;
+}
+
+int base_opinion(Verdict verdict) noexcept {
+  switch (verdict) {
+  case Verdict::Acquit:
+    return kOpinionAcquit;
+  case Verdict::Fine:
+    return kOpinionFine;
+  case Verdict::Beating:
+    return kOpinionBeating;
+  case Verdict::Prison:
+    return kOpinionPrison;
+  case Verdict::Exile:
+    return kOpinionExile;
+  case Verdict::Count:
+    break;
+  }
+  return 0;
+}
+
+// Мнение колонии о приговоре. Осуждение невиновного — худший случай: оно
+// подрывает доверие к суду сильнее, чем избыточная или недостаточная строгость.
+int colony_opinion(const Investigation& investigation, Verdict verdict,
+                   Verdict recommended) noexcept {
+  if (verdict == recommended) {
+    return kJustColonyOpinion;
+  }
+  if (investigation.outcome == InvestigationOutcome::Insufficient && verdict != Verdict::Acquit) {
+    return kUnjustColonyOpinionInnocent;
+  }
+  if (verdict_severity(verdict) > verdict_severity(recommended)) {
+    return kUnjustColonyOpinionHarsh;
+  }
+  return kUnjustColonyOpinionLenient;
+}
+
+} // namespace
+
+bool is_valid_crime(const CrimeRecord& crime) noexcept {
+  if (!is_valid_crime_type(crime.type)) {
+    return false;
+  }
+  if (crime.accused == kNoEntity || crime.victim == kNoEntity || crime.accused == crime.victim) {
+    return false;
+  }
+  if (crime.witnesses.size() > kMaxWitnesses || crime.evidence.size() > kMaxEvidence) {
+    return false;
+  }
+  for (std::size_t i = 0; i < crime.witnesses.size(); ++i) {
+    if (!witness_is_countable(crime, i)) {
+      return false;
+    }
+  }
+  for (std::size_t i = 0; i < crime.evidence.size(); ++i) {
+    if (!evidence_is_countable(crime, i)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+Investigation investigate_crime(const CrimeRecord& crime) noexcept {
+  Investigation investigation;
+  if (!is_valid_crime_type(crime.type) || crime.accused == kNoEntity) {
+    return investigation;
+  }
+
+  int witnesses = 0;
+  for (std::size_t i = 0; i < crime.witnesses.size() && i < kMaxWitnesses; ++i) {
+    if (witness_is_countable(crime, i)) {
+      ++witnesses;
+    }
+  }
+  // Свидетель не может быть жертвой, поэтому жертва должна быть задана, иначе
+  // следствие бессмысленно: без неё нет потерпевшей стороны.
+  if (crime.victim == kNoEntity) {
+    witnesses = 0;
+  }
+
+  int evidence = 0;
+  for (std::size_t i = 0; i < crime.evidence.size() && i < kMaxEvidence; ++i) {
+    if (evidence_is_countable(crime, i)) {
+      ++evidence;
+    }
+  }
+
+  int suspicion =
+      base_suspicion(crime.type) + witnesses * kWitnessWeight + evidence * kEvidenceWeight;
+  if (suspicion > kMaxSuspicion) {
+    suspicion = kMaxSuspicion;
+  }
+  if (suspicion < 0) {
+    suspicion = 0;
+  }
+
+  investigation.suspicion = static_cast<std::uint8_t>(suspicion);
+  investigation.witness_count = static_cast<std::uint8_t>(witnesses);
+  investigation.evidence_count = static_cast<std::uint8_t>(evidence);
+  investigation.outcome = suspicion >= kGuiltThreshold ? InvestigationOutcome::Guilty
+                                                       : InvestigationOutcome::Insufficient;
+  return investigation;
+}
+
+Verdict recommended_verdict(CrimeType type, const Investigation& investigation) noexcept {
+  if (investigation.outcome != InvestigationOutcome::Guilty) {
+    return Verdict::Acquit;
+  }
+  switch (type) {
+  case CrimeType::Assault:
+    return investigation.suspicion >= kExileSuspicion ? Verdict::Exile : Verdict::Beating;
+  case CrimeType::Theft:
+  case CrimeType::Trespass:
+    return Verdict::Fine;
+  case CrimeType::Disobedience:
+    return Verdict::Prison;
+  case CrimeType::Count:
+    break;
+  }
+  return Verdict::Acquit;
+}
+
+CaseResult evaluate_case(const CrimeRecord& crime, Verdict verdict) noexcept {
+  CaseResult result;
+  result.investigation = investigate_crime(crime);
+  if (!is_valid_crime(crime) || !is_valid_verdict(verdict)) {
+    return result;
+  }
+
+  const Verdict recommended = recommended_verdict(crime.type, result.investigation);
+  result.verdict = verdict;
+  result.judged = true;
+  result.just = verdict == recommended;
+
+  const int severity = crime_severity(crime.type);
+  int opinion = base_opinion(verdict);
+  switch (verdict) {
+  case Verdict::Fine:
+    result.effects.fine_value = kFinePerSeverity * static_cast<std::uint32_t>(severity);
+    break;
+  case Verdict::Prison:
+    result.effects.prison_days =
+        static_cast<std::uint16_t>(kPrisonDaysPerSeverity * static_cast<std::uint16_t>(severity));
+    break;
+  case Verdict::Beating:
+    result.effects.health_damage = kBeatingDamagePerSeverity * static_cast<float>(severity);
+    break;
+  case Verdict::Acquit:
+  case Verdict::Exile:
+    break;
+  case Verdict::Count:
+    break;
+  }
+
+  if (!result.just) {
+    // Обида обвиняемого: несправедливый приговор бьёт по мнению сильнее самого
+    // наказания. Колония тоже реагирует — см. colony_opinion().
+    opinion += kUnjustGrievance;
+  }
+  result.effects.opinion_delta = to_opinion(opinion);
+  result.effects.colony_opinion_delta =
+      to_opinion(colony_opinion(result.investigation, verdict, recommended));
+  return result;
+}
+
+JusticeSystem::Case* JusticeSystem::find_case(std::uint32_t case_id) noexcept {
+  if (case_id >= cases_.size()) {
+    return nullptr;
+  }
+  return &cases_[case_id];
+}
+
+const JusticeSystem::Case* JusticeSystem::find_case(std::uint32_t case_id) const noexcept {
+  if (case_id >= cases_.size()) {
+    return nullptr;
+  }
+  return &cases_[case_id];
+}
+
+std::uint32_t JusticeSystem::record_crime(CrimeRecord crime) {
+  if (!is_valid_crime(crime) || cases_.size() >= kNoCase) {
+    return kNoCase;
+  }
+  const std::uint32_t case_id = static_cast<std::uint32_t>(cases_.size());
+  cases_.push_back(Case{std::move(crime), CaseResult{}});
+  return case_id;
+}
+
+const CrimeRecord* JusticeSystem::crime(std::uint32_t case_id) const {
+  const Case* stored = find_case(case_id);
+  return stored != nullptr ? &stored->crime : nullptr;
+}
+
+const CaseResult* JusticeSystem::result(std::uint32_t case_id) const {
+  const Case* stored = find_case(case_id);
+  if (stored == nullptr || !stored->result.judged) {
+    return nullptr;
+  }
+  return &stored->result;
+}
+
+Investigation JusticeSystem::investigate(std::uint32_t case_id) const {
+  const Case* stored = find_case(case_id);
+  if (stored == nullptr) {
+    return Investigation{};
+  }
+  return investigate_crime(stored->crime);
+}
+
+CaseResult JusticeSystem::apply_verdict(std::uint32_t case_id, Verdict verdict) {
+  Case* stored = find_case(case_id);
+  if (stored == nullptr) {
+    return CaseResult{};
+  }
+  stored->result = evaluate_case(stored->crime, verdict);
+  return stored->result;
+}
+
+} // namespace nd

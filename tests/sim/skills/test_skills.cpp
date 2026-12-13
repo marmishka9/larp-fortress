@@ -1,7 +1,7 @@
-// tests/sim/skills/test_skills.cpp — тесты задачи M5-SKILLS-01
+// tests/sim/skills/test_skills.cpp — тесты задач M5-SKILLS-01/02
 // (зона tests/sim/skills/**).
 //
-// Покрытие:
+// Покрытие M5-SKILLS-01:
 //   * xp -> уровень, накопленные пороги и xp_to_next;
 //   * кламп уровня на 20 и на потолок из SkillDef (через set_max_level);
 //   * независимость навыков;
@@ -10,13 +10,24 @@
 //   * спад/ржавчина не уводит опыт/уровень ниже 0;
 //   * бонусы скорости/качества растут с уровнем;
 //   * стабильные ключи 38 навыков.
+//
+// Покрытие M5-SKILLS-02:
+//   * опыт за работу (practice) и не более +1 уровня за операцию;
+//   * ржавчина без практики (advance_idle): grace, медленнее на высоких
+//     уровнях, практика сбрасывает простой;
+//   * наставник -> ученик: только вверх, темп от разницы уровней, наставник
+//     не меняется;
+//   * легендарный навык на глобальном потолке и его бонус;
+//   * 1000 жителей: рабочее действие + тик простоя < 1 мс в Debug.
 
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 #include "skills.hpp"
 
@@ -210,4 +221,203 @@ TEST_CASE("sim_skills: 38 stable skill keys", "[sim_skills]") {
 
   REQUIRE_FALSE(nd::is_valid_skill(nd::Skill::Count));
   REQUIRE(nd::skill_key(nd::Skill::Count).empty());
+}
+
+TEST_CASE("sim_skills: practice gains work xp but at most one level", "[sim_skills]") {
+  nd::SkillSystem skills;
+
+  // Работа даёт опыт пропорционально единицам: 10 * 1 = 10 < порога уровня 1.
+  REQUIRE(skills.practice(nd::Skill::Mining, 10.0f, 1.0f) == 0);
+  REQUIRE(skills.xp(nd::Skill::Mining) == 10);
+  REQUIRE(skills.level(nd::Skill::Mining) == 0);
+
+  // Огромный заказ не перескакивает уровни: опыт упирается в порог 1 уровня.
+  REQUIRE(skills.practice(nd::Skill::Mining, 1'000'000.0f, 1'000'000.0f) == 1);
+  REQUIRE(skills.level(nd::Skill::Mining) == 1);
+  REQUIRE(skills.xp(nd::Skill::Mining) == nd::xp_for_level(1));
+
+  // Следующая операция — ровно +1 уровень и снова упор в порог.
+  REQUIRE(skills.practice(nd::Skill::Mining, 1'000'000.0f, 1.0f) == 1);
+  REQUIRE(skills.level(nd::Skill::Mining) == 2);
+  REQUIRE(skills.xp(nd::Skill::Mining) == nd::xp_for_level(2));
+  REQUIRE(skills.idle_hours(nd::Skill::Mining) == 0.0f);
+
+  // Дробная работа меньше очка не даёт опыта, но остаётся практикой.
+  REQUIRE(skills.practice(nd::Skill::Fishing, 0.5f, 1.0f) == 0);
+  REQUIRE(skills.xp(nd::Skill::Fishing) == 0);
+
+  // Невалидные аргументы — no-op.
+  REQUIRE(skills.practice(nd::Skill::Count, 1.0f, 1.0f) == 0);
+  REQUIRE(skills.practice(nd::Skill::Carpentry, 0.0f, 10.0f) == 0);
+  REQUIRE(skills.practice(nd::Skill::Carpentry, -5.0f, 10.0f) == 0);
+  REQUIRE(skills.practice(nd::Skill::Carpentry, 5.0f, -10.0f) == 0);
+  REQUIRE(skills.xp(nd::Skill::Carpentry) == 0);
+
+  // На потолке практика не добавляет опыт и не поднимает уровень.
+  nd::SkillLevels max_levels = nd::SkillSystem::default_max_levels();
+  max_levels[nd::skill_index(nd::Skill::Cooking)] = 2;
+  nd::SkillSystem capped(max_levels);
+  for (int i = 0; i < 4; ++i) {
+    capped.practice(nd::Skill::Cooking, 1'000'000.0f, 1'000'000.0f);
+  }
+  REQUIRE(capped.level(nd::Skill::Cooking) == 2);
+  REQUIRE(capped.xp(nd::Skill::Cooking) == nd::xp_for_level(2, 2));
+  REQUIRE(capped.practice(nd::Skill::Cooking, 1000.0f, 1000.0f) == 0);
+  REQUIRE(capped.xp(nd::Skill::Cooking) == nd::xp_for_level(2, 2));
+}
+
+TEST_CASE("sim_skills: rust without practice is slower for high levels", "[sim_skills]") {
+  nd::SkillSystem skills;
+  skills.gain_xp(nd::Skill::Mining, nd::xp_for_level(2)); // уровень 2
+  skills.gain_xp(nd::Skill::Melee, nd::xp_for_level(10)); // уровень 10
+  REQUIRE(skills.level(nd::Skill::Mining) == 2);
+  REQUIRE(skills.level(nd::Skill::Melee) == 10);
+
+  const std::uint32_t mining_xp = skills.xp(nd::Skill::Mining);
+  const std::uint32_t melee_xp = skills.xp(nd::Skill::Melee);
+
+  // Grace-окно: первые kRustGraceHours простоя бесплатны.
+  REQUIRE(skills.advance_idle(nd::kRustGraceHours) == 0);
+  REQUIRE(skills.xp(nd::Skill::Mining) == mining_xp);
+  REQUIRE(skills.xp(nd::Skill::Melee) == melee_xp);
+
+  // Дальше ржавчина идёт; высокий уровень сопротивляется сильнее.
+  // Опыта ровно на пороге уровня, поэтому первый же час простоя снимает
+  // уровень: по одному у обоих навыков.
+  REQUIRE(skills.advance_idle(10.0f) == 2);
+  const std::uint32_t mining_loss = mining_xp - skills.xp(nd::Skill::Mining);
+  const std::uint32_t melee_loss = melee_xp - skills.xp(nd::Skill::Melee);
+  REQUIRE(mining_loss > 0);
+  REQUIRE(melee_loss > 0);
+  REQUIRE(melee_loss < mining_loss);
+
+  // Простой насыщается на grace: повторный вызов теряет только новые часы.
+  REQUIRE(skills.idle_hours(nd::Skill::Mining) == nd::kRustGraceHours);
+  const std::uint32_t mining_before = skills.xp(nd::Skill::Mining);
+  REQUIRE(skills.advance_idle(1.0f) == 0);
+  const std::uint32_t one_hour_loss = mining_before - skills.xp(nd::Skill::Mining);
+  REQUIRE(one_hour_loss > 0);
+  REQUIRE(one_hour_loss < mining_loss);
+
+  // Некорректные часы — no-op.
+  const std::uint32_t before = skills.xp(nd::Skill::Mining);
+  REQUIRE(skills.advance_idle(0.0f) == 0);
+  REQUIRE(skills.advance_idle(-5.0f) == 0);
+  REQUIRE(skills.xp(nd::Skill::Mining) == before);
+}
+
+TEST_CASE("sim_skills: practice resets rust and never goes below zero", "[sim_skills]") {
+  nd::SkillSystem skills;
+
+  // Практика сбрасывает накопленный простой.
+  skills.practice(nd::Skill::Mining, 1.0f, 50.0f);
+  REQUIRE(skills.xp(nd::Skill::Mining) == 50);
+  REQUIRE(skills.advance_idle(20.0f) == 0);
+  REQUIRE(skills.idle_hours(nd::Skill::Mining) == 20.0f);
+
+  skills.practice(nd::Skill::Mining, 1.0f, 10.0f);
+  REQUIRE(skills.idle_hours(nd::Skill::Mining) == 0.0f);
+  REQUIRE(skills.advance_idle(20.0f) == 0); // было бы 40 ч без сброса
+  REQUIRE(skills.idle_hours(nd::Skill::Mining) == 20.0f);
+  REQUIRE(skills.xp(nd::Skill::Mining) == 60);
+
+  // Полная ржавчина упирается в 0 и не уходит в минус.
+  skills.gain_xp(nd::Skill::Fishing, nd::kBaseSkillXp);
+  REQUIRE(skills.level(nd::Skill::Fishing) == 1);
+  REQUIRE(skills.advance_idle(10'000.0f) == 1);
+  REQUIRE(skills.level(nd::Skill::Fishing) == 0);
+  REQUIRE(skills.xp(nd::Skill::Fishing) == 0);
+  REQUIRE(skills.advance_idle(10'000.0f) == 0);
+  REQUIRE(skills.xp(nd::Skill::Fishing) == 0);
+}
+
+TEST_CASE("sim_skills: mentor teaches only upward with level bonus", "[sim_skills]") {
+  nd::SkillSystem mentor;
+  mentor.gain_xp(nd::Skill::Carpentry, nd::xp_for_level(10));
+  REQUIRE(mentor.level(nd::Skill::Carpentry) == 10);
+  const std::uint32_t mentor_xp = mentor.xp(nd::Skill::Carpentry);
+
+  nd::SkillSystem pupil;
+  // Наставник не выше ученика — обучения нет (здесь один и тот же объект).
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Carpentry, pupil, 10.0f) == 0);
+  REQUIRE(pupil.xp(nd::Skill::Carpentry) == 0);
+
+  // Разница 10 уровней: 6 * (1 + 0.1 * 10) = 12 опыта за час.
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Carpentry, mentor, 1.0f) == 0);
+  REQUIRE(pupil.xp(nd::Skill::Carpentry) == 12);
+
+  // Долгая сессия поднимает ученика не более чем на 1 уровень.
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Carpentry, mentor, 1000.0f) == 1);
+  REQUIRE(pupil.level(nd::Skill::Carpentry) == 1);
+  REQUIRE(pupil.xp(nd::Skill::Carpentry) == nd::xp_for_level(1));
+
+  // Наставник не изменился.
+  REQUIRE(mentor.level(nd::Skill::Carpentry) == 10);
+  REQUIRE(mentor.xp(nd::Skill::Carpentry) == mentor_xp);
+
+  // Невалидный навык/часы — no-op.
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Count, mentor, 1.0f) == 0);
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Carpentry, mentor, 0.0f) == 0);
+  REQUIRE(pupil.learn_from_mentor(nd::Skill::Carpentry, mentor, -1.0f) == 0);
+}
+
+TEST_CASE("sim_skills: legendary skill at the global cap", "[sim_skills]") {
+  nd::SkillSystem skills;
+  for (int i = 0; i < 19; ++i) {
+    REQUIRE(skills.practice(nd::Skill::Mining, 1'000'000.0f, 1000.0f) == 1);
+  }
+  REQUIRE(skills.level(nd::Skill::Mining) == 19);
+  REQUIRE_FALSE(skills.is_legendary(nd::Skill::Mining));
+
+  REQUIRE(skills.practice(nd::Skill::Mining, 1'000'000.0f, 1000.0f) == 1);
+  REQUIRE(skills.level(nd::Skill::Mining) == nd::kMaxSkillLevel);
+  REQUIRE(skills.is_legendary(nd::Skill::Mining));
+
+  // Легендарный бонус добавляется сверх линейного: 1 + 0.02 * 20 + 0.10.
+  const nd::SkillBonus bonus = skills.bonus(nd::Skill::Mining);
+  REQUIRE(close_to(bonus.speed, 1.5f, 1e-6f));
+  REQUIRE(close_to(bonus.quality, 1.35f, 1e-6f));
+
+  // Навык с низким потолком легендарным не становится.
+  nd::SkillLevels max_levels = nd::SkillSystem::default_max_levels();
+  max_levels[nd::skill_index(nd::Skill::Cooking)] = 3;
+  nd::SkillSystem capped(max_levels);
+  for (int i = 0; i < 5; ++i) {
+    capped.practice(nd::Skill::Cooking, 1'000'000.0f, 1000.0f);
+  }
+  REQUIRE(capped.level(nd::Skill::Cooking) == 3);
+  REQUIRE_FALSE(capped.is_legendary(nd::Skill::Cooking));
+  REQUIRE(close_to(capped.speed_multiplier(nd::Skill::Cooking), 1.06f, 1e-6f));
+}
+
+TEST_CASE("sim_skills: 1000 residents stay under 1 ms per work tick", "[sim_skills]") {
+  constexpr std::size_t kResidents = 1000;
+  std::vector<nd::SkillSystem> residents(kResidents);
+
+  // Один рабочий тик: действие с опытом и течение игрового времени.
+  const auto tick = [&residents]() {
+    for (nd::SkillSystem& skills : residents) {
+      skills.practice(nd::Skill::Mining, 1.0f, 20.0f);
+      skills.advance_idle(0.05f);
+    }
+  };
+
+  tick(); // прогрев: первые данные в кэше, уровни пересчитаны
+  double best_ms = 1.0e9;
+  constexpr int kRuns = 5;
+  for (int run = 0; run < kRuns; ++run) {
+    const auto start = std::chrono::steady_clock::now();
+    tick();
+    const auto stop = std::chrono::steady_clock::now();
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(stop - start).count();
+    best_ms = elapsed_ms < best_ms ? elapsed_ms : best_ms;
+  }
+
+  REQUIRE(best_ms < 1.0);
+
+  for (const nd::SkillSystem& skills : residents) {
+    REQUIRE(skills.level(nd::Skill::Mining) <= skills.max_level(nd::Skill::Mining));
+    REQUIRE(skills.xp(nd::Skill::Mining) <= nd::xp_for_level(skills.max_level(nd::Skill::Mining),
+                                                             skills.max_level(nd::Skill::Mining)));
+  }
 }

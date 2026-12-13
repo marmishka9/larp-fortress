@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/industry/logic/logic.hpp — логические схемы (задача M6-LOGIC-01).
+// src/industry/logic/logic.hpp — логические схемы (задачи M6-LOGIC-01/02).
 //
 // Зона: src/industry/logic/** (AGENTS.md §2). Контракт не меняется:
 //   * nd::SignalNetwork / nd::SignalId — из include/contracts/industry.hpp и
@@ -23,6 +23,22 @@
 //   * отсутствующий/неизвестный сигнал читается как 0;
 //   * шаг оценки — 4 Гц (kLogicTickSeconds = 0.25 с). В горячем пути нет
 //     std::string и нет поиска сигналов по имени.
+//
+// M6-LOGIC-02 добавляет в сеть:
+//   * датчики предметов и жидкостей (SensorKind::Item/Fluid) — как и прочие
+//     датчики, читают значение из SensorSource;
+//   * таймер (LogicNodeKind::Timer): период задаётся в тиках 4 Гц. Repeat
+//     выдаёт импульс 1 раз в период, OneShot — один раз до сброса. Входной
+//     сигнал (in_a) работает как разрешение: 0 удерживает таймер сброшенным;
+//   * счётчик (LogicNodeKind::Counter): накапливает значение входа с
+//     насыщением int32; режимы Up/Down/UpDown, шаг для отсутствующего входа;
+//   * фронт (LogicNodeKind::Edge): импульс 1 тик на rising/falling/both
+//     переходе входа через ноль. На первом тике фронт не выдаётся: узел
+//     только запоминает предыдущее значение.
+//
+// Все новые узлы детерминированы: их состояние меняется ровно на один шаг
+// 4 Гц и не зависит от wall-clock, dt или порядка регистрации (оценка идёт
+// в топологическом порядке, как и для комбинаторов).
 //
 // Владение: состояние живёт в SignalNetwork::Impl; контрактный handle хранит
 // только заимствованный указатель. LogicSystem владеет одним Impl и
@@ -57,6 +73,9 @@ enum class LogicNodeKind : std::uint8_t {
   Selector = 3,
   Sensor = 4,
   Actuator = 5,
+  Timer = 6,
+  Counter = 7,
+  Edge = 8,
 };
 
 enum class ArithmeticOp : std::uint8_t {
@@ -99,6 +118,8 @@ enum class SensorKind : std::uint8_t {
   Energy = 2,  // заряд энергосети
   Time = 3,    // игровое время (секунды)
   Enemy = 4,   // присутствие врагов (0/1)
+  Item = 5,    // количество предмета (значение из SensorSource)
+  Fluid = 6,   // объём жидкости (значение из SensorSource)
 };
 
 enum class ActuatorKind : std::uint8_t {
@@ -108,6 +129,24 @@ enum class ActuatorKind : std::uint8_t {
   Machine = 3,
   Lamp = 4,
   Siren = 5,
+};
+
+// Поведение таймера. Период задаётся в тиках логики 4 Гц.
+enum class TimerMode : std::uint8_t {
+  Repeat = 0,  // импульс каждый период
+  OneShot = 1, // один импульс до сброса (вход 0 или reset_timer)
+};
+
+enum class CounterMode : std::uint8_t {
+  Up = 0,     // state += input (или step, если вход не задан)
+  Down = 1,   // state -= input (или step)
+  UpDown = 2, // state += input - second
+};
+
+enum class EdgeKind : std::uint8_t {
+  Rising = 0,  // 0 -> не 0
+  Falling = 1, // не 0 -> 0
+  Both = 2,    // любое изменение «ноль/не ноль»
 };
 
 // Внешний источник показаний датчика. Вызывается на шаге 4 Гц; не должен
@@ -136,6 +175,22 @@ struct LogicNode {
   SensorKind sensor_kind = SensorKind::Storage;
   ActuatorKind actuator_kind = ActuatorKind::Door;
 
+  // --- таймер (M6-LOGIC-02) ---
+  std::int32_t timer_period = 1; // период в тиках 4 Гц (>=1)
+  TimerMode timer_mode = TimerMode::Repeat;
+  std::int32_t timer_elapsed = 0; // внутреннее состояние, тики
+  bool timer_done = false;        // OneShot уже сработал
+
+  // --- счётчик (M6-LOGIC-02) ---
+  CounterMode counter_mode = CounterMode::Up;
+  std::int32_t counter_step = 1;  // приращение, если вход не задан
+  std::int32_t counter_state = 0; // накопленное значение
+
+  // --- фронт (M6-LOGIC-02) ---
+  EdgeKind edge_kind = EdgeKind::Rising;
+  std::int32_t edge_previous = 0; // значение входа на прошлом тике
+  bool edge_primed = false;       // предыдущее значение уже запомнено
+
   // Селектор читает либо явный список сигналов, либо пару in_a/in_b.
   std::vector<SignalId> selector_inputs;
 
@@ -162,6 +217,9 @@ struct LogicNetworkStats {
   std::uint32_t combinators = 0;
   std::uint32_t sensors = 0;
   std::uint32_t actuators = 0;
+  std::uint32_t timers = 0;
+  std::uint32_t counters = 0;
+  std::uint32_t edges = 0;
   std::uint64_t ticks = 0;
   std::uint32_t last_evaluated = 0;
 };
@@ -190,6 +248,21 @@ struct SignalNetwork::Impl {
                            SelectorMode mode = SelectorMode::First);
   LogicNodeId add_sensor(SignalId out, SensorKind kind, SensorSource source = {});
   LogicNodeId add_actuator(ActuatorKind kind, SignalId input, std::int32_t threshold = 0);
+
+  // Таймер: `period_ticks` — период в тиках 4 Гц. `enable` — необязательный
+  // сигнал разрешения: 0 сбрасывает таймер и удерживает его.
+  LogicNodeId add_timer(SignalId out, std::int32_t period_ticks, TimerMode mode = TimerMode::Repeat,
+                        SignalId enable = kNoSignal);
+  // Счётчик: `input` — приращение (для Up/Down), `second` — вычитаемое для
+  // UpDown. Если input не задан, Up/Down используют counter_step.
+  LogicNodeId add_counter(SignalId out, SignalId input, CounterMode mode = CounterMode::Up,
+                          std::int32_t step = 1, SignalId second = kNoSignal);
+  // Фронт: выход 1 ровно на тике перехода входа через ноль.
+  LogicNodeId add_edge(SignalId out, SignalId input, EdgeKind kind = EdgeKind::Rising);
+
+  // Сброс внутреннего состояния таймера/счётчика. false — это не тот узел.
+  bool reset_timer(LogicNodeId id);
+  bool reset_counter(LogicNodeId id);
 
   // Выключает узел, не сдвигая id остальных (id остаётся валидным для чтения).
   bool remove_node(LogicNodeId id);

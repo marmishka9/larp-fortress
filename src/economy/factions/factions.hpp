@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/economy/factions/factions.hpp — фракции и дипломатия (M8-FACTIONS-01).
+// src/economy/factions/factions.hpp — фракции и дипломатия (M8-FACTIONS-02).
 //
 // Зона: src/economy/factions/** (AGENTS.md §2). Контракт: contracts/economy.hpp
 // (FactionId/Caravan) и contracts/data.hpp (FactionDef).
@@ -25,11 +25,22 @@
 //   * репутация игрока [-100, 100] хранится отдельно (PlayerStanding) и влияет
 //     на дипломатические действия: торговля, союз и мир принимаются только при
 //     достаточной репутации;
+//   * M8-FACTIONS-02: статус отношений превращается в два числовых канала
+//     влияния. `trade_factor` — множитель объёма/цены каравана между двумя
+//     сторонами: союз даёт >1, нейтралитет — [0,1] от отношения, война — 0.
+//     `raid_chance` — дневная вероятность налёта: война даёт максимальный шанс,
+//     вражда (отношение <= kRaidAttitude) — растущий с враждой, союз — 0.
+//     Оба канала доступны и для пары фракций, и для игрока (по репутации);
+//   * налёты (`raids_pass`) бросаются детерминированно от seed/дня/пары через
+//     хеш, не трогая поток Rng, поэтому не сдвигают остальную симуляцию.
+//     Налёт отбирает богатство/материалы и немного население, пишет событие
+//     Raid; вражда сама по себе (без войны) уже порождает рейды;
 //   * события (war/peace/alliance/migration/refugees/famine/raid) копятся в
 //     буфере последнего тика: без глобального состояния и без роста памяти в
 //     установившемся режиме (буфер очищается и переиспользуется).
 //
-// Бюджет: docs/PERFORMANCE.md §2 «Мир и фракции» — 0,5 мс раз в игровой день.
+// Бюджет: docs/PERFORMANCE.md §2 «Мир и фракции» — 0,5 мс раз в игровой день
+// (acceptance M8-FACTIONS-02: 20 фракций < 1 мс/день в Debug).
 // 20 фракций = 190 пар; тик — O(n^2) без аллокаций и без std::map.
 // ---------------------------------------------------------------------------
 
@@ -156,6 +167,26 @@ inline constexpr int kTradeReputationMin = -40;
 inline constexpr int kAllianceReputationMin = 50;
 inline constexpr int kPeaceReputationMin = -20;
 
+// --- Влияние дипломатии на торговлю и рейды (M8-FACTIONS-02) ----------------
+// Нейтральный trade_factor = 0.5 + отношение/200, то есть 0 при -100 и 1 при
+// +100; союз добавляет бонус, война полностью запрещает торговлю.
+inline constexpr float kTradeNeutralBase = 0.5f;
+inline constexpr float kTradeAllianceBonus = 0.25f; // 1.0 + bonus*(0.5 + trade)
+inline constexpr float kTradePartnerWealth = 0.05f; // богатство за единицу trade_factor
+
+// Вражда (attitude <= kRaidAttitude) уже порождает налёты без объявления войны.
+inline constexpr int kRaidAttitude = -30;
+inline constexpr float kRaidNeutralChance = 0.25f; // максимум в мирное время
+inline constexpr float kRaidWarChance = 0.15f;     // база при войне
+inline constexpr float kRaidWarAggression = 0.35f; // + aggression * это
+inline constexpr float kRaidPlayerWarChance = 0.05f;
+inline constexpr float kRaidPlayerWarAggression = 0.10f;
+inline constexpr float kRaidMaxChance = 0.90f;
+
+// Репутация игрока меняется, когда его союзник вступает в войну/мирится.
+inline constexpr int kAllyWarReputationPenalty = 10;
+inline constexpr int kAllyPeaceReputationBonus = 5;
+
 // Система фракций и дипломатии. Всё состояние принадлежит экземпляру,
 // глобального состояния нет. Копирование даёт независимую систему.
 class FactionSystem {
@@ -194,12 +225,25 @@ public:
   std::size_t war_count() const noexcept;
   std::size_t alliance_count() const noexcept;
 
+  // --- Влияние на торговлю и рейды ----------------------------------------
+  // Множитель объёма/цены каравана между a и b: война — 0, нейтралитет —
+  // [0, 1] от отношения, союз — > 1. Без побочных эффектов.
+  float trade_factor(FactionId a, FactionId b) const noexcept;
+
+  // Дневная вероятность налёта a на b, [0, kRaidMaxChance]. Союз — 0,
+  // война — высокая, вражда (attitude <= kRaidAttitude) — растёт с враждой.
+  float raid_chance(FactionId a, FactionId b) const noexcept;
+
   // --- Игрок ---------------------------------------------------------------
   std::int32_t reputation(FactionId id) const noexcept;
   void adjust_reputation(FactionId id, int delta) noexcept;
   DiplomaticStatus player_status(FactionId id) const noexcept;
   bool player_at_war(FactionId id) const noexcept;
   bool player_allied(FactionId id) const noexcept;
+
+  // Те же каналы влияния для караванов/рейдов игрока — от репутации и статуса.
+  float player_trade_factor(FactionId id) const noexcept;
+  float player_raid_chance(FactionId id) const noexcept;
 
   // Дипломатическое действие игрока. Пороги репутации — константы k* выше.
   ActionResult diplo_action(FactionId id, FactionAction action) noexcept;
@@ -237,9 +281,15 @@ private:
   void break_alliance_at(std::size_t i, std::size_t j) noexcept;
   void push_event(FactionEventKind kind, FactionId a, FactionId b, std::int32_t value) noexcept;
 
+  float trade_factor_at(std::size_t i, std::size_t j) const noexcept;
+  float raid_chance_at(std::size_t i, std::size_t j) const noexcept;
+
   void economy_pass() noexcept;
   void relations_pass() noexcept;
+  void raids_pass() noexcept;
   void player_pass() noexcept;
+
+  void apply_raid(std::size_t raider, std::size_t target) noexcept;
 
   void transfer_population(std::size_t from, std::size_t to, std::uint32_t amount) noexcept;
   void maybe_migrate(std::size_t i, std::size_t j) noexcept;

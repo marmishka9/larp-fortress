@@ -1,4 +1,5 @@
-// src/combat/threat/threat.cpp — волны, рейды, цели и кулдауны (M7-THREAT-01).
+// src/combat/threat/threat.cpp — волны, рейды, цели, состав, кулдауны и
+// предупреждения (M7-THREAT-02).
 //
 // Зона: src/combat/threat/** (AGENTS.md §2). Поведение и константы описаны в
 // threat.hpp; здесь только реализация. tick() — горячий путь: фиксированные
@@ -45,6 +46,16 @@ constexpr std::array<std::array<std::uint8_t, kTargetKindCount>, kFactionCount> 
 // Базовый размер волны до масштабирования.
 constexpr std::array<std::uint16_t, kFactionCount> kBaseUnits = {{6, 4, 5, 10}};
 
+// Роли по фракции: разведка, бойцы, тяжёлые, поддержка. Чем выше масштаб, тем
+// больше доля тяжёлых и меньше доля разведки (см. wave_composition).
+using FactionRoleWeights = std::array<std::uint8_t, kThreatUnitRoleCount>;
+constexpr std::array<FactionRoleWeights, kFactionCount> kRoleWeights = {{
+    {{3, 5, 1, 1}}, // Bandits
+    {{4, 4, 1, 1}}, // Drones
+    {{2, 6, 1, 1}}, // Mutants
+    {{1, 4, 3, 2}}, // Mercenaries
+}};
+
 // Подготовка до выхода на цель: осада разворачивается дольше налёта.
 constexpr std::array<std::uint32_t, kStyleCount> kPrepSeconds = {{15, 20, 45}};
 
@@ -84,6 +95,11 @@ std::size_t region_index(ThreatRegion region) noexcept {
   return index < kRegionCount ? index : 0;
 }
 
+std::size_t faction_index(ThreatFaction faction) noexcept {
+  const auto index = static_cast<std::size_t>(faction);
+  return index < kFactionCount ? index : 0;
+}
+
 } // namespace
 
 ThreatSystem::ThreatSystem() noexcept {
@@ -106,12 +122,18 @@ void ThreatSystem::configure(const ThreatConfig& config) noexcept {
   if (config_.lifetime_s == 0) {
     config_.lifetime_s = 1;
   }
+  if (config_.warning_s < kMinRaidWarningS) {
+    config_.warning_s = kMinRaidWarningS;
+  }
 }
 
 void ThreatSystem::set_inputs(const ThreatInputs& inputs) noexcept {
   inputs_ = inputs;
   if (!(inputs_.wealth > 0.0f)) { // also rejects NaN
     inputs_.wealth = 0.0f;
+  }
+  if (!(inputs_.population > 0.0f)) { // also rejects NaN
+    inputs_.population = 0.0f;
   }
   if (!(inputs_.notoriety > 0.0f)) {
     inputs_.notoriety = 0.0f;
@@ -152,12 +174,63 @@ void ThreatSystem::clear_targets() noexcept {
 
 std::uint16_t ThreatSystem::threat_tier(const ThreatInputs& inputs) noexcept {
   const float wealth = inputs.wealth > 0.0f ? inputs.wealth : 0.0f;
+  const float population = inputs.population > 0.0f ? inputs.population : 0.0f;
   const float notoriety = inputs.notoriety > 0.0f ? std::min(inputs.notoriety, 100.0f) : 0.0f;
 
   const int wealth_tier = clamp_int(static_cast<int>(wealth / 500.0f), 0, 12);
+  const int population_tier = clamp_int(static_cast<int>(population / 25.0f), 0, 10);
   const int notoriety_tier = clamp_int(static_cast<int>(notoriety / 10.0f), 0, 10);
   const int region_tier = static_cast<int>(kRegionBonus[region_index(inputs.region)]);
-  return static_cast<std::uint16_t>(wealth_tier + notoriety_tier + region_tier);
+  return static_cast<std::uint16_t>(wealth_tier + population_tier + notoriety_tier + region_tier);
+}
+
+ThreatComposition ThreatSystem::wave_composition(ThreatFaction faction, std::uint16_t units,
+                                                 std::uint16_t tier) noexcept {
+  ThreatComposition composition{};
+  if (units == 0) {
+    return composition;
+  }
+
+  const std::size_t index = faction_index(faction);
+  std::array<int, kThreatUnitRoleCount> weights{};
+  for (std::size_t role = 0; role < kThreatUnitRoleCount; ++role) {
+    weights[role] = static_cast<int>(kRoleWeights[index][role]);
+  }
+
+  // Масштаб сдвигает состав к тяжёлым: сильный рейд выставляет больше
+  // бронированных бойцов и меньше разведки. Сдвиг ограничен, чтобы базовые
+  // пропорции фракции оставались узнаваемыми.
+  const int shift = clamp_int(static_cast<int>(tier) / 5, 0, 4);
+  weights[static_cast<std::size_t>(ThreatUnitRole::Heavy)] += shift;
+  const std::size_t scout = static_cast<std::size_t>(ThreatUnitRole::Scout);
+  weights[scout] = std::max(1, weights[scout] - shift);
+
+  int total_weight = 0;
+  for (int weight : weights) {
+    total_weight += weight;
+  }
+  if (total_weight <= 0) {
+    composition[static_cast<std::size_t>(ThreatUnitRole::Grunt)] = units;
+    return composition;
+  }
+
+  int assigned = 0;
+  for (std::size_t role = 0; role < kThreatUnitRoleCount; ++role) {
+    const int role_units = static_cast<int>(units) * weights[role] / total_weight;
+    composition[role] = static_cast<std::uint16_t>(role_units);
+    assigned += role_units;
+  }
+
+  // Остаток от целочисленного деления раздаём детерминированно, начиная с
+  // бойцов и далее по кругу ролей. Сумма всегда равна units.
+  int remainder = static_cast<int>(units) - assigned;
+  std::size_t role = static_cast<std::size_t>(ThreatUnitRole::Grunt);
+  while (remainder > 0) {
+    ++composition[role];
+    --remainder;
+    role = (role + 1) % kThreatUnitRoleCount;
+  }
+  return composition;
 }
 
 std::size_t ThreatSystem::pick_weighted(const std::uint8_t* weights, std::size_t count) {
@@ -261,9 +334,13 @@ bool ThreatSystem::plan_raid(RaidPlan& out) {
   out.origin = edge_origin(objective);
   out.objective = objective;
   out.units = static_cast<std::uint16_t>(units);
+  out.composition = wave_composition(static_cast<ThreatFaction>(faction), out.units, tier);
   out.tier = tier;
   out.cooldown_s = cooldown;
-  out.prep_s = kPrepSeconds[style];
+  out.warning_s = config_.warning_s;
+  // Предупреждение не короче настроенного минимума: даже налёт даёт игроку
+  // время увидеть угрозу до выхода на цель.
+  out.prep_s = std::max(kPrepSeconds[style], config_.warning_s);
   out.lifetime_s = config_.lifetime_s;
   return true;
 }
@@ -309,6 +386,13 @@ ThreatWaveId ThreatSystem::spawn(const RaidPlan& plan) noexcept {
   wave.origin = plan.origin;
   wave.objective = plan.objective;
   wave.units = units;
+  // Если ёмкость урезала волну, состав пересчитывается под фактическое число
+  // юнитов; иначе берём состав плана (сумма ролей == units).
+  if (plan.units == units && composition_units(plan.composition) == units) {
+    wave.composition = plan.composition;
+  } else {
+    wave.composition = wave_composition(plan.faction, units, plan.tier);
+  }
   wave.spawn_tick = now;
   wave.arrive_tick = now + seconds_to_ticks(plan.prep_s);
   wave.expire_tick = wave.arrive_tick + seconds_to_ticks(plan.lifetime_s);
@@ -316,6 +400,9 @@ ThreatWaveId ThreatSystem::spawn(const RaidPlan& plan) noexcept {
   waves_[slot] = wave;
   live_units_ += units;
   ++spawned_total_;
+  // Появление волны сразу доступно как предупреждение: атака начнётся только
+  // на arrive_tick.
+  ++warned_total_;
   next_wave_tick_ = now + seconds_to_ticks(plan.cooldown_s);
   return wave.id;
 }
@@ -361,6 +448,42 @@ void ThreatSystem::tick() noexcept {
     return;
   }
   spawn(plan);
+}
+
+bool ThreatSystem::next_warning(RaidWarning& out) const noexcept {
+  const Tick now = current_base_tick();
+  const ThreatWave* best = nullptr;
+  for (const ThreatWave& wave : waves_) {
+    if (!wave.active || now < wave.spawn_tick || now >= wave.arrive_tick) {
+      continue;
+    }
+    if (best == nullptr || wave.arrive_tick < best->arrive_tick ||
+        (wave.arrive_tick == best->arrive_tick && wave.id < best->id)) {
+      best = &wave;
+    }
+  }
+
+  if (best == nullptr) {
+    out = RaidWarning{};
+    return false;
+  }
+
+  out.active = true;
+  out.wave_id = best->id;
+  out.faction = best->faction;
+  out.style = best->style;
+  out.target_kind = best->target_kind;
+  out.origin = best->origin;
+  out.objective = best->objective;
+  out.units = best->units;
+  out.spotted_tick = best->spawn_tick;
+  out.attack_tick = best->arrive_tick;
+  return true;
+}
+
+bool ThreatSystem::warning_active() const noexcept {
+  RaidWarning warning{};
+  return next_warning(warning);
 }
 
 std::size_t ThreatSystem::wave_count() const noexcept {

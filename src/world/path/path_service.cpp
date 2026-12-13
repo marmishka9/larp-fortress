@@ -1,5 +1,5 @@
-// src/world/path/path_service.cpp — admission control and search factory
-// (M4-PATH-01).
+// src/world/path/path_service.cpp — admission control, search factory, path
+// cache and region-tier switches (M4-PATH-01, cache/hierarchy from M4-PATH-02).
 //
 // Zone: src/world/path/** (AGENTS.md §2).
 
@@ -7,12 +7,18 @@
 
 #include <memory>
 
+#include "path_cache.hpp"
 #include "path_internal.hpp"
 
 namespace nd {
 
 struct PathService::Impl {
   std::shared_ptr<path::ScheduleState> state = std::make_shared<path::ScheduleState>();
+  // Shared with every search created here, so a search that outlives the
+  // service can still store its result.
+  std::shared_ptr<path::PathCache> cache =
+      std::make_shared<path::PathCache>(path::kDefaultPathCacheCapacity);
+  bool hierarchical = true;
 };
 
 PathService::PathService() : impl_(new Impl()) {}
@@ -45,6 +51,22 @@ PathSearch PathService::create(World& world, const PathRequest& request) {
   impl->request = request;
   impl->request.search_id = state->allocate(request.priority, request.deadline_tick);
   impl->schedule = state;
+  impl->cache = impl_->cache;
+  impl->hierarchical = impl_->hierarchical;
+  impl->cache_key =
+      path::CacheKey{request.from, request.to, request.max_cost, request.traffic_class};
+
+  if (impl->cache != nullptr) {
+    const PathResult* hit = impl->cache->find(world, impl->cache_key);
+    if (hit != nullptr) {
+      // Pre-fill: the first step() releases this path unless the request has
+      // expired or was cancelled in the meantime.
+      impl->prepopulated = true;
+      impl->cached = *hit;
+      impl->cache_stored = true;
+    }
+  }
+
   search.impl = impl;
   search.search_id = impl->request.search_id;
   return search;
@@ -109,6 +131,58 @@ std::size_t PathService::active_searches() const {
 
 PathSearchId PathService::last_assigned() const {
   return impl_ != nullptr ? impl_->state->last_id : kInvalidPathSearch;
+}
+
+void PathService::set_path_cache_capacity(std::size_t entries) {
+  if (impl_ == nullptr) {
+    impl_ = new Impl();
+  }
+  impl_->cache->set_capacity(entries);
+}
+
+std::size_t PathService::path_cache_capacity() const {
+  return impl_ != nullptr ? impl_->cache->capacity() : 0;
+}
+
+std::size_t PathService::path_cache_size() const {
+  return impl_ != nullptr ? impl_->cache->size() : 0;
+}
+
+std::size_t PathService::path_cache_hits() const {
+  return impl_ != nullptr ? impl_->cache->hits() : 0;
+}
+
+std::size_t PathService::path_cache_misses() const {
+  return impl_ != nullptr ? impl_->cache->misses() : 0;
+}
+
+std::size_t PathService::path_cache_evictions() const {
+  return impl_ != nullptr ? impl_->cache->evictions() : 0;
+}
+
+void PathService::clear_path_cache() {
+  if (impl_ != nullptr) {
+    impl_->cache->clear();
+  }
+}
+
+void PathService::set_hierarchy_enabled(bool enabled) {
+  if (impl_ == nullptr) {
+    impl_ = new Impl();
+  }
+  impl_->hierarchical = enabled;
+}
+
+bool PathService::hierarchy_enabled() const {
+  return impl_ == nullptr || impl_->hierarchical;
+}
+
+std::size_t PathService::region_routes() const {
+  return impl_ != nullptr ? impl_->state->region_routes : 0;
+}
+
+std::size_t PathService::chunk_routes() const {
+  return impl_ != nullptr ? impl_->state->chunk_routes : 0;
 }
 
 } // namespace nd

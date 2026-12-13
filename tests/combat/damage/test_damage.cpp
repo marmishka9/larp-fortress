@@ -497,6 +497,159 @@ TEST_CASE("damage: wound capacity merges instead of growing", "[combat][damage]"
   CHECK(target.health.wounds.size() == 2);
 }
 
+TEST_CASE("damage: blunt cut penetrating map to distinct armor classes", "[combat][damage]") {
+  using namespace nd;
+
+  CHECK(combat::damage_class_of(WoundType::Blunt) == combat::DamageClass::Blunt);
+  CHECK(combat::damage_class_of(WoundType::Crush) == combat::DamageClass::Blunt);
+  CHECK(combat::damage_class_of(WoundType::Burn) == combat::DamageClass::Blunt);
+  CHECK(combat::damage_class_of(WoundType::Cut) == combat::DamageClass::Cut);
+  CHECK(combat::damage_class_of(WoundType::Bite) == combat::DamageClass::Cut);
+  CHECK(combat::damage_class_of(WoundType::Acid) == combat::DamageClass::Cut);
+  CHECK(combat::damage_class_of(WoundType::Stab) == combat::DamageClass::Penetrating);
+  CHECK(combat::damage_class_of(WoundType::Gunshot) == combat::DamageClass::Penetrating);
+
+  combat::DamageSystem system = make_system();
+  Target cut_target = make_target();
+  Target pen_target = make_target();
+
+  // Один и тот же тканевый слой: режущий он держит, проникающий — нет.
+  combat::ArmorSpec cut_armor;
+  REQUIRE(cut_armor.add_layer(layer_of(material_id("cloth"), 0.010f)));
+  REQUIRE(cut_armor.set_layer_factor(0, combat::DamageClass::Cut, 1.0f));
+  REQUIRE(cut_armor.set_layer_factor(0, combat::DamageClass::Penetrating, 0.0f));
+
+  combat::ArmorSpec pen_armor;
+  REQUIRE(pen_armor.add_layer(layer_of(material_id("cloth"), 0.010f)));
+  REQUIRE(pen_armor.set_layer_factor(0, combat::DamageClass::Cut, 1.0f));
+  REQUIRE(pen_armor.set_layer_factor(0, combat::DamageClass::Penetrating, 0.0f));
+
+  const auto cut = system.apply(make_event(1, WoundType::Cut, 100.0f, 0.5f), cut_target.body,
+                                cut_target.health, cut_armor);
+  const auto pen = system.apply(make_event(1, WoundType::Gunshot, 100.0f, 0.5f), pen_target.body,
+                                pen_target.health, pen_armor);
+
+  CHECK(cut.damage_class == combat::DamageClass::Cut);
+  CHECK(pen.damage_class == combat::DamageClass::Penetrating);
+  CHECK(cut.covered);
+  CHECK(pen.covered);
+  CHECK(cut.absorbed_j > 0.0f);
+  CHECK(pen.absorbed_j == 0.0f); // 0.0 — слой этого класса не держит
+  CHECK(cut.absorbed_j > pen.absorbed_j);
+  CHECK(cut.penetration_out < pen.penetration_out);
+  CHECK(cut.energy_out_j < pen.energy_out_j);
+}
+
+TEST_CASE("damage: armor class factors are validated and clamped", "[combat][damage]") {
+  using namespace nd;
+  combat::ArmorLayer layer = layer_of(material_id("steel_plate"), 0.005f);
+
+  CHECK(layer.factor_of(combat::DamageClass::Blunt) == 1.0f);
+  CHECK(layer.factor_of(combat::DamageClass::Cut) == 1.0f);
+  CHECK(layer.factor_of(combat::DamageClass::Penetrating) == 1.0f);
+
+  CHECK_FALSE(layer.set_factor(combat::DamageClass::Cut, std::nanf("")));
+  CHECK(layer.factor_of(combat::DamageClass::Cut) == 1.0f);
+
+  CHECK(layer.set_factor(combat::DamageClass::Penetrating, -3.0f));
+  CHECK(layer.factor_of(combat::DamageClass::Penetrating) == 0.0f);
+
+  CHECK(layer.set_factor(combat::DamageClass::Blunt, 99.0f));
+  CHECK(layer.factor_of(combat::DamageClass::Blunt) == combat::kMaxClassResistanceFactor);
+
+  combat::ArmorSpec armor;
+  REQUIRE(armor.add_layer(layer));
+  CHECK(armor.set_layer_factor(0, combat::DamageClass::Cut, 0.5f));
+  CHECK_FALSE(armor.set_layer_factor(1, combat::DamageClass::Cut, 0.5f));
+  CHECK(armor.layers[0].factor_of(combat::DamageClass::Cut) == 0.5f);
+}
+
+TEST_CASE("damage: blunt trauma fractures bone only above its threshold", "[combat][damage]") {
+  using namespace nd;
+  combat::DamageSystem system = make_system();
+
+  // Слабая тупая травма: penetration мал, кость не достигнута.
+  Target light = make_target();
+  const auto light_result =
+      system.apply(make_event(1, WoundType::Blunt, 150.0f, 0.05f), light.body, light.health);
+  CHECK(light_result.applied);
+  CHECK_FALSE(light_result.fracture);
+  CHECK_FALSE(body::has_fracture(light.body, light.health, 1));
+
+  // Сильная тупая: penetration проводит удар до структурного (костного) слоя.
+  Target heavy = make_target();
+  const auto heavy_result =
+      system.apply(make_event(1, WoundType::Blunt, 150.0f, 0.6f), heavy.body, heavy.health);
+  CHECK(heavy_result.applied);
+  CHECK(heavy_result.fracture);
+  CHECK(body::has_fracture(heavy.body, heavy.health, 1));
+
+  // Режущая/проникающая рана до кости переломом v0.2 не считается
+  // (entities::body::has_fracture смотрит только Blunt/Crush).
+  Target cut = make_target();
+  const auto cut_result =
+      system.apply(make_event(1, WoundType::Cut, 150.0f, 0.6f), cut.body, cut.health);
+  CHECK(cut_result.applied);
+  CHECK_FALSE(cut_result.fracture);
+  CHECK_FALSE(body::has_fracture(cut.body, cut.health, 1));
+}
+
+TEST_CASE("damage: arterial bleeding appears only above its thresholds", "[combat][damage]") {
+  using namespace nd;
+  combat::DamageSystem system = make_system();
+
+  // Ниже порога penetration артерия не вскрыта, хотя энергия высокая.
+  Target shallow = make_target();
+  const auto shallow_result =
+      system.apply(make_event(2, WoundType::Cut, 150.0f, 0.4f), shallow.body, shallow.health);
+  CHECK(shallow_result.applied);
+  CHECK_FALSE(shallow_result.arterial);
+  REQUIRE(shallow.health.wounds.size() == 1);
+  CHECK_FALSE(shallow.health.wounds[0].arterial);
+
+  // Выше порогов penetration/энергии/глубины — артерия и усиленное кровотечение.
+  Target deep = make_target();
+  const auto deep_result =
+      system.apply(make_event(2, WoundType::Cut, 150.0f, 0.6f), deep.body, deep.health);
+  CHECK(deep_result.applied);
+  CHECK(deep_result.arterial);
+  REQUIRE(deep.health.wounds.size() == 1);
+  CHECK(deep.health.wounds[0].arterial);
+  CHECK(deep.health.wounds[0].bleeding > 0.0f);
+}
+
+TEST_CASE("damage: legacy DamageEvent fields still drive the old overloads", "[combat][damage]") {
+  using namespace nd;
+  combat::DamageSystem system = make_system();
+  Target target = make_target();
+
+  // Ровно те поля, которые заполняли старые вызовы: target/part/type/energy/
+  // penetration/from. Новые поля (tissue_layer) остаются дефолтными.
+  DamageEvent event;
+  event.target = kNoEntity;
+  event.part = 1;
+  event.type = WoundType::Gunshot;
+  event.energy_j = 150.0f;
+  event.penetration = 0.6f;
+  event.from = Vec3i{0, 0, 0};
+
+  const auto no_armor = system.apply(event, target.body, target.health);
+  CHECK(no_armor.status == combat::DamageStatus::Applied);
+  CHECK(no_armor.applied);
+  CHECK(no_armor.damage_class == combat::DamageClass::Penetrating);
+  REQUIRE(target.health.wounds.size() == 1);
+
+  // Старый overload с ArmorSpec работает как раньше: слой покрывает локацию,
+  // поглощает энергию и помечается в результате.
+  Target armored_target = make_target();
+  combat::ArmorSpec armor;
+  REQUIRE(armor.add_layer(layer_of(material_id("steel_plate"), 0.001f)));
+  const auto armored = system.apply(event, armored_target.body, armored_target.health, armor);
+  CHECK(armored.covered);
+  CHECK(armored.absorbed_j > 0.0f);
+  CHECK(armored.energy_out_j < no_armor.energy_out_j);
+}
+
 TEST_CASE("damage: hot path does not allocate and does not leak", "[combat][damage]") {
   using namespace nd;
   const std::size_t live_before = live_allocations();

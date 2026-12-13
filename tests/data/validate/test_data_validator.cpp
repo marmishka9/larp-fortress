@@ -1,22 +1,29 @@
-// tests/data/validate — тесты ссылочной целостности и reachability (M2-VAL-01).
+// tests/data/validate — тесты ссылочной целостности, reachability и
+// диагностики (M2-VAL-01, M2-VAL-02).
 //
 // Зона: tests/data/validate/** (AGENTS.md §2). Файл подключается автоматически
 // через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt).
 //
 // Покрытие:
-//   * реальный data/**: 288 дефов, 0 unresolved; warnings/orphans пусты;
-//   * висячая ссылка -> error с файлом и полем (через loader warnings);
-//   * недостижимый предмет -> warning/orphan; item с тегом tag:raw/tag:debug
-//     не считается сиротой;
-//   * recipe с machine_tags без соответствующего machine -> error/warning;
+//   * реальный data/**: 302 дефа, 0 unresolved; warnings/orphans пусты;
+//     полный конвейер укладывается в перф-бюджет (250 мс Debug);
+//   * висячая ссылка -> error с кодом, файлом и полем (через loader warnings);
+//   * недостижимый предмет -> warning/orphan с кодом unreachable-item; item с
+//     тегом tag:raw/tag:debug не считается сиротой; orphans отсортированы;
+//   * recipe с machine_tags без соответствующего machine -> error с кодом;
+//   * ошибка загрузчика -> load-error с файлом;
+//   * незафинализированный store -> store-not-finalized;
+//   * сводка по категориям (categories/format_summary) и код в format();
 //   * пустой набор -> пустой отчёт без ошибок.
 //
 // Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 // иначе встроенный mini-раннер.
 //
-// Собирать: cmake --build build/tasks/M2-VAL-01 --target data_validate_tests
-// Тест:     ctest --test-dir build/tasks/M2-VAL-01 -R data_validate
+// Собирать: cmake --build build/tasks/M2-VAL-02 --target data_validate_tests
+// Тест:     ctest --test-dir build/tasks/M2-VAL-02 -R data_validate
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -24,6 +31,8 @@
 #include <vector>
 
 #include "data_validator.hpp"
+#include "registry_store.hpp"
+#include "tag_table.hpp"
 
 #if defined(NEON_TESTS_USE_CATCH2)
 #include <catch2/catch_test_macros.hpp>
@@ -42,6 +51,7 @@ namespace {
 
 namespace fs = std::filesystem;
 using nd::data::validate_data;
+using nd::data::ValidationCode;
 using nd::data::ValidationIssue;
 using nd::data::ValidationReport;
 
@@ -89,8 +99,10 @@ bool has_orphan(const ValidationReport& report, std::string_view key) {
 }
 
 void print_report(const char* label, const ValidationReport& report) {
-  std::printf("%s: %zu defs, %zu errors, %zu warnings, %zu orphans\n", label, report.defs_checked,
-              report.errors.size(), report.warnings.size(), report.orphans.size());
+  std::printf("%s: %zu defs, %zu errors, %zu warnings, %zu orphans (%.1f ms)\n", label,
+              report.defs_checked, report.errors.size(), report.warnings.size(),
+              report.orphans.size(), report.elapsed_ms);
+  std::printf("%s summary: %s\n", label, report.format_summary().c_str());
   if (!report.errors.empty()) {
     std::fprintf(stderr, "%s errors:\n%s\n", label, report.format_errors().c_str());
   }
@@ -104,15 +116,29 @@ void print_report(const char* label, const ValidationReport& report) {
 
 } // namespace
 
-TEST_CASE("data_validate: shipped data/** has 273 defs and no unresolved references",
+TEST_CASE("data_validate: shipped data/** has 302 defs, no unresolved refs, under 250 ms",
           "[data_validate]") {
+  const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
   const ValidationReport report = validate_data(shipped_data());
+  const double measured_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
   print_report("data_validate", report);
 
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked == 288u);
+  CHECK(report.defs_checked == 302u);
   CHECK(report.orphans.empty());
+  CHECK(report.warnings.empty());
+  // Бюджет M2-VAL-02: полный конвейер 302 дефов в Debug < 250 мс.
+  CHECK(measured_ms < 250.0);
+  CHECK(report.elapsed_ms > 0.0);
+  CHECK(report.elapsed_ms < 250.0);
+
+  const std::string summary = report.format_summary();
+  CHECK(summary.find("defs: 302") != std::string::npos);
+  CHECK(summary.find("errors: 0") != std::string::npos);
+  CHECK(summary.find("warnings: 0") != std::string::npos);
+  CHECK(report.categories().empty());
 }
 
 TEST_CASE("data_validate: a dangling reference is an error with file and field",
@@ -124,7 +150,17 @@ TEST_CASE("data_validate: a dangling reference is an error with file and field",
   const ValidationIssue* issue =
       find_issue(report.errors, "materials/leaky.json", "phase_links.liquid");
   REQUIRE(issue != nullptr);
+  CHECK(issue->code == ValidationCode::UnresolvedReference);
+  CHECK(issue->file == "materials/leaky.json");
+  CHECK(issue->field == "phase_links.liquid");
+  CHECK(issue->format().find("[unresolved-reference]") != std::string::npos);
   CHECK(issue->message.find("unknown reference 'fluid:missing'") != std::string::npos);
+  CHECK(report.format_summary().find("unresolved-reference=") != std::string::npos);
+
+  const std::vector<nd::data::ValidationCategory> categories = report.categories();
+  REQUIRE(categories.size() == 1);
+  CHECK(categories[0].code == ValidationCode::UnresolvedReference);
+  CHECK(categories[0].errors >= 1);
 }
 
 TEST_CASE("data_validate: unreachable item warns, raw/debug items do not", "[data_validate]") {
@@ -139,7 +175,13 @@ TEST_CASE("data_validate: unreachable item warns, raw/debug items do not", "[dat
 
   const ValidationIssue* warning = find_issue(report.warnings, "items/orphan_item.json", "");
   REQUIRE(warning != nullptr);
+  CHECK(warning->code == ValidationCode::UnreachableItem);
   CHECK(warning->message.find("unreachable item 'item:orphan_item'") != std::string::npos);
+  CHECK(std::is_sorted(report.orphans.begin(), report.orphans.end()));
+
+  const std::string summary = report.format_summary();
+  CHECK(summary.find("unreachable-item=1") != std::string::npos);
+  CHECK(summary.find("orphans: 1") != std::string::npos);
 }
 
 TEST_CASE("data_validate: a recipe without a matching machine is reported", "[data_validate]") {
@@ -150,7 +192,37 @@ TEST_CASE("data_validate: a recipe without a matching machine is reported", "[da
   const ValidationIssue* issue =
       find_issue_any(report, "recipes/orphan_recipe.json", "machine_tags");
   REQUIRE(issue != nullptr);
+  CHECK(issue->code == ValidationCode::RecipeWithoutMachine);
+  CHECK(issue->format().find("[recipe-without-machine]") != std::string::npos);
   CHECK(issue->message.find("no machine") != std::string::npos);
+}
+
+TEST_CASE("data_validate: a broken JSON file becomes a coded load-error", "[data_validate]") {
+  const ValidationReport report = validate_data(fixtures() / "bad_json");
+  print_report("bad_json", report);
+
+  CHECK_FALSE(report.ok());
+  REQUIRE(!report.errors.empty());
+  const ValidationIssue& error = report.errors.front();
+  CHECK(error.code == ValidationCode::LoadError);
+  CHECK_FALSE(error.file.empty());
+  CHECK(error.format().find("[load-error]") != std::string::npos);
+  CHECK(report.format_summary().find("load-error=") != std::string::npos);
+}
+
+TEST_CASE("data_validate: unfinalized store with defs yields store-not-finalized",
+          "[data_validate]") {
+  nd::RegistryStore store;
+  nd::SkillDef skill;
+  skill.key = "skill:test";
+  store.add_skill(skill);
+  const nd::data::TagTable tags;
+  const ValidationReport report = nd::data::DataValidator{}.validate(store, tags);
+
+  CHECK_FALSE(report.ok());
+  REQUIRE(report.errors.size() == 1);
+  CHECK(report.errors[0].code == ValidationCode::StoreNotFinalized);
+  CHECK(report.errors[0].format().find("[store-not-finalized]") != std::string::npos);
 }
 
 TEST_CASE("data_validate: an empty data set passes cleanly", "[data_validate]") {
@@ -162,4 +234,6 @@ TEST_CASE("data_validate: an empty data set passes cleanly", "[data_validate]") 
   CHECK(report.errors.empty());
   CHECK(report.warnings.empty());
   CHECK(report.orphans.empty());
+  CHECK(report.categories().empty());
+  CHECK(report.format_summary().find("defs: 0, errors: 0, warnings: 0") != std::string::npos);
 }

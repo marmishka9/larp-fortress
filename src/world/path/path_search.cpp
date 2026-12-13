@@ -27,8 +27,8 @@
 #include <vector>
 
 #include "contracts/world.hpp"
-#include "macro_router.hpp"
 #include "path_internal.hpp"
+#include "region_router.hpp"
 
 namespace nd {
 namespace {
@@ -185,8 +185,20 @@ void begin_search(PathSearch& self) {
   const bool crosses_chunks = start_chunk.x != goal_chunk.x || start_chunk.y != goal_chunk.y ||
                               start_chunk.z != goal_chunk.z;
   if (crosses_chunks) {
-    search.restricted = path::build_chunk_corridor(*search.world, search.start, search.goal,
-                                                   search.chunk_allowed, search.chunk_dims);
+    // Hierarchical corridor (M4-PATH-02): region tier, then the chunk tier
+    // restricted to those regions, then a flat chunk retry. A corridor is a
+    // guide only; the unrestricted retry in step() keeps the result correct.
+    bool used_regions = false;
+    search.restricted = path::build_hierarchical_corridor(*search.world, search.start, search.goal,
+                                                          search.chunk_allowed, search.chunk_dims,
+                                                          search.hierarchical, used_regions);
+    if (search.restricted && search.schedule != nullptr) {
+      if (used_regions) {
+        ++search.schedule->region_routes;
+      } else {
+        ++search.schedule->chunk_routes;
+      }
+    }
   }
 
   arm_start(search);
@@ -200,53 +212,56 @@ void restart_unrestricted(PathSearch::Impl& search) {
   arm_start(search);
 }
 
-} // namespace
-
-PathSearch::~PathSearch() {
-  delete impl;
-}
-
-PathSearch::PathSearch(PathSearch&& other) noexcept
-    : impl(other.impl), search_id(other.search_id), done(other.done) {
-  other.impl = nullptr;
-  other.search_id = kInvalidPathSearch;
-  other.done = true;
-}
-
-PathSearch& PathSearch::operator=(PathSearch&& other) noexcept {
-  if (this != &other) {
-    delete impl;
-    impl = other.impl;
-    search_id = other.search_id;
-    done = other.done;
-    other.impl = nullptr;
-    other.search_id = kInvalidPathSearch;
-    other.done = true;
+// Hands a finished search to the path cache (M4-PATH-02). Admitted outcomes are
+// cached; cancellations and deadline aborts are not, because they say nothing
+// about the geometry.
+void store_cache(PathSearch::Impl& search) {
+  if (search.cache == nullptr || search.cache_stored || !search.finished || search.aborted) {
+    return;
   }
-  return *this;
+  search.cache_stored = true;
+  const PathResult result = make_result(search, search.request.search_id);
+  search.cache->insert(*search.world, search.cache_key, result);
 }
 
-PathResult PathSearch::step(std::uint32_t budget_nodes) {
+PathResult step_search(PathSearch& self, std::uint32_t budget_nodes) {
   PathResult result;
-  result.search_id = search_id;
+  result.search_id = self.search_id;
 
-  if (impl == nullptr) {
-    done = true;
+  if (self.impl == nullptr) {
+    self.done = true;
     return result;
   }
 
-  PathSearch::Impl& search = *impl;
+  PathSearch::Impl& search = *self.impl;
   if (!search.started) {
-    begin_search(*this);
+    if (search.prepopulated) {
+      // Served from the cache in PathService::create(). Admission control still
+      // applies: an expired or cancelled request never releases a cached path.
+      search.started = true;
+      if (is_expired(search)) {
+        search.aborted = true;
+        finish_failure(search);
+      } else {
+        search.finished = true;
+        search.found = search.cached.found;
+        search.cost = search.cached.cost;
+        search.points = search.cached.points;
+      }
+      self.done = true;
+      return make_result(search, self.search_id);
+    }
+    begin_search(self);
   }
   if (search.finished) {
-    done = true;
-    return make_result(search, search_id);
+    self.done = true;
+    return make_result(search, self.search_id);
   }
   if (is_expired(search)) {
+    search.aborted = true;
     finish_failure(search);
-    done = true;
-    return make_result(search, search_id);
+    self.done = true;
+    return make_result(search, self.search_id);
   }
 
   std::uint32_t expanded = 0;
@@ -257,8 +272,8 @@ PathResult PathSearch::step(std::uint32_t budget_nodes) {
         continue;
       }
       finish_failure(search);
-      done = true;
-      return make_result(search, search_id);
+      self.done = true;
+      return make_result(search, self.search_id);
     }
 
     const path::HeapEntry entry = search.open.pop();
@@ -273,8 +288,8 @@ PathResult PathSearch::step(std::uint32_t budget_nodes) {
       search.found = reconstruct(search);
       search.cost = search.found ? entry.g : 0;
       search.finished = true;
-      done = true;
-      return make_result(search, search_id);
+      self.done = true;
+      return make_result(search, self.search_id);
     }
 
     const std::uint32_t base_g = node->g;
@@ -342,6 +357,42 @@ PathResult PathSearch::step(std::uint32_t budget_nodes) {
   }
 
   result.partial = !search.finished;
+  return result;
+}
+
+} // namespace
+
+PathSearch::~PathSearch() {
+  delete impl;
+}
+
+PathSearch::PathSearch(PathSearch&& other) noexcept
+    : impl(other.impl), search_id(other.search_id), done(other.done) {
+  other.impl = nullptr;
+  other.search_id = kInvalidPathSearch;
+  other.done = true;
+}
+
+PathSearch& PathSearch::operator=(PathSearch&& other) noexcept {
+  if (this != &other) {
+    delete impl;
+    impl = other.impl;
+    search_id = other.search_id;
+    done = other.done;
+    other.impl = nullptr;
+    other.search_id = kInvalidPathSearch;
+    other.done = true;
+  }
+  return *this;
+}
+
+PathResult PathSearch::step(std::uint32_t budget_nodes) {
+  const PathResult result = step_search(*this, budget_nodes);
+  if (impl != nullptr) {
+    // Cache the finished outcome (M4-PATH-02); a hit on the next request
+    // returns this exact path without touching the open set.
+    store_cache(*impl);
+  }
   return result;
 }
 

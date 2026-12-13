@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <utility>
 #include <vector>
 
@@ -79,10 +80,12 @@ bool position_in(const std::vector<Vec3i>& positions, Vec3i p) noexcept {
   return false;
 }
 
-void push_unique(std::vector<Vec3i>& positions, Vec3i p) {
-  if (!position_in(positions, p)) {
-    positions.push_back(p);
+bool push_unique(std::vector<Vec3i>& positions, Vec3i p) {
+  if (position_in(positions, p)) {
+    return false;
   }
+  positions.push_back(p);
+  return true;
 }
 
 // --- вырезание геометрии --------------------------------------------------
@@ -201,6 +204,206 @@ void build_walls(World& world, const std::vector<RuinsRoom>& rooms, int surface)
   }
 }
 
+// --- шаблоны комнат -------------------------------------------------------
+
+// Внутренние колонны/ниши. Колонна занимает всю высоту комнаты, но только
+// строго внутри прямоугольника: периметр остаётся проходимым кольцом, а центр
+// (где может стоять лестница) никогда не замуровывается. Поэтому шаблон не
+// разрывает связность и не выходит за пределы своей комнаты.
+void apply_room_template(World& world, RuinsRoom& room) {
+  room.room_template = ruins_room_template_for(room.kind);
+
+  const int min_x = room.min.x;
+  const int max_x = room.max.x;
+  const int min_y = room.min.y;
+  const int max_y = room.max.y;
+  if (max_x - min_x + 1 < 3 || max_y - min_y + 1 < 3) {
+    room.room_template = RuinsRoomTemplate::Open;
+    return;
+  }
+
+  const int center_x = room.center.x;
+  const int center_y = room.center.y;
+
+  auto pillar = [&](int x, int y) {
+    if (x <= min_x || x >= max_x || y <= min_y || y >= max_y) {
+      return; // только строго внутри: периметр — гарантированный проход
+    }
+    if (x == center_x && y == center_y) {
+      return; // центр/лестничная клетка остаётся свободной
+    }
+    for (int z = room.min.z; z <= room.max.z; ++z) {
+      write_tile(world, x, y, z, RuinsTile::Wall);
+    }
+  };
+
+  switch (room.room_template) {
+  case RuinsRoomTemplate::Open:
+    break;
+  case RuinsRoomTemplate::Pillars:
+    for (int y = min_y + 1; y <= max_y - 1; y += 2) {
+      for (int x = min_x + 1; x <= max_x - 1; x += 2) {
+        pillar(x, y);
+      }
+    }
+    break;
+  case RuinsRoomTemplate::Alcoves:
+    pillar(min_x + 1, min_y + 1);
+    pillar(max_x - 1, max_y - 1);
+    break;
+  }
+}
+
+// --- контроль связности ---------------------------------------------------
+
+// Ограничивающий параллелепипед всех комнат. Коридоры и шахты лежат внутри
+// объединения комнат, поэтому BFS по этому боксу покрывает все вырезанные
+// тайлы и не сканирует весь участок.
+struct TileBounds {
+  int min_x = 0;
+  int min_y = 0;
+  int min_z = 0;
+  int max_x = -1;
+  int max_y = -1;
+  int max_z = -1;
+
+  bool empty() const noexcept {
+    return max_x < min_x || max_y < min_y || max_z < min_z;
+  }
+  std::size_t width() const noexcept {
+    return empty() ? 0 : static_cast<std::size_t>(max_x - min_x + 1);
+  }
+  std::size_t height() const noexcept {
+    return empty() ? 0 : static_cast<std::size_t>(max_y - min_y + 1);
+  }
+  std::size_t depth() const noexcept {
+    return empty() ? 0 : static_cast<std::size_t>(max_z - min_z + 1);
+  }
+  bool contains(int x, int y, int z) const noexcept {
+    return !empty() && x >= min_x && x <= max_x && y >= min_y && y <= max_y && z >= min_z &&
+           z <= max_z;
+  }
+  bool contains(Vec3i p) const noexcept {
+    return contains(p.x, p.y, p.z);
+  }
+  std::size_t index(int x, int y, int z) const noexcept {
+    return (static_cast<std::size_t>(z - min_z) * height() + static_cast<std::size_t>(y - min_y)) *
+               width() +
+           static_cast<std::size_t>(x - min_x);
+  }
+};
+
+TileBounds rooms_bounds(const std::vector<RuinsRoom>& rooms) noexcept {
+  TileBounds bounds;
+  if (rooms.empty()) {
+    return bounds;
+  }
+  bounds.min_x = rooms.front().min.x;
+  bounds.min_y = rooms.front().min.y;
+  bounds.min_z = rooms.front().min.z;
+  bounds.max_x = rooms.front().max.x;
+  bounds.max_y = rooms.front().max.y;
+  bounds.max_z = rooms.front().max.z;
+  for (const RuinsRoom& room : rooms) {
+    bounds.min_x = std::min(bounds.min_x, static_cast<int>(room.min.x));
+    bounds.min_y = std::min(bounds.min_y, static_cast<int>(room.min.y));
+    bounds.min_z = std::min(bounds.min_z, static_cast<int>(room.min.z));
+    bounds.max_x = std::max(bounds.max_x, static_cast<int>(room.max.x));
+    bounds.max_y = std::max(bounds.max_y, static_cast<int>(room.max.y));
+    bounds.max_z = std::max(bounds.max_z, static_cast<int>(room.max.z));
+  }
+  return bounds;
+}
+
+// BFS по проходимым тайлам руин (6-связность). Возвращает карту достижимости
+// в координатах ограничивающего бокса; проходимыми считаются Room/Corridor/
+// Door/Stairs/маркеры (см. ruins_type_is_passable).
+std::vector<std::uint8_t> flood_ruins(const World& world, const TileBounds& bounds, Vec3i start) {
+  if (bounds.empty()) {
+    return {};
+  }
+  std::vector<std::uint8_t> visited(bounds.width() * bounds.height() * bounds.depth(), 0);
+  if (!bounds.contains(start) || !world.in_bounds(start) ||
+      !ruins_type_is_passable(world.at(start).type)) {
+    return visited;
+  }
+
+  std::deque<Vec3i> queue;
+  queue.push_back(start);
+  visited[bounds.index(start.x, start.y, start.z)] = 1;
+
+  const int dx[6] = {1, -1, 0, 0, 0, 0};
+  const int dy[6] = {0, 0, 1, -1, 0, 0};
+  const int dz[6] = {0, 0, 0, 0, 1, -1};
+
+  while (!queue.empty()) {
+    const Vec3i p = queue.front();
+    queue.pop_front();
+    for (int d = 0; d < 6; ++d) {
+      const int nx = static_cast<int>(p.x) + dx[d];
+      const int ny = static_cast<int>(p.y) + dy[d];
+      const int nz = static_cast<int>(p.z) + dz[d];
+      if (!bounds.contains(nx, ny, nz)) {
+        continue;
+      }
+      const std::size_t idx = bounds.index(nx, ny, nz);
+      if (visited[idx] != 0) {
+        continue;
+      }
+      const Vec3i n{static_cast<std::int16_t>(nx), static_cast<std::int16_t>(ny),
+                    static_cast<std::int16_t>(nz)};
+      if (!world.in_bounds(n) || !ruins_type_is_passable(world.at(n).type)) {
+        continue;
+      }
+      visited[idx] = 1;
+      queue.push_back(n);
+    }
+  }
+  return visited;
+}
+
+// Гарантия «все комнаты достижимы». Штатно цепочка коридоров уже соединяет
+// комнаты; если шаблон/геометрия всё же оставили комнату отрезанной, из
+// первой комнаты пробивается ремонтный Г-образный тоннель и лестница. Проход
+// повторяется, пока BFS не увидит все центры (не более rooms.size() раз).
+void ensure_connectivity(World& world, const std::vector<RuinsRoom>& rooms, int corridor_height,
+                         RuinsLayout& layout) {
+  if (rooms.size() < 2) {
+    return;
+  }
+  const TileBounds bounds = rooms_bounds(rooms);
+  if (bounds.empty()) {
+    return;
+  }
+  const RuinsRoom& anchor = rooms.front();
+
+  for (std::size_t attempt = 0; attempt < rooms.size(); ++attempt) {
+    const std::vector<std::uint8_t> visited = flood_ruins(world, bounds, anchor.center);
+    bool repaired = false;
+    for (std::size_t i = 1; i < rooms.size(); ++i) {
+      const Vec3i center = rooms[i].center;
+      const bool reached =
+          bounds.contains(center) && visited[bounds.index(center.x, center.y, center.z)] != 0;
+      if (reached) {
+        continue;
+      }
+      carve_horizontal(world, anchor.center, center, anchor.floor_z, corridor_height);
+      carve_stairs(world, center, anchor.floor_z, rooms[i].floor_z, layout);
+
+      RuinsCorridor corridor;
+      corridor.from = anchor.center;
+      corridor.to = center;
+      corridor.vertical = anchor.floor_z != rooms[i].floor_z;
+      layout.corridors.push_back(corridor);
+      repaired = true;
+      break; // после ремонта пересчитываем достижимость
+    }
+    if (!repaired) {
+      return;
+    }
+  }
+}
+
 // --- наполнение комнат ----------------------------------------------------
 
 void place_markers(World& world, const RuinsRoom& room, const RuinsConfig& config, SplitMix64& rng,
@@ -234,22 +437,30 @@ void place_markers(World& world, const RuinsRoom& room, const RuinsConfig& confi
   // Узел питания/сети — по одному на комнату.
   if (cursor < pool.size()) {
     const Vec3i p = take();
-    mark(p, RuinsTile::PowerNode);
-    layout.power_nodes.push_back(p);
+    if (push_unique(layout.power_nodes, p)) {
+      mark(p, RuinsTile::PowerNode);
+    }
   }
 
+  // Лут: позиции уникальны (push_unique), категория берётся из таблицы
+  // комнаты по порядковому номеру — внутри комнаты категории не повторяются.
   const int loot_count = std::max(0, config.loot_per_room);
+  int loot_ordinal = 0;
   for (int i = 0; i < loot_count && cursor < pool.size(); ++i) {
     const Vec3i p = take();
-    mark(p, RuinsTile::Loot);
-    layout.loot.push_back(p);
+    if (push_unique(layout.loot, p)) {
+      mark(p, RuinsTile::Loot);
+      layout.loot_kinds.push_back(ruins_loot_kind_for(room.kind, loot_ordinal));
+      ++loot_ordinal;
+    }
   }
 
   const int spawn_count = std::max(0, config.spawn_per_room);
   for (int i = 0; i < spawn_count && cursor < pool.size(); ++i) {
     const Vec3i p = take();
-    mark(p, RuinsTile::SpawnPoint);
-    layout.spawn_points.push_back(p);
+    if (push_unique(layout.spawn_points, p)) {
+      mark(p, RuinsTile::SpawnPoint);
+    }
   }
 }
 
@@ -307,6 +518,29 @@ RuinsConfig default_ruins_config(const SiteParams& params) noexcept {
     config.room_height = std::min(config.room_height, 3);
   }
   return config;
+}
+
+RuinsRoomTemplate ruins_room_template_for(RuinsRoomKind kind) noexcept {
+  switch (kind) {
+  case RuinsRoomKind::Bunker:
+    return RuinsRoomTemplate::Pillars;
+  case RuinsRoomKind::Laboratory:
+    return RuinsRoomTemplate::Open;
+  case RuinsRoomKind::Warehouse:
+    return RuinsRoomTemplate::Pillars;
+  case RuinsRoomKind::Server:
+    return RuinsRoomTemplate::Alcoves;
+  case RuinsRoomKind::Tunnel:
+    return RuinsRoomTemplate::Open;
+  }
+  return RuinsRoomTemplate::Open;
+}
+
+RuinsLootKind ruins_loot_kind_for(RuinsRoomKind kind, int ordinal) noexcept {
+  const int base = static_cast<int>(kind);
+  const int safe_ordinal = ordinal > 0 ? ordinal : 0;
+  const int index = (base * 2 + safe_ordinal) % kRuinsLootKindCount;
+  return static_cast<RuinsLootKind>(index);
 }
 
 RuinsGenerator::RuinsGenerator(SiteParams params)
@@ -434,6 +668,14 @@ RuinsLayout RuinsGenerator::generate(World& world) const {
     carve_room(world, room);
   }
 
+  // Шаблоны планировки — до коридоров и шахт: тоннели прорезают колонны, а не
+  // наоборот, поэтому шаблон не может замуровать проход.
+  if (config_.place_room_templates) {
+    for (RuinsRoom& room : layout.rooms) {
+      apply_room_template(world, room);
+    }
+  }
+
   for (std::size_t i = 1; i < layout.rooms.size(); ++i) {
     const RuinsRoom& a = layout.rooms[i - 1];
     const RuinsRoom& b = layout.rooms[i];
@@ -455,6 +697,10 @@ RuinsLayout RuinsGenerator::generate(World& world) const {
       carve_stairs(world, b.center, a.floor_z, b.floor_z, layout);
     }
   }
+
+  // Контроль связности: штатно все комнаты уже соединены цепочкой, но если
+  // геометрия/шаблон оставили комнату отрезанной — пробиваем ремонтный тоннель.
+  ensure_connectivity(world, layout.rooms, corridor_height, layout);
 
   detect_doors(world, layout.rooms, layout);
   build_walls(world, layout.rooms, surface);

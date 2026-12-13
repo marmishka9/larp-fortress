@@ -1,4 +1,4 @@
-// src/industry/machines/machines.cpp — станки и рецепты (M6-MACHINES-01).
+// src/industry/machines/machines.cpp — станки и рецепты (M6-MACHINES-01/02).
 //
 // Зона: src/industry/machines/** (AGENTS.md §2). Контракт: contracts/industry.hpp.
 //
@@ -18,7 +18,11 @@
 //     staging (кусками по 255 единиц) и раскладывается на следующих тиках:
 //     сумма «output + staging» всегда равна выданному количеству;
 //   * порядок обхода = порядок регистрации, RNG — xorshift64 системы:
-//     прогон детерминирован при одинаковой последовательности вызовов.
+//     прогон детерминирован при одинаковой последовательности вызовов;
+//   * заказ с меньшим priority (1 — высокий) выбирается раньше; при равенстве
+//     сохраняется порядок постановки в очередь;
+//   * износ растёт только на рабочих тиках; при достижении kMaxWear станок
+//     ломается и замораживает партию, ремонт обнуляет износ.
 
 #include "machines.hpp"
 
@@ -391,6 +395,36 @@ bool MachineSystem::set_broken(EntityId entity, bool broken) {
     return false;
   }
   runtime->broken = broken;
+  if (!broken) {
+    // Ремонт восстанавливает ресурс: иначе wear >= 1 сломал бы станок снова
+    // на ближайшем рабочем тике.
+    runtime->wear = 0.0f;
+  }
+  return true;
+}
+
+bool MachineSystem::set_wear_per_second(EntityId entity, float wear_per_second) {
+  Runtime* runtime = find(entity);
+  if (runtime == nullptr) {
+    return false;
+  }
+  // NaN не должен попадать в накопление: он бы навсегда «заразил» wear.
+  runtime->wear_per_second = wear_per_second > 0.0f ? wear_per_second : 0.0f;
+  return true;
+}
+
+float MachineSystem::wear(EntityId entity) const noexcept {
+  const Runtime* runtime = find(entity);
+  return runtime != nullptr ? runtime->wear : 0.0f;
+}
+
+bool MachineSystem::set_wear(EntityId entity, float wear) {
+  Runtime* runtime = find(entity);
+  if (runtime == nullptr) {
+    return false;
+  }
+  const float clamped = wear > 0.0f ? wear : 0.0f;
+  runtime->wear = clamped < kMaxWear ? clamped : kMaxWear;
   return true;
 }
 
@@ -412,6 +446,11 @@ bool MachineSystem::enqueue(EntityId entity, MachineOrder order) {
   }
   if (order.count == 0) {
     order.count = 1;
+  }
+  if (order.priority < kMinOrderPriority) {
+    order.priority = kMinOrderPriority;
+  } else if (order.priority > kMaxOrderPriority) {
+    order.priority = kMaxOrderPriority;
   }
   runtime->orders.push_back(order);
   return true;
@@ -479,8 +518,11 @@ void MachineSystem::collect_demands(std::vector<HaulRequest>& out) {
     if (recipe == nullptr) {
       continue;
     }
+    const std::uint8_t priority = order_index < runtime.orders.size()
+                                      ? runtime.orders[order_index].priority
+                                      : kDefaultHaulPriority;
     (void)inspect_inputs(machine->input, *recipe, defs_.tags, inspect_scratch_, runtime.entity,
-                         runtime.pos, kDefaultHaulPriority, &demand_scratch_);
+                         runtime.pos, priority, &demand_scratch_);
     out.insert(out.end(), demand_scratch_.begin(), demand_scratch_.end());
   }
   stats_.demand_requests = static_cast<std::uint32_t>(out.size());
@@ -490,6 +532,8 @@ void MachineSystem::collect_demands(std::vector<HaulRequest>& out) {
 
 const RecipeDef* MachineSystem::order_recipe(Runtime& rt, std::size_t& index) noexcept {
   index = kNoOrder;
+  const RecipeDef* best_recipe = nullptr;
+  std::uint8_t best_priority = 0; // 0 = ещё не выбран ни один заказ
   for (std::size_t i = 0; i < rt.orders.size(); ++i) {
     const RecipeDef* recipe = defs_.find_recipe(rt.orders[i].recipe);
     if (recipe == nullptr) {
@@ -498,10 +542,19 @@ const RecipeDef* MachineSystem::order_recipe(Runtime& rt, std::size_t& index) no
     if (rt.def != nullptr && !recipe_allowed(*rt.def, *recipe)) {
       continue; // заказ не для этого станка: ждёт, не удаляется
     }
-    index = i;
-    return recipe;
+    const std::uint8_t priority = rt.orders[i].priority;
+    // Строго меньше — при равном приоритете остаётся более ранний заказ
+    // (детерминированность и «очередь не переставляется»).
+    if (best_recipe == nullptr || priority < best_priority) {
+      best_recipe = recipe;
+      best_priority = priority;
+      index = i;
+      if (priority == kMinOrderPriority) {
+        break; // лучше уже не будет
+      }
+    }
   }
-  return nullptr;
+  return best_recipe;
 }
 
 const RecipeDef* MachineSystem::select_recipe(Runtime& rt) noexcept {
@@ -615,6 +668,22 @@ void MachineSystem::step_machine(Runtime& rt, Machine& machine, float dt_seconds
   if (dt_seconds <= 0.0f) {
     return; // пересчёт состояния без сдвига прогресса
   }
+
+  // Износ растёт только на рабочих тиках. Партия замирает до ремонта, входы
+  // уже списаны и после ремонта продолжат ту же партию — ничего не теряется.
+  if (rt.wear_per_second > 0.0f) {
+    rt.wear += rt.wear_per_second * dt_seconds;
+    if (rt.wear >= kMaxWear) {
+      rt.wear = kMaxWear;
+      rt.broken = true;
+      ++stats_.wear_failures;
+      machine.state = kStateBroken;
+      machine.power_draw_w = 0.0f;
+      machine.heat_w = 0.0f;
+      return;
+    }
+  }
+
   if (!(recipe->work_seconds > 0.0f)) {
     machine.progress = 0.0f;
     rt.crafting = false;

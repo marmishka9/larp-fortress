@@ -10,7 +10,7 @@ extends Control
 ##   + / -   — скорость симуляции
 ##   S / L   — сохранить / загрузить мир (user://neon_depths_demo.ndw)
 ##   [ / ]   — срез по z (вниз / вверх)
-##   U/K/E/V/C/F/G/Y/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
+##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
@@ -128,8 +128,10 @@ func set_sidebar(text: String) -> void:
 
 ## Прокидывает статус в открытую панель (main.gd зовёт его каждый кадр уже
 ## после sim.get_status(), поэтому панели не делают собственных запросов).
+## Срез z живёт здесь, а не в статусе симуляции — мини-карте он нужен каждый кадр.
 func set_panels_status(status: Dictionary) -> void:
 	if panels != null:
+		panels.set_slice(slice_z)
 		panels.update_status(status)
 
 
@@ -160,8 +162,8 @@ func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
-	# Панели забирают только U/K/E/?/H и Esc; когда закрыты, остальное
-	# (WASD, стрелки, Space, +/-, [ ], S/L) уходит в match ниже как раньше.
+	# Панели забирают только U/K/E/V/C/F/G/Y/M/N/?/H и Esc; когда закрыты,
+	# остальное (WASD, стрелки, Space, +/-, [ ], S/L) уходит в match ниже.
 	if panels != null and panels.handle_key(key):
 		return
 	match key.keycode:

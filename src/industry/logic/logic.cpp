@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// src/industry/logic/logic.cpp — сеть сигналов и комбинаторы (M6-LOGIC-01).
+// src/industry/logic/logic.cpp — сеть сигналов, комбинаторы и автоматы
+// (M6-LOGIC-01/02).
 //
 // Зона: src/industry/logic/** (AGENTS.md §2). Здесь живут:
 //   * реализация nd::SignalNetwork::Impl из logic.hpp;
@@ -136,6 +137,15 @@ LogicNodeId SignalNetwork::Impl::add_node(LogicNode node) {
     case LogicNodeKind::Actuator:
       ++stats_.actuators;
       break;
+    case LogicNodeKind::Timer:
+      ++stats_.timers;
+      break;
+    case LogicNodeKind::Counter:
+      ++stats_.counters;
+      break;
+    case LogicNodeKind::Edge:
+      ++stats_.edges;
+      break;
     }
   }
 
@@ -204,6 +214,38 @@ LogicNodeId SignalNetwork::Impl::add_actuator(ActuatorKind kind, SignalId input,
   return add_node(node);
 }
 
+LogicNodeId SignalNetwork::Impl::add_timer(SignalId out, std::int32_t period_ticks, TimerMode mode,
+                                           SignalId enable) {
+  LogicNode node;
+  node.kind = LogicNodeKind::Timer;
+  node.out = out;
+  node.in_a = enable;
+  node.timer_period = period_ticks > 0 ? period_ticks : 1;
+  node.timer_mode = mode;
+  return add_node(node);
+}
+
+LogicNodeId SignalNetwork::Impl::add_counter(SignalId out, SignalId input, CounterMode mode,
+                                             std::int32_t step, SignalId second) {
+  LogicNode node;
+  node.kind = LogicNodeKind::Counter;
+  node.out = out;
+  node.in_a = input;
+  node.in_b = second;
+  node.counter_mode = mode;
+  node.counter_step = step;
+  return add_node(node);
+}
+
+LogicNodeId SignalNetwork::Impl::add_edge(SignalId out, SignalId input, EdgeKind kind) {
+  LogicNode node;
+  node.kind = LogicNodeKind::Edge;
+  node.out = out;
+  node.in_a = input;
+  node.edge_kind = kind;
+  return add_node(node);
+}
+
 bool SignalNetwork::Impl::remove_node(LogicNodeId id) {
   LogicNode* target = node(id);
   if (target == nullptr || !target->enabled) {
@@ -224,6 +266,15 @@ bool SignalNetwork::Impl::remove_node(LogicNodeId id) {
     break;
   case LogicNodeKind::Actuator:
     --stats_.actuators;
+    break;
+  case LogicNodeKind::Timer:
+    --stats_.timers;
+    break;
+  case LogicNodeKind::Counter:
+    --stats_.counters;
+    break;
+  case LogicNodeKind::Edge:
+    --stats_.edges;
     break;
   }
 
@@ -260,6 +311,29 @@ bool SignalNetwork::Impl::set_sensor_source(LogicNodeId id, SensorSource source)
     return false;
   }
   target->source = source;
+  return true;
+}
+
+bool SignalNetwork::Impl::reset_timer(LogicNodeId id) {
+  LogicNode* target = node(id);
+  if (target == nullptr || target->kind != LogicNodeKind::Timer) {
+    return false;
+  }
+  target->timer_elapsed = 0;
+  target->timer_done = false;
+  target->value = 0;
+  target->active = false;
+  return true;
+}
+
+bool SignalNetwork::Impl::reset_counter(LogicNodeId id) {
+  LogicNode* target = node(id);
+  if (target == nullptr || target->kind != LogicNodeKind::Counter) {
+    return false;
+  }
+  target->counter_state = 0;
+  target->value = 0;
+  target->active = false;
   return true;
 }
 
@@ -523,6 +597,92 @@ void SignalNetwork::Impl::evaluate(LogicNode& node) {
     node.active = node.value > node.threshold;
     write_signal(node.out, node.value);
     break;
+  case LogicNodeKind::Timer: {
+    // Вход разрешения отсутствует — таймер идёт всегда. 0 сбрасывает его.
+    const bool running = node.in_a == kNoSignal || read_signal(node.in_a) != 0;
+    if (!running) {
+      node.timer_elapsed = 0;
+      node.timer_done = false;
+      node.value = 0;
+      node.active = false;
+      write_signal(node.out, 0);
+      break;
+    }
+
+    if (node.timer_mode == TimerMode::OneShot && node.timer_done) {
+      node.value = 0;
+      node.active = false;
+      write_signal(node.out, 0);
+      break;
+    }
+
+    const std::int32_t period = node.timer_period > 0 ? node.timer_period : 1;
+    ++node.timer_elapsed;
+    if (node.timer_elapsed >= period) {
+      node.timer_elapsed = 0;
+      node.value = 1;
+      node.active = true;
+      if (node.timer_mode == TimerMode::OneShot) {
+        node.timer_done = true;
+      }
+    } else {
+      node.value = 0;
+      node.active = false;
+    }
+    write_signal(node.out, node.value);
+    break;
+  }
+  case LogicNodeKind::Counter: {
+    std::int64_t delta = 0;
+    switch (node.counter_mode) {
+    case CounterMode::Up: {
+      const std::int32_t input =
+          node.in_a != kNoSignal ? read_signal(node.in_a) : node.counter_step;
+      delta = input;
+      break;
+    }
+    case CounterMode::Down: {
+      const std::int32_t input =
+          node.in_a != kNoSignal ? read_signal(node.in_a) : node.counter_step;
+      delta = -static_cast<std::int64_t>(input);
+      break;
+    }
+    case CounterMode::UpDown:
+      delta = static_cast<std::int64_t>(read_signal(node.in_a)) - read_signal(node.in_b);
+      break;
+    }
+
+    node.counter_state = saturate(static_cast<std::int64_t>(node.counter_state) + delta);
+    node.value = node.counter_state;
+    node.active = node.counter_state > node.threshold;
+    write_signal(node.out, node.value);
+    break;
+  }
+  case LogicNodeKind::Edge: {
+    const std::int32_t input = read_signal(node.in_a);
+    const bool now = input != 0;
+    bool pulse = false;
+    if (node.edge_primed) {
+      const bool before = node.edge_previous != 0;
+      switch (node.edge_kind) {
+      case EdgeKind::Rising:
+        pulse = now && !before;
+        break;
+      case EdgeKind::Falling:
+        pulse = !now && before;
+        break;
+      case EdgeKind::Both:
+        pulse = now != before;
+        break;
+      }
+    }
+    node.edge_previous = input;
+    node.edge_primed = true;
+    node.value = pulse ? 1 : 0;
+    node.active = pulse;
+    write_signal(node.out, node.value);
+    break;
+  }
   }
 }
 

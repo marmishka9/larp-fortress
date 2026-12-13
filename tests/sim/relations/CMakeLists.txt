@@ -6,7 +6,7 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(sim_relations_tests test_relationship_graph.cpp)
+add_executable(sim_relations_tests test_relationship_graph.cpp test_relation_memory.cpp)
 
 # src/sim/relations — приватный заголовок зоны; он не входит в
 # include/contracts/**, поэтому путь добавляется явно.

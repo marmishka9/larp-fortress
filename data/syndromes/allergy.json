@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "syndrome:allergy",
+  "name_key": "syndrome.allergy",
+  "desc_key": "syndrome.allergy.desc",
+  "routes": ["ingested", "inhaled", "contact"],
+  "dose": 1,
+  "effects": [
+    {
+      "condition": "condition:poisoning",
+      "severity": 12,
+      "probability_pct": 65,
+      "start_ticks": 600,
+      "peak_ticks": 3600,
+      "end_ticks": 86400,
+      "resistable": true,
+      "size_dilutes": false
+    }
+  ],
+  "tags": ["tag:allergy", "tag:immune"]
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "recipe:brew_herbal_tincture",
+  "name_key": "recipe.brew_herbal_tincture",
+  "desc_key": "recipe.brew_herbal_tincture.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:herb", "count": 4 },
+    { "kind": "fluid", "def": "fluid:water", "count": 3 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:antipyretic", "count": 2 }
+  ],
+  "byproducts": [
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "work_seconds": 1800,
+  "power_w": 50,
+  "skill": "skill:medicine",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:medicine"]
+}

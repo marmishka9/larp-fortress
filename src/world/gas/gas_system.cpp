@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// src/world/gas/gas_system.cpp — шаг автомата газа и вентиляции (M9-GAS-01).
+// src/world/gas/gas_system.cpp — шаг автомата газа, вентиляции и утечек
+// (M9-GAS-02).
 //
 // Зона: src/world/gas/** (AGENTS.md §2). См. gas_system.hpp — модель.
 //
@@ -7,6 +8,11 @@
 // «тайл -> ячейка» — плотный массив по сетке, соседи читаются напрямую через
 // World::at. Удаление ячеек — swap-remove в конце шага, поэтому ссылки внутри
 // шага не держим (только индексы и локальные копии значений).
+//
+// Масса: каждая ячейка держит кэш суммы (`total`), изменение концентрации идёт
+// только через add_units/take_units, а все внешние притоки/стоки учитываются в
+// injected_units_/extracted_units_/discarded_units_. Так `mass_error()` равен
+// нулю без повторного сканирования всех слотов.
 // ---------------------------------------------------------------------------
 
 #include "gas_system.hpp"
@@ -28,6 +34,17 @@ float clampf(float value, float lo, float hi) noexcept {
 
 std::uint8_t bit_of(int slot) noexcept {
   return static_cast<std::uint8_t>(1u << slot);
+}
+
+// Индекс младшего установленного бита. Маска — uint8, поэтому цикл короткий;
+// так шаг обходит только присутствующие газы, а не все 8 слотов.
+int lowest_bit(std::uint8_t bits) noexcept {
+  int slot = 0;
+  while ((bits & 1u) == 0) {
+    bits = static_cast<std::uint8_t>(bits >> 1);
+    ++slot;
+  }
+  return slot;
 }
 
 } // namespace
@@ -199,6 +216,41 @@ std::uint8_t GasSystem::vent_rate(Vec3i pos) const {
 }
 
 // ---------------------------------------------------------------------------
+// Утечки
+// ---------------------------------------------------------------------------
+
+bool GasSystem::add_leak(Vec3i pos, DefId gas, std::uint8_t rate, std::uint32_t ticks) {
+  if (gas == kInvalidDef || rate == 0) {
+    return false;
+  }
+  if (ensure_slot(gas) < 0) {
+    return false;
+  }
+  GasLeak leak;
+  leak.pos = pos;
+  leak.gas = gas;
+  leak.rate = rate;
+  leak.ticks_left = ticks;
+  leaks_.push_back(leak);
+  return true;
+}
+
+std::size_t GasSystem::clear_leaks(Vec3i pos) {
+  std::size_t removed = 0;
+  for (std::size_t i = 0; i < leaks_.size(); ++i) {
+    GasLeak& leak = leaks_[i];
+    if (leak.alive && leak.pos.x == pos.x && leak.pos.y == pos.y && leak.pos.z == pos.z) {
+      leak.alive = false;
+      ++removed;
+    }
+  }
+  if (removed > 0) {
+    compact_actors();
+  }
+  return removed;
+}
+
+// ---------------------------------------------------------------------------
 // Запуск
 // ---------------------------------------------------------------------------
 
@@ -220,10 +272,9 @@ bool GasSystem::emit(World& world, Vec3i pos, DefId gas, std::uint8_t amount) {
     return false;
   }
   const int add = static_cast<int>(amount) < room ? static_cast<int>(amount) : room;
-  cells_[index].conc[static_cast<std::size_t>(slot)] =
-      static_cast<std::uint8_t>(cells_[index].conc[static_cast<std::size_t>(slot)] + add);
-  cells_[index].mask = static_cast<std::uint8_t>(cells_[index].mask | bit_of(slot));
+  add_units(cells_[index], slot, add);
   emitted_units_ += static_cast<std::uint64_t>(add);
+  injected_units_ += static_cast<std::uint64_t>(add);
   world.mark_dirty(pos);
   return true;
 }
@@ -266,6 +317,7 @@ void GasSystem::step_once(World& world) {
   }
 
   apply_sources(world);
+  apply_leaks(world);
   apply_vents(world);
   diffuse(world);
   detect_hazards(world);
@@ -306,9 +358,18 @@ std::uint64_t GasSystem::total_concentration() const noexcept {
   return total;
 }
 
+std::int64_t GasSystem::mass_error() const noexcept {
+  const std::int64_t injected = static_cast<std::int64_t>(injected_units_);
+  const std::int64_t extracted = static_cast<std::int64_t>(extracted_units_);
+  const std::int64_t discarded = static_cast<std::int64_t>(discarded_units_);
+  const std::int64_t present = static_cast<std::int64_t>(total_concentration());
+  return injected - extracted - discarded - present;
+}
+
 void GasSystem::reset() {
   sources_.clear();
   vents_.clear();
+  leaks_.clear();
   cells_.clear();
   index_.clear();
   size_ = {};
@@ -318,6 +379,9 @@ void GasSystem::reset() {
   ticks_ = 0;
   emitted_units_ = 0;
   extracted_units_ = 0;
+  injected_units_ = 0;
+  leaked_units_ = 0;
+  discarded_units_ = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +392,9 @@ void GasSystem::ensure_grid(const World& world) {
   if (size_.x == world.size.x && size_.y == world.size.y && size_.z == world.size.z) {
     return;
   }
+  // Старый мир исчезает вместе с газом: списываем его в discarded, иначе
+  // mass_error() покажет «пропажу» после смены размера.
+  discarded_units_ += total_concentration();
   size_ = world.size;
   cells_.clear();
   std::size_t count = 0;
@@ -389,9 +456,8 @@ void GasSystem::apply_sources(World& world) {
     const int room = max_total - total_of(cells_[index]);
     if (room > 0) {
       const int add = static_cast<int>(source.rate) < room ? static_cast<int>(source.rate) : room;
-      cells_[index].conc[static_cast<std::size_t>(slot)] =
-          static_cast<std::uint8_t>(cells_[index].conc[static_cast<std::size_t>(slot)] + add);
-      cells_[index].mask = static_cast<std::uint8_t>(cells_[index].mask | bit_of(slot));
+      add_units(cells_[index], slot, add);
+      injected_units_ += static_cast<std::uint64_t>(add);
       world.mark_dirty(source.pos);
     }
     if (source.ticks_left > 0) {
@@ -416,19 +482,15 @@ void GasSystem::apply_vents(World& world) {
     GasCell& cell = cells_[static_cast<std::size_t>(index - 1)];
     int remaining = static_cast<int>(vent.extract);
     int taken = 0;
-    for (int slot = 0; slot < kGasMaxTypes && remaining > 0; ++slot) {
-      const std::uint8_t bit = bit_of(slot);
-      if ((cell.mask & bit) == 0) {
-        continue;
-      }
+    std::uint8_t bits = cell.mask;
+    while (bits != 0 && remaining > 0) {
+      const int slot = lowest_bit(bits);
+      bits = static_cast<std::uint8_t>(bits & static_cast<std::uint8_t>(bits - 1u));
       const int have = cell.conc[static_cast<std::size_t>(slot)];
       const int take = have < remaining ? have : remaining;
-      cell.conc[static_cast<std::size_t>(slot)] = static_cast<std::uint8_t>(have - take);
+      take_units(cell, slot, take);
       remaining -= take;
       taken += take;
-      if (cell.conc[static_cast<std::size_t>(slot)] == 0) {
-        cell.mask = static_cast<std::uint8_t>(cell.mask & static_cast<std::uint8_t>(~bit));
-      }
     }
     if (taken > 0) {
       extracted_units_ += static_cast<std::uint64_t>(taken);
@@ -437,11 +499,92 @@ void GasSystem::apply_vents(World& world) {
   }
 }
 
+void GasSystem::apply_leaks(World& world) {
+  if (leaks_.empty()) {
+    return;
+  }
+  const int max_total = static_cast<int>(options_.max_total_conc);
+  const World& cworld = world;
+  for (GasLeak& leak : leaks_) {
+    if (!leak.alive) {
+      continue;
+    }
+    if (leak.ticks_left > 0) {
+      --leak.ticks_left;
+      if (leak.ticks_left == 0) {
+        leak.alive = false;
+      }
+    }
+    if (max_total <= 0 || !in_grid(leak.pos)) {
+      continue;
+    }
+    const int slot = slot_of(leak.gas);
+    if (slot < 0) {
+      continue;
+    }
+
+    // Приёмники утечки: сам тайл (если проходим) и 6 проходимых соседей.
+    Vec3i receivers[7];
+    int count = 0;
+    if (!blocking(cworld.at(leak.pos))) {
+      receivers[count++] = leak.pos;
+    }
+    for (const auto& offset : kNeighborOffsets) {
+      const int nx = static_cast<int>(leak.pos.x) + offset[0];
+      const int ny = static_cast<int>(leak.pos.y) + offset[1];
+      const int nz = static_cast<int>(leak.pos.z) + offset[2];
+      if (nx < 0 || ny < 0 || nz < 0 || nx >= size_.x || ny >= size_.y || nz >= size_.z) {
+        continue;
+      }
+      const Vec3i next{static_cast<std::int16_t>(nx), static_cast<std::int16_t>(ny),
+                       static_cast<std::int16_t>(nz)};
+      if (!blocking(cworld.at(next))) {
+        receivers[count++] = next;
+      }
+    }
+    if (count == 0) {
+      continue; // вокруг только стены: газу некуда идти
+    }
+
+    // Делим rate поровну; остаток получают первые приёмники. Порядок
+    // фиксирован (сам тайл, затем 6-соседство), поэтому шаг детерминирован.
+    const int rate = static_cast<int>(leak.rate);
+    const int base = rate / count;
+    int remainder = rate % count;
+    for (int r = 0; r < count; ++r) {
+      int units = base + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) {
+        --remainder;
+      }
+      if (units <= 0) {
+        continue;
+      }
+      const std::size_t index = ensure_cell(receivers[r]);
+      const int room = max_total - total_of(cells_[index]);
+      if (units > room) {
+        units = room;
+      }
+      if (units <= 0) {
+        continue;
+      }
+      add_units(cells_[index], slot, units);
+      injected_units_ += static_cast<std::uint64_t>(units);
+      leaked_units_ += static_cast<std::uint64_t>(units);
+      world.mark_dirty(receivers[r]);
+    }
+  }
+  compact_actors();
+}
+
 void GasSystem::diffuse(World& world) {
   if (cells_.empty()) {
     return;
   }
   const int max_total = static_cast<int>(options_.max_total_conc);
+  if (max_total <= 0) {
+    return;
+  }
+  const World& cworld = world;
   // Новые ячейки (газ пришёл соседу) обрабатываются со следующего шага:
   // снимок размера отделяет «уже активные» от «только что созданных».
   const std::size_t snapshot = cells_.size();
@@ -459,24 +602,44 @@ void GasSystem::diffuse(World& world) {
       }
       const Vec3i next{static_cast<std::int16_t>(nx), static_cast<std::int16_t>(ny),
                        static_cast<std::int16_t>(nz)};
-      if (blocking(world.at(next))) {
-        continue;
+      const std::int32_t neighbour_index = index_[linear(next)];
+      std::size_t target = 0;
+      if (neighbour_index == 0) {
+        // Стена газ не принимает. Пустой проходимый сосед активируется только
+        // если есть чем поделиться — иначе не плодим пустые ячейки.
+        if (blocking(cworld.at(next))) {
+          continue;
+        }
+        bool can_move = false;
+        std::uint8_t probe = cells_[i].mask;
+        while (probe != 0) {
+          const int slot = lowest_bit(probe);
+          probe = static_cast<std::uint8_t>(probe & static_cast<std::uint8_t>(probe - 1u));
+          if (cells_[i].conc[static_cast<std::size_t>(slot)] >= 2 &&
+              slot_scale_[static_cast<std::size_t>(slot)] > 0.0f) {
+            can_move = true;
+            break;
+          }
+        }
+        if (!can_move) {
+          continue;
+        }
+        // ensure_cell() может вырастить cells_ и сдвинуть память: работаем
+        // только по индексам, источник перечитываем после вызова.
+        target = ensure_cell(next);
+      } else {
+        target = static_cast<std::size_t>(neighbour_index - 1);
       }
-      const std::size_t neighbour_slot = linear(next);
-      const std::int32_t neighbour_index = index_[neighbour_slot];
-      for (int slot = 0; slot < kGasMaxTypes; ++slot) {
-        const std::uint8_t bit = bit_of(slot);
-        if ((cells_[i].mask & bit) == 0) {
-          continue;
-        }
+
+      std::uint8_t bits = cells_[i].mask;
+      while (bits != 0) {
+        const int slot = lowest_bit(bits);
+        bits = static_cast<std::uint8_t>(bits & static_cast<std::uint8_t>(bits - 1u));
         const int source_conc = cells_[i].conc[static_cast<std::size_t>(slot)];
-        if (source_conc == 0) {
+        if (source_conc < 2) {
           continue;
         }
-        const int neighbour_conc = neighbour_index != 0
-                                       ? cells_[static_cast<std::size_t>(neighbour_index - 1)]
-                                             .conc[static_cast<std::size_t>(slot)]
-                                       : 0;
+        const int neighbour_conc = cells_[target].conc[static_cast<std::size_t>(slot)];
         const int diff = source_conc - neighbour_conc;
         // Разница в 1 единицу — «поровну» в пределах кванта хранения: не
         // гоняем газ туда-обратно.
@@ -494,33 +657,12 @@ void GasSystem::diffuse(World& world) {
         if (transfer > diff - 1) {
           transfer = diff - 1; // сосед остаётся ниже источника
         }
-        std::size_t target = 0;
-        if (neighbour_index != 0) {
-          target = static_cast<std::size_t>(neighbour_index - 1);
-          const int room = max_total - total_of(cells_[target]);
-          if (room <= 0) {
-            continue;
-          }
-          if (transfer > room) {
-            transfer = room;
-          }
-          if (transfer <= 0) {
-            continue;
-          }
-        } else {
-          // ensure_cell() может вырастить cells_ и сдвинуть память: работаем
-          // по индексам, а источник перечитываем после вызова.
-          target = ensure_cell(next);
-          const int room = max_total - total_of(cells_[target]);
-          if (room <= 0) {
-            continue;
-          }
-          if (transfer > room) {
-            transfer = room;
-          }
-          if (transfer <= 0) {
-            continue;
-          }
+        const int room = max_total - total_of(cells_[target]);
+        if (room <= 0) {
+          continue;
+        }
+        if (transfer > room) {
+          transfer = room;
         }
         const int source_now = cells_[i].conc[static_cast<std::size_t>(slot)];
         if (transfer > source_now) {
@@ -529,16 +671,8 @@ void GasSystem::diffuse(World& world) {
         if (transfer <= 0) {
           continue;
         }
-        cells_[i].conc[static_cast<std::size_t>(slot)] =
-            static_cast<std::uint8_t>(source_now - transfer);
-        if (cells_[i].conc[static_cast<std::size_t>(slot)] == 0) {
-          cells_[i].mask =
-              static_cast<std::uint8_t>(cells_[i].mask & static_cast<std::uint8_t>(~bit));
-        }
-        cells_[target].conc[static_cast<std::size_t>(slot)] = static_cast<std::uint8_t>(
-            cells_[target].conc[static_cast<std::size_t>(slot)] + transfer);
-        cells_[target].mask = static_cast<std::uint8_t>(cells_[target].mask | bit);
-        world.mark_dirty(next);
+        take_units(cells_[i], slot, transfer);
+        add_units(cells_[target], slot, transfer);
       }
     }
   }
@@ -559,10 +693,10 @@ void GasSystem::detect_hazards(World& world) {
     std::uint8_t hazard_conc = 0;
     std::uint8_t explosive_conc = 0;
 
-    for (int slot = 0; slot < kGasMaxTypes; ++slot) {
-      if ((cell.mask & bit_of(slot)) == 0) {
-        continue;
-      }
+    std::uint8_t bits = cell.mask;
+    while (bits != 0) {
+      const int slot = lowest_bit(bits);
+      bits = static_cast<std::uint8_t>(bits & static_cast<std::uint8_t>(bits - 1u));
       const GasEntry& entry = slot_entries_[static_cast<std::size_t>(slot)];
       const std::uint8_t conc = cell.conc[static_cast<std::size_t>(slot)];
       if (conc == 0) {
@@ -624,10 +758,10 @@ void GasSystem::sync_tiles(World& world) {
     }
     int dominant = -1;
     int dominant_conc = 0;
-    for (int slot = 0; slot < kGasMaxTypes; ++slot) {
-      if ((cell.mask & bit_of(slot)) == 0) {
-        continue;
-      }
+    std::uint8_t bits = cell.mask;
+    while (bits != 0) {
+      const int slot = lowest_bit(bits);
+      bits = static_cast<std::uint8_t>(bits & static_cast<std::uint8_t>(bits - 1u));
       const int conc = cell.conc[static_cast<std::size_t>(slot)];
       if (conc > dominant_conc) {
         dominant = slot;
@@ -672,6 +806,9 @@ void GasSystem::compact_actors() {
   vents_.erase(
       std::remove_if(vents_.begin(), vents_.end(), [](const GasVent& vent) { return !vent.alive; }),
       vents_.end());
+  leaks_.erase(
+      std::remove_if(leaks_.begin(), leaks_.end(), [](const GasLeak& leak) { return !leak.alive; }),
+      leaks_.end());
 }
 
 bool GasSystem::ignition_near(World& world, Vec3i pos, std::uint16_t ignition_dk) const {
@@ -704,13 +841,23 @@ bool GasSystem::blocking(const Tile& tile) noexcept {
 }
 
 int GasSystem::total_of(const GasCell& cell) noexcept {
-  int total = 0;
-  for (int slot = 0; slot < kGasMaxTypes; ++slot) {
-    if ((cell.mask & bit_of(slot)) != 0) {
-      total += cell.conc[static_cast<std::size_t>(slot)];
-    }
+  return static_cast<int>(cell.total);
+}
+
+void GasSystem::add_units(GasCell& cell, int slot, int units) noexcept {
+  cell.conc[static_cast<std::size_t>(slot)] = static_cast<std::uint8_t>(
+      cell.conc[static_cast<std::size_t>(slot)] + static_cast<std::uint8_t>(units));
+  cell.total = static_cast<std::uint16_t>(cell.total + static_cast<std::uint16_t>(units));
+  cell.mask = static_cast<std::uint8_t>(cell.mask | bit_of(slot));
+}
+
+void GasSystem::take_units(GasCell& cell, int slot, int units) noexcept {
+  cell.conc[static_cast<std::size_t>(slot)] = static_cast<std::uint8_t>(
+      cell.conc[static_cast<std::size_t>(slot)] - static_cast<std::uint8_t>(units));
+  cell.total = static_cast<std::uint16_t>(cell.total - static_cast<std::uint16_t>(units));
+  if (cell.conc[static_cast<std::size_t>(slot)] == 0) {
+    cell.mask = static_cast<std::uint8_t>(cell.mask & static_cast<std::uint8_t>(~bit_of(slot)));
   }
-  return total;
 }
 
 void GasSystem::push_event(const GasEvent& event) {

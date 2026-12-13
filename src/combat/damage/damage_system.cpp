@@ -1,5 +1,5 @@
 // src/combat/damage/damage_system.cpp — броня, пробитие и создание ран
-// (M7-DAMAGE-01).
+// (M7-DAMAGE-01/02).
 //
 // Зона: src/combat/damage/** (AGENTS.md §2). Модель, единицы и граница с
 // entities::body описаны в damage_system.hpp; здесь только реализация.
@@ -71,8 +71,9 @@ std::uint8_t deepest_layer(const BodyPart& part, float depth) noexcept {
 }
 
 // Профиль раны по типу: множители bleeding/pain/infection/nerve и флаги
-// severed/arterial. Значения — боевая оценка (docs/SPEC.md §5.2, §12.2–12.4);
-// абсолютные величины задаёт DamageConfig (bleeding_scale, reference_energy_j).
+// severed/arterial/fracture. Значения — боевая оценка (docs/SPEC.md §5.2,
+// §12.2–12.4); абсолютные величины задаёт DamageConfig (bleeding_scale,
+// reference_energy_j).
 struct WoundProfile {
   float bleeding = 0.0f;
   float pain = 0.0f;
@@ -80,27 +81,55 @@ struct WoundProfile {
   float nerve = 0.0f;
   bool severable = false;
   bool arterial_capable = false;
+  // Перелом v0.2 определён только для тупых/раздавливающих ран — ровно как
+  // entities::body::has_fracture, иначе флаг DamageResult расходился бы с
+  // канонической проверкой тела.
+  bool fracture_capable = false;
 };
 
 constexpr std::size_t kProfileCount = static_cast<std::size_t>(WoundType::Count);
 
 constexpr std::array<WoundProfile, kProfileCount> kProfiles{{
-    /* Blunt     */ {0.05f, 0.50f, 0.00f, 0.20f, false, false},
-    /* Cut       */ {1.00f, 0.80f, 0.05f, 0.30f, true, true},
-    /* Stab      */ {0.80f, 0.70f, 0.08f, 0.35f, false, true},
-    /* Gunshot   */ {1.60f, 1.00f, 0.10f, 0.50f, true, true},
-    /* Burn      */ {0.10f, 1.00f, 0.10f, 0.30f, false, false},
-    /* Frostbite */ {0.00f, 0.60f, 0.00f, 0.20f, false, false},
-    /* Crush     */ {0.20f, 1.00f, 0.12f, 0.30f, true, false},
-    /* Explosive */ {1.40f, 1.00f, 0.00f, 0.50f, true, true},
-    /* Bite      */ {0.60f, 0.80f, 0.30f, 0.30f, true, true},
-    /* Acid      */ {0.15f, 0.90f, 0.25f, 0.20f, false, false},
+    /* Blunt     */ {0.05f, 0.50f, 0.00f, 0.20f, false, false, true},
+    /* Cut       */ {1.00f, 0.80f, 0.05f, 0.30f, true, true, false},
+    /* Stab      */ {0.80f, 0.70f, 0.08f, 0.35f, false, true, false},
+    /* Gunshot   */ {1.60f, 1.00f, 0.10f, 0.50f, true, true, false},
+    /* Burn      */ {0.10f, 1.00f, 0.10f, 0.30f, false, false, false},
+    /* Frostbite */ {0.00f, 0.60f, 0.00f, 0.20f, false, false, false},
+    /* Crush     */ {0.20f, 1.00f, 0.12f, 0.30f, true, false, true},
+    /* Explosive */ {1.40f, 1.00f, 0.00f, 0.50f, true, true, false},
+    /* Bite      */ {0.60f, 0.80f, 0.30f, 0.30f, true, true, false},
+    /* Acid      */ {0.15f, 0.90f, 0.25f, 0.20f, false, false, false},
 }};
 
 const WoundProfile& profile_of(WoundType type) noexcept {
   const std::size_t index = static_cast<std::size_t>(type);
   return kProfiles[index < kProfileCount ? index : 0];
 }
+
+} // namespace
+
+DamageClass damage_class_of(WoundType type) noexcept {
+  switch (type) {
+  case WoundType::Cut:
+  case WoundType::Bite:
+  case WoundType::Acid:
+    return DamageClass::Cut;
+  case WoundType::Stab:
+  case WoundType::Gunshot:
+    return DamageClass::Penetrating;
+  case WoundType::Blunt:
+  case WoundType::Burn:
+  case WoundType::Frostbite:
+  case WoundType::Crush:
+  case WoundType::Explosive:
+  case WoundType::Count:
+    break;
+  }
+  return DamageClass::Blunt;
+}
+
+namespace {
 
 // Слияние раны при переполнении: рана не вытесняет вектор в реаллокацию, а
 // вливается в самый слабый слот (та же политика, что в entities::body).
@@ -117,22 +146,6 @@ void merge_wound(Wound& target, const Wound& incoming) noexcept {
   target.part = incoming.part;
   target.tissue_layer = incoming.tissue_layer;
   target.created_tick = incoming.created_tick;
-}
-
-std::size_t weakest_wound(const Health& health) noexcept {
-  if (health.wounds.empty()) {
-    return kNoWoundIndex;
-  }
-  std::size_t weakest = 0;
-  float weakest_score = health.wounds[0].pain + health.wounds[0].bleeding;
-  for (std::size_t i = 1; i < health.wounds.size(); ++i) {
-    const float score = health.wounds[i].pain + health.wounds[i].bleeding;
-    if (score < weakest_score) {
-      weakest = i;
-      weakest_score = score;
-    }
-  }
-  return weakest;
 }
 
 } // namespace
@@ -163,6 +176,9 @@ void DamageSystem::reset_rng() noexcept {
 DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& health,
                                  ArmorSpec& armor, Tick tick) {
   DamageResult result;
+
+  const DamageClass damage_class = damage_class_of(event.type);
+  result.damage_class = damage_class;
 
   const float energy_in = non_negative(event.energy_j);
   const float penetration_in = clamp01(event.penetration);
@@ -205,10 +221,11 @@ DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& h
     const float hardness = material_hardness(layer.material);
     const float thickness_ratio =
         non_negative(layer.thickness_m) / std::max(config_.reference_thickness_m, 1e-6f);
+    const float class_factor = layer.factor_of(damage_class);
     const float resistance =
-        clamp01(clamp01(hardness / std::max(config_.reference_hardness, 1e-6f)) *
-                clamp01(thickness_ratio)) *
-        integrity;
+        clamp01(clamp01(clamp01(hardness / std::max(config_.reference_hardness, 1e-6f)) *
+                        clamp01(thickness_ratio)) *
+                integrity * class_factor);
 
     const float absorbed_penetration = std::min(penetration_left, resistance);
     penetration_left = non_negative(penetration_left - absorbed_penetration);
@@ -233,6 +250,7 @@ DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& h
     record.layer = static_cast<std::uint8_t>(i);
     record.struck = true;
     record.resistance = resistance;
+    record.class_factor = class_factor;
     record.absorbed_j = absorbed;
     record.integrity = clamp01(layer.integrity);
 
@@ -288,8 +306,23 @@ DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& h
                        result.penetration_out >= config_.sever_penetration &&
                        damage >= config_.sever_energy_fraction &&
                        depth >= part_size * config_.sever_depth_fraction;
-  const bool arterial = !severed && profile.arterial_capable && result.penetration_out >= 0.5f &&
-                        damage >= 0.35f && depth >= part_size * 0.45f;
+
+  // Перелом v0.2: тупая/раздавливающая рана дошла до структурного (последнего)
+  // слоя части. `body::has_fracture` проверяет ровно это по Wound, поэтому флаг
+  // результата и каноническая проверка тела не расходятся. Резервный путь —
+  // часть без слоёв (тогда смотрим depth/size).
+  const std::uint8_t structural_layer =
+      part->tissue_count > 0 ? static_cast<std::uint8_t>(part->tissue_count - 1) : kNoTissueLayer;
+  const bool reached_structure = structural_layer != kNoTissueLayer && reached != kNoTissueLayer &&
+                                 reached >= structural_layer;
+  const bool fracture = profile.fracture_capable && !severed &&
+                        damage >= config_.fracture_min_damage &&
+                        (reached_structure || depth >= part_size * config_.fracture_depth_fraction);
+
+  const bool arterial = !severed && profile.arterial_capable &&
+                        result.penetration_out >= config_.arterial_penetration &&
+                        damage >= config_.arterial_damage &&
+                        depth >= part_size * config_.arterial_depth_fraction;
 
   Wound wound;
   wound.type = result.wound_type;
@@ -309,17 +342,39 @@ DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& h
     wound.pain = std::max(wound.pain, 0.8f);
   }
 
-  if (static_cast<std::uint64_t>(health.wounds.size()) <
-      static_cast<std::uint64_t>(config_.max_wounds)) {
+  // Суммарная боль и (только при переполнении) слабейшая рана считаются одним
+  // проходом: apply не делает второй цикл по wound vector в горячем пути.
+  const bool at_capacity = static_cast<std::uint64_t>(health.wounds.size()) >=
+                           static_cast<std::uint64_t>(config_.max_wounds);
+  float pain_before = 0.0f;
+  std::size_t weakest = kNoWoundIndex;
+  float weakest_score = 0.0f;
+  for (std::size_t i = 0; i < health.wounds.size(); ++i) {
+    const Wound& existing = health.wounds[i];
+    pain_before += existing.pain;
+    if (at_capacity) {
+      const float score = existing.pain + existing.bleeding;
+      if (weakest == kNoWoundIndex || score < weakest_score) {
+        weakest = i;
+        weakest_score = score;
+      }
+    }
+  }
+
+  float pain_after = pain_before;
+  if (!at_capacity) {
     health.wounds.push_back(wound);
     result.wound_index = health.wounds.size() - 1;
+    pain_after += wound.pain;
   } else {
-    result.wound_index = weakest_wound(health);
-    if (result.wound_index == kNoWoundIndex) {
+    if (weakest == kNoWoundIndex) {
       result.status = DamageStatus::WoundLimit;
       return result;
     }
-    merge_wound(health.wounds[result.wound_index], wound);
+    const float previous_pain = health.wounds[weakest].pain;
+    merge_wound(health.wounds[weakest], wound);
+    result.wound_index = weakest;
+    pain_after = pain_before - previous_pain + health.wounds[weakest].pain;
   }
 
   // Разрушение слоёв тканей: внешние пробиты насквозь, целевой — на долю
@@ -347,15 +402,12 @@ DamageResult DamageSystem::apply(const DamageEvent& event, Body& body, Health& h
   // time-domain витал, их пересчитывает тик entities::body.
   const Wound& created = health.wounds[result.wound_index];
   health.blood = clamp01(health.blood - created.bleeding * config_.tick_seconds);
-  float pain = 0.0f;
-  for (const Wound& existing : health.wounds) {
-    pain += existing.pain;
-  }
-  health.pain = clamp01(pain);
+  health.pain = clamp01(pain_after);
 
   result.applied = true;
   result.severed = severed;
   result.arterial = arterial;
+  result.fracture = fracture;
   result.tissue_layer = created.tissue_layer;
   result.status = DamageStatus::Applied;
   return result;

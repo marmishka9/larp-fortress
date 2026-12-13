@@ -102,6 +102,94 @@ struct TradeRoute {
 // имеет приоритет; иначе distance * travel_factor, минимум один день.
 std::uint32_t route_days(const TradeRoute& route, CaravanKind kind) noexcept;
 
+// ---------------------------------------------------------------------------
+// Граф торговых постов (M8-TRADE-03)
+//
+// Посты — узлы, дороги — рёбра с длиной в клетках карты. Длины беззнаковые,
+// поэтому отрицательных весов в графе нет по построению; `add_edge` отвергает
+// нулевую и совпадающие концы. Кратчайший маршрут — детерминированный
+// Дейкстра: при равной длине побеждает меньший PostId (стабильный tie-break),
+// поэтому результат не зависит от порядка вставки рёбер/постов в памяти.
+//
+// Без глобального состояния: всё принадлежит экземпляру TradeGraph. Память —
+// vector<vector<Arc>>, без map/unordered_map в горячем пути.
+// ---------------------------------------------------------------------------
+
+// 1-based id поста в графе. 0 — «нет поста».
+using PostId = std::uint16_t;
+
+// Сентинел недостижимой дистанции в shortest_distances().
+inline constexpr std::uint32_t kUnreachableDistance = 0xFFFFFFFFu;
+
+struct TradePost {
+  PostId id = 0; // 1-based, совпадает с индексом+1 внутри графа
+  Vec3i pos{};
+  FactionId faction = 0;
+};
+
+// Дорога между двумя постами. Длина в клетках глобальной карты, >= 1.
+struct TradeEdge {
+  PostId from = 0;
+  PostId to = 0;
+  std::uint32_t distance = 1;
+};
+
+// Кратчайший путь между двумя постами. `posts` — source..destination
+// включительно; пусто, если пути нет. `distance` — суммарная длина дорог.
+struct TradePath {
+  std::vector<PostId> posts;
+  std::uint32_t distance = 0;
+
+  bool reachable() const noexcept {
+    return !posts.empty();
+  }
+};
+
+class TradeGraph {
+public:
+  TradeGraph() = default;
+
+  // Добавляет пост, возвращает его 1-based id. Позиция — клетка карты.
+  PostId add_post(const Vec3i& pos, FactionId faction = 0);
+
+  // Добавляет дорогу. false — нет таких постов, from == to или distance == 0.
+  // bidirectional дублирует обратное ребро (по умолчанию дорога двусторонняя).
+  bool add_edge(PostId from, PostId to, std::uint32_t distance, bool bidirectional = true);
+
+  bool has_post(PostId id) const noexcept;
+  const TradePost* post(PostId id) const noexcept;
+
+  std::size_t post_count() const noexcept {
+    return posts_.size();
+  }
+  // Число направленных рёбер (двусторонняя дорога даёт два).
+  std::size_t edge_count() const noexcept {
+    return edge_count_;
+  }
+
+  // Детерминированный Дейкстра. Недостижимость — путь с пустым posts.
+  TradePath shortest_path(PostId from, PostId to) const;
+
+  // Дистанции от `from` до всех постов; индекс — PostId (0 не используется,
+  // размер = post_count()+1). Недостижимые — kUnreachableDistance.
+  std::vector<std::uint32_t> shortest_distances(PostId from) const;
+
+  // Строит TradeRoute по кратчайшему пути (distance и координаты концов).
+  // `days` пробрасывается как явный срок (0 — вывести из distance и вида).
+  // false — пути нет.
+  bool route(PostId from, PostId to, TradeRoute& out, std::uint32_t days = 0) const;
+
+private:
+  struct Arc {
+    PostId to = 0;
+    std::uint32_t distance = 0;
+  };
+
+  std::vector<TradePost> posts_;       // индекс = id - 1
+  std::vector<std::vector<Arc>> arcs_; // индекс = id - 1
+  std::size_t edge_count_ = 0;         // направленные рёбра
+};
+
 // Рантайм-состояние каравана. Отдельно от контрактного `nd::Caravan`: здесь
 // есть вид, маршрут, охрана, статус, фазы жизненного цикла и связь с
 // контрактом.
@@ -116,8 +204,9 @@ struct TradeCaravan {
   Tick eta_tick = 0;     // абсолютный тик прибытия
   Tick arrival_tick = 0; // тик, когда прибытие впервые наблюдено
   std::uint32_t planned_days = 0;
-  std::uint32_t late_days = 0; // на сколько дней опоздал (0 = вовремя)
-  float price_factor = 1.0f;   // множитель стоимости из-за опоздания
+  std::uint32_t late_days = 0;   // на сколько дней опоздал (0 = вовремя)
+  float price_factor = 1.0f;     // множитель стоимости из-за опоздания
+  Tick schedule_delay_ticks = 0; // сдвиг ETA из-за занятого слота прибытия
   std::uint32_t guard = 0;
   CaravanStatus status = CaravanStatus::EnRoute;
   bool cargo_delivered = false;
@@ -139,6 +228,7 @@ enum class TradeEventKind : std::uint8_t {
   Leaving = 6,
   Gone = 7,
   Delayed = 8,
+  Rerouted = 9, // маршрут изменён, ETA переназначена (M8-TRADE-03)
 };
 
 struct TradeEvent {
@@ -193,6 +283,10 @@ public:
     // множителя цены.
     float late_price_penalty = 0.15f;
     float min_late_price_factor = 0.20f;
+    // Минимальный шаг между прибытиями в один пост (M8-TRADE-03). Если слот
+    // занят другим караваном, ETA сдвигается на целое число таких шагов; так
+    // расписание не создаёт два каравана в одном посте одновременно.
+    std::uint32_t arrival_slot_ticks = kTradeTicksPerDay;
   };
 
   TradeSystem() = default;
@@ -219,6 +313,24 @@ public:
 
   // Остаток ETA (тиков) на момент now; 0 если прибыл/ограблен/нет id.
   Tick eta_ticks_remaining(std::uint32_t id, Tick now) const noexcept;
+
+  // --- Граф и расписание (M8-TRADE-03) ------------------------------------
+  // Планирует караван по кратчайшему маршруту между постами графа. Возвращает
+  // id каравана или 0, если пути нет. ETA берётся из длины маршрута и сдвигается
+  // на целое число `Config::arrival_slot_ticks`, пока слот прибытия в посту
+  // занят другим караваном (конфликт прибытия). Сдвиг пишется в
+  // `TradeCaravan::schedule_delay_ticks`.
+  std::uint32_t schedule_caravan(CaravanKind kind, FactionId faction, const TradeGraph& graph,
+                                 PostId from, PostId to, Tick now);
+
+  // Переназначает маршрут каравана в пути и пересчитывает ETA от `now`; слот
+  // прибытия в новом посту снова проверяется на конфликт. false — нет id или
+  // караван уже не в пути.
+  bool reroute_caravan(std::uint32_t id, const TradeRoute& route, Tick now);
+
+  // Следующий свободный тик прибытия в посту (0 — брони нет). Нужен UI/тестам;
+  // растёт монотонно по мере планирования.
+  Tick next_free_arrival(PostId post) const noexcept;
 
   // Текущий дневной шанс ограбления [0, max_robbery]; 0 вне пути или при
   // полном комплекте охраны. Чистая функция состояния каравана.
@@ -278,12 +390,19 @@ private:
   void rob(TradeCaravan& caravan, Tick now);
   void fail_contract(TradeContract& contract, Tick now);
 
+  // Бронирует ближайший свободный тик прибытия в посту >= desired. Возвращает
+  // назначенный тик; обновляет монотонную бронь поста.
+  Tick reserve_arrival(PostId post, Tick desired);
+
   Config config_{};
   Rng rng_{0x9E3779B97F4A7C15ull}; // детерминированный сид по умолчанию
   std::vector<TradeCaravan> caravans_;
   std::vector<TradeContract> contracts_;
   std::vector<float> reputation_;
   std::vector<TradeEvent> events_;
+  // Брони прибытий по постам: индекс — PostId (0 не используется), значение —
+  // следующий свободный тик. Растёт монотонно (M8-TRADE-03).
+  std::vector<Tick> post_reserved_;
 };
 
 } // namespace trade

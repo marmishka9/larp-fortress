@@ -36,6 +36,7 @@
 #include "trade.hpp"
 
 #include <algorithm>
+#include <queue>
 #include <utility>
 
 #include "contracts/core.hpp"
@@ -161,6 +162,167 @@ std::uint32_t route_days(const TradeRoute& route, CaravanKind kind) noexcept {
   return static_cast<std::uint32_t>(days);
 }
 
+// ---------------------------------------------------------------------------
+// TradeGraph (M8-TRADE-03)
+// ---------------------------------------------------------------------------
+
+PostId TradeGraph::add_post(const Vec3i& pos, FactionId faction) {
+  if (posts_.size() >= static_cast<std::size_t>(0xFFFFu)) {
+    return 0; // id space exhausted (PostId is uint16)
+  }
+  TradePost post;
+  post.id = static_cast<PostId>(posts_.size() + 1);
+  post.pos = pos;
+  post.faction = faction;
+  posts_.push_back(post);
+  arcs_.emplace_back();
+  return post.id;
+}
+
+bool TradeGraph::add_edge(PostId from, PostId to, std::uint32_t distance, bool bidirectional) {
+  if (!has_post(from) || !has_post(to) || from == to || distance == 0) {
+    return false;
+  }
+  arcs_[static_cast<std::size_t>(from - 1)].push_back(Arc{to, distance});
+  ++edge_count_;
+  if (bidirectional) {
+    arcs_[static_cast<std::size_t>(to - 1)].push_back(Arc{from, distance});
+    ++edge_count_;
+  }
+  return true;
+}
+
+bool TradeGraph::has_post(PostId id) const noexcept {
+  return id != 0 && static_cast<std::size_t>(id) <= posts_.size();
+}
+
+const TradePost* TradeGraph::post(PostId id) const noexcept {
+  if (!has_post(id)) {
+    return nullptr;
+  }
+  return &posts_[static_cast<std::size_t>(id - 1)];
+}
+
+TradePath TradeGraph::shortest_path(PostId from, PostId to) const {
+  TradePath path;
+  if (!has_post(from) || !has_post(to)) {
+    return path;
+  }
+  if (from == to) {
+    path.posts.push_back(from);
+    path.distance = 0;
+    return path;
+  }
+
+  const std::size_t count = posts_.size();
+  std::vector<std::uint32_t> dist(count, kUnreachableDistance);
+  std::vector<PostId> prev(count, 0);
+
+  using Entry = std::pair<std::uint32_t, PostId>;
+  // std::greater on (distance, PostId) gives the smallest distance first and a
+  // stable PostId tie-break, so the route is independent of memory order.
+  std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+
+  dist[static_cast<std::size_t>(from - 1)] = 0;
+  queue.push(Entry{0, from});
+
+  while (!queue.empty()) {
+    const Entry current = queue.top();
+    queue.pop();
+    const PostId node = current.second;
+    if (current.first != dist[static_cast<std::size_t>(node - 1)]) {
+      continue; // stale entry
+    }
+    if (node == to) {
+      break;
+    }
+    for (const Arc& arc : arcs_[static_cast<std::size_t>(node - 1)]) {
+      const std::uint64_t sum =
+          static_cast<std::uint64_t>(current.first) + static_cast<std::uint64_t>(arc.distance);
+      const std::uint32_t candidate =
+          sum >= kUnreachableDistance ? kUnreachableDistance - 1u : static_cast<std::uint32_t>(sum);
+      const std::size_t index = static_cast<std::size_t>(arc.to - 1);
+      if (candidate < dist[index]) {
+        dist[index] = candidate;
+        prev[index] = node;
+        queue.push(Entry{candidate, arc.to});
+      }
+    }
+  }
+
+  const std::uint32_t total = dist[static_cast<std::size_t>(to - 1)];
+  if (total == kUnreachableDistance) {
+    return path; // unreachable -> empty posts
+  }
+
+  path.distance = total;
+  for (PostId at = to; at != 0;) {
+    path.posts.push_back(at);
+    if (at == from) {
+      break;
+    }
+    at = prev[static_cast<std::size_t>(at - 1)];
+  }
+  if (path.posts.back() != from) {
+    path.posts.clear(); // defensive: should not happen with a valid parent chain
+    path.distance = 0;
+    return path;
+  }
+  std::reverse(path.posts.begin(), path.posts.end());
+  return path;
+}
+
+std::vector<std::uint32_t> TradeGraph::shortest_distances(PostId from) const {
+  std::vector<std::uint32_t> out(posts_.size() + 1, kUnreachableDistance);
+  if (!has_post(from)) {
+    return out;
+  }
+  out[static_cast<std::size_t>(from)] = 0;
+
+  using Entry = std::pair<std::uint32_t, PostId>;
+  std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> queue;
+  queue.push(Entry{0, from});
+
+  while (!queue.empty()) {
+    const Entry current = queue.top();
+    queue.pop();
+    const PostId node = current.second;
+    if (current.first != out[static_cast<std::size_t>(node)]) {
+      continue;
+    }
+    for (const Arc& arc : arcs_[static_cast<std::size_t>(node - 1)]) {
+      const std::uint64_t sum =
+          static_cast<std::uint64_t>(current.first) + static_cast<std::uint64_t>(arc.distance);
+      const std::uint32_t candidate =
+          sum >= kUnreachableDistance ? kUnreachableDistance - 1u : static_cast<std::uint32_t>(sum);
+      if (candidate < out[static_cast<std::size_t>(arc.to)]) {
+        out[static_cast<std::size_t>(arc.to)] = candidate;
+        queue.push(Entry{candidate, arc.to});
+      }
+    }
+  }
+  return out;
+}
+
+bool TradeGraph::route(PostId from, PostId to, TradeRoute& out, std::uint32_t days) const {
+  const TradePath path = shortest_path(from, to);
+  if (!path.reachable()) {
+    return false;
+  }
+  out = TradeRoute{};
+  out.origin_post = from;
+  out.destination_post = to;
+  out.distance = path.distance;
+  out.days = days;
+  if (const TradePost* a = post(from)) {
+    out.origin = a->pos;
+  }
+  if (const TradePost* b = post(to)) {
+    out.destination = b->pos;
+  }
+  return true;
+}
+
 float PriceSource::value_of(const ItemStack& stack) const noexcept {
   if (unit_value == nullptr) {
     return 0.0f;
@@ -260,6 +422,80 @@ Tick TradeSystem::eta_ticks_remaining(std::uint32_t id, Tick now) const noexcept
     return 0;
   }
   return caravan->eta_tick - now;
+}
+
+Tick TradeSystem::reserve_arrival(PostId post, Tick desired) {
+  if (post == 0) {
+    return desired; // no post: nothing to book
+  }
+  const std::size_t index = static_cast<std::size_t>(post);
+  if (post_reserved_.size() <= index) {
+    post_reserved_.resize(index + 1, 0);
+  }
+  const Tick slot = config_.arrival_slot_ticks > 0 ? config_.arrival_slot_ticks : 1;
+  Tick assigned = desired;
+  Tick& reserved = post_reserved_[index];
+  if (assigned < reserved) {
+    // Round the wait up to a whole number of slots, so two caravans never get
+    // the same arrival tick at one post.
+    const Tick delta = reserved - assigned;
+    const Tick steps = (delta + slot - 1) / slot;
+    assigned += steps * slot;
+  }
+  reserved = assigned + slot;
+  return assigned;
+}
+
+Tick TradeSystem::next_free_arrival(PostId post) const noexcept {
+  const std::size_t index = static_cast<std::size_t>(post);
+  if (post == 0 || index >= post_reserved_.size()) {
+    return 0;
+  }
+  return post_reserved_[index];
+}
+
+std::uint32_t TradeSystem::schedule_caravan(CaravanKind kind, FactionId faction,
+                                            const TradeGraph& graph, PostId from, PostId to,
+                                            Tick now) {
+  TradeRoute route;
+  if (!graph.route(from, to, route)) {
+    return 0; // unreachable: no caravan is spawned
+  }
+  const std::uint32_t id = spawn_caravan(kind, faction, route, now);
+  TradeCaravan* caravan = caravan_mut(id);
+  if (caravan == nullptr) {
+    return id;
+  }
+  const Tick desired = caravan->eta_tick;
+  const Tick assigned = reserve_arrival(route.destination_post, desired);
+  caravan->eta_tick = assigned;
+  caravan->schedule_delay_ticks = assigned - desired;
+  return id;
+}
+
+bool TradeSystem::reroute_caravan(std::uint32_t id, const TradeRoute& route, Tick now) {
+  TradeCaravan* caravan = caravan_mut(id);
+  if (caravan == nullptr || caravan->status != CaravanStatus::EnRoute) {
+    return false;
+  }
+  caravan->route = route;
+  caravan->planned_days = route_days(route, caravan->kind);
+  caravan->depart_tick = now;
+  caravan->eta_tick = now + static_cast<Tick>(travel_ticks(route, caravan->kind));
+  caravan->world_pos = route.origin;
+  caravan->arrival_tick = 0;
+  caravan->late_days = 0;
+  caravan->price_factor = 1.0f;
+  caravan->cargo_delivered = false;
+
+  const Tick desired = caravan->eta_tick;
+  const Tick assigned = reserve_arrival(route.destination_post, desired);
+  caravan->eta_tick = assigned;
+  caravan->schedule_delay_ticks = assigned - desired;
+
+  events_.push_back(TradeEvent{TradeEventKind::Rerouted, caravan->id, caravan->linked_contract,
+                               caravan->faction, now, 0.0f, 0u});
+  return true;
 }
 
 float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {

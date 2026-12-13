@@ -1,11 +1,11 @@
-# tests/economy/market — тесты задачи M8-MARKET-01 (зона tests/economy/market/**).
+# tests/economy/market — тесты задач M8-MARKET-01/02 (зона tests/economy/market/**).
 #
 # Цель economy_market_tests собирается отдельно и регистрируется в CTest как
 # `economy_market`, чтобы `ctest -R economy_market` запускал именно эту зону.
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(economy_market_tests test_market.cpp)
+add_executable(economy_market_tests test_market.cpp test_market_elasticity.cpp)
 
 # market.hpp / contract_system.hpp — приватные заголовки зоны (публичный API
 # контракта — только include/contracts/**), поэтому путь добавляется явно.

@@ -31,6 +31,41 @@ constexpr std::array<float, kFacilityDeviceKindCount> kDefaultDemand = {
 // Радиус слияния отчётов движения без entity, тайлы.
 constexpr float kMotionMergeTiles = 4.0f;
 
+// Границы множителя попадания из docs/SPEC.md §12.2.
+constexpr float kMinHitFactor = 0.02f;
+constexpr float kMaxHitFactor = 0.98f;
+
+// Детерминированный отпечаток (FNV-1a, 64 бита). Без RNG и хеш-таблиц.
+constexpr std::uint64_t kDigestOffset = 1469598103934665603ull;
+constexpr std::uint64_t kDigestPrime = 1099511628211ull;
+
+void digest_mix(std::uint64_t& hash, std::uint64_t value) noexcept {
+  hash ^= value;
+  hash *= kDigestPrime;
+}
+
+std::uint64_t digest_pos(Vec3i pos) noexcept {
+  const std::uint64_t x = static_cast<std::uint64_t>(static_cast<std::uint16_t>(pos.x));
+  const std::uint64_t y = static_cast<std::uint64_t>(static_cast<std::uint16_t>(pos.y));
+  const std::uint64_t z = static_cast<std::uint64_t>(static_cast<std::uint16_t>(pos.z));
+  return (x << 32U) ^ (y << 16U) ^ z;
+}
+
+std::uint64_t digest_entity(EntityId entity) noexcept {
+  return static_cast<std::uint64_t>(static_cast<std::uint32_t>(entity));
+}
+
+// Укрытие квантуется в тысячные: float-сравнения в digest не нужны.
+std::uint64_t digest_cover(float protection) noexcept {
+  if (!(protection > 0.0f)) {
+    return 0;
+  }
+  if (protection > 1.0f) {
+    protection = 1.0f;
+  }
+  return static_cast<std::uint64_t>(protection * 1000.0f + 0.5f);
+}
+
 std::int32_t tile_distance(Vec3i a, Vec3i b) noexcept {
   int dx = static_cast<int>(a.x) - static_cast<int>(b.x);
   int dy = static_cast<int>(a.y) - static_cast<int>(b.y);
@@ -63,6 +98,12 @@ void FacilityAI::configure(const FacilityConfig& config) noexcept {
   if (!(config_.turret_range_tiles >= 0.0f)) { // also rejects NaN
     config_.turret_range_tiles = 0.0f;
   }
+  if (!(config_.cover_radius_tiles >= 0.0f)) { // NaN => 0 (укрытие только в своей клетке)
+    config_.cover_radius_tiles = 0.0f;
+  }
+  // retreat_loss_limit == 0 допустим: первая же потеря уводит объект в
+  // отступление. retreat_hold_ticks == 0 допустим: объект возвращается сразу
+  // после тика, на котором отступление началось.
 }
 
 // --- питание и узлы --------------------------------------------------------
@@ -130,6 +171,7 @@ void FacilityAI::attach_signals(SignalNetwork network) {
   signal_lockdown_ = signals_.intern("facility.lockdown");
   signal_power_ = signals_.intern("facility.power");
   signal_power_cut_ = signals_.intern("facility.power_cut");
+  signal_retreat_ = signals_.intern("facility.retreat");
 }
 
 void FacilityAI::detach_signals() noexcept {
@@ -139,6 +181,7 @@ void FacilityAI::detach_signals() noexcept {
   signal_lockdown_ = kNoFacilitySignal;
   signal_power_ = kNoFacilitySignal;
   signal_power_cut_ = kNoFacilitySignal;
+  signal_retreat_ = kNoFacilitySignal;
 }
 
 // --- устройства ------------------------------------------------------------
@@ -206,6 +249,108 @@ const FacilityDevice* FacilityAI::find_device(EntityId entity) const noexcept {
     }
   }
   return nullptr;
+}
+
+bool FacilityAI::report_device_lost(EntityId entity) noexcept {
+  for (FacilityDevice& device : devices_) {
+    if (!device.installed || device.entity != entity) {
+      continue;
+    }
+    device = FacilityDevice{}; // installed = false: слот свободен
+    if (losses_ < 255) {
+      ++losses_;
+    }
+    if (state_ != FacilityState::Retreat && losses_ >= config_.retreat_loss_limit) {
+      // Порог потерь: гарнизон отходит, фокус сбрасывается — бой закончен.
+      enter_state(FacilityState::Retreat);
+      manual_focus_ = false;
+      focus_target_ = kNoEntity;
+      last_focus_tick_ = 0;
+    }
+    return true;
+  }
+  return false;
+}
+
+// --- укрытия ---------------------------------------------------------------
+
+bool FacilityAI::add_cover_point(Vec3i pos, float protection) noexcept {
+  const std::size_t slot = free_cover_slot();
+  if (slot >= cover_points_.size()) {
+    return false;
+  }
+  FacilityCoverPoint point{};
+  point.pos = pos;
+  point.protection = protection >= 0.0f ? protection : 0.0f; // NaN => 0
+  if (point.protection > 1.0f) {
+    point.protection = 1.0f;
+  }
+  point.registered = true;
+  cover_points_[slot] = point;
+  return true;
+}
+
+void FacilityAI::clear_cover_points() noexcept {
+  for (FacilityCoverPoint& point : cover_points_) {
+    point = FacilityCoverPoint{};
+  }
+}
+
+std::size_t FacilityAI::cover_point_count() const noexcept {
+  std::size_t count = 0;
+  for (const FacilityCoverPoint& point : cover_points_) {
+    if (point.registered) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+const FacilityCoverPoint* FacilityAI::cover_point_at(std::size_t index) const noexcept {
+  std::size_t nth = 0;
+  for (const FacilityCoverPoint& point : cover_points_) {
+    if (!point.registered) {
+      continue;
+    }
+    if (nth == index) {
+      return &point;
+    }
+    ++nth;
+  }
+  return nullptr;
+}
+
+float FacilityAI::cover_protection_at(Vec3i pos) const noexcept {
+  float best = 0.0f;
+  for (const FacilityCoverPoint& point : cover_points_) {
+    if (!point.registered) {
+      continue;
+    }
+    if (!within_tiles(point.pos, pos, config_.cover_radius_tiles)) {
+      continue;
+    }
+    // Строгое сравнение: при равной защите побеждает первый слот. Это и есть
+    // детерминированное разрешение ничьей.
+    if (point.protection > best) {
+      best = point.protection;
+    }
+  }
+  return best;
+}
+
+float FacilityAI::incoming_hit_factor(EntityId device) const noexcept {
+  const FacilityDevice* found = find_device(device);
+  if (found == nullptr) {
+    return 1.0f;
+  }
+  float factor = 1.0f - found->cover_protection;
+  if (!(factor >= kMinHitFactor)) { // NaN и «слишком хорошо» зажимаются снизу
+    return kMinHitFactor;
+  }
+  if (factor > kMaxHitFactor) {
+    return kMaxHitFactor;
+  }
+  return factor;
 }
 
 // --- сенсоры ---------------------------------------------------------------
@@ -343,6 +488,57 @@ bool FacilityAI::in_range(Vec3i from, Vec3i to) const noexcept {
   return within_tiles(from, to, config_.turret_range_tiles);
 }
 
+const FacilityTarget* FacilityAI::find_active_target(EntityId entity) const noexcept {
+  if (entity == kNoEntity) {
+    return nullptr;
+  }
+  for (const FacilityTarget& target : targets_) {
+    if (target.active && target.entity == entity) {
+      return &target;
+    }
+  }
+  return nullptr;
+}
+
+const FacilityTarget* FacilityAI::choose_fire_target(Vec3i from) const noexcept {
+  if (focus_target_ != kNoEntity) {
+    const FacilityTarget* focused = find_active_target(focus_target_);
+    if (focused != nullptr && in_range(from, focused->pos)) {
+      return focused;
+    }
+  }
+  // Фокус вне дальности конкретного стрелка не должен заставлять его молчать:
+  // турель берёт ближайшую доступную цель, пока фокус до неё не достанет.
+  return best_target_in_range(from);
+}
+
+bool FacilityAI::fire_allowed(const FacilityDevice& device) const noexcept {
+  if (order_ == SquadOrder::Cover && !(device.cover_protection > 0.0f)) {
+    return false; // приказ «в укрытие»: без укрытия огня нет
+  }
+  return true;
+}
+
+// --- фокус и координация ---------------------------------------------------
+
+bool FacilityAI::set_focus_target(EntityId target) noexcept {
+  focus_target_ = target;
+  manual_focus_ = target != kNoEntity;
+  last_focus_tick_ = 0;
+  return true;
+}
+
+bool FacilityAI::set_order(SquadOrder order) noexcept {
+  order_ = order;
+  if (order == SquadOrder::Retreat) {
+    if (state_ != FacilityState::Retreat) {
+      enter_state(FacilityState::Retreat);
+    }
+  }
+  last_focus_tick_ = 0;
+  return true;
+}
+
 // --- тик -------------------------------------------------------------------
 
 void FacilityAI::tick() noexcept {
@@ -355,6 +551,10 @@ void FacilityAI::tick() noexcept {
 
   if (!power_ok) {
     disabled_ = true;
+    if (!manual_focus_) {
+      focus_target_ = kNoEntity;
+    }
+    last_focus_tick_ = 0;
     enter_state(FacilityState::Idle);
     shutdown_devices();
     publish_signals(false);
@@ -367,6 +567,7 @@ void FacilityAI::tick() noexcept {
   }
 
   update_state();
+  update_focus();
   update_devices();
   publish_signals(true);
 }
@@ -420,6 +621,18 @@ void FacilityAI::expire_targets() noexcept {
 }
 
 void FacilityAI::update_state() noexcept {
+  if (state_ == FacilityState::Retreat) {
+    if (tick_ - state_since_tick_ < config_.retreat_hold_ticks) {
+      return; // держим отступление, пока гарнизон не оторвался
+    }
+    // Отступление завершено: потери списаны, приказ снят, обычная логика
+    // выбирает alert/defense/idle по текущим целям.
+    losses_ = 0;
+    if (order_ == SquadOrder::Retreat) {
+      order_ = SquadOrder::Guard;
+    }
+  }
+
   bool any = false;
   bool confirmed = false;
   bool hacker = false;
@@ -459,9 +672,41 @@ void FacilityAI::update_state() noexcept {
   enter_state(desired);
 }
 
+void FacilityAI::update_focus() noexcept {
+  const bool enabled = config_.focus_fire || order_ == SquadOrder::FocusFire;
+  if (!facility_engaged(state_) || !enabled) {
+    // Вне боя автофокус не держится; ручной переживает тревогу/отступление и
+    // проверяется, как только объект снова войдёт в бой.
+    if (!manual_focus_) {
+      focus_target_ = kNoEntity;
+    }
+    last_focus_tick_ = 0;
+    return;
+  }
+
+  if (manual_focus_) {
+    if (find_active_target(focus_target_) != nullptr) {
+      return;
+    }
+    manual_focus_ = false; // цель потеряна — дальше автовыбор
+  }
+
+  // Пересмотр раз в focus_refresh_ticks: турели не дёргаются между равными
+  // целями каждый тик, решение остаётся детерминированным.
+  const Tick interval = config_.focus_refresh_ticks == 0 ? 1 : config_.focus_refresh_ticks;
+  if (last_focus_tick_ != 0 && tick_ - last_focus_tick_ < interval) {
+    return;
+  }
+
+  const FacilityTarget* best = best_target();
+  focus_target_ = best != nullptr ? best->entity : kNoEntity;
+  last_focus_tick_ = tick_;
+}
+
 void FacilityAI::update_devices() noexcept {
   const bool alerted = facility_alerted(state_);
   const bool engaged = facility_engaged(state_);
+  const bool retreating = facility_retreating(state_);
 
   for (FacilityDevice& device : devices_) {
     if (!device.installed) {
@@ -470,9 +715,30 @@ void FacilityAI::update_devices() noexcept {
     const bool powered = device_powered(device);
     device.powered = powered;
 
+    // Укрытие привязывается к позиции без перемещения устройства: турель за
+    // баррикадой пользуется защитой. Ничья по protection решается слотом.
+    float best_cover = 0.0f;
+    std::uint8_t best_cover_slot = kNoFacilityCover;
+    for (std::size_t i = 0; i < cover_points_.size(); ++i) {
+      const FacilityCoverPoint& point = cover_points_[i];
+      if (!point.registered) {
+        continue;
+      }
+      if (!within_tiles(point.pos, device.pos, config_.cover_radius_tiles)) {
+        continue;
+      }
+      if (point.protection > best_cover) {
+        best_cover = point.protection;
+        best_cover_slot = static_cast<std::uint8_t>(i);
+      }
+    }
+    device.cover = best_cover_slot;
+    device.cover_protection = best_cover;
+
     switch (device.kind) {
     case FacilityDeviceKind::Door:
       // Двери запираются на тревоге; при потере питания — fail-safe unlock.
+      // В отступлении двери разблокированы: свои уходят.
       device.active = powered && alerted;
       device.locked = powered && alerted;
       device.target = kNoEntity;
@@ -484,9 +750,9 @@ void FacilityAI::update_devices() noexcept {
         --device.cooldown;
       }
       if (device.active) {
-        const FacilityTarget* target = best_target_in_range(device.pos);
+        const FacilityTarget* target = choose_fire_target(device.pos);
         device.target = target != nullptr ? target->entity : kNoEntity;
-        if (target != nullptr && engaged && device.cooldown == 0) {
+        if (target != nullptr && engaged && device.cooldown == 0 && fire_allowed(device)) {
           ++device.actions;
           device.last_action_tick = tick_;
           device.cooldown = config_.turret_cooldown_ticks;
@@ -497,6 +763,13 @@ void FacilityAI::update_devices() noexcept {
       break;
 
     case FacilityDeviceKind::Drone:
+      if (retreating) {
+        // Отход: дрон возвращается, миссия прервана.
+        device.active = false;
+        device.mission = 0;
+        device.target = kNoEntity;
+        break;
+      }
       if (device.mission > 0) {
         --device.mission;
         if (device.mission == 0) {
@@ -512,7 +785,11 @@ void FacilityAI::update_devices() noexcept {
         device.cooldown = config_.drone_cooldown_ticks;
         ++device.actions;
         device.last_action_tick = tick_;
-        const FacilityTarget* target = best_target();
+        const FacilityTarget* target =
+            focus_target_ != kNoEntity ? find_active_target(focus_target_) : nullptr;
+        if (target == nullptr) {
+          target = best_target();
+        }
         device.target = target != nullptr ? target->entity : kNoEntity;
       } else if (!device.active) {
         device.target = kNoEntity;
@@ -555,6 +832,7 @@ void FacilityAI::shutdown_devices() noexcept {
     device.target = kNoEntity;
     device.cooldown = 0;
     device.mission = 0;
+    // Укрытие — свойство позиции, а не питания: не сбрасываем.
   }
 }
 
@@ -564,6 +842,7 @@ void FacilityAI::publish_signals(bool power_ok) noexcept {
   }
   signals_.set_signal(signal_alert_, facility_alerted(state_) ? 1 : 0);
   signals_.set_signal(signal_lockdown_, state_ == FacilityState::Lockdown ? 1 : 0);
+  signals_.set_signal(signal_retreat_, facility_retreating(state_) ? 1 : 0);
   signals_.set_signal(signal_power_, power_ok ? 1 : 0);
 }
 
@@ -596,11 +875,73 @@ std::size_t FacilityAI::free_node_slot() const noexcept {
   return nodes_.size();
 }
 
+std::size_t FacilityAI::free_cover_slot() const noexcept {
+  for (std::size_t i = 0; i < cover_points_.size(); ++i) {
+    if (!cover_points_[i].registered) {
+      return i;
+    }
+  }
+  return cover_points_.size();
+}
+
 bool FacilityAI::within_tiles(Vec3i a, Vec3i b, float radius) noexcept {
   const float dx = static_cast<float>(a.x) - static_cast<float>(b.x);
   const float dy = static_cast<float>(a.y) - static_cast<float>(b.y);
   const float dz = static_cast<float>(a.z) - static_cast<float>(b.z);
   return dx * dx + dy * dy + dz * dz <= radius * radius;
+}
+
+// --- отпечаток состояния ---------------------------------------------------
+
+std::uint64_t FacilityAI::digest() const noexcept {
+  std::uint64_t hash = kDigestOffset;
+
+  digest_mix(hash, static_cast<std::uint64_t>(static_cast<std::uint8_t>(state_)));
+  digest_mix(hash, tick_);
+  digest_mix(hash, state_since_tick_);
+  digest_mix(hash, last_target_tick_);
+  digest_mix(hash, last_focus_tick_);
+  digest_mix(hash, static_cast<std::uint64_t>(static_cast<std::uint8_t>(order_)));
+  digest_mix(hash, digest_entity(focus_target_));
+  digest_mix(hash, manual_focus_ ? 1u : 0u);
+  digest_mix(hash, static_cast<std::uint64_t>(losses_));
+  digest_mix(hash, disabled_ ? 1u : 0u);
+  digest_mix(hash, powered_ ? 1u : 0u);
+
+  for (const FacilityDevice& device : devices_) {
+    digest_mix(hash, static_cast<std::uint64_t>(static_cast<std::uint8_t>(device.kind)));
+    digest_mix(hash, device.installed ? 1u : 0u);
+    digest_mix(hash, digest_entity(device.entity));
+    digest_mix(hash, digest_pos(device.pos));
+    digest_mix(hash, digest_entity(device.node));
+    digest_mix(hash, device.powered ? 1u : 0u);
+    digest_mix(hash, device.active ? 1u : 0u);
+    digest_mix(hash, device.locked ? 1u : 0u);
+    digest_mix(hash, digest_entity(device.target));
+    digest_mix(hash, device.cooldown);
+    digest_mix(hash, device.mission);
+    digest_mix(hash, device.actions);
+    digest_mix(hash, static_cast<std::uint64_t>(device.cover));
+    digest_mix(hash, digest_cover(device.cover_protection));
+  }
+
+  for (const FacilityTarget& target : targets_) {
+    digest_mix(hash, target.active ? 1u : 0u);
+    digest_mix(hash, digest_entity(target.entity));
+    digest_mix(hash, digest_pos(target.pos));
+    digest_mix(hash, static_cast<std::uint64_t>(static_cast<std::uint8_t>(target.kind)));
+    digest_mix(hash, static_cast<std::uint64_t>(target.threat));
+    digest_mix(hash, target.last_seen);
+    digest_mix(hash, target.confirmed ? 1u : 0u);
+  }
+
+  for (const FacilityCoverPoint& point : cover_points_) {
+    digest_mix(hash, point.registered ? 1u : 0u);
+    digest_mix(hash, digest_pos(point.pos));
+    digest_mix(hash, digest_cover(point.protection));
+  }
+
+  return hash;
 }
 
 } // namespace nd

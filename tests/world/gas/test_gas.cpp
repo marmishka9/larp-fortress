@@ -296,7 +296,7 @@ TEST_CASE("world_gas: 10k active tiles fit the 1 Hz budget", "[world_gas]") {
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 2.0;
 #else
-  constexpr double kBudgetMs = 20.0; // Debug-запас (acceptance: Debug 10 мс)
+  constexpr double kBudgetMs = 5.0; // acceptance M9-GAS-02: 10k тайлов < 5 мс Debug
 #endif
 
   std::printf("world_gas: 10k tiles avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n", avg_ms, p95_ms,

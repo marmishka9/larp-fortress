@@ -1,5 +1,5 @@
-# Цель data_loader (M2-LOAD-01): загрузчик JSON-дефов (simdjson) в RegistryStore
-# и TagTable.
+# Цель data_loader (M2-LOAD-01, M2-DATA-03): загрузчик JSON-дефов (simdjson) в
+# RegistryStore и TagTable + hot reload по mtime/hash.
 #
 # Зона файла: src/data/loader/** (AGENTS.md §2). Подключается автоматически из
 # src/data/CMakeLists.txt через neon_add_module_subdirs(data) и линкуется в
@@ -13,6 +13,7 @@
 add_library(
     data_loader STATIC
     def_loader.cpp
+    hot_reloader.cpp
     json_fields.cpp
     loader_util.cpp
     parse_world.cpp

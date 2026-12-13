@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "contracts/world.hpp"
+#include "path_cache.hpp"
 #include "path_cost.hpp"
 #include "tile_view.hpp"
 
@@ -224,6 +225,24 @@ struct ChunkDims {
   }
 };
 
+// Region tier extents (M4-PATH-02): one region is kRegionChunks^3 chunks, i.e.
+// 64^3 tiles at the default. Regions are the coarse node set of the hierarchical
+// corridor search in region_router.hpp.
+struct RegionDims {
+  int x = 0;
+  int y = 0;
+  int z = 0;
+
+  bool empty() const noexcept {
+    return x <= 0 || y <= 0 || z <= 0;
+  }
+
+  std::uint64_t count() const noexcept {
+    return static_cast<std::uint64_t>(x) * static_cast<std::uint64_t>(y) *
+           static_cast<std::uint64_t>(z);
+  }
+};
+
 struct SearchRecord {
   PathSearchId id = kInvalidPathSearch;
   std::uint8_t priority = 0;
@@ -238,6 +257,12 @@ struct ScheduleState {
   PathSearchId last_id = kInvalidPathSearch;
   std::vector<SearchRecord> records;
   std::vector<PathSearchId> cancelled;
+
+  // Hierarchical-corridor counters (M4-PATH-02): how many macro corridors were
+  // produced by the region tier and by the flat chunk tier. Diagnostics only —
+  // they never change a result.
+  std::size_t region_routes = 0;
+  std::size_t chunk_routes = 0;
 
   PathSearchId allocate(std::uint8_t priority, std::uint32_t deadline_tick) {
     PathSearchId id = next_id++;
@@ -328,6 +353,16 @@ struct PathSearch::Impl {
   path::TileView view;
   PathRequest request{};
   std::shared_ptr<path::ScheduleState> schedule;
+
+  // Path cache (M4-PATH-02). The cache object is shared with the owning
+  // PathService so a search that outlives the service still stores safely.
+  std::shared_ptr<path::PathCache> cache;
+  path::CacheKey cache_key{};
+  PathResult cached{};
+  bool prepopulated = false; // create() already served this search from the cache
+  bool cache_stored = false; // the finished result is already stored
+  bool aborted = false;      // cancelled/expired: not a cacheable outcome
+  bool hierarchical = true;  // region tier enabled for the macro corridor
 
   path::NodeTable nodes;
   path::MinHeap open;

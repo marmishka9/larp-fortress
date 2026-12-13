@@ -132,5 +132,18 @@ TEST_CASE("worldgen_legends: 10k history events build in budget (20 ms Debug)",
   REQUIRE_FALSE(result.sieges.empty());
   REQUIRE(result.sieges.size() <= 64);
   REQUIRE(result.artifacts.size() <= 64);
+  REQUIRE(result.sagas.size() == result.figures.size());
+  REQUIRE(result.stats.sagas == result.sagas.size());
+  REQUIRE(result.stats.lineages == result.lineages.size());
+  REQUIRE(result.stats.lineage_edges == result.lineage_edges.size());
+  for (const nd::Saga& saga : result.sagas) {
+    REQUIRE(saga.figure_id < result.figures.size());
+    for (const std::uint32_t artifact_id : saga.artifact_ids) {
+      REQUIRE(artifact_id < result.artifacts.size());
+    }
+    for (const std::uint32_t siege_id : saga.siege_ids) {
+      REQUIRE(siege_id < result.sieges.size());
+    }
+  }
   REQUIRE(best_ms < 20.0);
 }

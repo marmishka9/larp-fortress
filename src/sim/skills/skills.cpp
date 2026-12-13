@@ -48,6 +48,15 @@ std::uint32_t xp_threshold(std::uint8_t level, std::uint8_t max_level) noexcept 
   return static_cast<std::uint32_t>(static_cast<std::uint64_t>(kBaseSkillXp) * l * (l + 1) / 2);
 }
 
+std::uint32_t saturate_xp(double amount) noexcept {
+  constexpr double kMax = static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+  if (!(amount > 0.0)) {
+    return 0;
+  }
+  return amount >= kMax ? std::numeric_limits<std::uint32_t>::max()
+                        : static_cast<std::uint32_t>(amount);
+}
+
 std::uint8_t level_for_xp(std::uint32_t xp, std::uint8_t max_level) noexcept {
   std::uint8_t level = 0;
   while (level < max_level && xp >= xp_threshold(static_cast<std::uint8_t>(level + 1), max_level)) {
@@ -73,6 +82,10 @@ std::uint32_t xp_for_level(std::uint8_t level, std::uint8_t max_level) noexcept 
   return xp_threshold(level, max_level);
 }
 
+float rust_xp_per_hour(std::uint8_t level) noexcept {
+  return kRustXpPerHour / (1.0f + kRustLevelResistance * static_cast<float>(level));
+}
+
 SkillLevels SkillSystem::default_max_levels() noexcept {
   SkillLevels levels{};
   levels.fill(kMaxSkillLevel);
@@ -94,6 +107,27 @@ void SkillSystem::recompute(Track& track, std::uint8_t max_level) noexcept {
   track.level = level_for_xp(track.xp, max_level);
 }
 
+std::uint8_t SkillSystem::grant_xp(Track& track, std::uint8_t max_level, std::uint32_t amount,
+                                   bool one_level_limit) noexcept {
+  const std::uint8_t old_level = track.level;
+  const std::uint32_t cap = cap_for_level(max_level);
+
+  // Игровая операция (работа/наставник) не может перешагнуть больше одного
+  // уровня: опыт упирается в порог следующего уровня, остаток не копится.
+  std::uint32_t limit = cap;
+  if (one_level_limit && old_level < max_level) {
+    limit = xp_threshold(static_cast<std::uint8_t>(old_level + 1), max_level);
+  }
+
+  if (amount > 0 && track.xp < limit) {
+    const std::uint64_t sum = static_cast<std::uint64_t>(track.xp) + amount;
+    track.xp = sum > limit ? limit : static_cast<std::uint32_t>(sum);
+  }
+
+  track.level = level_for_xp(track.xp, max_level);
+  return track.level > old_level ? static_cast<std::uint8_t>(track.level - old_level) : 0;
+}
+
 std::uint8_t SkillSystem::gain_xp(Skill skill, std::uint32_t amount) noexcept {
   if (!is_valid_skill(skill) || amount == 0) {
     return 0;
@@ -101,17 +135,44 @@ std::uint8_t SkillSystem::gain_xp(Skill skill, std::uint32_t amount) noexcept {
 
   const std::size_t index = skill_index(skill);
   Track& track = tracks_[index];
-  const std::uint8_t max_level = max_levels_[index];
-  const std::uint32_t cap = cap_for_level(max_level);
+  track.idle_hours = 0.0f; // опыт — это практика, простой сбрасывается
+  return grant_xp(track, max_levels_[index], amount, false);
+}
 
-  if (track.xp < cap) {
-    const std::uint64_t sum = static_cast<std::uint64_t>(track.xp) + amount;
-    track.xp = sum > cap ? cap : static_cast<std::uint32_t>(sum);
+std::uint8_t SkillSystem::practice(Skill skill, float work_units, float xp_per_unit) noexcept {
+  if (!is_valid_skill(skill) || !(work_units > 0.0f) || !(xp_per_unit > 0.0f)) {
+    return 0;
   }
 
-  const std::uint8_t old_level = track.level;
-  track.level = level_for_xp(track.xp, max_level);
-  return track.level > old_level ? static_cast<std::uint8_t>(track.level - old_level) : 0;
+  const std::size_t index = skill_index(skill);
+  Track& track = tracks_[index];
+  track.idle_hours = 0.0f; // даже неполное очко работы — это практика
+
+  const double gain = static_cast<double>(work_units) * static_cast<double>(xp_per_unit);
+  return grant_xp(track, max_levels_[index], saturate_xp(gain), true);
+}
+
+std::uint8_t SkillSystem::learn_from_mentor(Skill skill, const SkillSystem& mentor,
+                                            float hours) noexcept {
+  if (!is_valid_skill(skill) || !(hours > 0.0f)) {
+    return 0;
+  }
+
+  const std::uint8_t mentor_level = mentor.level(skill);
+  const std::uint8_t apprentice_level = level(skill);
+  if (mentor_level <= apprentice_level) {
+    return 0; // наставник должен быть строго выше ученика
+  }
+
+  const double diff = static_cast<double>(mentor_level) - static_cast<double>(apprentice_level);
+  const double rate = static_cast<double>(kMentorXpPerHour) *
+                      (1.0 + static_cast<double>(kMentorBonusPerLevel) * diff);
+  const double gain = rate * static_cast<double>(hours);
+
+  const std::size_t index = skill_index(skill);
+  Track& track = tracks_[index];
+  track.idle_hours = 0.0f; // обучение — тоже практика
+  return grant_xp(track, max_levels_[index], saturate_xp(gain), true);
 }
 
 std::uint8_t SkillSystem::rust(Skill skill, float game_hours, float xp_per_hour) noexcept {
@@ -136,12 +197,55 @@ std::uint8_t SkillSystem::rust(Skill skill, float game_hours, float xp_per_hour)
   return track.level < old_level ? static_cast<std::uint8_t>(old_level - track.level) : 0;
 }
 
+std::uint8_t SkillSystem::advance_idle(float game_hours) noexcept {
+  if (!(game_hours > 0.0f)) {
+    return 0;
+  }
+
+  std::uint32_t lost_total = 0;
+  for (std::size_t i = 0; i < kSkillCount; ++i) {
+    Track& track = tracks_[i];
+    if (track.xp == 0) {
+      continue; // нечему ржаветь, счётчик простоя не нужен
+    }
+
+    track.idle_hours += game_hours;
+    if (track.idle_hours <= kRustGraceHours) {
+      continue;
+    }
+
+    const double active = static_cast<double>(track.idle_hours - kRustGraceHours);
+    const std::uint32_t amount =
+        saturate_xp(active * static_cast<double>(rust_xp_per_hour(track.level)));
+    const std::uint8_t old_level = track.level;
+    track.xp = amount >= track.xp ? 0 : track.xp - amount;
+    // Окно простоя уже израсходовано: дальше каждый час ржавеет сразу.
+    track.idle_hours = kRustGraceHours;
+    recompute(track, max_levels_[i]);
+    if (track.level < old_level) {
+      lost_total += static_cast<std::uint32_t>(old_level - track.level);
+    }
+  }
+
+  return lost_total > std::numeric_limits<std::uint8_t>::max()
+             ? std::numeric_limits<std::uint8_t>::max()
+             : static_cast<std::uint8_t>(lost_total);
+}
+
 std::uint8_t SkillSystem::level(Skill skill) const noexcept {
   return is_valid_skill(skill) ? tracks_[skill_index(skill)].level : 0;
 }
 
 std::uint32_t SkillSystem::xp(Skill skill) const noexcept {
   return is_valid_skill(skill) ? tracks_[skill_index(skill)].xp : 0;
+}
+
+float SkillSystem::idle_hours(Skill skill) const noexcept {
+  return is_valid_skill(skill) ? tracks_[skill_index(skill)].idle_hours : 0.0f;
+}
+
+bool SkillSystem::is_legendary(Skill skill) const noexcept {
+  return is_valid_skill(skill) && level(skill) >= kLegendarySkillLevel;
 }
 
 std::uint32_t SkillSystem::xp_to_next(Skill skill) const noexcept {
@@ -176,8 +280,11 @@ void SkillSystem::set_max_level(Skill skill, std::uint8_t max_level) noexcept {
 
 SkillBonus SkillSystem::bonus(Skill skill) const noexcept {
   const std::uint8_t skill_level = level(skill);
-  return SkillBonus{1.0f + kSkillSpeedPerLevel * static_cast<float>(skill_level),
-                    1.0f + kSkillQualityPerLevel * static_cast<float>(skill_level)};
+  const float legendary_speed = is_legendary(skill) ? kLegendarySpeedBonus : 0.0f;
+  const float legendary_quality = is_legendary(skill) ? kLegendaryQualityBonus : 0.0f;
+  return SkillBonus{1.0f + kSkillSpeedPerLevel * static_cast<float>(skill_level) + legendary_speed,
+                    1.0f + kSkillQualityPerLevel * static_cast<float>(skill_level) +
+                        legendary_quality};
 }
 
 float SkillSystem::speed_multiplier(Skill skill) const noexcept {

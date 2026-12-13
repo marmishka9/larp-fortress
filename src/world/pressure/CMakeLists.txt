@@ -1,4 +1,5 @@
-# Цель world_pressure (M9-PRESSURE-01): клеточные жидкости и давление мира.
+# Цель world_pressure (M9-PRESSURE-01, расширение M9-PRESSURE-02): клеточные
+# жидкости, давление, двери, пробоины и утечки мира.
 #
 # Зона файла: src/world/pressure/** (AGENTS.md §2). Родительский
 # src/world/CMakeLists.txt подключает подкаталог через neon_add_module_subdirs()
@@ -11,7 +12,7 @@
 # src/world/fire/CMakeLists.txt). Символы World::at/mark_dirty приходят в
 # финальный линк из `world`; тест линкует `world_pressure world`.
 #
-# Сборка: cmake --build build/tasks/M9-PRESSURE-01 --target world_pressure
+# Сборка: cmake --build build/tasks/M9-PRESSURE-02 --target world_pressure
 
 add_library(world_pressure STATIC pressure_system.cpp)
 

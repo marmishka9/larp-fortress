@@ -13,6 +13,7 @@
 //   * PathService: plan_path создаёт и снимает запись поиска, без утечек;
 //   * nullptr-поля ResidentView не роняют решение.
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -110,6 +111,29 @@ TEST_CASE("sim_ai: tired resident chooses sleep", "[sim_ai]") {
   REQUIRE(decision.action == nd::ActionKind::Sleep);
   REQUIRE(score_of(decision, nd::ActionKind::Sleep) > score_of(decision, nd::ActionKind::Work));
   REQUIRE(score_of(decision, nd::ActionKind::Sleep) > score_of(decision, nd::ActionKind::Idle));
+}
+
+TEST_CASE("sim_ai: thirsty resident chooses drink", "[sim_ai]") {
+  nd::Needs needs;
+  nd::set_need_value(needs, nd::NeedKind::Thirst, 0.0f); // остальные полны
+
+  const nd::Mood mood{};
+  const nd::Personality personality{};
+  const nd::Skills skills{};
+  const nd::ResidentView view = make_view(entity(14), needs, mood, personality, skills);
+
+  nd::Schedule schedule{nd::ScheduleBlock::Work}; // даже в рабочий час
+  nd::JobBoard board;
+  add_job(board, nd::JobKind::Dig, 2, 1);
+
+  nd::UtilityAI ai(114);
+  ai.refresh_jobs(board, nd::JobRegion{}, 0, 0);
+
+  const nd::Decision decision = ai.decide(view, schedule, 0);
+  REQUIRE(decision.action == nd::ActionKind::Drink);
+  REQUIRE(score_of(decision, nd::ActionKind::Drink) > score_of(decision, nd::ActionKind::Eat));
+  REQUIRE(score_of(decision, nd::ActionKind::Drink) > score_of(decision, nd::ActionKind::Work));
+  REQUIRE_FALSE(decision.has_job);
 }
 
 TEST_CASE("sim_ai: satisfied resident with a job chooses work", "[sim_ai]") {
@@ -238,6 +262,79 @@ TEST_CASE("sim_ai: skill raises and stress lowers work score", "[sim_ai]") {
           score_of(novice_decision, nd::ActionKind::Work));
   REQUIRE(score_of(stressed_decision, nd::ActionKind::Work) <
           score_of(expert_decision, nd::ActionKind::Work));
+}
+
+TEST_CASE("sim_ai: stress re-prioritises actions toward rest and needs", "[sim_ai]") {
+  const nd::Personality personality{};
+  const nd::Skills skills{};
+
+  nd::Mood calm{};
+  nd::Mood breaking{};
+  breaking.stress = 100; // docs/SPEC.md §6.3: 80..100 — риск срыва, 100 — срыв
+
+  nd::Schedule schedule{nd::ScheduleBlock::Work};
+  nd::JobBoard board;
+  add_job(board, nd::JobKind::Dig, 1, 1);
+
+  nd::UtilityAI ai(115);
+  ai.refresh_jobs(board, nd::JobRegion{}, 0, 0);
+
+  // Полные потребности: в покое — работа, в срыве — отдых вместо работы.
+  const nd::Needs full{};
+  const nd::Decision calm_satisfied =
+      ai.decide(make_view(entity(15), full, calm, personality, skills), schedule, 0);
+  const nd::Decision breaking_satisfied =
+      ai.decide(make_view(entity(15), full, breaking, personality, skills), schedule, 0);
+  REQUIRE(calm_satisfied.action == nd::ActionKind::Work);
+  REQUIRE(breaking_satisfied.action == nd::ActionKind::Idle);
+  REQUIRE(score_of(breaking_satisfied, nd::ActionKind::Idle) >
+          score_of(breaking_satisfied, nd::ActionKind::Work));
+
+  // Умеренный голод: в покое работа выигрывает, под стрессом — еда (потребность
+  // усиливается, работа штрафуется, но отдых не подавляет неотложную еду).
+  nd::Needs hungry;
+  nd::set_need_value(hungry, nd::NeedKind::Hunger, 33.0f);
+  const nd::Decision calm_hungry =
+      ai.decide(make_view(entity(16), hungry, calm, personality, skills), schedule, 0);
+  const nd::Decision breaking_hungry =
+      ai.decide(make_view(entity(16), hungry, breaking, personality, skills), schedule, 0);
+  REQUIRE(calm_hungry.action == nd::ActionKind::Work);
+  REQUIRE(breaking_hungry.action == nd::ActionKind::Eat);
+  REQUIRE(score_of(breaking_hungry, nd::ActionKind::Eat) >
+          score_of(breaking_hungry, nd::ActionKind::Work));
+}
+
+TEST_CASE("sim_ai: extreme inputs give finite deterministic scores", "[sim_ai]") {
+  // Все потребности пусты, mood/stress на границах int16: score обязан
+  // остаться конечным (без NaN/inf), а два AI с одним seed — совпасть.
+  nd::Needs needs{};
+  nd::Mood mood;
+  mood.stress = 32767;
+  mood.mood = -32768;
+  nd::Personality personality;
+  personality.facets.fill(255);
+  nd::Skills skills;
+  skills.set_level(nd::JobKind::Dig, nd::Skills::kMaxLevel);
+
+  nd::Schedule schedule{nd::ScheduleBlock::Work};
+  nd::JobBoard board;
+  add_job(board, nd::JobKind::Dig, 1, 1);
+
+  nd::UtilityAI first(4242);
+  nd::UtilityAI second(4242);
+  first.refresh_jobs(board, nd::JobRegion{}, 0, 0);
+  second.refresh_jobs(board, nd::JobRegion{}, 0, 0);
+
+  const nd::ResidentView view = make_view(entity(17), needs, mood, personality, skills);
+  for (nd::Tick tick = 0; tick < nd::UtilityAI::kDecisionIntervalTicks; ++tick) {
+    const nd::Decision a = first.decide(view, schedule, tick);
+    const nd::Decision b = second.decide(view, schedule, tick);
+    REQUIRE(a.action == b.action);
+    for (float score : a.scores) {
+      REQUIRE(std::isfinite(score));
+      REQUIRE(score >= 0.0f);
+    }
+  }
 }
 
 TEST_CASE("sim_ai: social action wins when social need is critical", "[sim_ai]") {

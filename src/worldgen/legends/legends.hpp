@@ -1,7 +1,8 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/worldgen/legends/legends.hpp — легенды-lite (M8-LEGENDS-01).
+// src/worldgen/legends/legends.hpp — легенды-lite (M8-LEGENDS-01) и саги/
+// родословные (M8-LEGENDS-03).
 //
 // Зона: src/worldgen/legends/** (AGENTS.md §2). Контракты не меняются:
 // используются типы include/contracts/worldgen.hpp (FactionId) и результат
@@ -23,6 +24,18 @@
 //     длительность — payload события окончания войны, исход — из соотношения
 //     сил (поселения атакующего из payload старта против поселений защитника,
 //     основанных к году начала) плюс seed-разброс.
+//
+// Саги и родословные (M8-LEGENDS-03) — надстройка над готовыми figures/
+// artifacts/sieges, без нового входа и без нового seed-потока:
+//   * родословная (Lineage) строится по фракции: её герои упорядочены по
+//     (birth_year, death_year, id) от старшего поколения к младшему; соседние
+//     поколения соединены LineageEdge (parent -> child). Поколение 0 — корень.
+//   * сага (Saga) — по одной на героя. Артефакт привязывается к герою той же
+//     фракции, чей интервал жизни накрывает год артефакта (иначе — к ближайшему
+//     старшему, иначе к первому герою фракции); осада — к герою защитника, чья
+//     жизнь накрывает интервал осады, иначе к герою атакующего, иначе к
+//     ближайшему герою защитника/атакующего. Исход саги — сводка побед/
+//     поражений из deeds. Все привязки — детерминированные индексы.
 //
 // Гарантии:
 //   * детерминизм: состояние — только SplitMix64 от seed и фиксированный
@@ -70,6 +83,7 @@ struct LegendaryFigure {
   std::uint32_t birth_year = 0; // <= death_year
   std::uint32_t death_year = 0; // >= birth_year
   std::uint32_t deeds = 0;      // маска kLegendDeed*
+  std::uint32_t id = 0;         // индекс в LegendsResult::figures, стабилен
 };
 
 // Артефакт, связанный с поселением-местом происхождения.
@@ -91,22 +105,68 @@ struct Siege {
   SiegeOutcome outcome = SiegeOutcome::Stalemate;
 };
 
+// Исход саги — сводка побед/поражений героя (из LegendaryFigure::deeds).
+// Значения стабильны, только дописывать.
+enum class SagaOutcome : std::uint8_t {
+  Triumph = 0,  // побед больше, чем поражений
+  Tragedy = 1,  // поражений больше, чем побед
+  Enduring = 2, // ничья/герой не воевал
+};
+
+// Родословная связь двух героев одной фракции. parent_id/child_id — индексы в
+// LegendsResult::figures (LegendaryFigure::id). generation >= 1: child —
+// поколение generation, parent — generation - 1.
+struct LineageEdge {
+  std::uint32_t parent_id = 0;
+  std::uint32_t child_id = 0;
+  std::uint32_t generation = 0;
+};
+
+// Родословная фракции. member_ids — индексы в LegendsResult::figures,
+// отсортированы от старшего поколения к младшему. root_id == member_ids[0].
+struct Lineage {
+  FactionId faction = 0;
+  std::uint32_t root_id = 0;
+  std::vector<std::uint32_t> member_ids;
+};
+
+// Сага героя. figure_id — индекс в LegendsResult::figures; artifact_ids/
+// siege_ids — индексы в LegendsResult::artifacts/sieges. Все ссылки валидны.
+struct Saga {
+  std::uint32_t figure_id = 0;
+  std::string title; // детерминированное название
+  std::uint32_t birth_year = 0;
+  std::uint32_t death_year = 0;
+  SagaOutcome outcome = SagaOutcome::Enduring;
+  std::vector<std::uint32_t> artifact_ids;
+  std::vector<std::uint32_t> siege_ids;
+};
+
 struct LegendsStats {
   std::uint32_t total_events = 0;          // входных событий истории
   std::uint32_t figures = 0;               // размер figures
   std::uint32_t artifacts = 0;             // размер artifacts
   std::uint32_t sieges = 0;                // размер sieges
   std::uint32_t factions_with_figures = 0; // сколько фракций дали героя
+  std::uint32_t sagas = 0;                 // размер sagas (== figures)
+  std::uint32_t lineages = 0;              // размер lineages
+  std::uint32_t lineage_edges = 0;         // размер lineage_edges
+  std::uint32_t linked_artifacts = 0;      // артефактов в сагах
+  std::uint32_t linked_sieges = 0;         // осад в сагах
 };
 
 // Результат. Порядок детерминирован: figures — по возрастанию id фракции и
 // индекса героя; artifacts — по (year, origin_site, owner_faction); sieges —
-// по (year, site, attacker, defender).
+// по (year, site, attacker, defender); sagas — по figure_id; lineages — по
+// faction; lineage_edges — по (parent_id, child_id).
 struct LegendsResult {
   std::vector<LegendaryFigure> figures;
   std::vector<Artifact> artifacts;
   std::vector<Siege> sieges;
   LegendsStats stats;
+  std::vector<Saga> sagas;
+  std::vector<Lineage> lineages;
+  std::vector<LineageEdge> lineage_edges;
 };
 
 inline constexpr std::uint32_t kDefaultLegendMaxFigures = 64;
@@ -144,5 +204,8 @@ private:
 
 // Имя исхода осады для отладки/отчётов. Неизвестное значение -> "unknown".
 [[nodiscard]] const char* siege_outcome_name(SiegeOutcome outcome) noexcept;
+
+// Имя исхода саги для отладки/отчётов. Неизвестное значение -> "unknown".
+[[nodiscard]] const char* saga_outcome_name(SagaOutcome outcome) noexcept;
 
 } // namespace nd

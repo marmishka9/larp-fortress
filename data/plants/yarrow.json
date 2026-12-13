@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:yarrow",
+  "name_key": "plant.yarrow",
+  "desc_key": "plant.yarrow.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 86400 },
+    { "stage": 2, "grow_ticks": 259200, "item": "item:herb" }
+  ],
+  "seasons": ["spring", "summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:herb", "count": 2 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:herb", "tag:medicine", "tag:wild"]
+}

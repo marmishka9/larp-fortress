@@ -261,4 +261,80 @@ std::string_view LocaleTable::resolve(std::string_view key) const noexcept {
   return key;
 }
 
+// --- Множественные формы (M2-LOC-02) -------------------------------------
+
+PluralCategory plural_category(std::string_view locale, std::uint64_t count) noexcept {
+  if (locale == "ru") {
+    const std::uint64_t mod10 = count % 10;
+    const std::uint64_t mod100 = count % 100;
+    if (mod10 == 1 && mod100 != 11) {
+      return PluralCategory::One;
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      return PluralCategory::Few;
+    }
+    return PluralCategory::Many;
+  }
+  // "en" и неизвестные локали: 1 -> one, иначе other.
+  return count == 1 ? PluralCategory::One : PluralCategory::Other;
+}
+
+std::string_view plural_suffix(PluralCategory category) noexcept {
+  switch (category) {
+  case PluralCategory::One:
+    return "one";
+  case PluralCategory::Few:
+    return "few";
+  case PluralCategory::Many:
+    return "many";
+  case PluralCategory::Other:
+    return "other";
+  }
+  return "other";
+}
+
+std::string_view trn_text(const LocaleTable& table, std::string_view key, std::uint64_t count) {
+  const std::string_view suffix = plural_suffix(plural_category(table.locale(), count));
+
+  // Собираем `key.suffix` во временную строку только для поиска. `has`/`tr`
+  // используют гетерогенный поиск; возвращаемый view указывает в таблицу.
+  std::string variant;
+  variant.reserve(key.size() + 1 + suffix.size());
+  variant.append(key);
+  variant.push_back('.');
+  variant.append(suffix);
+
+  if (table.has(variant)) {
+    return table.tr(variant);
+  }
+  // Формы нет (ни в активной, ни в fallback) — базовый ключ или сам ключ.
+  return table.tr(key);
+}
+
+std::string trn(const LocaleTable& table, std::string_view key, std::uint64_t count,
+                std::span<const LocaleArg> args) {
+  const std::string_view text = trn_text(table, key, count);
+
+  for (const LocaleArg& arg : args) {
+    if (arg.name == "count") {
+      // Вызывающий сам задал {count}: не подменяем его значение.
+      return LocaleTable::format(text, args);
+    }
+  }
+
+  const std::string count_text = std::to_string(count);
+  std::vector<LocaleArg> all;
+  all.reserve(args.size() + 1);
+  all.push_back(LocaleArg{"count", count_text});
+  for (const LocaleArg& arg : args) {
+    all.push_back(arg);
+  }
+  return LocaleTable::format(text, all);
+}
+
+std::string trn(const LocaleTable& table, std::string_view key, std::uint64_t count,
+                std::initializer_list<LocaleArg> args) {
+  return trn(table, key, count, std::span<const LocaleArg>(args.begin(), args.size()));
+}
+
 } // namespace nd

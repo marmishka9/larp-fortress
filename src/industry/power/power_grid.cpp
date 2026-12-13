@@ -7,6 +7,18 @@ namespace nd {
 namespace {
 
 constexpr float kEpsilonW = 1e-4f;
+constexpr float kPi = 3.14159265358979323846f;
+
+float normalize_hour(float hour) noexcept {
+  if (!std::isfinite(hour)) {
+    return 12.0f;
+  }
+  hour = std::fmod(hour, 24.0f);
+  if (hour < 0.0f) {
+    hour += 24.0f;
+  }
+  return hour;
+}
 
 float clampf(float value, float lo, float hi) {
   if (value < lo) {
@@ -53,6 +65,38 @@ std::uint8_t clamp_priority(std::uint8_t priority) {
 
 } // namespace
 
+// --- суточный профиль генерации (M6-POWER-02) ------------------------------
+
+float solar_generation_factor(float hour) noexcept {
+  hour = normalize_hour(hour);
+  if (hour < kSolarSunriseHours || hour >= kSolarSunsetHours) {
+    return 0.0f;
+  }
+  const float span = kSolarSunsetHours - kSolarSunriseHours;
+  const float t = (hour - kSolarSunriseHours) / span;
+  return std::sin(kPi * t);
+}
+
+float wind_generation_factor(float hour) noexcept {
+  hour = normalize_hour(hour);
+  // Мягкий суточный цикл: сильнее перед рассветом, слабее в полдень, но
+  // никогда не ноль (в отличие от солнца).
+  const float phase = 2.0f * kPi * (hour - 3.0f) / 24.0f;
+  return 0.6f + 0.4f * (0.5f + 0.5f * std::cos(phase));
+}
+
+float generation_factor(GeneratorProfile profile, float hour) noexcept {
+  switch (profile) {
+  case GeneratorProfile::Solar:
+    return solar_generation_factor(hour);
+  case GeneratorProfile::Wind:
+    return wind_generation_factor(hour);
+  case GeneratorProfile::Constant:
+  default:
+    return 1.0f;
+  }
+}
+
 // --- узлы ------------------------------------------------------------------
 
 int PowerGrid::Impl::node_index(EntityId e) const {
@@ -98,8 +142,49 @@ void PowerGrid::Impl::remove_node(EntityId e) {
                                 return cable.first == e || cable.second == e;
                               }),
                cables.end());
+  generator_profiles.erase(
+      std::remove_if(generator_profiles.begin(), generator_profiles.end(),
+                     [e](const GeneratorProfileEntry& entry) { return entry.entity == e; }),
+      generator_profiles.end());
   topology_dirty_ = true;
   consumers_dirty_ = true;
+}
+
+void PowerGrid::Impl::set_time_of_day(float hours) noexcept {
+  if (!std::isfinite(hours)) {
+    return;
+  }
+  time_of_day_hours_ = normalize_hour(hours);
+}
+
+void PowerGrid::Impl::set_generator_profile(EntityId e, GeneratorProfile profile) {
+  if (e == kNoEntity) {
+    return;
+  }
+  bool found = false;
+  for (GeneratorProfileEntry& entry : generator_profiles) {
+    if (entry.entity == e) {
+      entry.profile = profile;
+      found = true;
+      break;
+    }
+  }
+  if (!found) {
+    generator_profiles.push_back(GeneratorProfileEntry{e, profile});
+  }
+  const int index = node_index(e);
+  if (index >= 0) {
+    nodes[static_cast<std::size_t>(index)].profile = profile;
+  }
+}
+
+GeneratorProfile PowerGrid::Impl::generator_profile(EntityId e) const noexcept {
+  for (const GeneratorProfileEntry& entry : generator_profiles) {
+    if (entry.entity == e) {
+      return entry.profile;
+    }
+  }
+  return GeneratorProfile::Constant;
 }
 
 void PowerGrid::Impl::add_cable(EntityId a, EntityId b) {
@@ -143,6 +228,7 @@ void PowerGrid::Impl::rebuild() {
         node.priority = clamp_priority(component->priority);
       }
     }
+    node.profile = generator_profile(e);
     nodes.push_back(node);
   }
 
@@ -309,7 +395,10 @@ void PowerGrid::Impl::update(float dt_seconds) {
     stat.node_count += 1;
     switch (node.kind) {
     case PowerNodeKind::Generator:
-      stat.generation_w += node.max_discharge_w;
+      // Суточный профиль (M6-POWER-02): Constant — полная мощность,
+      // Solar — ноль ночью, Wind — смягчённый цикл.
+      stat.generation_w +=
+          node.max_discharge_w * generation_factor(node.profile, time_of_day_hours_);
       break;
     case PowerNodeKind::Battery: {
       const float charge_headroom = std::max(0.0f, node.capacity_j - node.charge_j);

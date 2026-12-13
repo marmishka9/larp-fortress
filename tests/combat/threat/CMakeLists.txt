@@ -1,4 +1,4 @@
-# tests/combat/threat — тесты задачи M7-THREAT-01 (зона tests/combat/threat/**).
+# tests/combat/threat — тесты задачи M7-THREAT-02 (зона tests/combat/threat/**).
 #
 # Цель combat_threat_tests собирается отдельно и регистрируется в CTest как
 # `combat_threat`, чтобы `ctest -R combat_threat` запускал именно эту зону.

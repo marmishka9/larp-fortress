@@ -23,8 +23,9 @@ void Archive::bytes(void* data, std::size_t size) {
       position = storage.size();
       return;
     }
-    const auto* first = static_cast<const std::byte*>(data);
-    storage.insert(storage.end(), first, first + size);
+    const std::size_t old_size = storage.size();
+    storage.resize(old_size + size);
+    std::memcpy(storage.data() + old_size, data, size);
     position = storage.size();
     return;
   }

@@ -1,4 +1,5 @@
-# tests/data/loader — тесты загрузчика JSON-дефов (M2-LOAD-01).
+# tests/data/loader — тесты загрузчика JSON-дефов (M2-LOAD-01) и hot reload
+# (M2-DATA-03).
 #
 # Зона: tests/data/loader/** (AGENTS.md §2). Файл подключается автоматически
 # через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt); корневой CMake и
@@ -11,7 +12,7 @@
 # корня репозитория (ctest может запускаться из любого каталога).
 # NEON_LOADER_FIXTURES — корень фикстур этой зоны.
 
-add_executable(data_loader_tests test_def_loader.cpp)
+add_executable(data_loader_tests test_def_loader.cpp test_hot_reload.cpp)
 
 target_include_directories(
     data_loader_tests

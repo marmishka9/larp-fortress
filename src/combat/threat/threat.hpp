@@ -1,19 +1,21 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/combat/threat/threat.hpp — угрозы и рейды (M7-THREAT-01).
+// src/combat/threat/threat.hpp — угрозы и рейды (M7-THREAT-02).
 //
 // Зона: src/combat/threat/** (AGENTS.md §2). Контракты:
 // include/contracts/core.hpp (Rng/Tick/Vec3i/EntityId) и
 // include/contracts/world.hpp (тайловые координаты). Контракты не меняются:
 // угрозы — модульный слой поверх боя, а не часть замороженного combat.hpp.
 //
-// Назначение (docs/SPEC.md §13):
+// Назначение (docs/SPEC.md §13, docs/SETTING.md §8):
 //   * генерация волн: банды, дроны, мутанты, ЧВК;
-//   * масштаб зависит от богатства, известности и региона;
+//   * масштаб зависит от богатства, населения, известности и региона;
+//   * состав волны (разведка/бойцы/тяжёлые/поддержка) детерминирован;
 //   * спавн у края участка, цель волны — склад, жители или турели;
 //   * сценарии: налёт, засада, осада;
 //   * таймеры и кулдауны между волнами;
+//   * предупреждение: волна видна до выхода на цель (warning lead);
 //   * без рендера, без глобального состояния, без внешних зависимостей.
 //
 // Модель времени: tick() вызывается 1 Гц (одна игровая секунда). Базовый тик
@@ -62,6 +64,14 @@ inline constexpr std::uint32_t kDefaultRaidCooldownS = 90;
 inline constexpr std::uint32_t kMinRaidCooldownS = 30;
 inline constexpr std::uint32_t kDefaultWaveLifetimeS = 120;
 
+// Минимальный разрыв между появлением волны и её выходом на цель. В этом окне
+// предупреждение активно: UI/лог успевают показать угрозу до атаки.
+inline constexpr std::uint32_t kDefaultRaidWarningS = 20;
+inline constexpr std::uint32_t kMinRaidWarningS = 5;
+
+// Роли внутри волны (состав). Стабильные значения для save/UI.
+inline constexpr std::size_t kThreatUnitRoleCount = 4;
+
 // Кто пришёл (docs/SPEC.md §13). Стабильные значения для save/UI.
 enum class ThreatFaction : std::uint8_t {
   Bandits = 0,     // рейдеры и банды
@@ -87,6 +97,31 @@ enum class RaidTargetKind : std::uint8_t {
   Count = 3,
 };
 
+// Из кого состоит волна. Разведка идёт впереди, бойцы держат линию, тяжёлые
+// ломают оборону, поддержка прикрывает/чинит. Разбиение по ролям считается
+// арифметически (без RNG), поэтому состав воспроизводим при том же плане.
+enum class ThreatUnitRole : std::uint8_t {
+  Scout = 0,
+  Grunt = 1,
+  Heavy = 2,
+  Support = 3,
+  Count = 4,
+};
+
+static_assert(kThreatUnitRoleCount == static_cast<std::size_t>(ThreatUnitRole::Count),
+              "kThreatUnitRoleCount must match ThreatUnitRole::Count");
+
+using ThreatComposition = std::array<std::uint16_t, kThreatUnitRoleCount>;
+
+// Сумма ролей. Для валидной волны всегда равна ThreatWave::units.
+inline std::uint16_t composition_units(const ThreatComposition& composition) noexcept {
+  std::uint32_t total = 0;
+  for (std::uint16_t role_units : composition) {
+    total += role_units;
+  }
+  return static_cast<std::uint16_t>(total);
+}
+
 // Насколько опасен регион (docs/SPEC.md §13: масштаб зависит от региона).
 enum class ThreatRegion : std::uint8_t {
   Safe = 0,
@@ -97,19 +132,24 @@ enum class ThreatRegion : std::uint8_t {
 };
 
 // Входные данные оценки угрозы. `wealth` — абстрактная стоимость удержания
-// (еда, товары, инструменты вместе), `notoriety` — 0..100 (слухи, войны,
-// репутация у фракций), `region` — опасность местности.
+// (еда, товары, инструменты вместе), `population` — число жителей/рабочих,
+// `notoriety` — 0..100 (слухи, войны, репутация у фракций), `region` —
+// опасность местности. Богатство и население притягивают более сильные рейды:
+// есть что взять и кого грабить.
 struct ThreatInputs {
   float wealth = 0.0f;
+  float population = 0.0f;
   float notoriety = 0.0f;
   ThreatRegion region = ThreatRegion::Safe;
 };
 
 // Настройки таймеров. Значения санитизируются в configure().
+// `warning_s` — минимальное время от появления волны до выхода на цель.
 struct ThreatConfig {
   std::uint32_t base_cooldown_s = kDefaultRaidCooldownS;
   std::uint32_t min_cooldown_s = kMinRaidCooldownS;
   std::uint32_t lifetime_s = kDefaultWaveLifetimeS;
+  std::uint32_t warning_s = kDefaultRaidWarningS;
 };
 
 // Решение о рейде до появления живых юнитов. plan_raid() заполняет план и
@@ -122,9 +162,12 @@ struct RaidPlan {
   Vec3i origin{};    // точка спавна у края участка (тайлы)
   Vec3i objective{}; // цель волны (тайлы)
   std::uint16_t units = 1;
-  std::uint16_t tier = 0;       // суммарный масштаб: богатство+известность+регион
+  // Разбиение units по ролям; сумма ролей == units.
+  ThreatComposition composition{};
+  std::uint16_t tier = 0;       // суммарный масштаб: wealth+population+notoriety+region
   std::uint32_t cooldown_s = 0; // пауза после этой волны
-  std::uint32_t prep_s = 0;     // от спавна до выхода на цель
+  std::uint32_t warning_s = 0;  // минимум от спавна до выхода на цель
+  std::uint32_t prep_s = 0;     // от спавна до выхода на цель (>= warning_s)
   std::uint32_t lifetime_s = 0; // сколько волна живёт после выхода на цель
 };
 
@@ -140,9 +183,26 @@ struct ThreatWave {
   Vec3i origin{};
   Vec3i objective{};
   std::uint16_t units = 0;
-  Tick spawn_tick = 0;  // базовые тики
-  Tick arrive_tick = 0; // базовые тики
-  Tick expire_tick = 0; // базовые тики
+  // Состав волны; сумма ролей == units.
+  ThreatComposition composition{};
+  Tick spawn_tick = 0;  // базовые тики: волна появилась и уже видна
+  Tick arrive_tick = 0; // базовые тики: выход на цель (атака)
+  Tick expire_tick = 0; // базовые тики: снятие волны
+};
+
+// Снимок предупреждения о ближайшей волне, которая ещё не вышла на цель.
+// `spotted_tick < attack_tick` всегда; UI/лог обязан показать его до атаки.
+struct RaidWarning {
+  bool active = false;
+  ThreatWaveId wave_id = kInvalidThreatWave;
+  ThreatFaction faction = ThreatFaction::Bandits;
+  RaidStyle style = RaidStyle::Raid;
+  RaidTargetKind target_kind = RaidTargetKind::Depot;
+  Vec3i origin{};
+  Vec3i objective{};
+  std::uint16_t units = 0;
+  Tick spotted_tick = 0; // базовые тики появления (= ThreatWave::spawn_tick)
+  Tick attack_tick = 0;  // базовые тики выхода на цель (= arrive_tick)
 };
 
 // Система угроз. Один экземпляр — одно состояние мира; глобальных переменных
@@ -160,7 +220,7 @@ public:
     return config_;
   }
 
-  // Оценка угрозы. notoriety клампится в 0..100, wealth — в >= 0.
+  // Оценка угрозы. notoriety клампится в 0..100; wealth и population — в >= 0.
   void set_inputs(const ThreatInputs& inputs) noexcept;
   const ThreatInputs& inputs() const noexcept {
     return inputs_;
@@ -218,8 +278,23 @@ public:
     return next_wave_tick_;
   } // базовые тики
 
-  // Масштаб (богатство/известность/регион) без RNG — для UI и тестов.
+  // Предупреждение о ближайшей волне, которая ещё не вышла на цель.
+  // `false` — предупреждать не о чем (волн нет или все уже атакуют).
+  // Заполняет `out` только при true; выбор детерминирован: сначала ближайший
+  // attack_tick, затем меньший id. Аллокаций нет.
+  bool next_warning(RaidWarning& out) const noexcept;
+  bool warning_active() const noexcept;
+  std::uint32_t warned_total() const noexcept {
+    return warned_total_;
+  }
+
+  // Масштаб (богатство/население/известность/регион) без RNG — для UI и тестов.
   static std::uint16_t threat_tier(const ThreatInputs& inputs) noexcept;
+
+  // Состав волны: units разложены по ролям. Чистая арифметика, без RNG;
+  // сумма ролей всегда равна units (кроме units == 0).
+  static ThreatComposition wave_composition(ThreatFaction faction, std::uint16_t units,
+                                            std::uint16_t tier) noexcept;
 
 private:
   struct RaidTarget {
@@ -250,6 +325,7 @@ private:
   std::uint32_t spawned_total_ = 0;
   std::uint32_t resolved_total_ = 0;
   std::uint32_t expired_total_ = 0;
+  std::uint32_t warned_total_ = 0;
 };
 
 } // namespace nd

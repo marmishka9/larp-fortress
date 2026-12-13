@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:mushroom",
+  "name_key": "item.mushroom",
+  "desc_key": "item.mushroom.desc",
+  "category": "food",
+  "mass_kg": 0.4,
+  "volume_l": 0.6,
+  "stack_max": 30,
+  "tags": ["tag:food", "tag:raw", "tag:mushroom"],
+  "food": {
+    "calories_kcal": 120,
+    "water_ml": 300,
+    "spoilage_s": 172800
+  }
+}

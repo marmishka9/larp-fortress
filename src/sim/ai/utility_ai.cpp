@@ -300,8 +300,13 @@ Decision UtilityAI::decide(const ResidentView& view, const Schedule& schedule,
 
   const float idle_deficit =
       0.5f * d_fun * d_fun + 0.3f * d_comfort * d_comfort + 0.2f * d_hygiene * d_hygiene;
-  scores[kIdle] = tuning_.idle * (tuning_.idle_base + idle_deficit) *
-                  schedule_multiplier(ActionKind::Idle, block, tuning_);
+  // Канал восстановления от стресса. urgent — неотложные потребности: пока
+  // житель голоден/хочет пить/спать, отдых от стресса не перебивает их.
+  const float urgent = std::max(std::max(d_hunger, d_thirst), d_sleep);
+  const float stress_relief =
+      tuning_.stress_rest_boost * stress01 * stress01 * (1.0f - clampf(urgent, 0.0f, 1.0f));
+  const float idle_schedule = schedule_multiplier(ActionKind::Idle, block, tuning_);
+  scores[kIdle] = tuning_.idle * (tuning_.idle_base + idle_deficit) * idle_schedule + stress_relief;
 
   const JobChoice work = best_work(snapshot_);
   const JobChoice haul = best_haul(snapshot_);

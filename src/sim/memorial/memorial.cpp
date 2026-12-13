@@ -1,0 +1,197 @@
+// src/sim/memorial/memorial.cpp — могилы, похороны и скорбь (M5-MEMORIAL-01).
+//
+// Зона: src/sim/memorial/** (AGENTS.md §2). Контракты: contracts/core.hpp
+// (EntityId), contracts/sim.hpp (Mood), contracts/worldgen.hpp (HistoryEvent).
+//
+// Никакого RNG и скрытого состояния: при одинаковых Grave/Mourner и tuning
+// результат побайтово одинаков. Модуль не создаёт сущностей, поэтому призраков
+// не порождает. Бюджет 1000 могил/скорбящих < 1 мс Debug держится на том, что
+// add_grave — один push_back, а compute_grief — линейный проход без аллокаций
+// (кроме роста out, который переиспользуется вызывающей стороной).
+
+#include "memorial.hpp"
+
+#include <cstddef>
+#include <cstdint>
+
+namespace nd {
+
+namespace {
+
+std::uint32_t clamp_capacity(std::uint32_t capacity) noexcept {
+  if (capacity < 1u) {
+    return 1u;
+  }
+  return capacity > kMaxMemorialCapacity ? kMaxMemorialCapacity : capacity;
+}
+
+std::int16_t clamp_opinion(std::int16_t value) noexcept {
+  if (value < -100) {
+    return -100;
+  }
+  if (value > 100) {
+    return 100;
+  }
+  return value;
+}
+
+std::int16_t clamp_mood(std::int16_t value) noexcept {
+  if (value < -100) {
+    return -100;
+  }
+  if (value > 100) {
+    return 100;
+  }
+  return value;
+}
+
+// Скорбь по одной связи. Значения подставляются из tuning; неизвестная связь
+// трактуется как знакомый, чтобы не плодить скрытых веток.
+GriefDelta grief_for(const MemorialTuning& tuning, GriefBond bond) noexcept {
+  GriefDelta delta;
+  delta.bond = bond;
+  switch (bond) {
+  case GriefBond::Relative:
+    delta.mood_delta = tuning.relative_mood_delta;
+    delta.opinion_delta = tuning.relative_opinion_delta;
+    delta.memory_weight = tuning.relative_memory_weight;
+    break;
+  case GriefBond::Friend:
+    delta.mood_delta = tuning.friend_mood_delta;
+    delta.opinion_delta = tuning.friend_opinion_delta;
+    delta.memory_weight = tuning.friend_memory_weight;
+    break;
+  case GriefBond::Acquaintance:
+  case GriefBond::Count:
+  default:
+    delta.bond = GriefBond::Acquaintance;
+    delta.mood_delta = tuning.acquaintance_mood_delta;
+    delta.opinion_delta = tuning.acquaintance_opinion_delta;
+    delta.memory_weight = tuning.acquaintance_memory_weight;
+    break;
+  }
+  // Дельта настроения скорби всегда не положительная; дельта мнения — не
+  // отрицательная. Контент не должен этим ломать инвариант.
+  delta.mood_delta = delta.mood_delta > 0 ? 0 : clamp_mood(delta.mood_delta);
+  delta.opinion_delta = delta.opinion_delta < 0 ? 0 : clamp_opinion(delta.opinion_delta);
+  return delta;
+}
+
+} // namespace
+
+MemorialSystem::MemorialSystem(std::uint32_t capacity, MemorialTuning tuning) noexcept
+    : capacity_(clamp_capacity(capacity)), tuning_(tuning) {}
+
+GraveId MemorialSystem::add_grave(const Grave& grave) {
+  if (full()) {
+    return kNoGrave;
+  }
+  const GraveId id = static_cast<GraveId>(graves_.size());
+  graves_.push_back(grave);
+  return id;
+}
+
+BurialResult MemorialSystem::bury(const Grave& grave, const Mourner* mourners,
+                                  std::size_t mourner_count, std::vector<GriefDelta>& out_grief) {
+  out_grief.clear();
+  BurialResult result;
+  result.grave = add_grave(grave);
+  if (result.grave == kNoGrave) {
+    return result;
+  }
+  result.buried = true;
+  result.history = make_death_event(grave, result.grave);
+  compute_grief(grave.deceased, mourners, mourner_count, out_grief);
+  return result;
+}
+
+void MemorialSystem::compute_grief(EntityId deceased, const Mourner* mourners,
+                                   std::size_t mourner_count, std::vector<GriefDelta>& out) const {
+  out.clear();
+  if (mourners == nullptr || mourner_count == 0) {
+    return;
+  }
+  out.reserve(mourner_count);
+  for (std::size_t i = 0; i < mourner_count; ++i) {
+    const Mourner& mourner = mourners[i];
+    if (mourner.who == kNoEntity) {
+      continue;
+    }
+    // Мёртвый сам себя не оплакивает: защита от бессмысленной дельты.
+    if (deceased != kNoEntity && mourner.who == deceased) {
+      continue;
+    }
+    GriefDelta delta = grief_for(tuning_, mourner.bond);
+    delta.mourner = mourner.who;
+    out.push_back(delta);
+  }
+}
+
+const Grave* MemorialSystem::get(GraveId id) const noexcept {
+  if (id >= graves_.size()) {
+    return nullptr;
+  }
+  return &graves_[id];
+}
+
+void MemorialSystem::clear() noexcept {
+  graves_.clear();
+}
+
+HistoryEvent make_death_event(const Grave& grave, GraveId id) noexcept {
+  HistoryEvent event;
+  event.year = grave.year;
+  event.kind = kMemorialHistoryEventDeath;
+  event.a = 0;
+  event.b = 0;
+  event.site = grave.site;
+  event.payload =
+      (static_cast<std::uint32_t>(grave.cause) << 16u) | (static_cast<std::uint32_t>(id) & 0xFFFFu);
+  return event;
+}
+
+void apply_grief_to_mood(const GriefDelta& delta, Mood& mood) noexcept {
+  int next = static_cast<int>(mood.mood) + static_cast<int>(delta.mood_delta);
+  if (next < -100) {
+    next = -100;
+  } else if (next > 100) {
+    next = 100;
+  }
+  mood.mood = static_cast<std::int16_t>(next);
+}
+
+const char* death_cause_name(GraveCause cause) noexcept {
+  switch (cause) {
+  case GraveCause::Unknown:
+    return "unknown";
+  case GraveCause::Illness:
+    return "illness";
+  case GraveCause::Violence:
+    return "violence";
+  case GraveCause::Starvation:
+    return "starvation";
+  case GraveCause::Accident:
+    return "accident";
+  case GraveCause::OldAge:
+    return "old_age";
+  case GraveCause::Count:
+    break;
+  }
+  return "unknown";
+}
+
+const char* grief_bond_name(GriefBond bond) noexcept {
+  switch (bond) {
+  case GriefBond::Relative:
+    return "relative";
+  case GriefBond::Friend:
+    return "friend";
+  case GriefBond::Acquaintance:
+    return "acquaintance";
+  case GriefBond::Count:
+    break;
+  }
+  return "unknown";
+}
+
+} // namespace nd

@@ -169,6 +169,32 @@ bool siege_before(const Siege& a, const Siege& b) {
   return a.defender < b.defender;
 }
 
+bool figure_generation_before(const LegendsResult& result, std::uint32_t a, std::uint32_t b) {
+  const LegendaryFigure& fa = result.figures[a];
+  const LegendaryFigure& fb = result.figures[b];
+  if (fa.birth_year != fb.birth_year) {
+    return fa.birth_year < fb.birth_year;
+  }
+  if (fa.death_year != fb.death_year) {
+    return fa.death_year < fb.death_year;
+  }
+  return a < b;
+}
+
+bool lineage_before(const Lineage& a, const Lineage& b) {
+  return a.faction < b.faction;
+}
+
+bool lineage_edge_before(const LineageEdge& a, const LineageEdge& b) {
+  if (a.parent_id != b.parent_id) {
+    return a.parent_id < b.parent_id;
+  }
+  if (a.child_id != b.child_id) {
+    return a.child_id < b.child_id;
+  }
+  return a.generation < b.generation;
+}
+
 bool limit_reached(std::size_t count, std::uint32_t limit) {
   return limit != 0u && count >= static_cast<std::size_t>(limit);
 }
@@ -451,16 +477,172 @@ LegendsResult LegendsGenerator::build(const HistoryResult& history) const {
 
       figure.deeds = aggregate.deeds;
       figure.name = make_figure_name(figure_rng);
+      figure.id = static_cast<std::uint32_t>(result.figures.size());
       result.figures.push_back(std::move(figure));
     }
   }
 
   std::sort(result.sieges.begin(), result.sieges.end(), siege_before);
 
+  // --- родословные: герои одной фракции, от старшего поколения к младшему --
+  std::vector<std::vector<std::uint32_t>> figures_by_faction(history.factions.size());
+  for (std::size_t index = 0; index < result.figures.size(); ++index) {
+    const FactionId faction = result.figures[index].faction;
+    if (faction == 0) {
+      continue;
+    }
+    const std::int32_t faction_index = id_to_index[faction];
+    if (faction_index >= 0) {
+      figures_by_faction[static_cast<std::size_t>(faction_index)].push_back(
+          static_cast<std::uint32_t>(index));
+    }
+  }
+
+  for (std::size_t index = 0; index < figures_by_faction.size(); ++index) {
+    std::vector<std::uint32_t>& members = figures_by_faction[index];
+    if (members.empty()) {
+      continue;
+    }
+    std::sort(members.begin(), members.end(), [&result](std::uint32_t a, std::uint32_t b) {
+      return figure_generation_before(result, a, b);
+    });
+
+    Lineage lineage;
+    lineage.faction = history.factions[index].id;
+    lineage.root_id = members.front();
+    lineage.member_ids = members;
+    for (std::size_t generation = 1; generation < members.size(); ++generation) {
+      result.lineage_edges.push_back(LineageEdge{members[generation - 1], members[generation],
+                                                 static_cast<std::uint32_t>(generation)});
+    }
+    result.lineages.push_back(std::move(lineage));
+  }
+  std::sort(result.lineages.begin(), result.lineages.end(), lineage_before);
+  std::sort(result.lineage_edges.begin(), result.lineage_edges.end(), lineage_edge_before);
+
+  // --- саги: по одной на героя ---------------------------------------------
+  result.sagas.reserve(result.figures.size());
+  for (std::size_t index = 0; index < result.figures.size(); ++index) {
+    const LegendaryFigure& figure = result.figures[index];
+    Saga saga;
+    saga.figure_id = static_cast<std::uint32_t>(index);
+    saga.title = "Saga of " + figure.name;
+    saga.birth_year = figure.birth_year;
+    saga.death_year = figure.death_year;
+
+    const bool won = (figure.deeds & kLegendDeedWonWar) != 0u;
+    const bool lost = (figure.deeds & kLegendDeedLostWar) != 0u;
+    if (won && !lost) {
+      saga.outcome = SagaOutcome::Triumph;
+    } else if (lost && !won) {
+      saga.outcome = SagaOutcome::Tragedy;
+    } else {
+      saga.outcome = SagaOutcome::Enduring;
+    }
+    result.sagas.push_back(std::move(saga));
+  }
+
+  // Детерминированный выбор героя фракции: сначала чья жизнь накрывает
+  // [from_year, to_year], затем самый поздний родившийся не позже from_year,
+  // иначе герой с наименьшим id. -1 — у фракции нет героев.
+  const auto pick_figure = [&result, &id_to_index,
+                            &figures_by_faction](FactionId faction, std::uint64_t from_year,
+                                                 std::uint64_t to_year) -> std::int32_t {
+    if (faction == 0) {
+      return -1;
+    }
+    const std::int32_t faction_index = id_to_index[faction];
+    if (faction_index < 0) {
+      return -1;
+    }
+    const std::vector<std::uint32_t>& ids =
+        figures_by_faction[static_cast<std::size_t>(faction_index)];
+    if (ids.empty()) {
+      return -1;
+    }
+
+    std::int32_t covering = -1;
+    std::int32_t latest_born = -1;
+    std::int32_t earliest = -1;
+    for (const std::uint32_t id : ids) {
+      const LegendaryFigure& figure = result.figures[id];
+      const std::uint64_t birth = figure.birth_year;
+      const std::uint64_t death = figure.death_year;
+      if (birth <= to_year && death >= from_year) {
+        if (covering < 0 || id < static_cast<std::uint32_t>(covering)) {
+          covering = static_cast<std::int32_t>(id);
+        }
+      }
+      if (birth <= from_year) {
+        if (latest_born < 0) {
+          latest_born = static_cast<std::int32_t>(id);
+        } else {
+          const LegendaryFigure& current = result.figures[static_cast<std::size_t>(latest_born)];
+          if (birth > current.birth_year ||
+              (birth == current.birth_year && id < static_cast<std::uint32_t>(latest_born))) {
+            latest_born = static_cast<std::int32_t>(id);
+          }
+        }
+      }
+      if (earliest < 0 || id < static_cast<std::uint32_t>(earliest)) {
+        earliest = static_cast<std::int32_t>(id);
+      }
+    }
+
+    if (covering >= 0) {
+      return covering;
+    }
+    if (latest_born >= 0) {
+      return latest_born;
+    }
+    return earliest;
+  };
+
+  // Артефакты: к герою той же фракции, чья жизнь накрывает год артефакта.
+  for (std::size_t index = 0; index < result.artifacts.size(); ++index) {
+    const Artifact& artifact = result.artifacts[index];
+    const std::int32_t figure_id =
+        pick_figure(artifact.owner_faction, artifact.year, artifact.year);
+    if (figure_id < 0) {
+      continue;
+    }
+    result.sagas[static_cast<std::size_t>(figure_id)].artifact_ids.push_back(
+        static_cast<std::uint32_t>(index));
+  }
+
+  // Осады: к герою защитника, чья жизнь накрывает интервал осады; иначе к
+  // герою атакующего.
+  for (std::size_t index = 0; index < result.sieges.size(); ++index) {
+    const Siege& siege = result.sieges[index];
+    const std::uint64_t start = siege.year;
+    const std::uint64_t end = start + siege.duration_years;
+    std::int32_t figure_id = pick_figure(siege.defender, start, end);
+    if (figure_id < 0) {
+      figure_id = pick_figure(siege.attacker, start, end);
+    }
+    if (figure_id < 0) {
+      continue;
+    }
+    result.sagas[static_cast<std::size_t>(figure_id)].siege_ids.push_back(
+        static_cast<std::uint32_t>(index));
+  }
+
+  std::uint32_t linked_artifacts = 0;
+  std::uint32_t linked_sieges = 0;
+  for (const Saga& saga : result.sagas) {
+    linked_artifacts += static_cast<std::uint32_t>(saga.artifact_ids.size());
+    linked_sieges += static_cast<std::uint32_t>(saga.siege_ids.size());
+  }
+
   result.stats.figures = static_cast<std::uint32_t>(result.figures.size());
   result.stats.artifacts = static_cast<std::uint32_t>(result.artifacts.size());
   result.stats.sieges = static_cast<std::uint32_t>(result.sieges.size());
   result.stats.factions_with_figures = factions_with_figures;
+  result.stats.sagas = static_cast<std::uint32_t>(result.sagas.size());
+  result.stats.lineages = static_cast<std::uint32_t>(result.lineages.size());
+  result.stats.lineage_edges = static_cast<std::uint32_t>(result.lineage_edges.size());
+  result.stats.linked_artifacts = linked_artifacts;
+  result.stats.linked_sieges = linked_sieges;
   return result;
 }
 
@@ -472,6 +654,20 @@ const char* siege_outcome_name(SiegeOutcome outcome) noexcept {
     return "defender_held";
   case SiegeOutcome::Stalemate:
     return "stalemate";
+  default:
+    break;
+  }
+  return "unknown";
+}
+
+const char* saga_outcome_name(SagaOutcome outcome) noexcept {
+  switch (outcome) {
+  case SagaOutcome::Triumph:
+    return "triumph";
+  case SagaOutcome::Tragedy:
+    return "tragedy";
+  case SagaOutcome::Enduring:
+    return "enduring";
   default:
     break;
   }

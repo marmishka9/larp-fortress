@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "condition:allergy",
+  "name_key": "condition.allergy",
+  "desc_key": "condition.allergy.desc",
+  "kind": "poisoning",
+  "max_severity": 40,
+  "decay_per_hour": 1.5,
+  "lethal": false,
+  "tags": ["tag:allergy", "tag:immune"]
+}

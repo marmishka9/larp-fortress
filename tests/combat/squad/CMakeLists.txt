@@ -1,4 +1,4 @@
-# tests/combat/squad — тесты задачи M7-SQUAD-01 (зона tests/combat/squad/**).
+# tests/combat/squad — тесты задач M7-SQUAD-01/02 (зона tests/combat/squad/**).
 #
 # Цель combat_squad_tests собирается отдельно и регистрируется в CTest как
 # `combat_squad`, чтобы `ctest -R combat_squad` запускал именно эту зону.

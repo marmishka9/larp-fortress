@@ -33,6 +33,7 @@
 //   Idle    = idle * (idle_base + 0.5*d(Fun)^2 + 0.3*d(Comfort)^2
 //                              + 0.2*d(Hygiene)^2)
 //             * schedule(Idle, block)
+//             + stress_rest_boost * stress^2 * (1 - urgent)
 //   Work    = work * (work_mood_floor + (1 - work_mood_floor) * mood01)
 //             * (1 - work_stress_penalty * stress)
 //             * (0.75 + 0.5 * facet01(discipline))
@@ -40,6 +41,14 @@
 //             * job_factor(best_work.priority)
 //             * schedule(Work, block)
 //   Haul    = haul * (те же mood/stress/personality/навык(Haul)/job/schedule)
+//
+// urgent = max(d(Hunger), d(Thirst), d(Sleep)) — насколько житель неотложно
+// голоден/хочет пить/спать. Стресс добавляет к Idle канал восстановления
+// (stress_rest_boost), но только пока нет неотложной потребности: сначала
+// еда/вода/сон, потом отдых от стресса. Это и есть «стресс/срыв меняет
+// приоритет действий»: при высоком стрессе удовлетворённый житель бросает
+// работу и отдыхает, а не работает до срыва (docs/SPEC.md §6.3–6.4,
+// «отказ от работы»).
 //
 // job_factor(p) = 1 + 0.25 * (5 - clamp(p,1,5)) / 4 (priority 1 -> 1.25, 5 -> 1.0).
 // Работа учитывается, только если job.priority <= schedule.work_priority().
@@ -149,6 +158,7 @@ struct UtilityTuning {
   // Потребности и стресс.
   float need_stress_boost = 0.5f;    // need-действия при стрессе
   float work_stress_penalty = 0.35f; // работа при стрессе
+  float stress_rest_boost = 1.6f;    // канал отдыха от стресса (Idle) при stress^2
   float work_mood_floor = 0.6f;      // вклад mood в работу
   float work_skill_bonus = 0.3f;     // вклад навыка в работу
   float critical_deficit = 0.7f;     // порог «критической» потребности

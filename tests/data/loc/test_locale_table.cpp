@@ -14,7 +14,9 @@
 //   * повторная загрузка одной локали сохраняет остальные и заменяет текст;
 //   * битый JSON и отсутствующий файл дают ошибку и не портят таблицу;
 //   * UTF-8 в ru-текстах корректен (валидатор многобайтных последовательностей);
-//   * каталог locales/ репозитория загружается, если он существует.
+//   * каталог locales/ репозитория загружается, если он существует;
+//   * множественные формы (M2-LOC-02): категории ru/en (1/2/5/21), выбор формы
+//     ru -> en fallback, базовый ключ и missing key -> key.
 //
 // Эталонный payload fixtures/shipped повторяет то, что должно лежать в
 // locales/{ru,en}.json: каталог locales/** пишет владелец контента (см. отчёт
@@ -22,6 +24,7 @@
 // дополнительная проверка при его наличии.
 
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <string>
@@ -53,6 +56,10 @@ std::filesystem::path fixture(std::string_view name) {
 
 std::filesystem::path shipped_dir() {
   return project_root() / "tests/data/loc/fixtures/shipped";
+}
+
+std::filesystem::path plural_dir() {
+  return project_root() / "tests/data/loc/fixtures/plural";
 }
 
 std::filesystem::path repo_locales_dir() {
@@ -318,4 +325,89 @@ TEST_CASE("data_loc: repo locales directory is loadable when present", "[data_lo
   };
   check_locale_matches("ru");
   check_locale_matches("en");
+}
+
+TEST_CASE("data_loc: plural categories follow ru and en rules", "[data_loc]") {
+  // Русский: one для 1/21/101, few для 2..4/22, many для 5..20/11..14.
+  REQUIRE(nd::plural_category("ru", 0) == nd::PluralCategory::Many);
+  REQUIRE(nd::plural_category("ru", 1) == nd::PluralCategory::One);
+  REQUIRE(nd::plural_category("ru", 2) == nd::PluralCategory::Few);
+  REQUIRE(nd::plural_category("ru", 4) == nd::PluralCategory::Few);
+  REQUIRE(nd::plural_category("ru", 5) == nd::PluralCategory::Many);
+  REQUIRE(nd::plural_category("ru", 11) == nd::PluralCategory::Many);
+  REQUIRE(nd::plural_category("ru", 12) == nd::PluralCategory::Many);
+  REQUIRE(nd::plural_category("ru", 21) == nd::PluralCategory::One);
+  REQUIRE(nd::plural_category("ru", 22) == nd::PluralCategory::Few);
+  REQUIRE(nd::plural_category("ru", 25) == nd::PluralCategory::Many);
+  REQUIRE(nd::plural_category("ru", 101) == nd::PluralCategory::One);
+  REQUIRE(nd::plural_category("ru", 111) == nd::PluralCategory::Many);
+
+  // Английский: one только для 1, остальное other.
+  REQUIRE(nd::plural_category("en", 1) == nd::PluralCategory::One);
+  REQUIRE(nd::plural_category("en", 0) == nd::PluralCategory::Other);
+  REQUIRE(nd::plural_category("en", 2) == nd::PluralCategory::Other);
+  REQUIRE(nd::plural_category("en", 21) == nd::PluralCategory::Other);
+
+  REQUIRE(nd::plural_suffix(nd::PluralCategory::One) == "one");
+  REQUIRE(nd::plural_suffix(nd::PluralCategory::Few) == "few");
+  REQUIRE(nd::plural_suffix(nd::PluralCategory::Many) == "many");
+  REQUIRE(nd::plural_suffix(nd::PluralCategory::Other) == "other");
+}
+
+TEST_CASE("data_loc: ru plural forms 1/2/5/21 are selected and formatted", "[data_loc]") {
+  nd::LocaleTable table;
+  REQUIRE(table.load_directory(plural_dir()).error.empty());
+  REQUIRE(table.set_locale("ru"));
+
+  REQUIRE(nd::trn(table, "item.count", 1) == "1 предмет");
+  REQUIRE(nd::trn(table, "item.count", 2) == "2 предмета");
+  REQUIRE(nd::trn(table, "item.count", 5) == "5 предметов");
+  REQUIRE(nd::trn(table, "item.count", 21) == "21 предмет");
+  REQUIRE(nd::trn(table, "item.count", 22) == "22 предмета");
+  REQUIRE(nd::trn(table, "item.count", 11) == "11 предметов");
+
+  // Дополнительные args подставляются вместе с авто-{count}.
+  REQUIRE(nd::trn(table, "item.gift", 2, {{"name", "Vera"}}) == "2 подарка для Vera");
+
+  // Неформатирующий вариант отдаёт сырой текст выбранной формы.
+  const std::string_view raw = nd::trn_text(table, "item.count", 2);
+  REQUIRE(raw == "{count} предмета");
+}
+
+TEST_CASE("data_loc: en plural forms use one/other", "[data_loc]") {
+  nd::LocaleTable table;
+  REQUIRE(table.load_directory(plural_dir()).error.empty());
+  REQUIRE(table.set_locale("en"));
+
+  REQUIRE(nd::trn(table, "item.count", 1) == "1 item");
+  REQUIRE(nd::trn(table, "item.count", 2) == "2 items");
+  REQUIRE(nd::trn(table, "item.count", 5) == "5 items");
+  REQUIRE(nd::trn(table, "item.count", 21) == "21 items");
+}
+
+TEST_CASE("data_loc: a missing plural form falls back ru -> en", "[data_loc]") {
+  nd::LocaleTable table;
+  REQUIRE(table.load_directory(plural_dir()).error.empty());
+  REQUIRE(table.set_locale("ru"));
+
+  // Формы *_fallback есть только в en, но активная локаль ru.
+  REQUIRE(nd::trn(table, "unit.fallback", 1) == "1 fallback item");
+  REQUIRE(nd::trn(table, "unit.fallback", 2) == "2 fallback items");
+  REQUIRE(nd::trn(table, "unit.fallback", 5) == "5 fallback items");
+}
+
+TEST_CASE("data_loc: plural base key and missing key fallbacks", "[data_loc]") {
+  nd::LocaleTable table;
+  REQUIRE(table.load_directory(plural_dir()).error.empty());
+
+  // Вариантов формы нет — берётся базовый ключ и форматируется.
+  REQUIRE(table.set_locale("ru"));
+  REQUIRE(nd::trn(table, "unit.base", 3) == "штук: 3");
+  REQUIRE(table.set_locale("en"));
+  REQUIRE(nd::trn(table, "unit.base", 3) == "3 pcs");
+
+  // Ключа нет нигде — возвращается сам ключ (missing key -> key).
+  REQUIRE(nd::trn(table, "no.such.key", 3) == "no.such.key");
+  REQUIRE(nd::trn_text(table, "no.such.key", 3) == "no.such.key");
+  REQUIRE_FALSE(table.has("no.such.key"));
 }

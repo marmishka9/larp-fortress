@@ -154,3 +154,66 @@ WIP: один агент — одна задача. Батч — не больш
 | M11-TEST-01 | Стабилизация перф-тестов | done | m11-wave-5 | `tests/entities/medical/**`, `tests/data/loader/**` |
 
 
+
+## Merge-wave: 30+ параллельных задач (2026-12-13)
+
+Все зоны слиты и проверены: CTest 78/78 Debug+ASan, 302 дефа, Godot headless OK.
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M1-ECS-02 | ECS: views и групповая итерация | done | merge-wave | `src/core/ecs/**<br>tests/core/ecs/**` |
+| M1-EVENTS-02 | События: детерминированный replay | done | merge-wave | `src/core/events/**<br>tests/core/events/**` |
+| M1-PROF-02 | Профилировщик: scopes и экспорт | done | merge-wave | `src/core/prof/**<br>tests/core/prof/**` |
+| M1-RNG-02 | RNG: независимые потоки | done | merge-wave | `src/core/rng/**<br>tests/core/rng/**` |
+| M1-TASKS-02 | Задачи: work-stealing и приоритеты | done | merge-wave | `src/core/tasks/**<br>tests/core/tasks/**` |
+| M10-ML-03 | ML: роутер текстовых команд с fallback | done | merge-wave | `src/ml/classify/**<br>tests/ml/classify/**` |
+| M10-ML-04 | ML-диалоги жителей с fallback | done | merge-wave | `src/ml/dialogue/**<br>tests/ml/dialogue/**` |
+| M10-MOD-03 | Моды: hot reload Lua и API данных | done | merge-wave | `src/modding/**<br>mods/**<br>tests/modding/**` |
+| M10-UI-BRIDGE-01 | UI-мост: конкретный SimApi и очередь команд | done | merge-wave | `src/ui_bridge/**<br>tests/ui_bridge/**` |
+| M11-CONTENT-05 | Флора, синдромы и еда: лесные ресурсы | done | merge-wave | `data/plants/**<br>data/syndromes/**<br>data/recipes/**<br>locales/**` |
+| M11-CONTENT-06 | Еда и аллергия: закрыть грибную дыру | done | merge-wave | `data/items/**<br>data/conditions/**<br>data/recipes/**<br>locales/**` |
+| M11-UI-09 | UI: журнал событий N | done | merge-wave | `godot/ui/**` |
+| M11-UI-08 | UI: мини-карта M | done | merge-wave | `godot/ui/**` |
+| M2-DATA-03 | Данные: hot reload дефов | done | merge-wave | `src/data/loader/**<br>tests/data/loader/**` |
+| M2-LOC-02 | Локализация: fallback и множественные | done | merge-wave | `src/data/loc/**<br>tests/data/loc/**` |
+| M2-REG-02 | Реестр: версии и атомарная замена | done | merge-wave | `src/data/registry/**<br>tests/data/registry/**` |
+| M2-TAGS-02 | Теги: индекс запросов | done | merge-wave | `src/data/tags/**<br>tests/data/tags/**` |
+| M2-VAL-02 | Валидация: диагностика и быстрый отчёт | done | merge-wave | `src/data/validate/**<br>tests/data/validate/**` |
+| M3-CHUNK-02 | Чанки: residency и LRU-стриминг | done | merge-wave | `src/world/tile/**<br>tests/world/tile/**` |
+| M3-RENDER-02 | Рендер: палитры и диапазоны глифов | done | merge-wave | `src/render/glyph/**<br>tests/render/glyph/**` |
+| M3-RUINS-02 | Руины: шаблоны, лут и связность | done | merge-wave | `src/worldgen/ruins/**<br>tests/worldgen/ruins/**` |
+| M3-SAVE-02 | Сейвы: координатор и ModuleSerializer | done | merge-wave | `src/save/**<br>tests/save/**` |
+| M3-SITE-02 | Участок: биомы, жилы и вода | done | merge-wave | `src/worldgen/site/**<br>tests/worldgen/site/**` |
+| M4-PATH-02 | Пути: кэш и иерархический поиск | done | merge-wave | `src/world/path/**<br>tests/world/path/**` |
+| M4-ZONES-01 | Складские зоны и фильтры | done | merge-wave | `src/world/zones/**<br>tests/world/zones/**` |
+| M5-AI-02 | AI: выбор действий по потребностям | done | merge-wave | `src/sim/ai/**<br>tests/sim/ai/**` |
+| M5-FAMILY-01 | Семьи: пары, дети и медленный рост | done | merge-wave | `src/sim/family/**<br>tests/sim/family/**` |
+| M5-FOOD-01 | Еда: общий склад, столовая и приём пищи | done | merge-wave | `src/sim/food/**<br>tests/sim/food/**` |
+| M5-JUSTICE-01 | Правосудие: преступления, следствие и приговор | done | merge-wave | `src/sim/justice/**<br>tests/sim/justice/**` |
+| M5-MEMORIAL-01 | Память мёртвых: могилы и скорбь | done | merge-wave | `src/sim/memorial/**<br>tests/sim/memorial/**` |
+| M5-MOOD-02 | Психика: срывы и восстановление | done | merge-wave | `src/sim/mood/**<br>tests/sim/mood/**` |
+| M5-REL-02 | Отношения: соцвзаимодействия и память | done | merge-wave | `src/sim/relations/**<br>tests/sim/relations/**` |
+| M5-SCHEDULE-01 | Расписания и смены жителей | done | merge-wave | `src/sim/schedule/**<br>tests/sim/schedule/**` |
+| M5-SKILLS-02 | Навыки: рост, обучение и ржавчина | done | merge-wave | `src/sim/skills/**<br>tests/sim/skills/**` |
+| M6-BELT-03 | Ленты: подземные и слияние | done | merge-wave | `src/industry/belts/**<br>tests/industry/belts/**` |
+| M6-FLUIDS-02 | Трубы: насосы, клапаны и давление | done | merge-wave | `src/industry/fluids/**<br>tests/industry/fluids/**` |
+| M6-ITEMS-01 | Предметы: качество, порча и операции со стеками | done | merge-wave | `src/industry/items/**<br>tests/industry/items/**` |
+| M6-LOGIC-02 | Логика: сенсоры, таймеры и счётчики | done | merge-wave | `src/industry/logic/**<br>tests/industry/logic/**` |
+| M6-MACHINES-02 | Станки: очередь рецептов и производство | done | merge-wave | `src/industry/machines/**<br>tests/industry/machines/**` |
+| M6-MINING-02 | Добыча: жилы, качество и истощение | done | merge-wave | `src/industry/mining/**<br>tests/industry/mining/**` |
+| M6-POWER-02 | Энергия: солнечный профиль и приоритетное отключение | done | merge-wave | `src/industry/power/**<br>tests/industry/power/**` |
+| M7-DAMAGE-02 | Урон: броня, переломы и слои | done | merge-wave | `src/combat/damage/**<br>tests/combat/damage/**` |
+| M7-HOSTILE-02 | Враждебный ИИ: укрытия и фокус | done | merge-wave | `src/combat/hostile_ai/**<br>tests/combat/hostile_ai/**` |
+| M7-MELEE-01 | Ближний бой: достижимость, парирование, уклонение | done | merge-wave | `src/combat/melee/**<br>tests/combat/melee/**` |
+| M7-SQUAD-02 | Отряды: построения и приказы | done | merge-wave | `src/combat/squad/**<br>tests/combat/squad/**` |
+| M7-THREAT-02 | Угрозы: масштабирование рейдов | done | merge-wave | `src/combat/threat/**<br>tests/combat/threat/**` |
+| M8-EVENTS-01 | События колонии: петиции, беженцы и предложения | done | merge-wave | `src/sim/colony_events/**<br>tests/sim/colony_events/**` |
+| M8-FACTIONS-02 | Фракции: дипломатия и войны | done | merge-wave | `src/economy/factions/**<br>tests/economy/factions/**` |
+| M8-HISTORY-03 | История: имена, династии и детали войн | done | merge-wave | `src/worldgen/history/**<br>tests/worldgen/history/**` |
+| M8-LEGENDS-03 | Легенды: саги и родословные | done | merge-wave | `src/worldgen/legends/**<br>tests/worldgen/legends/**` |
+| M8-MARKET-02 | Рынок: эластичность и дефицит | done | merge-wave | `src/economy/market/**<br>tests/economy/market/**` |
+| M8-TRADE-03 | Торговля: граф маршрутов и расписание | done | merge-wave | `src/economy/trade/**<br>tests/economy/trade/**` |
+| M9-FIRE-02 | Огонь: ветер, топливо и дым | done | merge-wave | `src/world/fire/**<br>tests/world/fire/**` |
+| M9-GAS-02 | Газ: диффузия и вентиляция | done | merge-wave | `src/world/gas/**<br>tests/world/gas/**` |
+| M9-PRESSURE-02 | Давление: выравнивание и пробоины | done | merge-wave | `src/world/pressure/**<br>tests/world/pressure/**` |
+| M9-RADIATION-02 | Радиация: дозы и защита | done | merge-wave | `src/world/radiation/**<br>tests/world/radiation/**` |

@@ -7,7 +7,7 @@
 # Видимые заголовки: include/contracts/**; читаем World через контракт, а
 # tile-grid включать из чужой зоны нельзя.
 
-add_library(render_glyph STATIC glyph_renderer.cpp)
+add_library(render_glyph STATIC glyph_renderer.cpp glyph_palette.cpp)
 
 target_include_directories(
     render_glyph

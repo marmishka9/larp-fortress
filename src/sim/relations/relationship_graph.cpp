@@ -48,6 +48,14 @@ std::int16_t to_opinion(int value) noexcept {
   return static_cast<std::int16_t>(clamp_opinion(value));
 }
 
+// Вес воспоминания всегда 1..100: 0 означает «забыто» и не хранится.
+int clamp_memory_weight(int value) noexcept {
+  if (value <= 0) {
+    return 0;
+  }
+  return value > kMaxMemoryWeight ? kMaxMemoryWeight : value;
+}
+
 // Порядок top(): сначала больше opinion, при равенстве — меньший сырой id.
 bool closer_than(const Relationship& lhs, const Relationship& rhs) noexcept {
   if (lhs.opinion != rhs.opinion) {
@@ -75,11 +83,15 @@ void apply_event_flags(RelationshipGraph& graph, SocialEvent event, EntityId a, 
 }
 
 bool apply_one_way(RelationshipGraph& graph, SocialEvent event, EntityId from, EntityId to,
-                   int delta) {
+                   int delta, Tick tick) {
   if (!graph.adjust_opinion(from, to, delta)) {
     return false;
   }
   apply_event_flags(graph, event, from, to);
+  // Вес памяти — сила самого события, а не фактическая дельта после клампа:
+  // драка при opinion -90 всё равно запоминается как сильное событие.
+  const int weight = delta < 0 ? -delta : delta;
+  graph.record_memory(from, to, event, tick, weight);
   return true;
 }
 
@@ -310,6 +322,107 @@ bool RelationshipGraph::remove(EntityId a, EntityId b) {
   return false;
 }
 
+bool RelationshipGraph::record_memory(EntityId a, EntityId other, SocialEvent event, Tick tick,
+                                      int weight) {
+  if (a == kNoEntity || other == kNoEntity || a == other || event == SocialEvent::Count) {
+    return false;
+  }
+  const int clamped = clamp_memory_weight(weight);
+  if (clamped == 0) {
+    return false;
+  }
+
+  Node* node = find_node(a);
+  if (node == nullptr) {
+    node = ensure_node(a);
+  }
+
+  // Повторное событие с тем же участником обновляет запись: иначе болтовня
+  // вытеснила бы из ограниченной памяти действительно важные события.
+  const RawEntity key = raw_entity(other);
+  for (std::uint8_t i = 0; i < node->memory_count; ++i) {
+    RelationMemory& memory = node->memories[i];
+    if (raw_entity(memory.other) != key) {
+      continue;
+    }
+    if (clamped > static_cast<int>(memory.weight)) {
+      memory.weight = static_cast<std::int16_t>(clamped);
+    }
+    memory.event = event;
+    memory.tick = tick;
+    return true;
+  }
+
+  std::uint8_t slot = node->memory_count;
+  if (node->memory_count < kMaxMemoriesPerEntity) {
+    ++node->memory_count;
+  } else {
+    // Вытесняем самое слабое; при равенстве — самое старое, затем меньший
+    // индекс. Сравнение только по хранимым полям, поэтому детерминировано.
+    slot = 0;
+    for (std::uint8_t i = 1; i < node->memory_count; ++i) {
+      const RelationMemory& candidate = node->memories[i];
+      const RelationMemory& victim = node->memories[slot];
+      if (candidate.weight < victim.weight ||
+          (candidate.weight == victim.weight && candidate.tick < victim.tick)) {
+        slot = i;
+      }
+    }
+  }
+
+  node->memories[slot] = RelationMemory{other, static_cast<std::int16_t>(clamped), tick, event};
+  return true;
+}
+
+std::size_t RelationshipGraph::memory_count(EntityId a) const {
+  const Node* node = find_node(a);
+  return node != nullptr ? static_cast<std::size_t>(node->memory_count) : 0;
+}
+
+std::size_t RelationshipGraph::memory_entries() const noexcept {
+  std::size_t total = 0;
+  for (const Node& node : nodes_) {
+    total += node.memory_count;
+  }
+  return total;
+}
+
+const RelationMemory* RelationshipGraph::memories(EntityId a) const {
+  const Node* node = find_node(a);
+  if (node == nullptr || node->memory_count == 0) {
+    return nullptr;
+  }
+  return node->memories.data();
+}
+
+void RelationshipGraph::decay_memory(int amount) {
+  if (amount <= 0) {
+    return;
+  }
+  for (Node& node : nodes_) {
+    std::uint8_t write = 0;
+    for (std::uint8_t read = 0; read < node.memory_count; ++read) {
+      const int weight = static_cast<int>(node.memories[read].weight) - amount;
+      if (weight <= 0) {
+        continue; // воспоминание забыто
+      }
+      if (write != read) {
+        node.memories[write] = node.memories[read];
+      }
+      node.memories[write].weight = static_cast<std::int16_t>(weight);
+      ++write;
+    }
+    for (std::uint8_t i = write; i < node.memory_count; ++i) {
+      node.memories[i] = RelationMemory{};
+    }
+    node.memory_count = write;
+  }
+}
+
+RelationTier RelationshipGraph::tier(EntityId a, EntityId b) const {
+  return relation_tier(opinion(a, b));
+}
+
 bool RelationshipGraph::has(EntityId a, EntityId b) const {
   return find(a, b) != nullptr;
 }
@@ -357,7 +470,7 @@ std::vector<Relationship> RelationshipGraph::top(EntityId a, std::size_t n) cons
   return out;
 }
 
-void RelationshipGraph::decay(int amount_per_day) {
+void RelationshipGraph::decay(int amount_per_day, int memory_per_day) {
   if (amount_per_day <= 0) {
     return;
   }
@@ -373,14 +486,15 @@ void RelationshipGraph::decay(int amount_per_day) {
       }
     }
   }
+  decay_memory(memory_per_day);
 }
 
-void RelationshipGraph::decay_days(int days, int amount_per_day) {
+void RelationshipGraph::decay_days(int days, int amount_per_day, int memory_per_day) {
   if (days <= 0 || amount_per_day <= 0) {
     return;
   }
   for (int day = 0; day < days; ++day) {
-    decay(amount_per_day);
+    decay(amount_per_day, memory_per_day);
   }
 }
 
@@ -416,7 +530,7 @@ void RelationshipGraph::insert_slot(RawEntity key, std::uint32_t slot) {
 }
 
 bool apply_social_event(RelationshipGraph& graph, SocialEvent event, EntityId actor,
-                        EntityId target, int intensity, bool reciprocal) {
+                        EntityId target, int intensity, bool reciprocal, Tick tick) {
   if (event == SocialEvent::Count || actor == kNoEntity || target == kNoEntity || actor == target ||
       intensity <= 0) {
     return false;
@@ -427,11 +541,11 @@ bool apply_social_event(RelationshipGraph& graph, SocialEvent event, EntityId ac
   const int steps = std::min(intensity, 100);
   const int delta = static_cast<int>(social_effect(event).opinion_delta) * steps;
 
-  const bool forward = apply_one_way(graph, event, actor, target, delta);
+  const bool forward = apply_one_way(graph, event, actor, target, delta, tick);
   if (!forward || !reciprocal) {
     return forward;
   }
-  return apply_one_way(graph, event, target, actor, delta);
+  return apply_one_way(graph, event, target, actor, delta, tick);
 }
 
 } // namespace nd

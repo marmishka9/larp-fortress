@@ -6,7 +6,7 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(industry_belts_tests test_belts.cpp test_routing.cpp)
+add_executable(industry_belts_tests test_belts.cpp test_routing.cpp test_underground.cpp)
 
 # belts.hpp — приватный заголовок зоны (публичный API контракта — только
 # include/contracts/**), поэтому путь добавляется явно.

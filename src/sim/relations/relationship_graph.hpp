@@ -1,7 +1,7 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/sim/relations/relationship_graph.hpp — граф отношений (M5-REL-01).
+// src/sim/relations/relationship_graph.hpp — граф отношений (M5-REL-01/02).
 //
 // Зона: src/sim/relations/** (AGENTS.md §2). Контракт: edge-тип Relationship
 // объявлен в include/contracts/entities.hpp; этот заголовок — внутренний API
@@ -14,15 +14,29 @@
 //   * `flags` — маска relation_flags (друг, любовник, соперник, обида);
 //   * ребро одностороннее: add(a, b) НЕ создаёт b -> a. Взаимность — это два
 //     независимых ребра (или add_symmetric / reciprocal social event);
+//     поэтому и tier(a, b), и память событий не симметричны по построению;
 //   * decay() за игровой день тянет мнение к 0; флаги при этом сохраняются,
 //     потому что связь остаётся в истории, но остывает;
 //   * социальные события (разговор/помощь/спор/драка) — чистые функции над
 //     графом: никакого глобального состояния, никаких скрытых таймеров.
 //
-// Хранение: плотный массив узлов (Node = 32 ребра + count) и собственная
-// открытая хеш-таблица RawEntity -> слот. std-хеш в горячих путях запрещён
-// (docs/PERFORMANCE.md §10); 1000 жителей x 32 ребра = 32k рёбер укладываются
-// в единицы миллисекунд и сотни килобайт.
+// M5-REL-02 добавляет:
+//   * детерминированную память событий: у сущности не больше
+//     kMaxMemoriesPerEntity воспоминаний, каждое — с весом 0..100 и тиком;
+//     повторное событие с тем же `other` обновляет запись, а не плодит новую;
+//     при переполнении вытесняется САМОЕ СЛАБОЕ воспоминание (при равенстве —
+//     самое старое, затем с меньшим индексом) — порядок не зависит от времени
+//     вызова и адресов памяти;
+//   * память угасает вместе с мнением (decay / decay_memory), обнулённые
+//     записи удаляются компакцией с сохранением порядка;
+//   * уровни отношения (RelationTier) вычисляются из текущего opinion:
+//     враг <= -75, соперник <= -25, друг >= +25, иначе нейтрально. Пороги —
+//     стабильные constexpr-константы, угасание их не сдвигает.
+//
+// Хранение: плотный массив узлов (Node = 32 ребра + 8 воспоминаний + count) и
+// собственная открытая хеш-таблица RawEntity -> слот. std-хеш в горячих путях
+// запрещён (docs/PERFORMANCE.md §10); 1000 жителей x 32 ребра = 32k рёбер
+// укладываются в единицы миллисекунд и сотни килобайт.
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -59,11 +73,16 @@ constexpr bool has_relation_flag(std::uint8_t flags, std::uint8_t flag) noexcept
 inline constexpr int kFriendOpinion = 25;
 inline constexpr int kRivalOpinion = -25;
 inline constexpr int kGrudgeOpinion = -50;
+// Враг — более глубокий уровень, чем соперник/обида. Порог constexpr и не
+// зависит от угасания: tier() пересчитывается из текущего opinion на лету.
+inline constexpr int kEnemyOpinion = -75;
 
 // Один игровой день: мнение полностью остывает к 0, если его не поддержали
 // (docs/SPEC.md §6.5: связь сверх 32 активных рёбер остаётся историей, а не
 // пересчитывается каждый тик).
 inline constexpr int kOpinionDecayPerDay = 100;
+// Память остывает медленнее мнения: сильное событие помнится несколько дней.
+inline constexpr int kMemoryDecayPerDay = 25;
 
 // Социальное взаимодействие (docs/SPEC.md §6.5). Без глобального состояния.
 enum class SocialEvent : std::uint8_t {
@@ -94,6 +113,60 @@ constexpr SocialEffect social_effect(SocialEvent event) noexcept {
   }
   return {};
 }
+
+// Уровень отношения по текущему opinion. Границы: <= -75 враг, <= -25
+// соперник, >= +25 друг, остальное нейтрально. Уровни односторонние: при
+// асимметричных мнениях tier(a, b) и tier(b, a) различаются.
+enum class RelationTier : std::uint8_t {
+  Enemy = 0,
+  Rival = 1,
+  Neutral = 2,
+  Friend = 3,
+  Count = 4,
+};
+
+constexpr RelationTier relation_tier(int opinion) noexcept {
+  if (opinion <= kEnemyOpinion) {
+    return RelationTier::Enemy;
+  }
+  if (opinion <= kRivalOpinion) {
+    return RelationTier::Rival;
+  }
+  if (opinion >= kFriendOpinion) {
+    return RelationTier::Friend;
+  }
+  return RelationTier::Neutral;
+}
+
+// Стабильные имена для отладки/логов; порядок совпадает с RelationTier.
+constexpr const char* relation_tier_name(RelationTier tier) noexcept {
+  switch (tier) {
+  case RelationTier::Enemy:
+    return "enemy";
+  case RelationTier::Rival:
+    return "rival";
+  case RelationTier::Neutral:
+    return "neutral";
+  case RelationTier::Friend:
+    return "friend";
+  case RelationTier::Count:
+    break;
+  }
+  return "neutral";
+}
+
+// Ограниченная память событий: у сущности не больше kMaxMemoriesPerEntity
+// записей. weight — сила воспоминания 0..100; tick — детерминированная метка
+// события (передаёт вызывающая сторона, скрытых таймеров нет).
+inline constexpr std::size_t kMaxMemoriesPerEntity = 8;
+inline constexpr int kMaxMemoryWeight = 100;
+
+struct RelationMemory {
+  EntityId other = kNoEntity;
+  std::int16_t weight = 0; // 0..100; 0 означает «забыто» и не хранится
+  Tick tick = 0;
+  SocialEvent event = SocialEvent::Talk;
+};
 
 // Разреженный граф отношений. Копируется и перемещается как обычный value-type
 // (векторы владеют памятью, ручных указателей нет).
@@ -130,8 +203,31 @@ public:
   bool add_flags(EntityId a, EntityId b, std::uint8_t flags);
   bool clear_flags(EntityId a, EntityId b, std::uint8_t flags);
 
-  // remove() удаляет исходящее ребро a -> b (обратное не трогает).
+  // remove() удаляет исходящее ребро a -> b (обратное не трогает). Память о b
+  // при этом сохраняется: это история, а не активная связь.
   bool remove(EntityId a, EntityId b);
+
+  // --- память событий ----------------------------------------------------
+  // record_memory() добавляет/обновляет воспоминание a о `other`.
+  //   * weight зажимается в 1..100; weight <= 0 — false, без изменений;
+  //   * повторное событие с тем же `other` обновляет event/tick и берёт
+  //     максимум веса (сильное воспоминание не стирается слабым);
+  //   * при заполнении вытесняется самое слабое воспоминание, при равенстве —
+  //     самое старое по tick, затем с меньшим индексом. Детерминированно.
+  bool record_memory(EntityId a, EntityId other, SocialEvent event, Tick tick, int weight);
+
+  std::size_t memory_count(EntityId a) const;
+  std::size_t memory_entries() const noexcept; // суммарно по графу
+  // Указатель на массив из memory_count(a) записей или nullptr. Валиден до
+  // следующей мутации графа.
+  const RelationMemory* memories(EntityId a) const;
+
+  // Уменьшает вес каждого воспоминания на amount; обнулённые записи
+  // удаляются компакцией с сохранением порядка. amount <= 0 — no-op.
+  void decay_memory(int amount);
+
+  // Уровень отношения a -> b из текущего opinion.
+  RelationTier tier(EntityId a, EntityId b) const;
 
   // --- чтение ------------------------------------------------------------
   bool has(EntityId a, EntityId b) const;
@@ -158,11 +254,14 @@ public:
   std::vector<Relationship> top(EntityId a, std::size_t n) const;
 
   // --- старение ----------------------------------------------------------
-  // decay(amount) уменьшает |opinion| каждого ребра на amount (не ниже 0);
-  // знак сохраняется, флаги и сами рёбра остаются. amount <= 0 — no-op.
-  void decay(int amount_per_day = kOpinionDecayPerDay);
+  // decay() уменьшает |opinion| каждого ребра на amount_per_day (не ниже 0);
+  // знак сохраняется, флаги и сами рёбра остаются. Память событий при этом
+  // остывает на memory_per_day и теряет обнулённые записи. memory_per_day <= 0
+  // оставляет память как есть; amount_per_day <= 0 — полный no-op.
+  void decay(int amount_per_day = kOpinionDecayPerDay, int memory_per_day = kMemoryDecayPerDay);
   // decay_days(days) — days последовательных дней старения; days <= 0 — no-op.
-  void decay_days(int days, int amount_per_day = kOpinionDecayPerDay);
+  void decay_days(int days, int amount_per_day = kOpinionDecayPerDay,
+                  int memory_per_day = kMemoryDecayPerDay);
 
   // --- обслуживание ------------------------------------------------------
   void clear() noexcept;
@@ -173,7 +272,9 @@ private:
   struct Node {
     RawEntity key = 0;
     std::uint8_t count = 0;
+    std::uint8_t memory_count = 0;
     std::array<Relationship, kMaxEdgesPerEntity> edges{};
+    std::array<RelationMemory, kMaxMemoriesPerEntity> memories{};
   };
 
   static constexpr std::uint32_t kEmptySlot = 0xFFFFFFFFu;
@@ -196,15 +297,18 @@ private:
 };
 
 // Применяет социальное событие к ребру actor -> target:
-//   * мнение меняется на social_effect(event).opinion_delta * intensity;
+//   * мнение меняется на social_effect(event).opinion_delta * intensity и
+//     зажимается в -100..100;
 //   * при достижении порогов выставляются kFriend / kRival / kGrudge;
 //   * clear_flags события (драка снимает kFriend) применяются сразу;
 //   * reciprocal == true повторяет то же для target -> actor, false оставляет
-//     связь односторонней.
+//     связь односторонней;
+//   * для каждого изменённого направления пишется воспоминание с весом
+//     min(|delta|, 100) и переданным tick (по умолчанию 0).
 // intensity <= 0, actor == target, kNoEntity — false без изменений.
 // При нехватке места в графе возвращает false; уже записанное направление
 // сохраняется (best-effort по направлениям, без откатов).
 bool apply_social_event(RelationshipGraph& graph, SocialEvent event, EntityId actor,
-                        EntityId target, int intensity = 1, bool reciprocal = true);
+                        EntityId target, int intensity = 1, bool reciprocal = true, Tick tick = 0);
 
 } // namespace nd

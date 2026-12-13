@@ -2,7 +2,7 @@
 
 // ---------------------------------------------------------------------------
 // src/combat/damage/armor.hpp — броня: слои, материал/толщина, покрытие
-// локации (задача M7-DAMAGE-01).
+// локации и сопротивление по классам урона (задачи M7-DAMAGE-01/02).
 //
 // Зона: src/combat/damage/** (AGENTS.md §2). Контракты
 // include/contracts/{combat,entities,data}.hpp не меняются: броня описана
@@ -17,6 +17,11 @@
 //     метрах и покрытие локации 0..1. Материал даёт твёрдость (MaterialDef::
 //     hardness), толщина — масштаб сопротивления; вместе они дают resistance
 //     0..1, которую считает DamageSystem (armor.hpp остаётся данными);
+//   * M7-DAMAGE-02: тот же слой по-разному держит тупой/режущий/проникающий
+//     урон. `class_resistance` — множитель базовой resistance для класса
+//     (1.0 = прежнее поведение, 0 = слой этот класс не держит). Класс урона
+//     выводится из контрактного WoundType (см. damage_class_of в
+//     damage_system.hpp), поэтому сам armor.hpp не зависит от семантики ран;
 //   * покрытие зависит от локации: у жилета torso закрыт, голова — нет.
 //     Поэтому слой несёт базовое покрытие, а ArmorSpec — переопределения по
 //     BodyPartId (`set_part_coverage`). Итоговое покрытие слоя — произведение
@@ -47,6 +52,29 @@ inline constexpr std::size_t kMaxArmorLayers = 4;
 // кисти, стопы — 16 с запасом на кибернетику/протезы).
 inline constexpr std::size_t kMaxPartCoverage = 16;
 
+// Класс урона: как именно энергия взаимодействует с бронёй. Контрактный
+// WoundType богаче (ожог, кислота, отморожение), поэтому отображение
+// WoundType -> DamageClass живёт в damage_system (damage_class_of), а броня
+// знает только три физических класса.
+enum class DamageClass : std::uint8_t {
+  Blunt = 0,       // удар/давление: слой отдаёт импульс, внутрь идёт ушиб
+  Cut = 1,         // режущий: край/осколок, важна твёрдость поверхности
+  Penetrating = 2, // проникающий: остриё/пуля, важны толщина и вязкость
+  Count = 3,
+};
+
+inline constexpr std::size_t kDamageClassCount = static_cast<std::size_t>(DamageClass::Count);
+
+// Верхняя граница множителя resistance по классу: защита не должна уходить в
+// бесконечность из-за опечатки в дефе, а итог всё равно клампится в 0..1.
+inline constexpr float kMaxClassResistanceFactor = 4.0f;
+
+// Индекс класса в массивах фиксированного размера; Count и мусор -> 0.
+inline constexpr std::size_t damage_class_index(DamageClass klass) noexcept {
+  const std::size_t index = static_cast<std::size_t>(klass);
+  return index < kDamageClassCount ? index : 0;
+}
+
 // Один слой брони.
 //
 // `material` — MaterialDef id (0 = «без материала»: DamageSystem берёт
@@ -54,11 +82,22 @@ inline constexpr std::size_t kMaxPartCoverage = 16;
 // `thickness_m` — толщина слоя, метры.
 // `coverage` — базовая доля локации, которую слой закрывает (0..1).
 // `integrity` — остаток прочности слоя (0..1); не лечится, только падает.
+// `class_resistance` — множители resistance по DamageClass (индекс =
+// damage_class_index). По умолчанию 1.0, поэтому старые сценарии не меняются.
 struct ArmorLayer {
   DefId material = kInvalidDef;
   float thickness_m = 0.0f;
   float coverage = 1.0f;
   float integrity = 1.0f;
+  std::array<float, kDamageClassCount> class_resistance{1.0f, 1.0f, 1.0f};
+
+  // Множитель для класса. NaN/отрицательное -> 0, > максимума -> максимум;
+  // значение не меняется при чтении, поэтому factor_of всегда безопасен.
+  float factor_of(DamageClass klass) const noexcept;
+
+  // Задаёт множитель. false — NaN (значение не меняется). Отрицательное
+  // клампится в 0, больше kMaxClassResistanceFactor — в максимум.
+  bool set_factor(DamageClass klass, float factor) noexcept;
 };
 
 // Переопределение покрытия для одной части тела.
@@ -91,6 +130,10 @@ struct ArmorSpec {
   // Задаёт (или обновляет) покрытие для части. false — часть 0, покрытие
   // испорчено (NaN) или таблица переполнена.
   bool set_part_coverage(BodyPartId part, float coverage) noexcept;
+
+  // Задаёт множитель resistance слоя `layer_index` для класса урона.
+  // false — слой вне живого префикса или factor испорчен (NaN).
+  bool set_layer_factor(std::size_t layer_index, DamageClass klass, float factor) noexcept;
 
   // Покрытие комплекта для части: 0..1, 1.0 если переопределения нет.
   float part_coverage_of(BodyPartId part) const noexcept;

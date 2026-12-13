@@ -1,7 +1,8 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/world/radiation/radiation_system.hpp — радиация и заражение (M9-RADIATION-01).
+// src/world/radiation/radiation_system.hpp — радиация, дозы и заражение
+// (M9-RADIATION-01/02).
 //
 // Зона: src/world/radiation/** (AGENTS.md §2). Заголовок внутренний: контракт
 // world.hpp описывает только Tile/Chunk/World, поэтому `RadiationSystem` — API
@@ -25,7 +26,10 @@
 //     ослабляется на эту долю. Так стены и свинец режут поле, а воздух
 //     (material == 0) не режет. Для загруженных MaterialDef защита выводится
 //     из плотности (свинец 11340 кг/м3 — почти полная), источник — из
-//     radioactivity_bq_kg;
+//     radioactivity_bq_kg. Поле тайла — уже ослабленная доза в нём, поэтому
+//     житель поглощает именно поле (его стена защищает через перенос, а не
+//     вторым множителем); личная защита жителя задаётся add_actor/
+//     set_actor_shielding;
 //   * источники: `add_source` (старый реактор/изотоп, rate единиц дозы/с),
 //     `add_isotope` (распад по полураспаду) и `add_material_source`
 //     (радиоактивный материал из Registry/MaterialDef). Источник в стене не
@@ -36,8 +40,13 @@
 //     и заражение, и поле;
 //   * жители: `add_actor`/`set_actor_position` регистрируют EntityId с
 //     координатой и личной защитой 0..1. Шаг накапливает `actor_dose`
-//     (единицы дозы) и `actor_dose_rate`; при достижении
-//     `sickness_threshold` — событие Sickness один раз. Условие
+//     (единицы дозы) и `actor_dose_rate`; накопленная доза выводится
+//     биологически (полураспад `dose_half_life_s`) и не растёт, пока житель
+//     вне поля. Стадии (None/Mild/Sick/Severe/Lethal) считаются по порогам
+//     `mild_dose`, `sickness_threshold`, `severe_dose`, `lethal_dose`;
+//     `symptoms_for_dose`/`apply_symptoms` дают dizziness/nausea и падение
+//     consciousness в Health. При достижении `sickness_threshold` — событие
+//     Sickness один раз на эпизод (гистерезис 80% порога). Условие
 //     `condition:radiation_sickness` (ConditionKind::Radiation) в Health
 //     добавляет `sync_health()`: он идемпотентен и не дублирует Condition;
 //     лечение/распад условия — зона sim/entities, система только выставляет
@@ -53,8 +62,8 @@
 // заражение и жители — компактные векторы. После прогрева шаг аллоцирует только
 // при появлении новых активных тайлов (push_back активного списка).
 //
-// Сборка: cmake --build build/tasks/M9-RADIATION-01 --target world_radiation
-// Тесты:  ctest --test-dir build/tasks/M9-RADIATION-01 -R world_radiation
+// Сборка: cmake --build build/tasks/M9-RADIATION-02 --target world_radiation
+// Тесты:  ctest --test-dir build/tasks/M9-RADIATION-02 -R radiation
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
@@ -87,6 +96,44 @@ inline constexpr float kRadiationLethalDose = 500.0f;
 // Порог события Hazard по умолчанию (единицы дозы/с).
 inline constexpr float kRadiationHazardDoseRate = 20.0f;
 
+// --- M9-RADIATION-02: доза жителя, вывод и стадии поражения -----------------
+
+// Период полувыведения накопленной дозы по умолчанию (биологическая очистка).
+// 24 часа игрового времени: дозу нельзя сбросить мгновенно, но можно
+// «пересидеть» заражение вне поля.
+inline constexpr float kRadiationDoseHalfLifeSeconds = 86400.0f;
+
+// Мягкий порог (единицы дозы): ниже болезни, но выше нуля — первые симптомы
+// (головокружение). Контент/сим задаёт своё значение через options().
+inline constexpr float kRadiationMildDose = 10.0f;
+
+// Тяжёлый порог по умолчанию: половина летальной дозы — тошнота и падение
+// сознания. Всегда зажимается в [sickness_threshold, lethal_dose].
+inline constexpr float kRadiationSevereDose = 0.5f * kRadiationLethalDose;
+
+// Доля порога болезни, ниже которой эпизод болезни считается законченным
+// (гистерезис, чтобы is_sick() не мигал на границе округления).
+inline constexpr float kRadiationSicknessClearFraction = 0.8f;
+
+// Стадия поражения по накопленной дозе. Порядок — часть внутреннего API зоны;
+// новые значения добавлять перед Count.
+enum class RadiationDoseStage : std::uint8_t {
+  None = 0,   // доза ниже mild_dose
+  Mild = 1,   // головокружение, без условия
+  Sick = 2,   // >= sickness_threshold: условие + тошнота
+  Severe = 3, // >= severe_dose: сознание падает
+  Lethal = 4, // >= lethal_dose
+  Count = 5,
+};
+
+// Симптомы стадии в единицах Health (contracts/entities.hpp): 0..1.
+// consciousness_loss — на сколько падает Health::consciousness.
+struct RadiationSymptoms {
+  float dizziness = 0.0f;
+  float nausea = 0.0f;
+  float consciousness_loss = 0.0f;
+};
+
 // Свойства материала в радиационной модели. Выводятся из MaterialDef либо
 // задаются явно через set_material(); явные значения перекрывают деф.
 struct RadiationMaterialProps {
@@ -95,6 +142,8 @@ struct RadiationMaterialProps {
 };
 
 // Настройки автомата. Меняются между тиками, в тике только читаются.
+// Новые поля добавляются в конец: позиционная агрегатная инициализация
+// существующих вызовов сохраняет смысл.
 struct RadiationOptions {
   float tick_seconds = kRadiationTickSeconds; // шаг автомата, с
   float diffusion = 0.35f;                    // 0..1; на соседа уходит diffusion/6
@@ -104,6 +153,11 @@ struct RadiationOptions {
   float sickness_threshold = kRadiationSicknessDose;
   float lethal_dose = kRadiationLethalDose;
   bool detect_hazards = true; // выключает проверку Hazard целиком
+
+  // --- M9-RADIATION-02 ---
+  float dose_half_life_s = kRadiationDoseHalfLifeSeconds; // вывод дозы; <= 0 — нет
+  float mild_dose = kRadiationMildDose;                   // первый порог симптомов
+  float severe_dose = kRadiationSevereDose;               // зажимается в [sickness, lethal]
 };
 
 // Что случилось на тайле/с жителем. Порядок — часть внутреннего API зоны
@@ -152,7 +206,8 @@ public:
   void set_material(DefId material, const RadiationMaterialProps& props);
 
   // Вариант «прочитать»: nullptr для material == 0. Указатель живёт до
-  // следующего set_material()/set_registry().
+  // следующего set_material()/set_registry() или роста таблицы материалов
+  // (запрос нового материала через material()/set_material()).
   const RadiationMaterialProps* material(DefId material);
 
   // DefId условия ConditionKind::Radiation. 0 = условие не выставляется.
@@ -199,15 +254,37 @@ public:
   // --- жители --------------------------------------------------------------
   bool add_actor(EntityId id, Vec3i pos, float shielding = 0.0f);
   bool set_actor_position(EntityId id, Vec3i pos);
+  // Личная защита 0..1 (костюм/укрытие): меняется без перерегистрации жителя.
+  bool set_actor_shielding(EntityId id, float shielding);
   bool remove_actor(EntityId id);
   std::size_t actor_count() const noexcept {
     return actors_.size();
   }
 
-  // Накопленная доза и текущая мощность дозы; 0 для неизвестного EntityId.
+  // Накопленная доза и текущая мощность дозы. Мощность считается из поля и
+  // личной защиты жителя в момент вызова, поэтому не устаревает после
+  // дезактивации/смены костюма; 0 для неизвестного EntityId.
   float actor_dose(EntityId id) const noexcept;
   float actor_dose_rate(EntityId id) const noexcept;
+  // Болезнь: true после пересечения sickness_threshold, пока доза не упадёт
+  // ниже kRadiationSicknessClearFraction порога (гистерезис эпизода).
   bool is_sick(EntityId id) const noexcept;
+
+  // --- доза: стадии и симптомы (M9-RADIATION-02) ----------------------------
+  // Стадия по накопленной дозе: None < mild_dose <= Mild < sickness_threshold
+  // <= Sick < severe_dose <= Severe < lethal_dose <= Lethal.
+  RadiationDoseStage stage_for_dose(float dose) const noexcept;
+  RadiationDoseStage actor_stage(EntityId id) const noexcept;
+
+  // Симптомы стадии: dizziness/nausea растут, consciousness_loss — потеря
+  // сознания. Значения 0..1 в единицах Health (contracts/entities.hpp).
+  RadiationSymptoms symptoms_for_dose(float dose) const noexcept;
+  RadiationSymptoms actor_symptoms(EntityId id) const noexcept;
+
+  // Идемпотентно вносит симптомы в Health: dizziness/nausea только растут,
+  // consciousness только падает; чужие условия и раны не трогаются. false —
+  // житель неизвестен или доза ниже mild_dose.
+  bool apply_symptoms(EntityId id, Health& health) const;
 
   // Выставляет/обновляет Condition с set_sickness_condition() в Health по
   // накопленной дозе. Идемпотентен: существующее условие не дублируется,
@@ -286,11 +363,13 @@ private:
     Vec3i pos{};
     float shielding = 0.0f; // 0..1
     float dose = 0.0f;
-    float dose_rate = 0.0f;
     bool sickness_reported = false;
   };
 
   MaterialEntry entry_for(DefId material);
+  // Горячий путь: ссылка на разрешённую запись без копирования. Вектор может
+  // расти внутри вызова; ссылка валидна до следующего обращения к материалу.
+  const MaterialEntry& resolved_entry(DefId material);
   float material_shielding(DefId material);
   float tile_shielding(World& world, Vec3i pos);
 

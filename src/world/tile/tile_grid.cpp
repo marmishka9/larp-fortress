@@ -1,4 +1,5 @@
-// src/world/tile/tile_grid.cpp — chunk storage for the world (M3-TILE-01).
+// src/world/tile/tile_grid.cpp — chunk storage and LRU residency for the world
+// (M3-TILE-01, M3-CHUNK-02).
 //
 // Zone: src/world/tile/** (AGENTS.md §2).
 
@@ -31,10 +32,16 @@ void TileGrid::reset(Vec3i size) {
   const std::size_t count = static_cast<std::size_t>(chunks_x_) *
                             static_cast<std::size_t>(chunks_y_) *
                             static_cast<std::size_t>(chunks_z_);
-  chunks_.clear();
-  // value-initialization runs Tile's default member initializer, so every fresh
-  // cell starts at kRoomTemperatureDk.
-  chunks_.resize(count);
+  // Slots are logical (cheap); payloads are materialised lazily on access.
+  slots_.clear();
+  slots_.resize(count);
+
+  head_ = kNoSlot;
+  tail_ = kNoSlot;
+  resident_count_ = 0;
+  loads_ = 0;
+  evictions_ = 0;
+  // resident_limit_ is a policy setting and survives a reset.
 }
 
 bool TileGrid::matches(Vec3i size) const noexcept {
@@ -44,7 +51,7 @@ bool TileGrid::matches(Vec3i size) const noexcept {
   const std::size_t expected = static_cast<std::size_t>(chunk_dim(size.x)) *
                                static_cast<std::size_t>(chunk_dim(size.y)) *
                                static_cast<std::size_t>(chunk_dim(size.z));
-  return chunks_.size() == expected;
+  return slots_.size() == expected;
 }
 
 bool TileGrid::in_bounds(Vec3i p) const noexcept {
@@ -56,6 +63,9 @@ Tile& TileGrid::at(Vec3i p) {
     return fallback_tile();
   }
   Chunk* c = chunk(chunk_pos_of(p));
+  if (c == nullptr) {
+    return fallback_tile();
+  }
   return c->tiles[local_index(p)];
 }
 
@@ -64,17 +74,43 @@ const Tile& TileGrid::at(Vec3i p) const {
     return fallback_tile_const();
   }
   const Chunk* c = chunk(chunk_pos_of(p));
+  if (c == nullptr) {
+    return fallback_tile_const();
+  }
   return c->tiles[local_index(p)];
 }
 
-Chunk* TileGrid::chunk(ChunkPos p) noexcept {
+Chunk* TileGrid::chunk(ChunkPos p) {
   if (p.x < 0 || p.y < 0 || p.z < 0) {
     return nullptr;
   }
   if (p.x >= chunks_x_ || p.y >= chunks_y_ || p.z >= chunks_z_) {
     return nullptr;
   }
-  return &chunks_[chunk_index(p)];
+
+  const std::size_t idx = chunk_index(p);
+  Slot& slot = slots_[idx];
+
+  if (slot.resident != nullptr) {
+    touch(idx); // refresh LRU position; hit path stays allocation-free
+    return slot.resident.get();
+  }
+
+  if (resident_limit_ != 0) {
+    while (resident_count_ >= resident_limit_ && tail_ != kNoSlot) {
+      evict(tail_);
+    }
+  }
+
+  if (slot.spill != nullptr) {
+    slot.resident = std::move(slot.spill); // rehydrate a dirty chunk
+  } else {
+    slot.resident = std::make_unique<Chunk>(); // default room-temperature chunk
+  }
+  link_front(idx);
+  ++resident_count_;
+  ++loads_;
+  return slot.resident.get();
 }
 
 const Chunk* TileGrid::chunk(ChunkPos p) const noexcept {
@@ -84,7 +120,7 @@ const Chunk* TileGrid::chunk(ChunkPos p) const noexcept {
   if (p.x >= chunks_x_ || p.y >= chunks_y_ || p.z >= chunks_z_) {
     return nullptr;
   }
-  return &chunks_[chunk_index(p)];
+  return slots_[chunk_index(p)].resident.get();
 }
 
 ChunkPos TileGrid::chunk_pos_of(Vec3i p) const noexcept {
@@ -97,7 +133,7 @@ ChunkPos TileGrid::chunk_pos_of(Vec3i p) const noexcept {
   return cp;
 }
 
-void TileGrid::mark_dirty(Vec3i p) noexcept {
+void TileGrid::mark_dirty(Vec3i p) {
   if (!in_bounds(p)) {
     return;
   }
@@ -108,7 +144,104 @@ void TileGrid::mark_dirty(Vec3i p) noexcept {
 }
 
 std::size_t TileGrid::tile_count() const noexcept {
-  return chunks_.size() * static_cast<std::size_t>(Chunk::TILE_COUNT);
+  return slots_.size() * static_cast<std::size_t>(Chunk::TILE_COUNT);
+}
+
+// --- Residency / streaming (M3-CHUNK-02) ------------------------------------
+
+void TileGrid::set_resident_limit(std::size_t max_chunks) noexcept {
+  resident_limit_ = max_chunks;
+  if (resident_limit_ == 0) {
+    return; // unlimited
+  }
+  while (resident_count_ > resident_limit_ && tail_ != kNoSlot) {
+    evict(tail_);
+  }
+}
+
+void TileGrid::set_memory_budget(std::size_t bytes) noexcept {
+  if (bytes == 0) {
+    set_resident_limit(0);
+    return;
+  }
+  std::size_t limit = bytes / kResidentChunkBytes;
+  if (limit == 0) {
+    limit = 1; // a non-zero budget always keeps at least one chunk hot
+  }
+  set_resident_limit(limit);
+}
+
+std::size_t TileGrid::resident_bytes() const noexcept {
+  return resident_count_ * kResidentChunkBytes;
+}
+
+bool TileGrid::is_resident(ChunkPos p) const noexcept {
+  if (p.x < 0 || p.y < 0 || p.z < 0) {
+    return false;
+  }
+  if (p.x >= chunks_x_ || p.y >= chunks_y_ || p.z >= chunks_z_) {
+    return false;
+  }
+  return slots_[chunk_index(p)].resident != nullptr;
+}
+
+bool TileGrid::keeps_state(const Chunk& c) noexcept {
+  // Any flag (dirty/sleeping/has_entities), a bumped version or a non-empty
+  // active set means the default regenerate-from-scratch path would lose data.
+  return c.flags != 0 || c.version != 0 || !c.fluid_active.empty() || !c.temp_active.empty() ||
+         !c.gas_active.empty();
+}
+
+void TileGrid::link_front(std::size_t idx) noexcept {
+  Slot& slot = slots_[idx];
+  slot.prev = kNoSlot;
+  slot.next = head_;
+  if (head_ != kNoSlot) {
+    slots_[head_].prev = idx;
+  } else {
+    tail_ = idx;
+  }
+  head_ = idx;
+}
+
+void TileGrid::unlink(std::size_t idx) noexcept {
+  Slot& slot = slots_[idx];
+  if (slot.prev != kNoSlot) {
+    slots_[slot.prev].next = slot.next;
+  } else {
+    head_ = slot.next;
+  }
+  if (slot.next != kNoSlot) {
+    slots_[slot.next].prev = slot.prev;
+  } else {
+    tail_ = slot.prev;
+  }
+  slot.prev = kNoSlot;
+  slot.next = kNoSlot;
+}
+
+void TileGrid::touch(std::size_t idx) noexcept {
+  if (idx == head_) {
+    return; // already most recently used
+  }
+  unlink(idx);
+  link_front(idx);
+}
+
+void TileGrid::evict(std::size_t idx) noexcept {
+  Slot& slot = slots_[idx];
+  if (slot.resident != nullptr) {
+    if (keeps_state(*slot.resident)) {
+      slot.spill = std::move(slot.resident); // flush dirty/active chunk
+    } else {
+      slot.resident.reset(); // clean chunk reloads as default
+    }
+  }
+  unlink(idx);
+  if (resident_count_ > 0) {
+    --resident_count_;
+  }
+  ++evictions_;
 }
 
 std::size_t TileGrid::chunk_index(ChunkPos p) const noexcept {

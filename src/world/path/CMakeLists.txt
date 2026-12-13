@@ -1,8 +1,9 @@
-# Цель субмодуля «world_path» (M4-PATH-01): поиск пути и admission control.
+# Цель субмодуля «world_path» (M4-PATH-01, кэш и регионы — M4-PATH-02):
+# поиск пути, admission control, LRU-кэш путей и иерархический коридор.
 #
 # Зона файла: src/world/path/** (AGENTS.md §2). Собирать:
-#   bash scripts/configure-task.sh M4-PATH-01
-#   cmake --build build/tasks/M4-PATH-01 --target world_path
+#   bash scripts/configure-task.sh M4-PATH-02
+#   cmake --build build/tasks/M4-PATH-02 --target world_path
 # Родительский src/world/CMakeLists.txt подключает подкаталог через
 # neon_add_module_subdirs() и линкует цель в `world` — общий файл не трогается.
 #
@@ -13,7 +14,9 @@
 add_library(world_path STATIC
     path_search.cpp
     path_service.cpp
-    macro_router.cpp)
+    macro_router.cpp
+    region_router.cpp
+    path_cache.cpp)
 
 target_include_directories(
     world_path

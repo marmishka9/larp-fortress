@@ -1,4 +1,5 @@
-# Цель субмодуля «worldgen_history» (M8-HIST-01): история-lite.
+# Цель субмодуля «worldgen_history» (M8-HIST-01, M8-HISTORY-03): история-lite
+# с именами, династиями и деталями войн.
 #
 # Зона файла: src/worldgen/history/** (AGENTS.md §2). Собирать:
 #   cmake --build build/tasks/M8-HIST-01 --target worldgen_history

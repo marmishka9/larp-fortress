@@ -1,9 +1,18 @@
 // src/combat/squad/squad.cpp — отряды, приказы, мораль и слаженность
-// (M7-SQUAD-01).
+// (M7-SQUAD-01, M7-SQUAD-02).
 //
 // Зона: src/combat/squad/** (AGENTS.md §2). Поведение и константы описаны в
 // squad.hpp; здесь только реализация. tick() — горячий путь: фиксированные
 // массивы, без аллокаций, без глобального состояния.
+//
+// M7-SQUAD-02 добавляет:
+//   * поворот строя (SquadFacing) — слоты строя вращаются вокруг якоря;
+//   * attack/focus fire ведут живых членов к позиции цели, а не к точке
+//     приказа; target_pos пересчитывается каждый тик, пока цель жива;
+//   * выбор врага при равной дистанции детерминирован (меньший EntityId),
+//     поэтому порядок set_enemies не влияет на результат;
+//   * мораль от потерь растёт по крутизне: каждая следующая потеря сильнее
+//     предыдущей (kSquadLossMoraleBias).
 
 #include "squad.hpp"
 
@@ -171,8 +180,11 @@ bool SquadSystem::report_casualty(SquadId id, EntityId entity) noexcept {
   member->moving = false;
   member->target = kNoEntity;
   member->target_pos = member->pos;
+
+  const int prior_losses = static_cast<int>(state->losses);
   ++state->losses;
-  state->morale = sub_u8(state->morale, kSquadCasualtyMoraleLoss);
+  state->morale = sub_u8(state->morale, static_cast<int>(kSquadCasualtyMoraleLoss) +
+                                            prior_losses * static_cast<int>(kSquadLossMoraleBias));
   state->cohesion = sub_u8(state->cohesion, kSquadCasualtyCohesionLoss);
 
   if (maybe_rout(*state)) {
@@ -253,6 +265,17 @@ bool SquadSystem::set_formation(SquadId id, SquadFormation formation) noexcept {
     return false;
   }
   state->formation = formation;
+  state->goals_dirty = true;
+  update_goals(*state);
+  return true;
+}
+
+bool SquadSystem::set_facing(SquadId id, SquadFacing facing) noexcept {
+  SquadState* state = mutable_squad(id);
+  if (state == nullptr || !valid_facing(facing)) {
+    return false;
+  }
+  state->facing = facing;
   state->goals_dirty = true;
   update_goals(*state);
   return true;
@@ -437,6 +460,34 @@ std::uint8_t SquadSystem::cohesion(SquadId id) const noexcept {
   return state == nullptr ? static_cast<std::uint8_t>(0) : state->cohesion;
 }
 
+std::uint8_t SquadSystem::alive_count(SquadId id) const noexcept {
+  const SquadState* state = squad(id);
+  if (state == nullptr) {
+    return 0;
+  }
+  std::uint8_t alive = 0;
+  for (std::size_t i = 0; i < state->member_count; ++i) {
+    if (state->members[i].alive) {
+      ++alive;
+    }
+  }
+  return alive;
+}
+
+std::uint8_t SquadSystem::strength_ratio(SquadId id) const noexcept {
+  const SquadState* state = squad(id);
+  if (state == nullptr || state->member_count == 0) {
+    return 0;
+  }
+  const int alive = static_cast<int>(alive_count(id));
+  return static_cast<std::uint8_t>(alive * 100 / static_cast<int>(state->member_count));
+}
+
+bool SquadSystem::wiped(SquadId id) const noexcept {
+  const SquadState* state = squad(id);
+  return state != nullptr && state->member_count > 0 && alive_count(id) == 0;
+}
+
 bool SquadSystem::routed(SquadId id) const noexcept {
   const SquadState* state = squad(id);
   return state != nullptr && state->routed;
@@ -502,7 +553,47 @@ Vec3i SquadSystem::formation_slot(const SquadState& state, std::size_t index,
     break;
   }
 
-  return Vec3i{add_coord(anchor.x, dx), add_coord(anchor.y, dy), anchor.z};
+  return rotate_slot(state.facing, dx, dy, anchor);
+}
+
+Vec3i SquadSystem::rotate_slot(SquadFacing facing, int dx, int dy, Vec3i anchor) const noexcept {
+  // Локальная система: +x — «перед» отряда, +y — правый фланг. Поворот
+  // clockwise на 90° на каждую ступень SquadFacing.
+  int wx = dx;
+  int wy = dy;
+  switch (facing) {
+  case SquadFacing::East:
+    break;
+  case SquadFacing::South:
+    wx = -dy;
+    wy = dx;
+    break;
+  case SquadFacing::West:
+    wx = -dx;
+    wy = -dy;
+    break;
+  case SquadFacing::North:
+    wx = dy;
+    wy = -dx;
+    break;
+  case SquadFacing::Count:
+  default:
+    break;
+  }
+  return Vec3i{add_coord(anchor.x, wx), add_coord(anchor.y, wy), anchor.z};
+}
+
+Vec3i SquadSystem::attack_goal(const SquadState& state, const SquadMember& member,
+                               std::size_t index, Vec3i fallback) const noexcept {
+  EntityId goal = member.target;
+  if (state.command == SquadCommand::FocusFire && state.focus_target != kNoEntity) {
+    goal = state.focus_target;
+  }
+  Vec3i enemy{};
+  if (goal != kNoEntity && enemy_position(goal, enemy)) {
+    return formation_slot(state, index, enemy);
+  }
+  return fallback;
 }
 
 EntityId SquadSystem::nearest_enemy(Vec3i from) const noexcept {
@@ -518,12 +609,30 @@ EntityId SquadSystem::nearest_enemy(Vec3i from) const noexcept {
       continue;
     }
     const std::int64_t distance = distance_sq(from, enemy.pos);
-    if (distance < best) {
+    if (distance > limit) {
+      continue;
+    }
+    // При равной дистанции побеждает меньший EntityId — результат не зависит
+    // от порядка set_enemies, что важно для детерминизма.
+    if (found == kNoEntity || distance < best || (distance == best && enemy.id < found)) {
       best = distance;
       found = enemy.id;
     }
   }
   return found;
+}
+
+bool SquadSystem::enemy_position(EntityId id, Vec3i& out) const noexcept {
+  if (id == kNoEntity) {
+    return false;
+  }
+  for (const EnemyContact& enemy : enemies_) {
+    if (enemy.id == id) {
+      out = enemy.pos;
+      return true;
+    }
+  }
+  return tracked_position(id, out);
 }
 
 bool SquadSystem::tracked_position(EntityId id, Vec3i& out) const noexcept {
@@ -565,8 +674,11 @@ void SquadSystem::update_goals(SquadState& state) noexcept {
   const bool retreating = state.command == SquadCommand::Retreat;
   const bool anchor_moves =
       state.command == SquadCommand::Patrol || state.command == SquadCommand::Escort;
+  // У attack/focus fire цель перемещения — движущийся враг, поэтому слоты
+  // пересчитываются каждый тик, пока отряд жив.
+  const bool dynamic_goals = anchor_moves || command_advances_to_target(state.command);
 
-  if (!state.goals_dirty && !anchor_moves) {
+  if (!state.goals_dirty && !dynamic_goals) {
     for (std::size_t i = 0; i < state.member_count; ++i) {
       SquadMember& member = state.members[i];
       member.routed = retreating;
@@ -595,7 +707,11 @@ void SquadSystem::update_goals(SquadState& state) noexcept {
       member.target_pos = member.pos;
       break;
     default:
-      member.target_pos = formation_slot(state, i, anchor);
+      if (command_advances_to_target(state.command)) {
+        member.target_pos = attack_goal(state, member, i, formation_slot(state, i, anchor));
+      } else {
+        member.target_pos = formation_slot(state, i, anchor);
+      }
       break;
     }
     member.moving = !tile_equal(member.target_pos, member.pos);

@@ -28,7 +28,27 @@ bool is_nan(float value) noexcept {
   return !(value >= 0.0f) && !(value <= 0.0f);
 }
 
+float clamp_factor(float value) noexcept {
+  if (is_nan(value) || value < 0.0f) {
+    return 0.0f;
+  }
+  return value > kMaxClassResistanceFactor ? kMaxClassResistanceFactor : value;
+}
+
 } // namespace
+
+float ArmorLayer::factor_of(DamageClass klass) const noexcept {
+  const std::size_t index = damage_class_index(klass);
+  return clamp_factor(class_resistance[index]);
+}
+
+bool ArmorLayer::set_factor(DamageClass klass, float factor) noexcept {
+  if (is_nan(factor)) {
+    return false;
+  }
+  class_resistance[damage_class_index(klass)] = clamp_factor(factor);
+  return true;
+}
 
 bool ArmorSpec::add_layer(const ArmorLayer& layer) noexcept {
   const std::size_t limit = std::min<std::size_t>(layer_count, kMaxArmorLayers);
@@ -44,6 +64,12 @@ bool ArmorSpec::add_layer(const ArmorLayer& layer) noexcept {
   stored.thickness_m = clamp_thickness(layer.thickness_m);
   stored.coverage = clamp01(layer.coverage);
   stored.integrity = clamp01(layer.integrity);
+  for (std::size_t i = 0; i < kDamageClassCount; ++i) {
+    // NaN в дефе не должен протекать в горячий путь: трактуем как прежнее
+    // поведение (1.0), а остальное клампим.
+    stored.class_resistance[i] =
+        is_nan(layer.class_resistance[i]) ? 1.0f : clamp_factor(layer.class_resistance[i]);
+  }
 
   layers[limit] = stored;
   layer_count = static_cast<std::uint8_t>(limit + 1);
@@ -87,6 +113,14 @@ bool ArmorSpec::set_part_coverage(BodyPartId part, float coverage) noexcept {
   coverage_overrides[count] = PartCoverage{part, value};
   coverage_override_count = static_cast<std::uint8_t>(count + 1);
   return true;
+}
+
+bool ArmorSpec::set_layer_factor(std::size_t layer_index, DamageClass klass,
+                                 float factor) noexcept {
+  if (layer_index >= std::min<std::size_t>(layer_count, kMaxArmorLayers)) {
+    return false;
+  }
+  return layers[layer_index].set_factor(klass, factor);
 }
 
 float ArmorSpec::part_coverage_of(BodyPartId part) const noexcept {

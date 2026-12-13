@@ -1,4 +1,4 @@
-# tests/core/tasks — тесты пула потоков и графа задач (M1-TASKS-01).
+# tests/core/tasks — тесты пула потоков и графа задач (M1-TASKS-01/02).
 #
 # Зона: tests/core/tasks/** (AGENTS.md §2). Файл подключается автоматически
 # через tests/CMakeLists.txt (`tests/*/*/CMakeLists.txt`), корневой CMake и

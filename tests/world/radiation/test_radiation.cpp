@@ -145,12 +145,14 @@ TEST_CASE("world_radiation: accumulated dose becomes radiation sickness", "[worl
   REQUIRE_FALSE(radiation.sync_health(shielded, shielded_health));
   REQUIRE(shielded_health.conditions.empty());
 
-  // Уход из зоны прекращает набор дозы (накопленная сохраняется).
+  // Уход из зоны прекращает набор дозы: мощность нулевая, накопленная доза
+  // больше не растёт, а только медленно выводится (полураспад 24 ч).
   REQUIRE(radiation.set_actor_position(exposed, {7, 7, 3}));
   const float dose_before = radiation.actor_dose(exposed);
   radiation.tick(world);
-  REQUIRE(radiation.actor_dose(exposed) >= dose_before);
   REQUIRE(radiation.actor_dose_rate(exposed) == 0.0f);
+  REQUIRE(radiation.actor_dose(exposed) <= dose_before);
+  REQUIRE(radiation.actor_dose(exposed) > dose_before * 0.99f);
 }
 
 TEST_CASE("world_radiation: decontamination lowers contamination and field", "[world_radiation]") {

@@ -1,4 +1,4 @@
-// tests/industry/machines/test_machines.cpp — тесты задачи M6-MACHINES-01.
+// tests/industry/machines/test_machines.cpp — тесты задач M6-MACHINES-01/02.
 //
 // Зона: tests/industry/machines/** (AGENTS.md §2).
 //
@@ -8,13 +8,15 @@
 //   * power_draw_w/heat_w во время работы, brownout (мощности меньше
 //     RecipeDef::power_w) переводит станок в blocked и замораживает прогресс,
 //     после восстановления питания работа продолжается;
-//   * очередь: Once/Repeat/Until, лимит очереди из MachineDef::queue, отмена;
+//   * очередь: Once/Repeat/Until, приоритеты, лимит очереди из
+//     MachineDef::queue, отмена;
 //   * побочные продукты (byproducts) и вероятностный продукт (probability_pct);
 //   * качество: 0..4 из навыка, требования рецепта и бонуса станка;
 //   * выбор рецепта по тегам recipe_tags/machine_tags;
 //   * лимит Machine::output: продукция ждёт в staging, ничего не теряется;
-//   * поломка замораживает партию и не потребляет мощность;
-//   * 1000 станков × 100 тиков: p95 тика в бюджете (Release 5 мс, Debug 10 мс);
+//   * поломка и износ: wear растёт на рабочих тиках, ломает станок и
+//     замораживает партию; ремонт обнуляет износ;
+//   * 1000 станков × 100 тиков: p95 тика < 2 мс Debug (M6-MACHINES-02);
 //   * 500 партий с непрерывной доставкой и вывозом: ни потерь, ни дублей.
 //
 // Бюджеты — docs/PERFORMANCE.md §2 (предметы, ленты, станки: 5 мс).
@@ -93,11 +95,13 @@ nd::ProductDef product(nd::DefId def, std::uint16_t count = 1, std::uint8_t prob
 // Заказ станка. Отдельная функция — чтобы не писать список инициализации с
 // запятыми внутри макросов REQUIRE (mini-раннер их не переживает).
 machines::MachineOrder order(nd::DefId recipe, machines::OrderMode mode = machines::OrderMode::Once,
-                             std::uint32_t count = 1) {
+                             std::uint32_t count = 1,
+                             std::uint8_t priority = machines::kDefaultOrderPriority) {
   machines::MachineOrder result;
   result.recipe = recipe;
   result.mode = mode;
   result.count = count;
+  result.priority = priority;
   return result;
 }
 
@@ -466,6 +470,81 @@ TEST_CASE("industry_machines: until order repeats up to the requested amount",
   REQUIRE(f.system->stats().crafts == 3u);
 }
 
+TEST_CASE("industry_machines: order priority selects the next batch", "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  // Низкий приоритет поставлен первым, высокий — вторым: первой должна пойти
+  // сталь (priority 1), затем сплав (priority 5).
+  REQUIRE(f.system->enqueue(entity, order(kRecipeAlloy, machines::OrderMode::Repeat, 0, 5)));
+  REQUIRE(f.system->enqueue(entity, order(kRecipeSteel, machines::OrderMode::Once, 1, 1)));
+  nd::Machine& machine = f.component(entity);
+  machine.input.push_back(stack(kIron, 8));
+
+  f.system->tick();
+  REQUIRE(machine.state == machines::kStateWorking);
+  REQUIRE(machine.recipe == kRecipeSteel); // сталь выбрана раньше сплава
+
+  f.run(40); // 2 с — сталь завершена, Once-заказ снят
+  REQUIRE(f.system->stats().crafts == 1u);
+  REQUIRE(machines::count_units(machine.output, kSteel) == 1u);
+  REQUIRE(f.system->order_count(entity) == 1u);
+
+  f.system->tick();
+  REQUIRE(machine.recipe == kRecipeAlloy); // следующий по очереди — низкий приоритет
+
+  // Приоритет заказа уходит в заявку на доставку входа.
+  Fixture g;
+  const nd::EntityId hungry = g.make_machine(kMachineSmelter);
+  REQUIRE(g.system->enqueue(hungry, order(kRecipeSteel, machines::OrderMode::Once, 1, 1)));
+  g.system->tick();
+  std::vector<nd::HaulRequest> demands;
+  g.system->collect_demands(demands);
+  REQUIRE(demands.size() == 1u);
+  REQUIRE(demands[0].item == kIron);
+  REQUIRE(demands[0].priority == 1u);
+}
+
+TEST_CASE("industry_machines: wear freezes the batch, breaks the machine and repairs",
+          "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  REQUIRE(f.system->enqueue(entity, order(kRecipeSteel)));
+  nd::Machine& machine = f.component(entity);
+  machine.input.push_back(stack(kIron, 2));
+  REQUIRE(f.system->set_wear_per_second(entity, 0.6f)); // ~1.67 с работы = полный износ
+  REQUIRE(f.system->wear(entity) == 0.0f);
+
+  f.run(20); // 1 с работы: половина партии и 0.6 ресурса
+  REQUIRE(machine.state == machines::kStateWorking);
+  REQUIRE(machine.progress > 0.49f);
+  REQUIRE(machine.progress < 0.51f);
+  REQUIRE(f.system->wear(entity) > 0.59f);
+  REQUIRE(f.system->wear(entity) < 0.61f);
+  REQUIRE(f.system->stats().crafts == 0u);
+
+  f.run(20); // износ исчерпан: станок ломается до выдачи продукта
+  REQUIRE(machine.state == machines::kStateBroken);
+  REQUIRE(f.system->wear(entity) == machines::kMaxWear);
+  REQUIRE(f.system->stats().wear_failures == 1u);
+  REQUIRE(f.system->stats().crafts == 0u);
+  REQUIRE(machine.input.empty()); // входы уже списаны в партию, но не потеряны
+  const float frozen = machine.progress;
+  REQUIRE(frozen > 0.8f);
+  REQUIRE(frozen < 1.0f);
+
+  f.run(20); // broken не работает и не изнашивается дальше
+  REQUIRE(machine.progress == frozen);
+  REQUIRE(f.system->stats().crafts == 0u);
+  REQUIRE(f.system->wear(entity) == machines::kMaxWear);
+
+  REQUIRE(f.system->set_broken(entity, false)); // ремонт обнуляет износ
+  REQUIRE(f.system->wear(entity) == 0.0f);
+  f.run(10); // партия продолжается с того же прогресса
+  REQUIRE(f.system->stats().crafts == 1u);
+  REQUIRE(machines::count_units(machine.output, kSteel) == 1u);
+  REQUIRE(machine.state != machines::kStateBroken);
+}
+
 TEST_CASE("industry_machines: product probability is respected", "[industry_machines]") {
   Fixture f;
 
@@ -732,11 +811,8 @@ TEST_CASE("industry_machines: 1000 machines run 100 ticks inside the tick budget
   const double p95_ms = samples[rank - 1];
   std::printf("industry_machines: %d machines, p95 tick = %.3f ms\n", kMachines, p95_ms);
 
-#if defined(NDEBUG)
-  constexpr double kP95BudgetMs = 5.0;
-#else
-  constexpr double kP95BudgetMs = 10.0; // Debug: без оптимизаций
-#endif
+  // M6-MACHINES-02: 1000 станков укладываются в 2 мс на тик даже в Debug.
+  constexpr double kP95BudgetMs = 2.0;
   REQUIRE(p95_ms < kP95BudgetMs);
 
   // Прогон не потерял предметы: каждая партия — 1 железо -> 1 сталь + 1 шлак.

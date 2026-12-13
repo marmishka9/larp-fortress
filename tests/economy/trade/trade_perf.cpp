@@ -39,6 +39,65 @@ nd::ItemStack make_stack(nd::DefId def, std::uint8_t count) {
   return stack;
 }
 
+// M8-TRADE-03: 1000 караванов планируются по кратчайшим путям графа 32 постов,
+// затем 200 дней тикают. Бюджет — 2 мс/день в Debug.
+bool graph_schedule_scenario() {
+  constexpr std::size_t kPosts = 32;
+  constexpr std::size_t kCaravans = 1000;
+  constexpr int kWarmupDays = 10;
+  constexpr int kDays = 200;
+  constexpr double kBudgetMsPerDay = 2.0;
+
+  trade::TradeGraph graph;
+  for (std::size_t i = 0; i < kPosts; ++i) {
+    graph.add_post(nd::Vec3i{static_cast<std::int16_t>(i), 0, 0},
+                   static_cast<nd::FactionId>(i % 9u));
+  }
+  // Кольцо с разными длинами дорог: у каждого поста есть путь до любого другого.
+  for (std::size_t i = 0; i < kPosts; ++i) {
+    const trade::PostId from = static_cast<trade::PostId>(i + 1);
+    const trade::PostId to = static_cast<trade::PostId>((i + 1) % kPosts + 1);
+    graph.add_edge(from, to, static_cast<std::uint32_t>(1 + i % 5));
+  }
+
+  trade::TradeSystem system(trade::TradeSystem::Config{0.0f, 0.95f});
+  system.set_seed(20261213);
+
+  for (std::size_t i = 0; i < kCaravans; ++i) {
+    const trade::PostId from = static_cast<trade::PostId>(1 + i % kPosts);
+    const trade::PostId to = static_cast<trade::PostId>(1 + (i * 7u + 3u) % kPosts);
+    const std::uint32_t id =
+        system.schedule_caravan(static_cast<trade::CaravanKind>(i % 3u),
+                                static_cast<nd::FactionId>(i % 9u), graph, from, to, 0);
+    if (id == 0u) {
+      return false; // ring is connected; an unreachable post would be a bug
+    }
+    system.add_cargo(id, make_stack(static_cast<nd::DefId>(1 + i % 16), 4));
+  }
+
+  nd::Tick now = 0;
+  for (int day = 0; day < kWarmupDays; ++day) {
+    now += trade::kTradeTicksPerDay;
+    system.advance_day(now);
+  }
+
+  std::vector<double> samples;
+  samples.reserve(kDays);
+  for (int day = 0; day < kDays; ++day) {
+    now += trade::kTradeTicksPerDay;
+    const Clock::time_point start = Clock::now();
+    system.advance_day(now);
+    samples.push_back(millis(Clock::now() - start));
+  }
+
+  std::sort(samples.begin(), samples.end());
+  const double p95 = samples[(samples.size() * 95) / 100];
+  std::printf(
+      "trade_perf: graph schedule %zu caravans / %zu posts, p95 %.4f ms/day (budget %.2f)\n",
+      kCaravans, kPosts, p95, kBudgetMsPerDay);
+  return p95 <= kBudgetMsPerDay;
+}
+
 } // namespace
 
 int main() {
@@ -106,6 +165,12 @@ int main() {
     std::printf("trade_perf: FAIL p95 %.4f ms > %.2f ms\n", p95, kBudgetMsPerDay);
     return 1;
   }
+
+  if (!graph_schedule_scenario()) {
+    std::printf("trade_perf: FAIL graph schedule scenario\n");
+    return 1;
+  }
+
   std::printf("trade_perf: ok\n");
   return 0;
 }

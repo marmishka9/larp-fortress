@@ -7,7 +7,7 @@
 #
 # `render_glyph` — субмодуль render; он линкует `world` и `core`.
 
-add_executable(render_glyph_tests test_glyph_renderer.cpp)
+add_executable(render_glyph_tests test_glyph_renderer.cpp test_palette.cpp)
 
 target_include_directories(
     render_glyph_tests

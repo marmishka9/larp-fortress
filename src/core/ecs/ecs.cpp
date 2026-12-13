@@ -39,9 +39,28 @@ bool Ecs::alive(EntityId entity) const noexcept {
   return registry_alive(registry_, entity);
 }
 
+void Ecs::destroy_deferred(EntityId entity) {
+  // Ничего не проверяем: дескриптор может умереть до flush (его уничтожит
+  // другая система или тот же flush ранее в очереди) — flush это отфильтрует.
+  pending_.push_back(entity);
+}
+
+std::size_t Ecs::flush_destroyed() {
+  std::size_t destroyed = 0;
+  for (const EntityId entity : pending_) {
+    if (registry_alive(registry_, entity)) {
+      destroy(entity);
+      ++destroyed;
+    }
+  }
+  pending_.clear();
+  return destroyed;
+}
+
 void Ecs::clear() {
   registry_.clear();
   live_ = 0;
+  pending_.clear();
 }
 
 std::uint32_t entity_value(EntityId entity) noexcept {

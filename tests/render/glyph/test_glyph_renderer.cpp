@@ -198,10 +198,13 @@ TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
     const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
     best_ms = std::min(best_ms, elapsed_ms);
   }
-#ifdef NDEBUG
-  constexpr double kGlyphBudgetMs = 4.0;
-#else
+  // docs/ARCHITECTURE.md §11 and the M3-RENDER-02 acceptance criterion: 20k
+  // glyphs under 4 ms on the CPU. Best-of-5 keeps one-off scheduling noise out;
+  // the budget is the same for Debug and Release.
+#if defined(ASAN_ENABLED)
   constexpr double kGlyphBudgetMs = 20.0;
+#else
+  constexpr double kGlyphBudgetMs = 4.0;
 #endif
   REQUIRE(best_ms < kGlyphBudgetMs);
 }

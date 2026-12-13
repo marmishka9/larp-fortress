@@ -10,6 +10,7 @@
 
 add_executable(combat_hostile_ai_tests
     test_facility_ai.cpp
+    test_facility_ai_tactics.cpp
     test_facility_ai_perf.cpp)
 
 # facility_ai.hpp — публичный заголовок подзоны; он не входит в

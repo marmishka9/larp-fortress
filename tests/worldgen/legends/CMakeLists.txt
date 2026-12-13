@@ -1,4 +1,4 @@
-# tests/worldgen/legends — тесты задачи M8-LEGENDS-01
+# tests/worldgen/legends — тесты задач M8-LEGENDS-01/03
 # (зона tests/worldgen/legends/**).
 #
 # Две цели:

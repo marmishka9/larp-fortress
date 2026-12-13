@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_dried_mushrooms",
+  "name_key": "recipe.make_dried_mushrooms",
+  "desc_key": "recipe.make_dried_mushrooms.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:mushroom", "count": 4 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:dried_mushrooms", "count": 1 }
+  ],
+  "heat_required_k": 333,
+  "work_seconds": 1500,
+  "power_w": 120,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

@@ -1,16 +1,22 @@
-// src/economy/market/market.cpp — рынок, цены и supply/demand (M8-MARKET-01).
+// src/economy/market/market.cpp — рынок, цены и supply/demand (M8-MARKET-02).
 //
 // Зона: src/economy/market/** (AGENTS.md §2). Контракт: contracts/economy.hpp.
 //
 // Устройство:
 //   * goods_ — плоский вектор состояний; индекс = номер товара. Конструктор
 //     задаёт размер один раз, update_daily и торговля память не выделяют;
-//   * цель цены: base * (demand/supply)^elasticity * regional * season * war *
-//     deficit. Цена движется к цели на kPriceAdaptation за день — поэтому
-//     дефицит поднимает цену, избыток опускает, а шок не «перескакивает»
-//     равновесие за один тик;
+//   * у товара кэшируется unit_scale = base * regional * season * war *
+//     deficit. Кэш пересчитывается только в сеттерах модификаторов, поэтому
+//     дневной цикл — это ratio, pressure, target, сглаживание и релаксация;
+//   * pressure = 1 + elasticity * (demand/supply - 1), зажата в
+//     [kPressureMin, kPressureMax]: спрос поднимает цену, предложение
+//     опускает, эластичность задаёт масштаб, зажим не даёт 0/бесконечности;
+//   * цена тянется к target на smoothing за день (дневное сглаживание),
+//     поэтому шок не перескакивает равновесие за один тик;
 //   * supply/demand после цены релаксируют к базовым уровням (добыча/потребле-
-//     ние за день). Явно выставленные значения успевают повлиять на цену;
+//     ние за день) выпуклой комбинацией с базой, поэтому остаются >= 0;
+//   * опциональный джиттер: mix64(seed, day, good) -> [-0.5, 0.5], умножается
+//     на амплитуду. При daily_noise == 0 (по умолчанию) ветка не выполняется;
 //   * bid/ask = price * (1 -/+ halfSpread) * (1 +/- reputation*impact).
 //     Положительная репутация снижает ask и повышает bid, но ask >= bid при
 //     любом reputation в [-1, 1] (проверено тестом: арбитража нет);
@@ -24,14 +30,15 @@
 
 #include <algorithm>
 #include <array>
-#include <cmath>
+#include <cstdint>
 
 namespace nd {
 namespace market {
 namespace {
 
+// NaN-safe зажим: NaN и всё, что ниже lo, превращается в lo.
 float clampf(float value, float lo, float hi) noexcept {
-  if (value < lo) {
+  if (!(value >= lo)) {
     return lo;
   }
   if (value > hi) {
@@ -61,7 +68,7 @@ float season_multiplier(Season season, float bias) noexcept {
 }
 
 GoodProfile generic_profile() noexcept {
-  return GoodProfile{10.0f, 100.0f, 100.0f, 0.3f, 0.0f};
+  return GoodProfile{10.0f, 100.0f, 100.0f, 0.3f, 0.0f, kElasticity, kPriceAdaptation};
 }
 
 GoodProfile profile_for_index(std::size_t index) noexcept {
@@ -71,65 +78,82 @@ GoodProfile profile_for_index(std::size_t index) noexcept {
   return generic_profile();
 }
 
+// Финализатор splitmix64: быстрый и платформенно-независимый.
+std::uint64_t mix64(std::uint64_t value) noexcept {
+  value += 0x9E3779B97F4A7C15ull;
+  value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
+  value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
+  return value ^ (value >> 31);
+}
+
+// Детерминированный джиттер дня: [-0.5, 0.5] от seed, day и индекса товара.
+float daily_noise_unit(std::uint64_t seed, std::uint32_t day, std::size_t good) noexcept {
+  std::uint64_t hash = seed ^ ((static_cast<std::uint64_t>(day) + 1ull) * 0x9E3779B97F4A7C15ull) ^
+                       ((static_cast<std::uint64_t>(good) + 1ull) * 0xD1B54A32D192ED03ull);
+  hash = mix64(hash);
+  return static_cast<float>(hash >> 40) * (1.0f / 16777215.0f) - 0.5f;
+}
+
 } // namespace
 
 const GoodProfile& good_profile(GoodCategory category) noexcept {
   // Immutable compile-time table: не изменяемое глобальное состояние.
   static constexpr std::array<GoodProfile, kCategoryCount> kProfiles = {{
-      //  price  supply  demand  war   season
-      {2.0f, 500.0f, 450.0f, 0.5f, 0.6f},  // Grain
-      {4.0f, 200.0f, 220.0f, 0.4f, 0.3f},  // Meat
-      {3.0f, 200.0f, 180.0f, 0.3f, 0.2f},  // Fish
-      {3.0f, 150.0f, 160.0f, 0.2f, -0.6f}, // Fruit
-      {2.5f, 200.0f, 200.0f, 0.3f, 0.4f},  // Vegetables
-      {6.0f, 120.0f, 140.0f, 0.6f, 0.5f},  // PreservedFood
-      {8.0f, 100.0f, 120.0f, 0.7f, 0.4f},  // Rations
-      {15.0f, 60.0f, 70.0f, 0.3f, -0.2f},  // Spices
-      {1.0f, 800.0f, 700.0f, 0.5f, 0.1f},  // Water
-      {7.0f, 100.0f, 110.0f, 0.4f, 0.3f},  // Alcohol
-      {9.0f, 60.0f, 70.0f, 0.2f, -0.1f},   // Tea
-      {10.0f, 60.0f, 70.0f, 0.2f, -0.1f},  // Coffee
-      {25.0f, 40.0f, 60.0f, 1.0f, 0.5f},   // Medicine
-      {6.0f, 80.0f, 90.0f, 0.8f, 0.3f},    // Bandages
-      {5.0f, 80.0f, 70.0f, 0.5f, 0.2f},    // Herbs
-      {1.5f, 600.0f, 500.0f, 0.4f, 0.5f},  // Wood
-      {1.0f, 700.0f, 400.0f, 0.2f, 0.0f},  // Stone
-      {3.0f, 400.0f, 350.0f, 0.5f, 0.0f},  // Ore
-      {6.0f, 300.0f, 280.0f, 0.8f, 0.0f},  // Metal
-      {4.0f, 250.0f, 240.0f, 0.5f, 0.2f},  // Cloth
-      {5.0f, 180.0f, 170.0f, 0.4f, 0.2f},  // Leather
-      {8.0f, 150.0f, 140.0f, 0.7f, 0.0f},  // Chemicals
-      {5.0f, 150.0f, 120.0f, 0.3f, 0.0f},  // Glass
-      {3.0f, 200.0f, 150.0f, 0.2f, 0.0f},  // Ceramic
-      {7.0f, 100.0f, 90.0f, 0.4f, 0.0f},   // Rubber
-      {6.0f, 120.0f, 110.0f, 0.3f, 0.0f},  // Plastic
-      {9.0f, 200.0f, 260.0f, 1.0f, 0.6f},  // Fuel
-      {12.0f, 90.0f, 100.0f, 0.8f, 0.0f},  // MechanicalParts
-      {20.0f, 60.0f, 80.0f, 0.7f, 0.0f},   // Electronics
-      {14.0f, 80.0f, 90.0f, 0.6f, 0.0f},   // Batteries
-      {4.0f, 150.0f, 130.0f, 0.4f, 0.0f},  // Wire
-      {16.0f, 60.0f, 70.0f, 1.0f, 0.0f},   // Gunpowder
-      {30.0f, 30.0f, 40.0f, 1.0f, 0.0f},   // Explosives
-      {18.0f, 50.0f, 60.0f, 0.9f, 0.0f},   // MeleeWeapons
-      {35.0f, 35.0f, 50.0f, 1.0f, 0.0f},   // RangedWeapons
-      {12.0f, 100.0f, 120.0f, 1.0f, 0.0f}, // Ammunition
-      {28.0f, 40.0f, 50.0f, 0.9f, 0.0f},   // Armor
-      {10.0f, 80.0f, 90.0f, 0.6f, 0.0f},   // Tools
-      {60.0f, 20.0f, 30.0f, 0.3f, -0.1f},  // Jewelry
-      {50.0f, 15.0f, 20.0f, 0.2f, -0.1f},  // Art
-      {12.0f, 40.0f, 45.0f, 0.2f, 0.0f},   // Books
-      {3.0f, 150.0f, 120.0f, 0.2f, 0.0f},  // Paper
-      {12.0f, 70.0f, 80.0f, 0.3f, 0.0f},   // Tobacco
-      {40.0f, 20.0f, 35.0f, 0.5f, 0.0f},   // Narcotics
-      {25.0f, 40.0f, 45.0f, 0.5f, 0.3f},   // Livestock
-      {2.0f, 200.0f, 180.0f, 0.3f, 0.7f},  // Seeds
-      {45.0f, 20.0f, 25.0f, 0.2f, -0.1f},  // LuxuryGoods
-      {1.0f, 400.0f, 300.0f, 0.3f, 0.0f},  // Scrap
-      {55.0f, 15.0f, 30.0f, 0.6f, 0.0f},   // Contraband
+      //  price  supply  demand  war   season  elastic  smooth
+      {2.0f, 500.0f, 450.0f, 0.5f, 0.6f, 0.55f, 0.18f},  // Grain
+      {4.0f, 200.0f, 220.0f, 0.4f, 0.3f, 0.60f, 0.20f},  // Meat
+      {3.0f, 200.0f, 180.0f, 0.3f, 0.2f, 0.50f, 0.20f},  // Fish
+      {3.0f, 150.0f, 160.0f, 0.2f, -0.6f, 0.55f, 0.22f}, // Fruit
+      {2.5f, 200.0f, 200.0f, 0.3f, 0.4f, 0.55f, 0.20f},  // Vegetables
+      {6.0f, 120.0f, 140.0f, 0.6f, 0.5f, 0.50f, 0.18f},  // PreservedFood
+      {8.0f, 100.0f, 120.0f, 0.7f, 0.4f, 0.45f, 0.16f},  // Rations
+      {15.0f, 60.0f, 70.0f, 0.3f, -0.2f, 0.40f, 0.22f},  // Spices
+      {1.0f, 800.0f, 700.0f, 0.5f, 0.1f, 0.65f, 0.20f},  // Water
+      {7.0f, 100.0f, 110.0f, 0.4f, 0.3f, 0.50f, 0.22f},  // Alcohol
+      {9.0f, 60.0f, 70.0f, 0.2f, -0.1f, 0.40f, 0.20f},   // Tea
+      {10.0f, 60.0f, 70.0f, 0.2f, -0.1f, 0.40f, 0.20f},  // Coffee
+      {25.0f, 40.0f, 60.0f, 1.0f, 0.5f, 0.70f, 0.15f},   // Medicine
+      {6.0f, 80.0f, 90.0f, 0.8f, 0.3f, 0.60f, 0.18f},    // Bandages
+      {5.0f, 80.0f, 70.0f, 0.5f, 0.2f, 0.50f, 0.20f},    // Herbs
+      {1.5f, 600.0f, 500.0f, 0.4f, 0.5f, 0.45f, 0.18f},  // Wood
+      {1.0f, 700.0f, 400.0f, 0.2f, 0.0f, 0.40f, 0.20f},  // Stone
+      {3.0f, 400.0f, 350.0f, 0.5f, 0.0f, 0.50f, 0.20f},  // Ore
+      {6.0f, 300.0f, 280.0f, 0.8f, 0.0f, 0.55f, 0.20f},  // Metal
+      {4.0f, 250.0f, 240.0f, 0.5f, 0.2f, 0.50f, 0.20f},  // Cloth
+      {5.0f, 180.0f, 170.0f, 0.4f, 0.2f, 0.50f, 0.20f},  // Leather
+      {8.0f, 150.0f, 140.0f, 0.7f, 0.0f, 0.45f, 0.22f},  // Chemicals
+      {5.0f, 150.0f, 120.0f, 0.3f, 0.0f, 0.45f, 0.22f},  // Glass
+      {3.0f, 200.0f, 150.0f, 0.2f, 0.0f, 0.40f, 0.22f},  // Ceramic
+      {7.0f, 100.0f, 90.0f, 0.4f, 0.0f, 0.45f, 0.22f},   // Rubber
+      {6.0f, 120.0f, 110.0f, 0.3f, 0.0f, 0.45f, 0.22f},  // Plastic
+      {9.0f, 200.0f, 260.0f, 1.0f, 0.6f, 0.60f, 0.20f},  // Fuel
+      {12.0f, 90.0f, 100.0f, 0.8f, 0.0f, 0.50f, 0.20f},  // MechanicalParts
+      {20.0f, 60.0f, 80.0f, 0.7f, 0.0f, 0.55f, 0.22f},   // Electronics
+      {14.0f, 80.0f, 90.0f, 0.6f, 0.0f, 0.50f, 0.22f},   // Batteries
+      {4.0f, 150.0f, 130.0f, 0.4f, 0.0f, 0.45f, 0.22f},  // Wire
+      {16.0f, 60.0f, 70.0f, 1.0f, 0.0f, 0.50f, 0.25f},   // Gunpowder
+      {30.0f, 30.0f, 40.0f, 1.0f, 0.0f, 0.55f, 0.25f},   // Explosives
+      {18.0f, 50.0f, 60.0f, 0.9f, 0.0f, 0.50f, 0.22f},   // MeleeWeapons
+      {35.0f, 35.0f, 50.0f, 1.0f, 0.0f, 0.60f, 0.25f},   // RangedWeapons
+      {12.0f, 100.0f, 120.0f, 1.0f, 0.0f, 0.55f, 0.22f}, // Ammunition
+      {28.0f, 40.0f, 50.0f, 0.9f, 0.0f, 0.50f, 0.22f},   // Armor
+      {10.0f, 80.0f, 90.0f, 0.6f, 0.0f, 0.45f, 0.20f},   // Tools
+      {60.0f, 20.0f, 30.0f, 0.3f, -0.1f, 0.30f, 0.15f},  // Jewelry
+      {50.0f, 15.0f, 20.0f, 0.2f, -0.1f, 0.25f, 0.12f},  // Art
+      {12.0f, 40.0f, 45.0f, 0.2f, 0.0f, 0.35f, 0.18f},   // Books
+      {3.0f, 150.0f, 120.0f, 0.2f, 0.0f, 0.40f, 0.20f},  // Paper
+      {12.0f, 70.0f, 80.0f, 0.3f, 0.0f, 0.40f, 0.20f},   // Tobacco
+      {40.0f, 20.0f, 35.0f, 0.5f, 0.0f, 0.60f, 0.25f},   // Narcotics
+      {25.0f, 40.0f, 45.0f, 0.5f, 0.3f, 0.50f, 0.20f},   // Livestock
+      {2.0f, 200.0f, 180.0f, 0.3f, 0.7f, 0.55f, 0.18f},  // Seeds
+      {45.0f, 20.0f, 25.0f, 0.2f, -0.1f, 0.30f, 0.15f},  // LuxuryGoods
+      {1.0f, 400.0f, 300.0f, 0.3f, 0.0f, 0.40f, 0.20f},  // Scrap
+      {55.0f, 15.0f, 30.0f, 0.6f, 0.0f, 0.70f, 0.25f},   // Contraband
   }};
   static_assert(kProfiles.size() == kCategoryCount, "profile table must cover every category");
 
-  static constexpr GoodProfile kFallback{10.0f, 100.0f, 100.0f, 0.3f, 0.0f};
+  static constexpr GoodProfile kFallback{10.0f, 100.0f,      100.0f,          0.3f,
+                                         0.0f,  kElasticity, kPriceAdaptation};
   const std::size_t index = static_cast<std::size_t>(category);
   return index < kProfiles.size() ? kProfiles[index] : kFallback;
 }
@@ -140,22 +164,32 @@ MarketSystem::MarketSystem(std::uint16_t region, std::size_t good_count)
 }
 
 void MarketSystem::reset_defaults() {
-  for (std::size_t i = 0; i < goods_.size(); ++i) {
-    const GoodProfile profile = profile_for_index(i);
-    Good& good = goods_[i];
-    good.base_price = profile.base_price;
-    good.base_supply = profile.base_supply;
-    good.base_demand = profile.base_demand;
-    good.war_bias = profile.war_bias;
-    good.season_bias = profile.season_bias;
-    good.price = profile.base_price;
-    good.supply = profile.base_supply;
-    good.demand = profile.base_demand;
-    good.regional = 1.0f;
-  }
   season_ = Season::Spring;
   war_ = 0.0f;
   deficit_ = 0.0f;
+  seed_ = kDefaultSeed;
+  day_ = 0;
+  daily_noise_ = 0.0f;
+
+  for (std::size_t i = 0; i < goods_.size(); ++i) {
+    const GoodProfile profile = profile_for_index(i);
+    Good& good = goods_[i];
+
+    good.base_price = profile.base_price > 0.0f ? profile.base_price : 1.0f;
+    good.base_supply = clampf(profile.base_supply, 0.0f, kMaxSupply);
+    good.base_demand = clampf(profile.base_demand, 0.0f, kMaxSupply);
+    good.war_bias = clampf(profile.war_bias, 0.0f, 1.0f);
+    good.season_bias = clampf(profile.season_bias, -1.0f, 1.0f);
+    good.elasticity = clampf(profile.elasticity, kMinElasticity, kMaxElasticity);
+    good.smoothing = clampf(profile.smoothing, kMinSmoothing, kMaxSmoothing);
+    good.regional = 1.0f;
+    good.min_price = good.base_price * kMinPriceFactor;
+    good.max_price = good.base_price * kMaxPriceFactor;
+    good.price = good.base_price;
+    good.supply = good.base_supply;
+    good.demand = good.base_demand;
+    recompute_scale(good);
+  }
 }
 
 const MarketSystem::Good* MarketSystem::at(std::size_t good) const noexcept {
@@ -164,6 +198,20 @@ const MarketSystem::Good* MarketSystem::at(std::size_t good) const noexcept {
 
 MarketSystem::Good* MarketSystem::at(std::size_t good) noexcept {
   return good < goods_.size() ? &goods_[good] : nullptr;
+}
+
+void MarketSystem::recompute_scale(Good& good) noexcept {
+  const float seasonal = season_multiplier(season_, good.season_bias);
+  const float war_factor = 1.0f + war_ * good.war_bias * kWarPriceScale;
+  const float deficit_factor = 1.0f + deficit_ * kDeficitPriceScale;
+  const float regional = good.regional > 0.0f ? good.regional : 0.0f;
+  good.unit_scale = good.base_price * regional * seasonal * war_factor * deficit_factor;
+}
+
+void MarketSystem::recompute_scales() noexcept {
+  for (Good& good : goods_) {
+    recompute_scale(good);
+  }
 }
 
 float MarketSystem::price(std::size_t good) const noexcept {
@@ -186,77 +234,150 @@ float MarketSystem::base_price(std::size_t good) const noexcept {
   return state != nullptr ? state->base_price : 0.0f;
 }
 
+float MarketSystem::elasticity(std::size_t good) const noexcept {
+  const Good* state = at(good);
+  return state != nullptr ? state->elasticity : kElasticity;
+}
+
+float MarketSystem::smoothing(std::size_t good) const noexcept {
+  const Good* state = at(good);
+  return state != nullptr ? state->smoothing : kPriceAdaptation;
+}
+
+float MarketSystem::regional(std::size_t good) const noexcept {
+  const Good* state = at(good);
+  return state != nullptr ? state->regional : 1.0f;
+}
+
+float MarketSystem::demand_ratio(std::size_t good) const noexcept {
+  const Good* state = at(good);
+  if (state == nullptr) {
+    return 1.0f;
+  }
+  return state->demand / (state->supply + kSupplyEpsilon);
+}
+
+float MarketSystem::deficit_ratio(std::size_t good) const noexcept {
+  const float ratio = demand_ratio(good);
+  return ratio > 1.0f ? ratio - 1.0f : 0.0f;
+}
+
+float MarketSystem::excess_ratio(std::size_t good) const noexcept {
+  const float ratio = demand_ratio(good);
+  return ratio < 1.0f ? 1.0f - ratio : 0.0f;
+}
+
+Balance MarketSystem::balance(std::size_t good) const noexcept {
+  const float ratio = demand_ratio(good);
+  if (ratio > 1.0f + kBalanceDeadband) {
+    return Balance::Deficit;
+  }
+  if (ratio < 1.0f - kBalanceDeadband) {
+    return Balance::Excess;
+  }
+  return Balance::Balanced;
+}
+
 void MarketSystem::set_price(std::size_t good, float value) noexcept {
   if (Good* state = at(good); state != nullptr) {
-    state->price = value > 0.0f ? value : 0.0f;
+    state->price = clampf(value, state->min_price, state->max_price);
   }
 }
 
 void MarketSystem::set_supply(std::size_t good, float value) noexcept {
   if (Good* state = at(good); state != nullptr) {
-    state->supply = value > 0.0f ? value : 0.0f;
+    state->supply = clampf(value, 0.0f, kMaxSupply);
   }
 }
 
 void MarketSystem::set_demand(std::size_t good, float value) noexcept {
   if (Good* state = at(good); state != nullptr) {
-    state->demand = value > 0.0f ? value : 0.0f;
+    state->demand = clampf(value, 0.0f, kMaxSupply);
   }
 }
 
 void MarketSystem::set_regional(std::size_t good, float multiplier) noexcept {
   if (Good* state = at(good); state != nullptr) {
-    state->regional = multiplier > 0.0f ? multiplier : 0.0f;
+    state->regional = clampf(multiplier, 0.0f, kMaxRegional);
+    recompute_scale(*state);
   }
 }
 
 void MarketSystem::set_regional_all(float multiplier) noexcept {
-  const float value = multiplier > 0.0f ? multiplier : 0.0f;
+  const float value = clampf(multiplier, 0.0f, kMaxRegional);
   for (Good& good : goods_) {
     good.regional = value;
+    recompute_scale(good);
+  }
+}
+
+void MarketSystem::set_elasticity(std::size_t good, float value) noexcept {
+  if (Good* state = at(good); state != nullptr) {
+    state->elasticity = clampf(value, kMinElasticity, kMaxElasticity);
+  }
+}
+
+void MarketSystem::set_smoothing(std::size_t good, float value) noexcept {
+  if (Good* state = at(good); state != nullptr) {
+    state->smoothing = clampf(value, kMinSmoothing, kMaxSmoothing);
   }
 }
 
 void MarketSystem::set_war(float war) noexcept {
   war_ = clampf(war, 0.0f, 1.0f);
+  recompute_scales();
 }
 
 void MarketSystem::set_deficit(float deficit) noexcept {
   deficit_ = clampf(deficit, 0.0f, 1.0f);
+  recompute_scales();
 }
 
 void MarketSystem::set_season(Season season) noexcept {
   season_ = season;
+  recompute_scales();
+}
+
+void MarketSystem::set_daily_noise(float amplitude) noexcept {
+  daily_noise_ = clampf(amplitude, 0.0f, kMaxDailyNoise);
 }
 
 void MarketSystem::update_daily() noexcept {
-  for (Good& good : goods_) {
-    const float supply_units = good.supply > kSupplyEpsilon ? good.supply : kSupplyEpsilon;
-    const float ratio = good.demand > 0.0f ? good.demand / supply_units : 0.0f;
-    const float pressure =
-        static_cast<float>(std::pow(static_cast<double>(ratio), static_cast<double>(kElasticity)));
+  // Горячий цикл: без вызовов вроде powf; зажимы — обычные сравнения.
+  const bool jitter_enabled = daily_noise_ > 0.0f;
+  const float noise_amplitude = daily_noise_;
+  const std::uint64_t seed = seed_;
+  const std::uint32_t day = day_;
+  Good* const goods = goods_.data();
+  const std::size_t count = goods_.size();
 
-    const float seasonal = season_multiplier(season_, good.season_bias);
-    const float war_factor = 1.0f + war_ * good.war_bias * kWarPriceScale;
-    const float deficit_factor = 1.0f + deficit_ * kDeficitPriceScale;
+  for (std::size_t i = 0; i < count; ++i) {
+    Good& good = goods[i];
 
-    float target =
-        good.base_price * pressure * good.regional * seasonal * war_factor * deficit_factor;
-    target = clampf(target, good.base_price * kMinPriceFactor, good.base_price * kMaxPriceFactor);
+    const float ratio = good.demand / (good.supply + kSupplyEpsilon);
+    float pressure = 1.0f + good.elasticity * (ratio - 1.0f);
+    if (pressure < kPressureMin) {
+      pressure = kPressureMin;
+    } else if (pressure > kPressureMax) {
+      pressure = kPressureMax;
+    }
 
-    good.price += (target - good.price) * kPriceAdaptation;
-    good.price =
-        clampf(good.price, good.base_price * kMinPriceFactor, good.base_price * kMaxPriceFactor);
+    float target = good.unit_scale * pressure;
+    if (jitter_enabled) {
+      target *= 1.0f + noise_amplitude * daily_noise_unit(seed, day, i);
+    }
+    if (target < good.min_price) {
+      target = good.min_price;
+    } else if (target > good.max_price) {
+      target = good.max_price;
+    }
 
+    good.price += (target - good.price) * good.smoothing;
     good.supply += (good.base_supply - good.supply) * kSupplyRelax;
-    if (good.supply < 0.0f) {
-      good.supply = 0.0f;
-    }
     good.demand += (good.base_demand - good.demand) * kDemandRelax;
-    if (good.demand < 0.0f) {
-      good.demand = 0.0f;
-    }
   }
+
+  ++day_;
 }
 
 float MarketSystem::ask(std::size_t good, float reputation) const noexcept {
@@ -332,9 +453,10 @@ void MarketSystem::write_market(Market& out) const noexcept {
 void MarketSystem::read_market(const Market& in) noexcept {
   const std::size_t count = std::min(goods_.size(), kGoodCount);
   for (std::size_t i = 0; i < count; ++i) {
-    goods_[i].price = in.price[i];
-    goods_[i].supply = in.supply[i];
-    goods_[i].demand = in.demand[i];
+    Good& good = goods_[i];
+    good.price = clampf(in.price[i], good.min_price, good.max_price);
+    good.supply = in.supply[i] > 0.0f ? in.supply[i] : 0.0f;
+    good.demand = in.demand[i] > 0.0f ? in.demand[i] : 0.0f;
   }
 }
 

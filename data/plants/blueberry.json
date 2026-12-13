@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:blueberry",
+  "name_key": "plant.blueberry",
+  "desc_key": "plant.blueberry.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 259200 },
+    { "stage": 2, "grow_ticks": 604800, "item": "item:berry" }
+  ],
+  "seasons": ["summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:berry", "count": 2 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:shrub", "tag:food", "tag:wild"]
+}
