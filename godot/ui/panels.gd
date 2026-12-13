@@ -1,11 +1,11 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
-## справка (?/H), M8-UI-02.
+## здоровье (V), хроника (C), справка (?/H), M8-UI-02 / M11-UI-03.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/H/?) и Esc. WASD,
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/H/?) и Esc. WASD,
 ## стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше. Overlay
 ## имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
@@ -15,13 +15,15 @@ const FONT_SIZE := 16
 const DASH := "—"
 const RULE := "------------------------------"
 const MAX_RESIDENTS_LINES := 14
+const MAX_HISTORY_LINES := 5
 ## Ключи панели E: если хотя бы один не отдан, внизу печатается прочерк-пояснение.
 const POWER_KEYS := [
 	"sc_power_gen", "sc_power_demand", "sc_power_served", "sc_battery_pct",
 	"sc_mined_items", "sc_mined_litres", "sc_mining_working", "sc_belt_items",
 ]
 
-## Имя открытой панели: "", "residents", "jobs", "power" или "help".
+## Имя открытой панели: "", "residents", "jobs", "power", "health",
+## "chronicle" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -76,6 +78,12 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_E:
 		toggle("power")
+		return true
+	if code == KEY_V:
+		toggle("health")
+		return true
+	if code == KEY_C:
+		toggle("chronicle")
 		return true
 	return false
 
@@ -158,6 +166,10 @@ func _render(status: Dictionary) -> void:
 		text = _text_jobs(data)
 	elif active == "power":
 		text = _text_power(data)
+	elif active == "health":
+		text = _text_health(data)
+	elif active == "chronicle":
+		text = _text_chronicle(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -239,6 +251,46 @@ func _text_power(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+func _text_health(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ЗДОРОВЬЕ [V] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("раненых    %s" % _num_text(status, "sc_wounded", 0))
+	lines.append("леченых    %s" % _num_text(status, "sc_treated", 0))
+	lines.append("погибших   %s" % _num_text(status, "sc_deaths", 0))
+	lines.append("")
+	lines.append("среднее здоровье  %s" % _ratio_text(status, "sc_health_avg"))
+	return "\n".join(lines)
+
+
+func _text_chronicle(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ХРОНИКА [C] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("событий    %s" % _num_text(status, "history_events", 0))
+	lines.append("лет        %s" % _num_text(status, "history_years", 0))
+	lines.append("фракций    %s" % _num_text(status, "history_factions", 0))
+	lines.append("поселений  %s" % _num_text(status, "history_settlements", 0))
+	lines.append("войн       %s" % _num_text(status, "history_wars", 0))
+	lines.append("эпидемий   %s" % _num_text(status, "history_plagues", 0))
+	lines.append("")
+	lines.append("последние события:")
+	var recent: Variant = status.get("history_recent", null)
+	if not (recent is Array):
+		lines.append("  %s" % DASH)
+		return "\n".join(lines)
+	var events: Array = recent
+	if events.is_empty():
+		lines.append("  %s" % DASH)
+		return "\n".join(lines)
+	var shown: int = mini(events.size(), MAX_HISTORY_LINES)
+	for index in shown:
+		lines.append("  %d. %s" % [index + 1, _recent_text(events[index])])
+	if events.size() > shown:
+		lines.append("  … ещё %d" % (events.size() - shown))
+	return "\n".join(lines)
+
+
 func _text_help() -> String:
 	var lines := PackedStringArray()
 	lines.append("СПРАВКА [H / ?] · Esc закрыть")
@@ -254,6 +306,8 @@ func _text_help() -> String:
 	lines.append("U          жители")
 	lines.append("K          работы")
 	lines.append("E          энергия / добыча")
+	lines.append("V          здоровье")
+	lines.append("C          хроника")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)
@@ -297,13 +351,34 @@ func _all_present(status: Dictionary, keys: Array) -> bool:
 	return true
 
 
+## Доля 0..1 из статуса как проценты: 0.87 -> "87%". Нет ключа — прочерк.
+func _ratio_text(status: Dictionary, key: String) -> String:
+	if not status.has(key):
+		return DASH
+	var value: Variant = status[key]
+	if value == null:
+		return DASH
+	var kind := typeof(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT or kind == TYPE_BOOL:
+		return "%.0f%%" % (float(value) * 100.0)
+	return DASH
+
+
+## Элемент history_recent как строка; null — прочерк.
+func _recent_text(value: Variant) -> String:
+	if value == null:
+		return DASH
+	return str(value)
+
+
 func _residents_count(status: Dictionary) -> String:
 	var count := _num_text(status, "sc_residents", 0)
 	if count != DASH:
 		return count
 	var positions: Variant = status.get("residents", null)
 	if positions is Array:
-		return str((positions as Array).size())
+		var residents: Array = positions
+		return str(residents.size())
 	return DASH
 
 

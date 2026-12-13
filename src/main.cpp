@@ -9,6 +9,19 @@
 // симуляции. GDScript состояние не хранит — только кэш для отображения
 // (docs/ARCHITECTURE.md §12).
 //
+// M11-INT-01: витрина связывает три готовые зоны, не меняя их контракты:
+//   * entities/body + entities/medical — у каждого жителя своё Body/Health;
+//     рейд наносит простые раны, медицинский проход лечит, смерти считаются.
+//     Кровь — собственный advance_blood_loss=false у MedicalSystem (владелец
+//     Health::blood — body::HealthSystem), поэтому двойного списания нет;
+//   * worldgen/global + worldgen/history — при старте строится глобальная
+//     карта 128x128 и по ней история-lite (30 лет); результат лежит в полях
+//     класса, уже размеченная карта не перегенерируется;
+//   * economy/trade — TradeSystem с сидом, 1–2 каравана и контракт на старте;
+//     advance_day вызывается ровно при смене игровых суток (1200 тиков).
+// Новые поля не входят в sidecar: load() сбрасывает их явно (см.
+// reset_extra_systems) и не ломает прежний формат мира/состояния.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -35,10 +48,17 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 #include <godot_cpp/variant/vector3i.hpp>
 
+#include "contracts/combat.hpp"
 #include "contracts/core.hpp"
+#include "contracts/data.hpp"
+#include "contracts/entities.hpp"
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
+#include "economy/trade/trade.hpp"
+#include "entities/body/body_factory.hpp"
+#include "entities/body/health_system.hpp"
+#include "entities/medical/medical_system.hpp"
 #include "industry/belts/belts.hpp"
 #include "industry/mining/mining.hpp"
 #include "industry/power/power_system.hpp"
@@ -47,6 +67,8 @@
 #include "sim/mood/mood.hpp"
 #include "sim/needs/needs.hpp"
 #include "sim/work/work_system.hpp"
+#include "worldgen/global/world_generator.hpp"
+#include "worldgen/history/history.hpp"
 #include "worldgen/ruins/ruins_generator.hpp"
 #include "worldgen/site/site_generator.hpp"
 
@@ -77,6 +99,21 @@ constexpr std::int64_t kMaxTicksPerCall = 2000; // защита от завис�
 constexpr int kMaxFrameWidth = 400;             // с запасом от SPEC §17.1 (240)
 constexpr int kMaxFrameHeight = 200;            // с запасом от SPEC §17.1 (80)
 
+// M11-INT-01: витринные параметры трёх подключённых зон.
+//   * глобальная карта истории — 128x128 клеток (минимальный размер, на
+//     котором WorldGenerator даёт все биомы, а HistoryGenerator — 30 лет
+//     событий без заметной задержки старта);
+//   * рейд: рейдер бьёт ближайшего живого жителя не дальше kRaidReachTiles
+//     раз в kRaidStrikeCooldownTicks тиков; урон простой, без боёвки;
+//   * медик: раз в kMedicIntervalTicks тиков накладывает бинт на самую
+//     кровоточащую рану жителя (MedicalSystem::bandage).
+constexpr std::int32_t kHistoryMapSize = 256;
+constexpr Tick kRaidStrikeCooldownTicks = 180; // 9 с при 20 Гц
+constexpr int kRaidReachTiles = 6;
+constexpr float kRaidStrikeEnergyJ = 30.0f;
+constexpr float kRaidStrikePenetration = 0.35f;
+constexpr Tick kMedicIntervalTicks = 120; // 6 с при 20 Гц
+
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
 struct Resident {
@@ -86,6 +123,139 @@ struct Resident {
   ThoughtBuffer thoughts{};
   Personality personality{};
 };
+
+// Тело и здоровье жителя (M11-INT-01). Живёт отдельным вектором, параллельным
+// residents_: позиции/нужды/настроение остаются в Resident, а контрактные
+// Body/Health не попадают ни в структуру сейва, ни в формат мира. Health
+// владеет ранами (std::vector<Wound>), поэтому копируется по значению только
+// при rebuild/load.
+struct ResidentVitals {
+  Body body{};
+  Health health{};
+  bool dead = false;
+  Tick death_tick = 0;
+};
+
+constexpr std::uint32_t body_function(BodyFunction function) noexcept {
+  return static_cast<std::uint32_t>(function);
+}
+
+// Компактный humanoid-план витрины: 10 частей с теми же пропорциями тканей,
+// что data/bodies/humanoid.json (2/5/30/2/2/20 мм для торса). План строится
+// один раз и живёт в статической переменной: build_body() его только читает.
+const BodyPlanDef& showcase_body_plan() {
+  static const BodyPlanDef plan = [] {
+    constexpr float kTissueRatios[6] = {0.0044f, 0.011f, 0.067f, 0.0044f, 0.0044f, 0.044f};
+
+    BodyPlanDef result;
+    result.id = 1;
+    result.key = "body:showcase_humanoid";
+    result.name_key = "body.showcase";
+
+    const auto add = [&result](BodyPartId id, BodyPartId parent, float relative_size,
+                               std::uint32_t functions, bool vital) {
+      BodyPartDef def;
+      def.id = id;
+      def.parent = parent;
+      def.relative_size = relative_size;
+      def.functions = functions;
+      def.vital = vital;
+      def.has_fast_tissues = true;
+      for (std::size_t i = 0; i < 6; ++i) {
+        def.fast_tissue_thickness_m[i] = relative_size * kTissueRatios[i];
+      }
+      result.parts.push_back(std::move(def));
+    };
+
+    const std::uint32_t circulation = body_function(BodyFunction::Circulation);
+    const std::uint32_t digestion = body_function(BodyFunction::Digestion);
+    const std::uint32_t breathing = body_function(BodyFunction::Breathing);
+    const std::uint32_t sight = body_function(BodyFunction::Sight);
+    const std::uint32_t hearing = body_function(BodyFunction::Hearing);
+    const std::uint32_t speech = body_function(BodyFunction::Speech);
+    const std::uint32_t movement = body_function(BodyFunction::Movement);
+    const std::uint32_t standing = body_function(BodyFunction::Standing);
+    const std::uint32_t grip = body_function(BodyFunction::Grip);
+
+    add(1, 0, 0.45f, circulation | digestion, true);              // торс
+    add(2, 1, 0.08f, sight | hearing | breathing | speech, true); // голова
+    add(3, 1, 0.07f, movement, false);                            // левая рука
+    add(4, 1, 0.07f, movement, false);                            // правая рука
+    add(5, 3, 0.03f, grip, false);                                // левая кисть
+    add(6, 4, 0.03f, grip, false);                                // правая кисть
+    add(7, 1, 0.12f, movement | standing, false);                 // левая нога
+    add(8, 1, 0.12f, movement | standing, false);                 // правая нога
+    add(9, 1, 0.01f, circulation, true);                          // сердце
+    add(10, 1, 0.02f, breathing, true);                           // лёгкие
+    return result;
+  }();
+  return plan;
+}
+
+// Медицинская модель витрины: кровь списывает body::HealthSystem, поэтому
+// advance_blood_loss выключен явно (иначе кровь уходила бы дважды).
+medical::MedicalParams showcase_medical_params() {
+  medical::MedicalParams params;
+  params.advance_blood_loss = false;
+  return params;
+}
+
+// Индекс самой кровоточащей раны или kNoWoundIndex, если крови нет.
+std::size_t worst_bleeding_wound(const Health& health) noexcept {
+  std::size_t worst = medical::kNoWoundIndex;
+  float best = 0.0f;
+  for (std::size_t i = 0; i < health.wounds.size(); ++i) {
+    if (health.wounds[i].bleeding > best) {
+      best = health.wounds[i].bleeding;
+      worst = i;
+    }
+  }
+  return worst;
+}
+
+// Открытая рана: ещё кровит или ещё не зажила (size > 0). Счётчик sc_wounded.
+bool has_open_wound(const Health& health, float closed_size) noexcept {
+  for (const Wound& wound : health.wounds) {
+    if (wound.bleeding > 0.0f || wound.size > closed_size) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const char* death_cause_name(body::DeathCause cause) noexcept {
+  switch (cause) {
+  case body::DeathCause::None:
+    return "none";
+  case body::DeathCause::BloodLoss:
+    return "blood loss";
+  case body::DeathCause::Shock:
+    return "shock";
+  case body::DeathCause::VitalOrgan:
+    return "vital organ";
+  case body::DeathCause::Brain:
+    return "brain";
+  }
+  return "unknown";
+}
+
+const char* medical_death_cause_name(medical::DeathCause cause) noexcept {
+  switch (cause) {
+  case medical::DeathCause::None:
+    return "none";
+  case medical::DeathCause::BloodLoss:
+    return "blood loss";
+  case medical::DeathCause::Shock:
+    return "shock";
+  case medical::DeathCause::Sepsis:
+    return "sepsis";
+  case medical::DeathCause::VitalOrgan:
+    return "vital organ";
+  case medical::DeathCause::Brain:
+    return "brain";
+  }
+  return "unknown";
+}
 
 Needs full_needs() noexcept {
   Needs needs{};
@@ -258,6 +428,14 @@ private:
   void advance_clock();
   void step_residents();
   void step_raiders();
+  // M11-INT-01: тело/здоровье жителей, история и караваны.
+  void init_vitals();
+  void step_health();
+  void step_raid_damage();
+  void update_deaths();
+  void generate_history();
+  void setup_trade();
+  void reset_extra_systems();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -297,6 +475,18 @@ private:
   int sc_power_ = 0;
   int sc_machines_ = 0;
   int sc_belts_ = 0;
+
+  // --- M11-INT-01: здоровье/медицина, история, торговля --------------------
+  std::vector<ResidentVitals> resident_vitals_; // параллелен residents_
+  body::HealthSystem health_system_{};
+  medical::MedicalSystem medical_system_{showcase_medical_params()};
+  std::int64_t sc_deaths_ = 0;  // смерти жителей за сессию
+  std::int64_t sc_treated_ = 0; // наложенных бинтов (помощь медика)
+  WorldMap history_map_{};      // глобальная карта 128x128, размечена историей
+  HistoryResult history_{};     // события/фракции/поселения истории-lite
+  std::uint32_t history_years_ = 0;
+  trade::TradeSystem trade_system_{};
+  std::uint32_t trade_days_ = 0; // сколько раз вызывался advance_day
 };
 
 void NeonDepths::_bind_methods() {
@@ -305,6 +495,9 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("tick", "count"), &NeonDepths::tick);
   godot::ClassDB::bind_method(godot::D_METHOD("dig", "x", "y", "z"), &NeonDepths::dig);
   godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"), &NeonDepths::move_camera);
+  // Раньше R в godot/ui/ascii_view.gd звал toggle_raid(), но метод не был
+  // забинжен — рейд из UI не запускался (M11-INT-01).
+  godot::ClassDB::bind_method(godot::D_METHOD("toggle_raid"), &NeonDepths::toggle_raid);
   godot::ClassDB::bind_method(godot::D_METHOD("get_tick"), &NeonDepths::get_tick);
   godot::ClassDB::bind_method(godot::D_METHOD("get_frame", "width", "height", "z"),
                               &NeonDepths::get_frame);
@@ -347,6 +540,29 @@ void NeonDepths::start_demo(std::int64_t seed) {
   stats += ", power=" + std::to_string(sc_power_);
   stats += ", " + io_message_;
   godot::UtilityFunctions::print(to_godot_string(stats));
+
+  // M11-INT-01: строки истории и торговли видны в headless-логе, поэтому
+  // проверка витрины не требует UI.
+  std::string history_line = "[neon-depths] history: map=";
+  history_line += std::to_string(history_map_.width) + "x" + std::to_string(history_map_.height);
+  history_line += ", years=" + std::to_string(history_years_);
+  history_line += ", events=" + std::to_string(history_.stats.total_events);
+  history_line += ", factions=" + std::to_string(history_.stats.factions);
+  history_line += ", settlements=" + std::to_string(history_.stats.settlements);
+  history_line += ", wars=" + std::to_string(history_.stats.wars_started);
+  history_line += ", plagues=" + std::to_string(history_.stats.plagues);
+  if (!history_.events.empty()) {
+    const HistoryEvent& last = history_.events.back();
+    history_line +=
+        ", last=Y" + std::to_string(last.year) + " " + history_event_kind_name(last.kind);
+  }
+  godot::UtilityFunctions::print(to_godot_string(history_line));
+
+  std::string trade_line = "[neon-depths] trade: caravans=";
+  trade_line += std::to_string(trade_system_.caravan_count());
+  trade_line += ", contracts=" + std::to_string(trade_system_.contract_count());
+  trade_line += ", days=" + std::to_string(trade_days_);
+  godot::UtilityFunctions::print(to_godot_string(trade_line));
 }
 
 void NeonDepths::rebuild_world(std::uint64_t seed) {
@@ -395,6 +611,9 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   build_showcase(layout);
   place_resource_markers(ore_tiles, water_tiles);
   setup_work();
+  // Тела/здоровье жителей, история по свежей карте и караваны стартуют вместе
+  // с миром; всё детерминировано от seed и не зависит от прошлого состояния.
+  reset_extra_systems();
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - started)
@@ -496,6 +715,189 @@ void NeonDepths::place_raiders() {
                        static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
                        static_cast<std::int16_t>(floor_z)}});
   }
+}
+
+// --- M11-INT-01: жители, история, торговля ---------------------------------
+
+// Тела строятся заново: план один, а части/ткани у каждого жителя свои.
+void NeonDepths::init_vitals() {
+  resident_vitals_.clear();
+  resident_vitals_.resize(residents_.size());
+  for (ResidentVitals& vitals : resident_vitals_) {
+    vitals.body = body::build_body(showcase_body_plan());
+    vitals.health = Health{};
+    vitals.dead = false;
+    vitals.death_tick = 0;
+  }
+}
+
+// Проход тела и медицины по всем живым жителям. body::HealthSystem —
+// единственный владелец Health::blood; medical тикает с advance_blood_loss =
+// false (M11-INT-01), поэтому кровь не списывается дважды.
+void NeonDepths::step_health() {
+  const float dt = 1.0f / static_cast<float>(kTickHz);
+  for (std::size_t i = 0; i < resident_vitals_.size(); ++i) {
+    ResidentVitals& vitals = resident_vitals_[i];
+    if (vitals.dead) {
+      continue;
+    }
+    health_system_.tick(vitals.body, vitals.health, dt);
+    medical_system_.tick(vitals.body, vitals.health, dt);
+    // Медик витрины раз в 10 с бинтует самую кровоточащую рану: так лечение
+    // видно в sc_treated, а не только в затухании bleeding.
+    if (clock_.tick % kMedicIntervalTicks == 0u) {
+      const std::size_t wound = worst_bleeding_wound(vitals.health);
+      if (wound != medical::kNoWoundIndex) {
+        const medical::TreatmentOutcome care = medical_system_.bandage(vitals.health, wound);
+        if (care.applied) {
+          ++sc_treated_;
+        }
+      }
+    }
+  }
+}
+
+// Простой урон рейда: раз в kRaidStrikeCooldownTicks тиков рейдер бьёт
+// ближайшего живого жителя в радиусе kRaidReachTiles. Никакой боёвки, цели и
+// часть выбираются детерминированно, поэтому демо воспроизводится по тику.
+void NeonDepths::step_raid_damage() {
+  if (!raid_active_ || raiders_.empty() || resident_vitals_.size() != residents_.size()) {
+    return;
+  }
+  // Только конечности: голова/торс/органы не выбираются, чтобы витрина
+  // показывала раны и лечение, а не мгновенную гибель от повреждения органов.
+  const BodyPartId strike_parts[6] = {3, 4, 5, 6, 7, 8};
+  for (std::size_t i = 0; i < raiders_.size(); ++i) {
+    if ((clock_.tick + static_cast<Tick>(i) * 7u) % kRaidStrikeCooldownTicks != 0u) {
+      continue;
+    }
+    const Vec3i& from = raiders_[i].pos;
+    std::size_t target = resident_vitals_.size();
+    int best_distance = kRaidReachTiles + 1;
+    for (std::size_t j = 0; j < residents_.size(); ++j) {
+      if (resident_vitals_[j].dead) {
+        continue;
+      }
+      const Vec3i& pos = residents_[j].pos;
+      int dx = static_cast<int>(pos.x) - static_cast<int>(from.x);
+      int dy = static_cast<int>(pos.y) - static_cast<int>(from.y);
+      dx = dx < 0 ? -dx : dx;
+      dy = dy < 0 ? -dy : dy;
+      const int distance = dx > dy ? dx : dy;
+      if (distance < best_distance) {
+        best_distance = distance;
+        target = j;
+      }
+    }
+    if (target == resident_vitals_.size() || best_distance > kRaidReachTiles) {
+      continue;
+    }
+
+    ResidentVitals& vitals = resident_vitals_[target];
+    DamageEvent event;
+    event.target = kNoEntity;
+    event.part =
+        strike_parts[(static_cast<std::size_t>(clock_.tick / kRaidStrikeCooldownTicks) + i) % 6u];
+    event.type = ((clock_.tick / kRaidStrikeCooldownTicks) + i) % 3u == 0u ? WoundType::Blunt
+                                                                           : WoundType::Cut;
+    event.energy_j = kRaidStrikeEnergyJ;
+    event.penetration = kRaidStrikePenetration;
+    event.from = from;
+    event.tissue_layer = kNoTissueLayer; // слой выводит сама health-система
+    health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+  }
+}
+
+// Смерть фиксируется один раз: тело и медицина считают её от Body+Health, а
+// флага «мёртв» в контрактном Health нет.
+void NeonDepths::update_deaths() {
+  for (std::size_t i = 0; i < resident_vitals_.size(); ++i) {
+    ResidentVitals& vitals = resident_vitals_[i];
+    if (vitals.dead) {
+      continue;
+    }
+    const body::DeathCause body_cause = health_system_.death_cause(vitals.body, vitals.health);
+    const medical::DeathCause medical_cause =
+        medical_system_.death_cause(vitals.body, vitals.health);
+    const bool by_body = body_cause != body::DeathCause::None;
+    if (!by_body && medical_cause == medical::DeathCause::None) {
+      continue;
+    }
+    vitals.dead = true;
+    vitals.death_tick = clock_.tick;
+    ++sc_deaths_;
+    std::string line = "[neon-depths] resident " + std::to_string(i) + " died at tick " +
+                       std::to_string(clock_.tick) + " (";
+    line += by_body ? death_cause_name(body_cause) : medical_death_cause_name(medical_cause);
+    line += ")";
+    godot::UtilityFunctions::print(to_godot_string(line));
+  }
+}
+
+// История-lite поверх свежей глобальной карты 128x128. Карта строится один
+// раз, и уже размеченную (faction/site_flags) карту генератор не перезаписывает
+// — поэтому повторный generate() на том же WorldMap безопасен.
+void NeonDepths::generate_history() {
+  WorldGenConfig world_config;
+  world_config.size = kHistoryMapSize;
+  world_config.seed = seed_;
+  GeneratedWorld generated = WorldGenerator(world_config).generate();
+  history_map_ = std::move(generated.map);
+
+  HistoryConfig history_config;
+  history_config.seed = seed_;
+  history_config.years = kDefaultHistoryYears;
+  history_config.faction_count = kDefaultHistoryFactions;
+  history_ = HistoryGenerator(history_config).generate(history_map_);
+  history_years_ = history_config.years;
+}
+
+// Караваны витрины: 1–2 штуки и один контракт на старте. Дальше торговлю
+// двигает advance_day ровно при смене игровых суток.
+void NeonDepths::setup_trade() {
+  trade_system_ = trade::TradeSystem{};
+  trade_system_.set_seed(seed_);
+  trade_days_ = 0;
+
+  const int mid_y = static_cast<int>(world_.size.y) / 2;
+  const int last_x = std::max<int>(0, static_cast<int>(world_.size.x) - 1);
+  trade::TradeRoute route;
+  route.origin_post = 1;
+  route.destination_post = 2;
+  route.distance = 8;
+  route.days = 1;
+  route.origin = Vec3i{0, static_cast<std::int16_t>(mid_y), 0};
+  route.destination = Vec3i{static_cast<std::int16_t>(last_x), static_cast<std::int16_t>(mid_y), 0};
+  trade_system_.spawn_caravan(trade::CaravanKind::Pack, 1, route, clock_.tick);
+
+  trade::TradeRoute freight = route;
+  freight.origin_post = 2;
+  freight.destination_post = 1;
+  freight.days = 2;
+  freight.origin = route.destination;
+  freight.destination = route.origin;
+  trade_system_.spawn_caravan(trade::CaravanKind::Freight, 2, freight, clock_.tick);
+
+  trade::TradeContract contract;
+  contract.kind = ContractKind::Delivery;
+  contract.faction = 1;
+  contract.deadline = clock_.tick + 5u * static_cast<Tick>(trade::kTradeTicksPerDay);
+  contract.required = 4;
+  contract.reward.def = 1;
+  contract.reward.material = 1;
+  contract.reward.count = 2;
+  trade_system_.add_contract(contract);
+}
+
+// Единая точка сброса полей M11-INT-01. Формат sidecar не менялся: тела,
+// раны и счётчики смертей/лечения в него не входят, поэтому load() (и новый
+// rebuild) строят их заново от загруженного мира и seed.
+void NeonDepths::reset_extra_systems() {
+  sc_deaths_ = 0;
+  sc_treated_ = 0;
+  init_vitals();
+  generate_history();
+  setup_trade();
 }
 
 void NeonDepths::reset_scene_counters() {
@@ -631,6 +1033,10 @@ void NeonDepths::advance_clock() {
         ++clock_.year;
       }
     }
+    // Караваны двигаются ровно раз в игровые сутки (1200 тиков), а не чаще:
+    // advance_day стоит только в ветке смены дня.
+    trade_system_.advance_day(clock_.tick);
+    ++trade_days_;
   }
   if (power_system_) {
     power_system_->tick(1.0f / static_cast<float>(kTickHz));
@@ -647,6 +1053,10 @@ void NeonDepths::advance_clock() {
   if (work_) {
     work_->tick();
     for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
+      // Мёртвого жителя работа больше не двигает.
+      if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+        continue;
+      }
       if (const work::WorkerState* state = work_->worker(worker_ids_[i]); state != nullptr) {
         residents_[i].pos = state->pos;
       }
@@ -670,6 +1080,11 @@ void NeonDepths::advance_clock() {
   }
   step_residents();
   step_raiders();
+  // Рейд бьёт до медицинского прохода: рана успевает быть обработана в том же
+  // тике, а смерти фиксируются после обоих проходов.
+  step_raid_damage();
+  step_health();
+  update_deaths();
 }
 
 void NeonDepths::step_raiders() {
@@ -698,6 +1113,11 @@ void NeonDepths::step_raiders() {
 
 void NeonDepths::step_residents() {
   for (std::size_t i = 1; i < residents_.size(); ++i) {
+    // Мёртвый житель остаётся на месте (смерть не выкидывает его из вектора,
+    // иначе съехали бы индексы воркеров и сейва).
+    if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+      continue;
+    }
     // Каждый житель шагает раз в 8 тиков (0.4 с при 20 Гц); шаг детерминирован
     // от номера тика, чтобы демо воспроизводилось по seed+тику.
     if ((clock_.tick + i) % 8u != 0u) {
@@ -918,6 +1338,55 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_power"] = static_cast<std::int64_t>(sc_power_);
   status["sc_machines"] = static_cast<std::int64_t>(sc_machines_);
   status["sc_belts"] = static_cast<std::int64_t>(sc_belts_);
+
+  // --- M11-INT-01: здоровье, история, торговля -----------------------------
+  const float closed_size = medical_system_.params().closed_wound_size_m;
+  std::int64_t wounded = 0;
+  double blood_sum = 0.0;
+  for (const ResidentVitals& vitals : resident_vitals_) {
+    if (vitals.dead) {
+      continue; // мёртвый в среднее здоровье не входит (0 крови)
+    }
+    blood_sum += static_cast<double>(vitals.health.blood);
+    if (has_open_wound(vitals.health, closed_size)) {
+      ++wounded;
+    }
+  }
+  const double resident_total = residents_.empty() ? 1.0 : static_cast<double>(residents_.size());
+  status["sc_wounded"] = wounded;
+  status["sc_treated"] = sc_treated_;
+  status["sc_deaths"] = sc_deaths_;
+  // Средний остаток крови 0..1 по всем жителям; смерть тянет среднее вниз.
+  status["sc_health_avg"] = blood_sum / resident_total;
+
+  status["history_events"] = static_cast<std::int64_t>(history_.stats.total_events);
+  status["history_years"] = static_cast<std::int64_t>(history_years_);
+  status["history_factions"] = static_cast<std::int64_t>(history_.stats.factions);
+  status["history_settlements"] = static_cast<std::int64_t>(history_.stats.settlements);
+  status["history_wars"] = static_cast<std::int64_t>(history_.stats.wars_started);
+  status["history_plagues"] = static_cast<std::int64_t>(history_.stats.plagues);
+  godot::Array recent_history;
+  const std::size_t recent_limit = 5;
+  const std::size_t recent_first =
+      history_.events.size() > recent_limit ? history_.events.size() - recent_limit : 0;
+  for (std::size_t i = recent_first; i < history_.events.size(); ++i) {
+    const HistoryEvent& event = history_.events[i];
+    std::string line = "y" + std::to_string(event.year) + " ";
+    line += history_event_kind_name(event.kind);
+    if (event.a != 0) {
+      line += " f" + std::to_string(event.a);
+    }
+    if (event.b != 0) {
+      line += " vs f" + std::to_string(event.b);
+    }
+    recent_history.push_back(to_godot_string(line));
+  }
+  status["history_recent"] = recent_history;
+
+  status["trade_caravans"] = static_cast<std::int64_t>(trade_system_.caravan_count());
+  status["trade_contracts"] = static_cast<std::int64_t>(trade_system_.contract_count());
+  status["trade_days"] = static_cast<std::int64_t>(trade_days_);
+
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
       "L lamp C crate = belt | D drill W pump | ? loot ! power X ai | V caravan r raider "
@@ -980,9 +1449,13 @@ bool NeonDepths::load(godot::String path) {
     raiders_.clear();
     reset_scene_counters();
     place_residents();
+    // Формат sidecar не менялся: тела/раны/счётчики в него не входят и после
+    // загрузки сбрасываются явно (история и караваны пересоздаются от seed).
+    reset_extra_systems();
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
+  reset_extra_systems();
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -1182,15 +1655,17 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     }
   }
 
-  // 3) Жители: 0 — игрок '@', остальные 'd'.
+  // 3) Жители: 0 — игрок '@', остальные 'd', погибший — '%'.
   for (std::size_t i = 0; i < self->residents_.size(); ++i) {
     const Vec3i& pos = self->residents_[i].pos;
     if (pos.x != tile.x || pos.y != tile.y || pos.z != tile.z) {
       continue;
     }
-    glyph.glyph = (i == 0) ? '@' : 'd';
-    glyph.fg = (i == 0) ? static_cast<std::uint8_t>(DfColor::LightCyan)
-                        : static_cast<std::uint8_t>(DfColor::Yellow);
+    const bool dead = i < self->resident_vitals_.size() && self->resident_vitals_[i].dead;
+    glyph.glyph = dead ? '%' : ((i == 0) ? '@' : 'd');
+    glyph.fg = dead ? static_cast<std::uint8_t>(DfColor::DarkGray)
+                    : (i == 0 ? static_cast<std::uint8_t>(DfColor::LightCyan)
+                              : static_cast<std::uint8_t>(DfColor::Yellow));
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
     return;

@@ -5,6 +5,7 @@ title: "Витрина: здоровье/медицина, история и к�
 goal: "Подключить medical/body, history и trade к src/main.cpp: жители получают Body/Health, рейд ранит, медицина лечит, история генерируется при старте, караваны тикают по дням; статус отдаёт новые ключи для UI."
 zone:
   - "src/main.cpp"
+  - "CMakeLists.txt"
 contracts:
   - "include/contracts/entities.hpp"
   - "include/contracts/worldgen.hpp"
