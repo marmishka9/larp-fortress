@@ -185,6 +185,8 @@ constexpr std::uint32_t kDemoStateVersionVitals = 2;
 // M11-INT-07: v3 дописывает в конец файла запасы еды/воды и счётчики
 // кормления. v1 и v2 читаются прежними ветками (для них еда/вода — дефолт).
 constexpr std::uint32_t kDemoStateVersionFood = 3;
+// M16-INT-01: v4 дописывает в конец счётчики склада (камень/дерево).
+constexpr std::uint32_t kDemoStateVersionStockpile = 4;
 constexpr std::uint32_t kDemoStateMaxResidents = 4096;
 constexpr std::uint32_t kDemoStateMaxWounds = 4096;
 constexpr std::uint32_t kDemoStateMaxConditions = 4096;
@@ -771,6 +773,7 @@ public:
   int designate_rect(int x0, int y0, int x1, int y1, int z, int kind);
   // M15-INT-01: склад камня/дерева и стройка.
   void setup_stockpile();
+  void stockpile_add(DefId def, std::uint32_t count);
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -852,6 +855,11 @@ private:
   // внутри construction_, указатель на construction — внутри WorkSystem).
   work::Stockpile stockpile_{};
   work::ConstructionSystem construction_{};
+  // M16-INT-01: содержимое склада из sidecar v4 (пока сейв не прочитан — false,
+  // тогда склад пересоздаётся со стартовыми запасами).
+  bool loaded_stock_valid_ = false;
+  std::uint32_t loaded_stock_stone_ = 0;
+  std::uint32_t loaded_stock_wood_ = 0;
   entt::registry worker_registry_;
   std::vector<EntityId> worker_ids_;
   std::vector<Resident> raiders_;
@@ -1287,19 +1295,26 @@ void NeonDepths::setup_stockpile() {
   stockpile_.set_max_stacks(0); // без ограничения на число стеков
   stockpile_.set_pos(Vec3i{static_cast<std::int16_t>(world_.size.x / 2),
                            static_cast<std::int16_t>(world_.size.y / 2), site_surface_z(params_)});
-  ItemStack stone;
-  stone.def = kStoneDefId;
-  stone.count = static_cast<std::uint8_t>(255);
-  (void)stockpile_.add(stone);
-  stone.count = static_cast<std::uint8_t>(kStoneStart - 255u);
-  (void)stockpile_.add(stone);
-  ItemStack wood;
-  wood.def = kWoodDefId;
-  wood.count = static_cast<std::uint8_t>(kWoodStart);
-  (void)stockpile_.add(wood);
+  // ItemStack::count — байт (≤255), поэтому большие запасы кладутся стеками.
+  stockpile_add(kStoneDefId, kStoneStart);
+  stockpile_add(kWoodDefId, kWoodStart);
   construction_.set_store(&stockpile_);
   if (work_) {
     work_->set_construction(&construction_);
+  }
+}
+
+// Кладёт `count` единиц предмета `def` стеками по 255 (add сам разбивает, но
+// явные стеки проще читать в сейве/статусе).
+void NeonDepths::stockpile_add(DefId def, std::uint32_t count) {
+  while (count > 0) {
+    ItemStack stack;
+    stack.def = def;
+    stack.count = static_cast<std::uint8_t>(std::min<std::uint32_t>(count, 255u));
+    if (!stockpile_.add(stack)) {
+      return; // склад с лимитом стеков заполнен — остаток не кладём
+    }
+    count -= stack.count;
   }
 }
 
@@ -1724,17 +1739,33 @@ void NeonDepths::feed_belt_from_mining() {
   if (segment == nullptr) {
     return;
   }
+  const bool belt_ready = belts::segment_slots(*segment) > 0 && !belts::occupied(segment->slots[0]);
+  // Склад без ограничения стеков (setup_stockpile): add всегда принимает стек.
+  const bool stock_ready =
+      stockpile_.max_stacks() == 0 || stockpile_.stack_count() < stockpile_.max_stacks();
   for (std::size_t i = 0; i < mining_system_->machine_count(); ++i) {
     const auto index = static_cast<std::uint32_t>(i);
     const mining::MiningSystem::Machine* machine = mining_system_->machine(index);
     if (machine == nullptr || !mining::is_solid_resource(machine->state.resource)) {
       continue; // насосы дают литры, на ленту идут только твёрдые предметы
     }
-    if (belts::segment_slots(*segment) <= 0 || belts::occupied(segment->slots[0])) {
-      return; // вход занят: пробка, предмет остаётся у машины
+    // M16-INT-01: часть добычи идёт на склад (стройка), часть — на ленту.
+    // Окно подачи — каждые kIndustryFeedTicks (20) тиков, поэтому «тик % 2»
+    // внутри окна всегда чётный; чередуем детерминированно по (окно + машина),
+    // и всегда уходим на склад, если вход ленты занят.
+    const std::uint64_t feed_window = clock_.tick / kIndustryFeedTicks;
+    const bool to_stock = stock_ready && (((feed_window + i) % 2u == 0u) || !belt_ready);
+    if (!to_stock && !belt_ready) {
+      return; // некуда: пробка, предмет остаётся у машины (pending_items)
     }
     ItemStack stack;
     if (!mining_system_->take_item_output(index, stack)) {
+      continue;
+    }
+    if (to_stock) {
+      // При max_stacks == 0 (см. setup_stockpile) add не может отказать: стек
+      // либо вливается в существующий, либо ложится новым.
+      (void)stockpile_.add(stack);
       continue;
     }
     // Входной слот проверен выше, поэтому перенос успешен. Возврат смотрим
@@ -3358,6 +3389,18 @@ bool NeonDepths::load(godot::String path) {
   // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
   // sidecar формат не расширяем — животные пересоздаются после load.
   place_animals();
+  // M16-INT-01: склад из v4 восстанавливаем точно; для v1–v3 — стартовые 300/100.
+  if (loaded_stock_valid_) {
+    stockpile_.clear();
+    stockpile_add(kStoneDefId, loaded_stock_stone_);
+    stockpile_add(kWoodDefId, loaded_stock_wood_);
+    construction_.set_store(&stockpile_);
+    if (work_) {
+      work_->set_construction(&construction_);
+    }
+  } else if (loaded_state_version_ < kDemoStateVersionStockpile) {
+    setup_stockpile();
+  }
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -3375,7 +3418,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionFood;
+  std::uint32_t version = kDemoStateVersionStockpile;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -3473,6 +3516,12 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   put(&sc_water_stock_, sizeof(sc_water_stock_));
   put(&sc_fed_, sizeof(sc_fed_));
   put(&sc_watered_, sizeof(sc_watered_));
+
+  // --- v4: содержимое склада (камень/дерево) ------------------------------
+  std::uint32_t stone = stockpile_.count_of(kStoneDefId);
+  std::uint32_t wood = stockpile_.count_of(kWoodDefId);
+  put(&stone, sizeof(stone));
+  put(&wood, sizeof(wood));
   return out.good();
 }
 
@@ -3492,7 +3541,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   std::uint32_t version = 0;
   get(&version, sizeof(version));
   loaded_state_version_ = 0;
-  if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood) {
+  loaded_stock_valid_ = false;
+  loaded_stock_stone_ = 0;
+  loaded_stock_wood_ = 0;
+  if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
+      version != kDemoStateVersionStockpile) {
     return false;
   }
   loaded_state_version_ = version;
@@ -3659,6 +3712,20 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   get(&sc_watered_, sizeof(sc_watered_));
   sc_food_stock_ = std::clamp<std::int64_t>(sc_food_stock_, 0, kFoodCap);
   sc_water_stock_ = std::clamp<std::int64_t>(sc_water_stock_, 0, kWaterCap);
+
+  // v3 и старше: склада в файле нет — load() выставит стартовые 300/100.
+  if (loaded_state_version_ < kDemoStateVersionStockpile) {
+    loaded_stock_valid_ = false;
+    return in.good() || in.eof();
+  }
+  // --- v4: содержимое склада ----------------------------------------------
+  std::uint32_t stone = 0;
+  std::uint32_t wood = 0;
+  get(&stone, sizeof(stone));
+  get(&wood, sizeof(wood));
+  loaded_stock_stone_ = stone;
+  loaded_stock_wood_ = wood;
+  loaded_stock_valid_ = true;
   return in.good() || in.eof();
 }
 

@@ -596,6 +596,8 @@ func _text_help() -> String:
 	lines.append(RULE)
 	lines.append("ЛКМ / D    копать")
 	lines.append("стрелки    панорама")
+	lines.append("колесо+Ctrl/Shift  размер карты")
+	lines.append("ср/прав. кнопка    панорама")
 	lines.append("Space      пауза")
 	lines.append("+ / -      скорость")
 	lines.append("S / L      сохранить / загрузить")

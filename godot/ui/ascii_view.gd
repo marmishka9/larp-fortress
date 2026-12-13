@@ -17,6 +17,8 @@ extends Control
 ##   D       — копать в центре кадра
 ##   Space   — пауза; + / - — скорость; S / L — save / load
 ##   [ / ]   — срез по z; R — рейд; стрелки — панорама
+##   Ctrl/Shift + колесо — размер шрифта карты (11..22)
+##   средняя/правая кнопка — панорама карты
 ##   F1 / F2 — принять / отказать событие колонии
 ##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (panels.gd), Esc закрывает
 ##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
@@ -36,7 +38,9 @@ class SelectionOverlay extends Control:
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
-const FONT_SIZE := 15
+const FONT_SIZE_DEFAULT := 15
+const FONT_SIZE_MIN := 11
+const FONT_SIZE_MAX := 22
 const MENU_FONT_SIZE := 14
 const LOG_FONT_SIZE := 13
 const STATUS_FONT_SIZE := 13
@@ -88,6 +92,8 @@ const DF_WHITE := "ffffff"
 ## Размер кадра в глифах (пересчитывается по размеру области карты).
 var columns: int = 80
 var rows: int = 25
+## Размер шрифта карты; меняется Ctrl/Shift + колесом мыши.
+var font_size: int = FONT_SIZE_DEFAULT
 ## Срез z, который рисуется. Верхнюю границу зажимает main.gd по world_z.
 var slice_z: int = 20
 ## Оверлей-панели (M8-UI-02); создаются в _ready, если их нет в сцене.
@@ -140,6 +146,11 @@ var _select_start_col: int = 0
 var _select_start_row: int = 0
 var _select_cur_col: int = 0
 var _select_cur_row: int = 0
+
+var _panning: bool = false
+var _pan_button: int = -1
+var _pan_last: Vector2 = Vector2.ZERO
+var _pan_accum: Vector2 = Vector2.ZERO
 
 
 func _ready() -> void:
@@ -208,7 +219,7 @@ func _build_frame() -> void:
 	_frame_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_frame_label.clip_contents = true
 	_frame_label.add_theme_font_override("normal_font", _mono_font)
-	_frame_label.add_theme_font_size_override("normal_font_size", FONT_SIZE)
+	_frame_label.add_theme_font_size_override("normal_font_size", font_size)
 	_frame_label.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	_frame_label.text = ""
 
@@ -480,6 +491,13 @@ func _on_resized() -> void:
 
 func _on_mouse_exited() -> void:
 	_hide_cursor()
+	# Если кнопку отпустили за окном, не оставляем залипшую панораму/драг.
+	if _panning:
+		_panning = false
+		_pan_button = -1
+		_pan_accum = Vector2.ZERO
+	if _selecting:
+		_cancel_selection()
 
 
 ## Явная раскладка: AsciiView занимает весь экран, все полосы получают
@@ -572,8 +590,8 @@ func _recompute_grid() -> void:
 	# (≈9.03). Меряем длинную строку и делим: иначе сетка/курсор уезжают.
 	var advance_sample := "M".repeat(128)
 	_advance = _mono_font.get_string_size(advance_sample, HORIZONTAL_ALIGNMENT_LEFT, -1,
-		FONT_SIZE).x / 128.0
-	_line_height = _mono_font.get_height(FONT_SIZE)
+		font_size).x / 128.0
+	_line_height = _mono_font.get_height(font_size)
 	if _advance <= 0.0 or _line_height <= 0.0:
 		return
 	var area := _frame_panel.size - Vector2(FRAME_CONTENT_MARGIN * 2.0, FRAME_CONTENT_MARGIN * 2.0)
@@ -648,18 +666,99 @@ func _input(event: InputEvent) -> void:
 ## Мышь приходит сюда, потому что все дочерние Control имеют MOUSE_FILTER_IGNORE.
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
-		if _selecting:
+		if _panning:
+			_update_pan(get_local_mouse_position())
+		elif _selecting:
 			_update_selection_from_mouse()
 		_update_cursor()
 		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
-		if mouse.button_index != MOUSE_BUTTON_LEFT:
-			return
-		if mouse.pressed:
-			_begin_left_click()
-		else:
-			_finish_left_click()
+		match mouse.button_index:
+			MOUSE_BUTTON_WHEEL_UP:
+				if mouse.pressed and (mouse.ctrl_pressed or mouse.shift_pressed):
+					_set_map_font_size(font_size + 1)
+				return
+			MOUSE_BUTTON_WHEEL_DOWN:
+				if mouse.pressed and (mouse.ctrl_pressed or mouse.shift_pressed):
+					_set_map_font_size(font_size - 1)
+				return
+			MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
+				if mouse.pressed:
+					_begin_pan(mouse.button_index)
+				else:
+					_end_pan(mouse.button_index)
+				return
+			MOUSE_BUTTON_LEFT:
+				if _panning:
+					return
+				if mouse.pressed:
+					_begin_left_click()
+				else:
+					_finish_left_click()
+				return
+
+
+## Ctrl/Shift + колесо: размер шрифта карты 11..22 с шагом 1. После смены
+## пересчитываем сетку, курсор и рамку выделения, не давая им «уехать».
+func _set_map_font_size(next_size: int) -> void:
+	var clamped := clampi(next_size, FONT_SIZE_MIN, FONT_SIZE_MAX)
+	if clamped == font_size:
+		return
+	font_size = clamped
+	if _frame_label != null:
+		_frame_label.add_theme_font_size_override("normal_font_size", font_size)
+	_recompute_grid()
+	if _selecting:
+		_update_selection_from_mouse()
+	_update_cursor()
+	_update_selection_overlay()
+	if _host != null:
+		_host.request_frame()
+
+
+## --- панорама средней/правой кнопкой ---------------------------------------
+
+func _begin_pan(button: int) -> void:
+	if _sim == null or _host == null:
+		return
+	_panning = true
+	_pan_button = button
+	_pan_last = get_local_mouse_position()
+	_pan_accum = Vector2.ZERO
+	# ЛКМ-драг назначения не должен продолжаться во время панорамы.
+	_cancel_selection()
+
+
+func _end_pan(button: int) -> void:
+	if not _panning or button != _pan_button:
+		return
+	_panning = false
+	_pan_button = -1
+	_pan_accum = Vector2.ZERO
+
+
+## Драг карты: мышь тянет содержимое, камера идёт в обратную сторону.
+## Переводим накопленный пиксельный сдвиг в шаги по тайлам через advance.
+func _update_pan(local: Vector2) -> void:
+	if not _panning or _sim == null:
+		return
+	if _advance <= 0.0 or _line_height <= 0.0:
+		_pan_last = local
+		return
+	_pan_accum += local - _pan_last
+	_pan_last = local
+	var step_x := int(_pan_accum.x / _advance)
+	var step_y := int(_pan_accum.y / _line_height)
+	if step_x == 0 and step_y == 0:
+		return
+	_pan_accum -= Vector2(float(step_x) * _advance, float(step_y) * _line_height)
+	_sim.move_camera(-step_x, -step_y)
+	var fresh: Variant = _sim.get_status()
+	if fresh is Dictionary:
+		_status = fresh
+	if _host != null:
+		_host.request_frame()
 
 
 func _dig() -> void:
@@ -700,7 +799,7 @@ func _dig_at_cursor() -> void:
 ## --- назначения мышью ------------------------------------------------------
 
 func _begin_left_click() -> void:
-	if _sim == null or _host == null:
+	if _sim == null or _host == null or _panning:
 		return
 	_update_cursor()
 	if not _hover_valid:
