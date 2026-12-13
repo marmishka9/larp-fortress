@@ -1,0 +1,21 @@
+id: M14-UI-01
+owner: coder
+milestone: M14
+title: "UI: режимы назначений и выделение прямоугольником"
+goal: "Клавиши 1/2/3/4/0 включают dig/chop/build/remove/отмену; ЛКМ-драг рисует прямоугольник и вызывает designate_rect; экран показывает режим и количество."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M14-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "1/2/3/4/0 переключают режим, Esc сбрасывает"
+  - "драг мышью показывает рамку выделения и вызывает designate_rect"
+  - "статус/меню показывают режим и sc_designations"
+  - "клик без драга работает как одиночное назначение"
+  - "headless без SCRIPT ERROR, панели не ломаются"
+report: "AGENTS.md §10"

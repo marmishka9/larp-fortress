@@ -1,0 +1,23 @@
+id: M14-INT-01
+owner: integrator
+milestone: M14
+title: "Назначения: копать/рубить/строить/сносить прямоугольником"
+goal: "Дать игроку DF-назначения: designate_rect(x0,y0,x1,y1,z,kind) для dig/chop/build/remove через WorkSystem, лимиты и статус количества."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M11-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "designate_rect с kind dig/chop/build/remove создаёт работы только на валидных тайлах"
+  - "прямоугольник клиппится по миру, пустой/перевёрнутый диапазон безопасен"
+  - "get_status отдаёт sc_designations/sc_jobs"
+  - "после тиков работы выполняются, тайлы меняются"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
