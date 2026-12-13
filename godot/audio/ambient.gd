@@ -69,6 +69,15 @@ func _ready() -> void:
 	_active = _playback != null
 
 
+func _exit_tree() -> void:
+	_active = false
+	_playback = null
+	_voices.clear()
+	if _player != null:
+		_player.stop()
+		_player.stream = null
+
+
 func _audio_available() -> bool:
 	if DisplayServer.get_name() == "headless":
 		return false
