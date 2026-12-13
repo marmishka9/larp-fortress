@@ -113,5 +113,17 @@
   "recipe.make_berry_concentrate": "Boil down berries",
   "recipe.make_berry_concentrate.desc": "Berries and water simmer until a thick sour mass is left.",
   "recipe.make_field_ration": "Press trail ration",
-  "recipe.make_field_ration.desc": "Meat, grain and berries are pressed into a brick and dried."
+  "recipe.make_field_ration.desc": "Meat, grain and berries are pressed into a brick and dried.",
+  "item.antipyretic": "Antipyretic",
+  "item.antipyretic.desc": "Herbal powder in paper cachets. Breaks a fever from a festering wound but does not heal the wound: without antibiotics the fever returns.",
+  "item.antirad": "Antirad",
+  "item.antirad.desc": "Charcoal with a herbal extract in large tablets. Binds what already sits in the gut and helps clear a dose; it does not undo radiation already taken.",
+  "item.oxygen_mask": "Oxygen mask",
+  "item.oxygen_mask.desc": "A plastic cup with a rubber seal and a one-way valve. Keeps breathing going in smoke and buys time to reach fresh air.",
+  "recipe.make_antipyretic": "Brew antipyretic",
+  "recipe.make_antipyretic.desc": "Herbs are boiled down and dried into a powder. No acid needed, so it comes before the chemical line.",
+  "recipe.make_antirad": "Assemble antirad",
+  "recipe.make_antirad.desc": "Charcoal, herbal extract and an acid solvent pressed into tablets. Requires proper chemical glassware.",
+  "recipe.make_oxygen_mask": "Assemble oxygen mask",
+  "recipe.make_oxygen_mask.desc": "Cloth for straps, plastic for the cup and valve, rubber for the seal. Built at a bench with no heat."
 }

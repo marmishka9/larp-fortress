@@ -95,6 +95,7 @@
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
 #include "sim/mood/mood.hpp"
+#include "sim/needs/need_effects.hpp"
 #include "sim/needs/needs.hpp"
 #include "sim/work/work_system.hpp"
 #include "worldgen/global/world_generator.hpp"
@@ -207,6 +208,17 @@ struct Animal {
   bool alive = true;
   Tick cooldown = 0;
 };
+
+// M11-INT-06: рост колонии и последствия потребностей.
+//   * kPopulationCap — жёсткая граница населения (1000), волна не превышает её;
+//   * kMigrantWaveTicks = 600 (30 с при 20 Гц) — витрина ускоряет рост в два
+//     раза относительно игровых суток: 5–10 мигрантов за волну это 10–20 в
+//     сутки, до cap 1000 колония дорастает за ~1.5–3 игровых суток;
+//   * colony-строка в лог печатается на каждой волне (не каждый тик).
+constexpr std::size_t kPopulationCap = 1000;
+constexpr Tick kMigrantWaveTicks = 600;
+constexpr std::size_t kMigrantWaveMin = 5;
+constexpr std::size_t kMigrantWaveMax = 10;
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -573,6 +585,9 @@ private:
   void place_animals();
   void step_animals();
   void animal_bite(Animal& animal, std::size_t resident);
+  // M11-INT-06: приток мигрантов и последствия потребностей.
+  void step_migration();
+  bool spawn_tile_free(Vec3i pos) const;
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -641,6 +656,10 @@ private:
   // --- M11-INT-05: дикая фауна --------------------------------------------
   std::vector<Animal> animals_;        // 4 оленя, 2 кабана, 3 волка
   std::int64_t sc_animal_attacks_ = 0; // успешные укусы за сессию
+
+  // --- M11-INT-06: население и потребности ---------------------------------
+  std::vector<NeedEffects> resident_effects_; // параллелен residents_
+  std::int64_t sc_migrants_ = 0;              // всего прибыло мигрантов
 };
 
 void NeonDepths::_bind_methods() {
@@ -873,11 +892,15 @@ void NeonDepths::setup_work() {
   worker_registry_.clear();
   worker_ids_.clear();
   work_ = std::make_unique<work::WorkSystem>(world_, *job_board_);
+  worker_ids_.reserve(residents_.size());
   for (const Resident& resident : residents_) {
     const EntityId worker = worker_registry_.create();
-    if (work_->add_worker(worker, resident.pos)) {
-      worker_ids_.push_back(worker);
-    }
+    // id кладём всегда, даже если add_worker вернул false: worker_ids_[i]
+    // обязан соответствовать residents_[i], иначе синхронизация позиций после
+    // притока мигрантов (M11-INT-06) сдвинется на чужого жителя. worker()
+    // для непринятого id вернёт nullptr — цикл синхронизации это переживёт.
+    (void)work_->add_worker(worker, resident.pos);
+    worker_ids_.push_back(worker);
   }
 
   // Витрина работ: вырезаем небольшой карман на поверхности и штольню вниз.
@@ -934,6 +957,8 @@ void NeonDepths::init_vitals() {
     vitals.dead = false;
     vitals.death_tick = 0;
   }
+  // Эффекты потребностей (M11-INT-06) стартуют нейтральными: сытые жители.
+  resident_effects_.assign(residents_.size(), NeedEffects{});
 }
 
 // Проход тела и медицины по всем живым жителям. body::HealthSystem —
@@ -945,6 +970,14 @@ void NeonDepths::step_health() {
     ResidentVitals& vitals = resident_vitals_[i];
     if (vitals.dead) {
       continue;
+    }
+    // M11-INT-06: голод/жажда/недосып. evaluate_need_effects — чистая функция,
+    // apply_need_effects списывает кровь/сознание только в критической полосе
+    // 0..10. Флаги кешируются для статуса и остановки работ истощённых.
+    if (i < resident_effects_.size() && i < residents_.size()) {
+      const NeedEffects effects = evaluate_need_effects(residents_[i].needs, residents_[i].mood);
+      resident_effects_[i] = effects;
+      apply_need_effects(vitals.health, effects, dt);
     }
     health_system_.tick(vitals.body, vitals.health, dt);
     medical_system_.tick(vitals.body, vitals.health, dt);
@@ -1100,6 +1133,7 @@ void NeonDepths::setup_trade() {
 void NeonDepths::reset_extra_systems() {
   sc_deaths_ = 0;
   sc_treated_ = 0;
+  sc_migrants_ = 0;
   sc_stock_ore_ = 0;
   sc_stock_bars_ = 0;
   sc_bars_smelted_ = 0;
@@ -1506,6 +1540,8 @@ void NeonDepths::advance_clock() {
     sink_belt_output();
   }
   smelt_step();
+  // M11-INT-06: волна мигрантов раз в kMigrantWaveTicks тиков (и colony-лог).
+  step_migration();
   if (clock_.tick % kProductionLogTicks == 0u && clock_.tick != 0u) {
     std::string production = "[neon-depths] production: ore=";
     production += std::to_string(sc_stock_ore_);
@@ -1517,8 +1553,16 @@ void NeonDepths::advance_clock() {
   if (work_) {
     work_->tick();
     for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
+      if (worker_ids_[i] == kNoEntity) {
+        continue;
+      }
       // Мёртвого жителя работа больше не двигает.
       if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+        continue;
+      }
+      // Истощённый житель не работает (M11-INT-06): позиция от WorkSystem не
+      // применяется, он стоит на месте.
+      if (i < resident_effects_.size() && resident_effects_[i].exhausted) {
         continue;
       }
       if (const work::WorkerState* state = work_->worker(worker_ids_[i]); state != nullptr) {
@@ -1830,11 +1874,149 @@ void NeonDepths::step_animals() {
   }
 }
 
+// --- M11-INT-06: рост колонии ---------------------------------------------
+
+// Свободен ли тайл для нового жителя: проходимость (пол/пустота, без воды) и
+// отсутствие живого зверя на клетке.
+bool NeonDepths::spawn_tile_free(Vec3i pos) const {
+  if (!animal_tile_walkable(world_, pos)) {
+    return false;
+  }
+  for (const Animal& animal : animals_) {
+    if (animal.alive && animal.pos.x == pos.x && animal.pos.y == pos.y && animal.pos.z == pos.z) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Волна мигрантов раз в kMigrantWaveTicks тиков. Житель приходит с полными
+// нуждами, своим Body/Health и записью в WorkSystem; worker_ids_ растёт вместе
+// с residents_, поэтому индексы воркеров не сдвигаются. Позиция — детерминированно
+// от seed/тика на свободном тайле вокруг центра, не поверх волков и стен.
+void NeonDepths::step_migration() {
+  if (!demo_started_ || clock_.tick == 0 || clock_.tick % kMigrantWaveTicks != 0u) {
+    return;
+  }
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+
+  if (residents_.size() < kPopulationCap) {
+    const std::uint64_t wave_noise = animal_noise(seed_, clock_.tick / kMigrantWaveTicks + 9000u);
+    std::size_t wave = kMigrantWaveMin + static_cast<std::size_t>(
+                                             wave_noise % (kMigrantWaveMax - kMigrantWaveMin + 1u));
+    wave = std::min(wave, kPopulationCap - residents_.size());
+    for (std::size_t m = 0; m < wave; ++m) {
+      const std::uint64_t noise = animal_noise(seed_, 700000u + clock_.tick + m * 131u);
+      Vec3i tile{};
+      bool found = false;
+      for (int attempt = 0; attempt < 64 && !found; ++attempt) {
+        const std::uint64_t pick = noise + static_cast<std::uint64_t>(attempt) * 7919u;
+        const int side = static_cast<int>(pick % 4u);
+        const int radius = 6 + static_cast<int>((pick >> 8u) % 18u); // 6..23 тайла
+        int x = cx;
+        int y = cy;
+        if (side == 0) {
+          x = cx + radius;
+        } else if (side == 1) {
+          x = cx - radius;
+        } else if (side == 2) {
+          y = cy + radius;
+        } else {
+          y = cy - radius;
+        }
+        const Vec3i candidate{
+            static_cast<std::int16_t>(std::clamp(x, 0, static_cast<int>(world_.size.x) - 1)),
+            static_cast<std::int16_t>(std::clamp(y, 0, static_cast<int>(world_.size.y) - 1)),
+            static_cast<std::int16_t>(surface)};
+        if (spawn_tile_free(candidate)) {
+          tile = candidate;
+          found = true;
+        }
+      }
+      if (!found) {
+        // Запасной путь: кольца вокруг центра, детерминированно.
+        for (int ring = 1; ring <= 48 && !found; ++ring) {
+          for (int dy = -ring; dy <= ring && !found; ++dy) {
+            for (int dx = -ring; dx <= ring && !found; ++dx) {
+              if (dx * dx + dy * dy > ring * ring) {
+                continue;
+              }
+              const Vec3i candidate{static_cast<std::int16_t>(std::clamp(
+                                        cx + dx, 0, static_cast<int>(world_.size.x) - 1)),
+                                    static_cast<std::int16_t>(std::clamp(
+                                        cy + dy, 0, static_cast<int>(world_.size.y) - 1)),
+                                    static_cast<std::int16_t>(surface)};
+              if (spawn_tile_free(candidate)) {
+                tile = candidate;
+                found = true;
+              }
+            }
+          }
+        }
+      }
+      if (!found) {
+        break; // ставить некуда — волна заканчивается раньше
+      }
+
+      Resident resident;
+      resident.pos = tile;
+      resident.needs = full_needs();
+      residents_.push_back(resident);
+
+      ResidentVitals vitals;
+      vitals.body = body::build_body(showcase_body_plan());
+      resident_vitals_.push_back(std::move(vitals));
+      resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
+
+      if (work_) {
+        const EntityId worker = worker_registry_.create();
+        (void)work_->add_worker(worker, tile);
+        worker_ids_.push_back(worker);
+      } else {
+        // Инвариант «worker_ids_[i] ↔ residents_[i]» держим даже без WorkSystem.
+        worker_ids_.push_back(kNoEntity);
+      }
+      ++sc_migrants_;
+    }
+  }
+
+  // colony-строка в лог — раз в волну мигрантов (а не каждый тик).
+  {
+    std::int64_t starving = 0;
+    std::int64_t dehydrated = 0;
+    std::int64_t exhausted = 0;
+    for (const NeedEffects& effects : resident_effects_) {
+      if (effects.starving) {
+        ++starving;
+      }
+      if (effects.dehydrated) {
+        ++dehydrated;
+      }
+      if (effects.exhausted) {
+        ++exhausted;
+      }
+    }
+    std::string colony = "[neon-depths] colony: pop=";
+    colony += std::to_string(residents_.size());
+    colony += " migrants=" + std::to_string(sc_migrants_);
+    colony += " starving=" + std::to_string(starving);
+    colony += " dehydrated=" + std::to_string(dehydrated);
+    colony += " exhausted=" + std::to_string(exhausted);
+    godot::UtilityFunctions::print(to_godot_string(colony));
+  }
+}
+
 void NeonDepths::step_residents() {
   for (std::size_t i = 1; i < residents_.size(); ++i) {
     // Мёртвый житель остаётся на месте (смерть не выкидывает его из вектора,
     // иначе съехали бы индексы воркеров и сейва).
     if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+      continue;
+    }
+    // Истощённый (недосып в сильной полосе) не двигается (M11-INT-06).
+    if (i < resident_effects_.size() && resident_effects_[i].exhausted) {
       continue;
     }
     // Каждый житель шагает раз в 8 тиков (0.4 с при 20 Гц); шаг детерминирован
@@ -2129,6 +2311,28 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_wolves"] = living_wolves;
   status["sc_animal_attacks"] = sc_animal_attacks_;
 
+  // --- M11-INT-06: население и последствия потребностей -------------------
+  std::int64_t starving = 0;
+  std::int64_t dehydrated = 0;
+  std::int64_t exhausted = 0;
+  for (const NeedEffects& effects : resident_effects_) {
+    if (effects.starving) {
+      ++starving;
+    }
+    if (effects.dehydrated) {
+      ++dehydrated;
+    }
+    if (effects.exhausted) {
+      ++exhausted;
+    }
+  }
+  status["sc_population"] = static_cast<std::int64_t>(residents_.size());
+  status["sc_population_cap"] = static_cast<std::int64_t>(kPopulationCap);
+  status["sc_migrants"] = sc_migrants_;
+  status["sc_starving"] = starving;
+  status["sc_dehydrated"] = dehydrated;
+  status["sc_exhausted"] = exhausted;
+
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
       "L lamp C crate = belt & smelt sink | D drill W pump | a deer b boar w wolf | "
@@ -2210,6 +2414,13 @@ bool NeonDepths::load(godot::String path) {
     generate_history();
     setup_trade();
     trade_days_ = loaded_trade_days_;
+    // M11-INT-06: эффекты потребностей и счётчик мигрантов в v2 не входят —
+    // сбрасываем их по числу загруженных жителей (эффекты пересчитает первый
+    // тик, мигранты считаются как «население сверх стартовых 20»).
+    resident_effects_.assign(residents_.size(), NeedEffects{});
+    sc_migrants_ = residents_.size() > kResidentCount
+                       ? static_cast<std::int64_t>(residents_.size() - kResidentCount)
+                       : 0;
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();

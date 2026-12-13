@@ -4,7 +4,7 @@
 // через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt).
 //
 // Покрытие:
-//   * реальный data/**: 282 дефа, 0 unresolved; warnings/orphans пусты;
+//   * реальный data/**: 288 дефов, 0 unresolved; warnings/orphans пусты;
 //   * висячая ссылка -> error с файлом и полем (через loader warnings);
 //   * недостижимый предмет -> warning/orphan; item с тегом tag:raw/tag:debug
 //     не считается сиротой;
@@ -111,7 +111,7 @@ TEST_CASE("data_validate: shipped data/** has 273 defs and no unresolved referen
 
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked == 282u);
+  CHECK(report.defs_checked == 288u);
   CHECK(report.orphans.empty());
 }
 

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:antirad",
+  "name_key": "item.antirad",
+  "desc_key": "item.antirad.desc",
+  "category": "medicine",
+  "mass_kg": 0.05,
+  "volume_l": 0.05,
+  "stack_max": 20,
+  "tags": ["tag:medicine", "tag:drug", "tag:antirad"]
+}

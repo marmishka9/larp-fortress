@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:oxygen_mask",
+  "name_key": "item.oxygen_mask",
+  "desc_key": "item.oxygen_mask.desc",
+  "category": "medicine",
+  "mass_kg": 0.35,
+  "volume_l": 0.6,
+  "stack_max": 5,
+  "tags": ["tag:medicine", "tag:equipment", "tag:oxygen"]
+}

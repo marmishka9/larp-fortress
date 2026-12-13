@@ -141,6 +141,9 @@ WIP: один агент — одна задача. Батч — не больш
 | M5-NEEDS-02 | Эффекты потребностей | done | m11-wave-6 | `src/sim/needs/**` |
 | M6-BELT-02 | Сортировка и маршруты лент | done | m11-wave-6 | `src/industry/belts/**` |
 | M11-CONTENT-03 | Новая фауна и еда | done | m11-wave-6 | `data/creatures/**`, `data/items/**`, `data/recipes/**` |
+| M11-INT-06 | Рост колонии и последствия потребностей | done | m11-wave-7 | `src/main.cpp` |
+| M11-UI-06 | UI: панель колонии G | done | m11-wave-7 | `godot/ui/**` |
+| M11-CONTENT-04 | Медицина: жаропонижающее/антирад/маска | done | m11-wave-7 | `data/items/**`, `data/recipes/**` |
 | M11-INT-04 | Витрина: плавильня, sidecar v2 | done | m11-wave-5 | `src/main.cpp` |
 | M11-UI-05 | UI: панель производства F | done | m11-wave-5 | `godot/ui/**` |
 | M8-LEGENDS-01 | Легенды-lite | done | m11-wave-5 | `src/worldgen/legends/**` |

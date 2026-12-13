@@ -1,12 +1,12 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
-## здоровье (V), хроника (C), производство (F), справка (?/H),
-## M8-UI-02 / M11-UI-03 / M11-UI-05.
+## здоровье (V), хроника (C), производство (F), колония (G), справка (?/H),
+## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/H/?) и Esc. WASD,
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/H/?) и Esc. WASD,
 ## стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше. Overlay
 ## имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
@@ -24,7 +24,7 @@ const POWER_KEYS := [
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
-## "chronicle", "production" или "help".
+## "chronicle", "production", "colony" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -88,6 +88,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_F:
 		toggle("production")
+		return true
+	if code == KEY_G:
+		toggle("colony")
 		return true
 	return false
 
@@ -176,6 +179,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_chronicle(data)
 	elif active == "production":
 		text = _text_production(data)
+	elif active == "colony":
+		text = _text_colony(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -321,6 +326,28 @@ func _text_production(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+func _text_colony(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("КОЛОНИЯ [G] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("население")
+	lines.append("  всего      %s" % _num_text(status, "sc_population", 0))
+	lines.append("  лимит      %s" % _num_text(status, "sc_population_cap", 0))
+	lines.append("  мигранты   %s" % _num_text(status, "sc_migrants", 0))
+	lines.append("")
+	lines.append("состояние")
+	lines.append("  голодают   %s" % _num_text(status, "sc_starving", 0))
+	lines.append("  обезвожены %s" % _num_text(status, "sc_dehydrated", 0))
+	lines.append("  истощены   %s" % _num_text(status, "sc_exhausted", 0))
+	lines.append("")
+	lines.append("здоровье")
+	lines.append("  раненых    %s" % _num_text(status, "sc_wounded", 0))
+	lines.append("  леченых    %s" % _num_text(status, "sc_treated", 0))
+	lines.append("  погибших   %s" % _num_text(status, "sc_deaths", 0))
+	lines.append("  среднее    %s" % _ratio_text(status, "sc_health_avg"))
+	return "\n".join(lines)
+
+
 func _text_help() -> String:
 	var lines := PackedStringArray()
 	lines.append("СПРАВКА [H / ?] · Esc закрыть")
@@ -339,6 +366,7 @@ func _text_help() -> String:
 	lines.append("V          здоровье")
 	lines.append("C          хроника")
 	lines.append("F          производство")
+	lines.append("G          колония")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_oxygen_mask",
+  "name_key": "recipe.make_oxygen_mask",
+  "desc_key": "recipe.make_oxygen_mask.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:cloth", "count": 2 },
+    { "kind": "item", "def": "item:plastic", "count": 2 },
+    { "kind": "material", "def": "material:rubber", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:oxygen_mask", "count": 1 }
+  ],
+  "work_seconds": 90,
+  "power_w": 100,
+  "skill": "skill:medicine",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:medicine"]
+}

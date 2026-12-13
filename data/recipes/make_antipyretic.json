@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_antipyretic",
+  "name_key": "recipe.make_antipyretic",
+  "desc_key": "recipe.make_antipyretic.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:herb", "count": 4 },
+    { "kind": "fluid", "def": "fluid:water", "count": 4 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:antipyretic", "count": 2 }
+  ],
+  "heat_required_k": 360,
+  "work_seconds": 300,
+  "power_w": 250,
+  "skill": "skill:medicine",
+  "skill_level": 2,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:medicine"]
+}

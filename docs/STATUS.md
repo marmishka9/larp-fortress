@@ -1,4 +1,4 @@
-# Статус проекта — 2026-12-13, 17:10
+# Статус проекта — 2026-12-13, 19:45
 
 ## Коротко
 
@@ -33,12 +33,20 @@
   **M6-BELT-02** — маршруты `Route` с `filter_item`/`tag_mask`/приоритетами,
   20 кейсов; **M11-CONTENT-03** — `elk`/`lynx`/`farm_dog`, 3 пищевых предмета,
   3 рецепта, контент — **282 дефа**, схемы 19/282.
+- **m11-wave-7**: колония растёт — волны 5–10 мигрантов раз в 600 тиков до
+  cap 1000, каждый получает Body/Health/WorkSystem; **NeedEffects подключены**:
+  `starving/dehydrated/exhausted`, урон blood/consciousness в критической
+  полосе, истощённые не двигаются; **M11-UI-06** — панель `G` «Колония»
+  (8 панелей smoke OK); **M11-CONTENT-04** — `antipyretic`/`antirad`/
+  `oxygen_mask` + 3 рецепта, контент — **288 дефов**, схемы 19/288.
 - Проверки M11: **CTest 61/61** Debug+ASan, Godot headless без ERROR, smoke
-  **7 панелей**; рейд-проб 3000 тиков → 2 раненых, 16 перевязок, 1 смерть;
+  **8 панелей**; рейд-проб 3000 тиков → 2 раненых, 16 перевязок, 1 смерть;
   промышленный проб 900 тиков → mined=180, litres=225, working=3; проб
   плавки 900 тиков → ore=37, bars=37, smelted=37, belt=16, waste=0; проб
   фауны 1500 тиков → attacks=45, wounded=5, deaths=0, с рейдом за 3000 тиков
-  → attacks=90, deaths=1.
+  → attacks=90, deaths=1; проб колонии 5000 тиков → pop=47, migrants=27,
+  12000 тиков → pop=179, migrants=159, starving=123, dehydrated=152,
+  deaths=103 (save/load v2 сохраняет население и здоровье).
 
 ## Запуск
 
@@ -63,21 +71,22 @@ ctest --test-dir build/check --output-on-failure
 | Слой | Модули/тесты | Факты |
 |---|---|---|
 | Ядро | ECS, TaskPool+TaskGraph, Clock, RNG, EventBus, Profiler | 1000 сущностей × 1000 тиков, golden детерминизм, p95 в бюджете |
-| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 282 дефа (было 245), 19 схем, загрузка 9.17 мс, 0 unresolved; validate-schemas 19/282; ru/en локализация; data_loader перф — best-of-3 |
+| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 288 дефов (было 245), 19 схем, загрузка 9.17 мс, 0 unresolved; validate-schemas 19/288; ru/en локализация; data_loader перф — best-of-3 |
 | Мир | TileGrid 16³, site gen, global map, ASCII renderer, save | 256³ оценка ~192 МиБ; 20k глифов 2.05 мс; round-trip 1M тайлов |
 | Работы | Designations, construction, hauling, JobBoard | dig/build/remove, переноска на станки, p95 <1 мс |
-| Жители | Body/Health, Needs/Mood, NeedEffects, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер; NeedEffects (work_speed 0.2..1.0, mood_delta, blood/consciousness при 0..10, `satisfy_need`) — 22 теста, 1000 жителей p95 0.067 мс |
+| Жители | Body/Health, Needs/Mood, NeedEffects, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер; NeedEffects (work_speed 0.2..1.0, mood_delta, blood/consciousness при 0..10, `satisfy_need`) — 22 теста, 1000 жителей p95 0.067 мс; в витрине подключены: `starving/dehydrated/exhausted`, урон blood/consciousness, истощённые не двигаются |
 | Промышленность | Belts, Power, Fluids, Logic, Mining, Machines | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс; маршруты `Route` (filter_item/tag_mask/priority, split/merge) — 20 кейсов, 20k+150 маршрутов p95 0.28–0.32 мс. В showcase: генератор 5 кВт + батарея 2 МДж/2 кВт, 3 потребителя 600/400/200 Вт (`power_gen=5000, demand=1200, served=1200, battery=50%`), 2 буровые + насос на руде/воде (900 тиков: mined=180, litres=225, working=3), лента 16 тайлов с приёмником-плавильней в конце (900 тиков: ore=37, bars=37, smelted=37, belt=16, waste=0; 1 слиток/20 тиков, production-лог) |
 | Бой | Ballistics, Damage/Armor, Squads, Threat, Hostile AI | 11+13+9+?+5 тестов; 200 снарядов 0.98 мс; 100 отрядов/объектов в бюджете |
 | Медицина | `src/entities/medical` | триаж, бинт/давление/жгут, антисептик, операции, заживление, причины смерти; 9 кейсов, p95 0.327 мс; по умолчанию кровь НЕ списывает (владелец — `body::HealthSystem`). В showcase: у 20 жителей своё Body/Health, рейд `R` ранит, медик бинтует раз в 10 с, считаются `sc_wounded/sc_treated/sc_deaths/sc_health_avg` |
 | Фауна | `src/main.cpp` (M11-INT-05) | 9 животных (4 оленя, 2 кабана, 3 волка), шаг 4 тика, детерминированно от seed; волки идут к ближайшему жителю (12 тайлов) и кусают через Body/Health (`WoundType::Bite`, 25 Дж, cooldown 100 тиков); проба 1500 тиков → attacks=45, wounded=5, deaths=0, с рейдом 3000 тиков → attacks=90, deaths=1; глифы `a`/`b`/`w`, ключи `sc_animals/sc_wolves/sc_animal_attacks` |
+| Колония | `src/main.cpp` (M11-INT-06) | мигранты 5–10 раз в 600 тиков до cap 1000, каждый с Body/Health/WorkSystem (`sc_population/sc_population_cap/sc_migrants`); NeedEffects: `sc_starving/sc_dehydrated/sc_exhausted`, blood/consciousness в критической полосе; проба 5000 тиков → pop=47, migrants=27, 12000 тиков → pop=179, migrants=159, starving=123, dehydrated=152, deaths=103; colony-лог на каждой волне; save/load v2 сохраняет население и здоровье |
 | Экономика | Market, Trade/Caravans, Factions | 49 товаров; 100 караванов 0.0019 мс/день; 20 фракций 0.015 мс/день |
 | Торговля | `src/economy/trade` | полный цикл каравана, маршрут/опоздание, delivery только с товаром, ограбление проваливает Delivery/Escort; p95 0.0188 мс/день (1000 караванов). В showcase: 2 каравана + 1 контракт, `advance_day` ровно при смене суток (1200 тиков), ключи `trade_caravans/contracts/days` |
 | Среда | Fire, Gas, Pressure, Radiation, Ruins | 10k огня/газа/радиации и 40k жидкостей в Debug-бюджетах; руины с лутом/узлами |
 | История-lite | `src/worldgen/history` | 30 лет: поселения/фракции/войны/эпидемии/миграции, `HistoryEvent`; переиспользует существующие faction-id и не перезаписывает уже размеченную карту. В showcase: карта 256×256, seed 20261213 → 14 событий, 7 фракций, 6 поселений; ключи `history_events/years/factions/settlements/wars/plagues` и `history_recent` |
 | Легенды | `src/worldgen/legends` | герои/артефакты/осады из `HistoryResult`, 7 тестов, 10k событий < 20 мс; в UI/главный цикл не подключены |
 | ML | `src/ml/classify` | классификатор намерений, LRU, resync после `cancel_stale`, один запрос в полёте, уважает `MlConfig.cache`, детерминированный RU/EN fallback; в главный цикл не подключён |
-| UI | Godot ASCII demo | `src/main.cpp` + `godot/ui/ascii_view.gd`, headless tick 20→40→60; 7 панелей `godot/ui/panels.gd` (U/K/E/F/V/C/?/H, Esc) читают только `get_status`, чистый оверлей; `V` — здоровье, `C` — хроника, `F` — производство (энергия/добыча/лента/плавка) |
+| UI | Godot ASCII demo | `src/main.cpp` + `godot/ui/ascii_view.gd`, headless tick 20→40→60; 8 панелей `godot/ui/panels.gd` (U/K/E/F/G/V/C/?/H, Esc) читают только `get_status`, чистый оверлей; `V` — здоровье, `C` — хроника, `F` — производство, `G` — колония (население, мигранты, голод/жажда/усталость) |
 
 ## Известные ограничения
 
@@ -88,7 +97,7 @@ ctest --test-dir build/check --output-on-failure
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` уже вынесены в субмодули,
    но `BeltSegment::update` остался no-op; подсистемы используют свои функции.
 5. **Save-формат**: WorldSerializer v1 + sidecar **v2** (часы, жители-позиции, props, счётчики витрины, Body/Health с ранами/условиями/целостностью тканей, `sc_*` M11, `trade_days`); v1 читается и мигрирует. power/mining/belts после load пересоздаются пустыми, история и караваны — детерминированным пересозданием от seed, а не точным состоянием.
-6. **UI**: demo-экран + 7 панелей `godot/ui/panels.gd` (U/K/E/F/V/C/?/H, Esc);
+6. **UI**: demo-экран + 8 панелей `godot/ui/panels.gd` (U/K/E/F/G/V/C/?/H, Esc);
    панели читают demo `get_status`, а не `ui_bridge::query`/`SimApi`, и это
    оверлей без правок состояния.
 7. **История-lite** вызывается в витрине (`src/main.cpp`: карта 256×256,
@@ -107,9 +116,8 @@ ctest --test-dir build/check --output-on-failure
 12. **Дублирование типов**: `DeathCause` определён и в `body`, и в `medical`;
     контрактных типов `HistoryResult`/`Intent` нет — до задачи архитектора.
     `medical::DeathCause` использовать только внутри зоны медицины.
-13. **Не в showcase**: ML-классификатор не подключён к вводу игрока,
-    NeedEffects — к работе/нуждам (medical/history/trade/фауна уже в главном
-    цикле).
+13. **Не в showcase**: ML-классификатор не подключён к вводу игрока
+    (medical/history/trade/фауна/колония уже в главном цикле).
 14. **UI-панели** (включая `V` здоровье и `C` хроника) используют demo
     `get_status`, а не `ui_bridge::query`/`SimApi`.
 15. **Trade `events_`** не ограничен по размеру — вызывающий должен
@@ -133,10 +141,18 @@ ctest --test-dir build/check --output-on-failure
     `elk`/`lynx`/`farm_dog` из M11-CONTENT-03 в витрину не заспавнены.
     Животные не входят в sidecar: после `load()` пересоздаются от seed,
     `sc_animal_attacks` сбрасывается.
-22. **NeedEffects (M5-NEEDS-02)** — library-only: `work_speed`/`mood_delta`/
-    blood-loss не подключены к `src/main.cpp`/WorkSystem; нужен контракт
-    (`NeedEffects` в contracts/sim.hpp) или отдельная интеграционная задача.
-23. **ASan-perf**: `medical_perf` переведён на CPU-время/best-of-3 и бюджет
+22. **Нет кормления/питья**: `satisfy_need` в витрине не вызывается, поэтому
+    голод и жажда доводят колонию до смерти (проба 12000 тиков → 103 смерти).
+    Нужна задача «eat/drink» (склад еды/воды + вызов satisfy_need).
+23. **`sc_migrants` после load** = `pop − 20`, а не точный счётчик (он не в
+    sidecar); фауна и `sc_animal_attacks` после load пересоздаются от seed.
+24. **`NeedEffects.work_speed`** не подключён к WorkSystem — в витрине
+    используется только флаг `exhausted` (остановка движения/работ); `mood_delta`
+    тоже не применяется к MoodSystem.
+25. **`item.schema` не умеет лечебный эффект**: у медицинских предметов
+    (`antipyretic`, `antirad`, `oxygen_mask`) эффект выражается только тегами —
+    нужен контракт/расширение схемы от архитектора.
+26. **ASan-perf**: `medical_perf` переведён на CPU-время/best-of-3 и бюджет
     ASan, `data_loader` — на best-of-3; остальные перф-тесты ещё меряют
     wall-clock.
 
