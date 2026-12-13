@@ -720,6 +720,10 @@ func _gui_input(event: InputEvent) -> void:
 					return
 				_update_menu_hover()
 				if mouse.pressed:
+					if panels != null and panels.handle_click(get_global_mouse_position()):
+						if _host != null:
+							_host.request_frame()
+						return
 					var pressed_action := _menu_action_at_mouse()
 					if pressed_action != "" and not _selecting:
 						_menu_pressed_action = pressed_action

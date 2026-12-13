@@ -51,6 +51,9 @@ var _minimap_label: Label = null
 var _last_text: String = ""
 ## Текущий срез z вида; асинхронный fallback, когда статус пришёл без slice_z.
 var _slice_z: int = 0
+## Клик по строке жителя в панели U: номер строки Label → индекс residents.
+var _resident_rows: Dictionary = {}
+var _resident_positions: Array = []
 
 
 func _ready() -> void:
@@ -129,6 +132,51 @@ func handle_key(key: InputEventKey) -> bool:
 		toggle("journal")
 		return true
 	return false
+
+
+## Клик по панели U. true — клик внутри панели (не копаем карту под ней).
+## Клик по строке жителя центрирует камеру через sim.move_camera.
+func handle_click(global_pos: Vector2) -> bool:
+	if active != "residents" or _panel == null or _label == null:
+		return false
+	if not _panel.get_global_rect().has_point(global_pos):
+		return false
+	var label_rect := _label.get_global_rect()
+	if not label_rect.has_point(global_pos):
+		return true
+	var line_h := _line_height()
+	if line_h <= 0.0:
+		return true
+	var local := global_pos - label_rect.position
+	var line := int(floor(local.y / line_h))
+	if _resident_rows.has(line):
+		var index: int = int(_resident_rows[line])
+		if index >= 0 and index < _resident_positions.size():
+			_center_on_resident(_resident_positions[index])
+	return true
+
+
+func _line_height() -> float:
+	if _font == null:
+		return 0.0
+	return _font.get_height(FONT_SIZE)
+
+
+## Ставит камеру так, чтобы житель оказался в центре кадра (move_camera).
+func _center_on_resident(value: Variant) -> void:
+	var parsed: Variant = _pos_of(value)
+	if parsed == null or _sim == null:
+		return
+	if not _sim.has_method("get_status") or not _sim.has_method("move_camera"):
+		return
+	var status_value: Variant = _sim.get_status()
+	if not (status_value is Dictionary):
+		return
+	var status: Dictionary = status_value
+	var cam_x := _int_of(status.get("camera_x", 0))
+	var cam_y := _int_of(status.get("camera_y", 0))
+	var pos: Vector3i = parsed
+	_sim.move_camera(pos.x - cam_x, pos.y - cam_y)
 
 
 func toggle(panel: String) -> void:
@@ -287,6 +335,8 @@ func _render(status: Dictionary) -> void:
 ## --- текст панелей ---------------------------------------------------------
 
 func _text_residents(status: Dictionary) -> String:
+	_resident_rows.clear()
+	_resident_positions.clear()
 	var lines := PackedStringArray()
 	lines.append("ЖИТЕЛИ [U] · Esc закрыть")
 	lines.append(RULE)
@@ -312,8 +362,10 @@ func _text_residents(status: Dictionary) -> String:
 	if residents.is_empty():
 		lines.append("  нет жителей")
 		return "\n".join(lines)
+	_resident_positions = residents.duplicate()
 	var shown: int = mini(residents.size(), MAX_RESIDENTS_LINES)
 	for index in shown:
+		_resident_rows[lines.size()] = index
 		lines.append("  %2d  %s" % [index + 1, _vec_text(residents[index])])
 	if residents.size() > shown:
 		lines.append("  … ещё %d" % (residents.size() - shown))

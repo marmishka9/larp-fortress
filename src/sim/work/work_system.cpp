@@ -12,6 +12,7 @@
 
 #include "work_system.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -27,6 +28,8 @@ namespace {
 
 constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
 
+static_assert(kMaxCompletions > 0, "completion ring buffer must have capacity");
+
 } // namespace
 
 struct WorkSystem::Impl {
@@ -37,6 +40,33 @@ struct WorkSystem::Impl {
   std::vector<WorkerState> workers;
   std::vector<JobId> open_jobs;
   std::size_t completed = 0;
+  DefId chop_item = kInvalidDef;
+
+  // Кольцевой буфер завершений: O(1) push/pop, старые вытесняются при
+  // переполнении. Аллокаций в горячем пути нет.
+  std::array<WorkCompletion, kMaxCompletions> completions{};
+  std::size_t completion_head = 0;
+  std::size_t completion_size = 0;
+
+  void push_completion(const WorkCompletion& completion) noexcept {
+    if (completion_size < kMaxCompletions) {
+      completions[(completion_head + completion_size) % kMaxCompletions] = completion;
+      ++completion_size;
+      return;
+    }
+    completions[completion_head] = completion;
+    completion_head = (completion_head + 1) % kMaxCompletions;
+  }
+
+  bool pop_completion(WorkCompletion& out) noexcept {
+    if (completion_size == 0) {
+      return false;
+    }
+    out = completions[completion_head];
+    completion_head = (completion_head + 1) % kMaxCompletions;
+    --completion_size;
+    return true;
+  }
 
   Designation* find(JobId id) noexcept {
     for (Designation& d : designations) {
@@ -114,12 +144,24 @@ struct WorkSystem::Impl {
 
   // Применяет результат работы к миру. false — сейчас применить нельзя
   // (например, пропали материалы); назначение уходит в Blocked.
+  //
+  // Материал/предмет результата фиксируются в Designation ДО изменения тайла:
+  // clear_tile() обнуляет Tile::material, а ConstructionSystem::remove()
+  // возвращает материалы по BuildSpec. Иначе вызывающий не узнает, что именно
+  // было добыто.
   bool finish_designation(Designation& designation) {
     switch (designation.kind) {
     case DesignationKind::Dig:
     case DesignationKind::Chop:
+      if (!world->in_bounds(designation.target)) {
+        return false;
+      }
+      designation.material = world->at(designation.target).material;
+      designation.item = designation.kind == DesignationKind::Chop ? chop_item : kInvalidDef;
       return clear_tile(*world, designation.target);
     case DesignationKind::Build:
+      designation.material = designation.build.material;
+      designation.item = designation.build.item;
       if (construction != nullptr && !designation.reserved) {
         if (!reserve_materials(designation)) {
           return false;
@@ -127,6 +169,10 @@ struct WorkSystem::Impl {
       }
       return place_tile(*world, designation.target, designation.build);
     case DesignationKind::Remove:
+      if (world->in_bounds(designation.target)) {
+        designation.material = world->at(designation.target).material;
+      }
+      designation.item = designation.build.item;
       if (construction != nullptr) {
         return construction->remove(*world, designation.target, designation.build);
       }
@@ -411,6 +457,14 @@ void WorkSystem::tick() {
       continue;
     }
 
+    WorkCompletion completion;
+    completion.job = designation.job;
+    completion.kind = designation.kind;
+    completion.target = designation.target;
+    completion.material = designation.material;
+    completion.item = designation.item;
+    state.push_completion(completion);
+
     state.board->complete(designation.job);
     designation.state = DesignationState::Done;
     ++state.completed;
@@ -458,6 +512,24 @@ void WorkSystem::tick() {
 
 std::size_t WorkSystem::completed_count() const noexcept {
   return impl_ == nullptr ? 0 : impl_->completed;
+}
+
+bool WorkSystem::take_completion(WorkCompletion& out) {
+  return impl_ != nullptr && impl_->pop_completion(out);
+}
+
+std::size_t WorkSystem::completion_count() const noexcept {
+  return impl_ == nullptr ? 0 : impl_->completion_size;
+}
+
+void WorkSystem::set_chop_item(DefId item) noexcept {
+  if (impl_ != nullptr) {
+    impl_->chop_item = item;
+  }
+}
+
+DefId WorkSystem::chop_item() const noexcept {
+  return impl_ == nullptr ? kInvalidDef : impl_->chop_item;
 }
 
 } // namespace work

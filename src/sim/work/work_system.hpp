@@ -11,6 +11,8 @@
 //     (по одному тайлу за вызов, без телепортации), копит прогресс и
 //     применяет результат (пустой тайл / стена/пол/дверь / снос);
 //   * cancel() снимает работу и возвращает материалы постройки;
+//   * успешное завершение кладёт WorkCompletion (kind/target/material/item,
+//     снятые до изменения тайла) в ограниченную FIFO-очередь;
 //   * материальная цена Build живёт в ConstructionSystem (borrowed pointer).
 //
 // Почему прогресс не в Job::work_done: контракт отдаёт только `const Job*` и
@@ -81,6 +83,18 @@ public:
   void tick();
 
   std::size_t completed_count() const noexcept;
+
+  // Очередь завершений (FIFO). take_completion забирает самую старую запись и
+  // возвращает false на пустой очереди. Очередь ограничена kMaxCompletions:
+  // при переполнении самая старая запись вытесняется. Завершение содержит
+  // material/item, снятые до изменения тайла.
+  bool take_completion(WorkCompletion& out);
+  std::size_t completion_count() const noexcept;
+
+  // Предмет, который выдаёт рубка (в данных — item:wood_log). 0 — не выдавать.
+  // WorkSystem не владеет реестром дефов, поэтому id задаёт вызывающий.
+  void set_chop_item(DefId item) noexcept;
+  DefId chop_item() const noexcept;
 
 private:
   struct Impl;

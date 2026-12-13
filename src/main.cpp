@@ -1246,6 +1246,7 @@ void NeonDepths::setup_work() {
   worker_registry_.clear();
   worker_ids_.clear();
   work_ = std::make_unique<work::WorkSystem>(world_, *job_board_);
+  work_->set_chop_item(kWoodDefId);
   // M15-INT-01: склад материалов и стройка. Пока work_ только создан —
   // setup_stockpile связывает construction_ со складом, а WorkSystem с ним.
   setup_stockpile();
@@ -2004,6 +2005,15 @@ void NeonDepths::advance_clock() {
   }
   if (work_) {
     work_->tick();
+    // M18-WORK-01: завершённые dig/chop пополняют склад камнем/деревом.
+    work::WorkCompletion completion;
+    while (work_->take_completion(completion)) {
+      if (completion.kind == work::DesignationKind::Dig) {
+        stockpile_add(kStoneDefId, 1);
+      } else if (completion.kind == work::DesignationKind::Chop) {
+        stockpile_add(kWoodDefId, 1);
+      }
+    }
     for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
       if (worker_ids_[i] == kNoEntity) {
         continue;

@@ -19,6 +19,7 @@
 // правды до появления общих констант в контракте.
 // ---------------------------------------------------------------------------
 
+#include <cstddef>
 #include <cstdint>
 
 #include "contracts/core.hpp"
@@ -79,6 +80,22 @@ struct BuildSpec {
   std::uint16_t item_count = 0;
 };
 
+// Максимум хранимых завершений. Старые записи вытесняются, чтобы очередь не
+// росла бесконечно, если вызывающий не забирает результаты.
+inline constexpr std::size_t kMaxCompletions = 512;
+
+// Результат успешно завершённой работы. material/item снимаются с тайла и
+// назначения ДО изменения мира (clear_tile обнуляет Tile::material), поэтому
+// вызывающий может выдать ресурсы без потерь. item == kInvalidDef (0) —
+// работа не выдаёт предмет.
+struct WorkCompletion {
+  JobId job = 0;
+  DesignationKind kind = DesignationKind::Dig;
+  Vec3i target{};
+  std::uint16_t material = 0;
+  DefId item = kInvalidDef;
+};
+
 // Очередь назначений поверх JobBoard. Job содержит только kind/target/
 // priority/filter; материалы и прогресс — здесь, потому что контракт не даёт
 // сеттера work_done (см. contract_request в отчёте).
@@ -91,7 +108,9 @@ struct Designation {
   std::uint32_t work_done = 0;
   EntityId assignee = kNoEntity;
   DesignationState state = DesignationState::Queued;
-  bool reserved = false; // материалы постройки уже списаны со склада
+  bool reserved = false;      // материалы постройки уже списаны со склада
+  std::uint16_t material = 0; // материал результата до очистки тайла
+  DefId item = kInvalidDef;   // предмет результата (0 = нет)
 };
 
 // Состояние жителя, привязанного к системе работ. Живёт в системе, а не в ECS:

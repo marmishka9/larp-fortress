@@ -8,9 +8,12 @@
 //   * build без материалов — Blocked, тайл не меняется; материалы появились —
 //     работа разблокируется и завершается;
 //   * cancel возвращает зарезервированные материалы;
-//   * remove (снос) очищает тайл и возвращает материалы в склад.
+//   * remove (снос) очищает тайл и возвращает материалы в склад;
+//   * очередь завершений: material/item сняты до очистки тайла, FIFO,
+//     ограничение kMaxCompletions, без дублей.
 
 #include <cstdint>
+#include <vector>
 
 #include "construction.hpp"
 #include "stockpile.hpp"
@@ -85,6 +88,138 @@ TEST_CASE("sim_work: dig empties the tile, completes the job and repeats as no-o
   // Повторное копание пустого тайла — no-op: ни работы, ни назначения.
   REQUIRE(system.add_dig(target) == 0);
   REQUIRE(system.job_count() == 0);
+}
+
+TEST_CASE("sim_work: dig completion carries the tile material captured before clearing",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(2, 2, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+  world.at(target).material = 5;
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  REQUIRE(system.add_worker(worker(1), tile(1, 2, 0)));
+
+  const JobId id = system.add_dig(target, 3, 1);
+  REQUIRE(id != 0);
+  REQUIRE(system.completion_count() == 0);
+
+  run_ticks(system, board, id, 8);
+  REQUIRE(system.completion_count() == 1);
+
+  nd::work::WorkCompletion completion;
+  REQUIRE(system.take_completion(completion));
+  REQUIRE(completion.job == id);
+  REQUIRE(completion.kind == nd::work::DesignationKind::Dig);
+  REQUIRE(completion.target.x == target.x);
+  REQUIRE(completion.target.y == target.y);
+  REQUIRE(completion.target.z == target.z);
+  REQUIRE(completion.material == 5); // снят до обнуления тайла
+  REQUIRE(completion.item == nd::kInvalidDef);
+
+  // Запись забрана ровно один раз — дублей нет.
+  REQUIRE(system.completion_count() == 0);
+  REQUIRE_FALSE(system.take_completion(completion));
+}
+
+TEST_CASE("sim_work: chop completion reports the configured wood item", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(2, 3, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+  world.at(target).material = 9;
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  REQUIRE(system.chop_item() == nd::kInvalidDef);
+  system.set_chop_item(42);
+  REQUIRE(system.chop_item() == 42);
+  REQUIRE(system.add_worker(worker(1), tile(1, 3, 0)));
+
+  const JobId id = system.add_chop(target, 3, 1);
+  REQUIRE(id != 0);
+
+  run_ticks(system, board, id, 8);
+  REQUIRE(system.completion_count() == 1);
+
+  nd::work::WorkCompletion completion;
+  REQUIRE(system.take_completion(completion));
+  REQUIRE(completion.job == id);
+  REQUIRE(completion.kind == nd::work::DesignationKind::Chop);
+  REQUIRE(completion.target.x == target.x);
+  REQUIRE(completion.target.y == target.y);
+  REQUIRE(completion.material == 9);
+  REQUIRE(completion.item == 42); // wood item, заданный вызывающим
+}
+
+TEST_CASE("sim_work: completions are FIFO", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+
+  std::vector<JobId> ids;
+  for (int i = 0; i < 3; ++i) {
+    const Vec3i target = tile(2 + i, 2, 0);
+    world.at(target).type = nd::work::kTileTypeFloor;
+    world.at(target).material = static_cast<std::uint16_t>(10 + i);
+    REQUIRE(system.add_worker(worker(static_cast<std::uint32_t>(i + 1)), tile(1 + i, 2, 0)));
+    const JobId id = system.add_dig(target, 3, 1);
+    REQUIRE(id != 0);
+    ids.push_back(id);
+  }
+
+  for (int i = 0; i < 8 && system.completion_count() < ids.size(); ++i) {
+    system.tick();
+  }
+  REQUIRE(system.completion_count() == ids.size());
+
+  for (JobId expected : ids) {
+    nd::work::WorkCompletion completion;
+    REQUIRE(system.take_completion(completion));
+    REQUIRE(completion.job == expected);
+  }
+  REQUIRE(system.completion_count() == 0);
+}
+
+TEST_CASE("sim_work: completion queue is bounded and evicts the oldest", "[sim_work]") {
+  constexpr std::size_t kExtra = 4;
+  constexpr std::size_t kTotal = nd::work::kMaxCompletions + kExtra;
+
+  nd::World world;
+  make_world(world, 40, 40, 1);
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+
+  std::vector<JobId> ids;
+  ids.reserve(kTotal);
+  for (std::size_t i = 0; i < kTotal; ++i) {
+    const Vec3i target = tile(static_cast<int>(i % 32), static_cast<int>(i / 32), 0);
+    world.at(target).type = nd::work::kTileTypeFloor;
+    world.at(target).material = static_cast<std::uint16_t>(i + 1);
+    REQUIRE(system.add_worker(worker(static_cast<std::uint32_t>(i + 1)), target));
+    const JobId id = system.add_dig(target, 3, 1);
+    REQUIRE(id != 0);
+    ids.push_back(id);
+  }
+
+  // Первый tick раздаёт работы, второй — завершает их (рабочий уже на месте).
+  system.tick();
+  system.tick();
+  REQUIRE(system.completed_count() == kTotal);
+  REQUIRE(system.completion_count() == nd::work::kMaxCompletions);
+
+  // Самые старые kExtra записей вытеснены, остальные идут по порядку.
+  for (std::size_t i = kExtra; i < kTotal; ++i) {
+    nd::work::WorkCompletion completion;
+    REQUIRE(system.take_completion(completion));
+    REQUIRE(completion.job == ids[i]);
+  }
+  REQUIRE(system.completion_count() == 0);
+  nd::work::WorkCompletion empty;
+  REQUIRE_FALSE(system.take_completion(empty));
 }
 
 TEST_CASE("sim_work: worker walks to the target one tile per tick", "[sim_work]") {
@@ -256,5 +391,15 @@ TEST_CASE("sim_work: remove clears the tile and returns material", "[sim_work]")
 
   REQUIRE(board.get(id) == nullptr);
   REQUIRE(world.at(target).type == nd::work::kTileTypeEmpty);
-  REQUIRE(store.count_of(7) == 2);
+  REQUIRE(store.count_of(7) == 2); // refund сноса не сломан
+
+  // Завершение сноса сообщает материал тайла до очистки и item из спецификации.
+  REQUIRE(system.completion_count() == 1);
+  nd::work::WorkCompletion completion;
+  REQUIRE(system.take_completion(completion));
+  REQUIRE(completion.job == id);
+  REQUIRE(completion.kind == nd::work::DesignationKind::Remove);
+  REQUIRE(completion.material == 9);
+  REQUIRE(completion.item == 7);
+  REQUIRE(system.completion_count() == 0);
 }
