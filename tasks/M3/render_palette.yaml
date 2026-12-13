@@ -1,0 +1,18 @@
+id: M3-RENDER-02
+owner: coder
+milestone: M3
+title: "Рендер: палитры и диапазоны глифов"
+goal: "Добавить палитры (DF, цветокоррекция, colorblind) и диапазоны глифов без изменения GlyphInstance."
+zone: ["src/render/glyph/**", "tests/render/glyph/**"]
+contracts: ["include/contracts/render.hpp", "include/contracts/core.hpp"]
+depends_on: ["M3-RENDER-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M3-RENDER-02 && cmake --build build/tasks/M3-RENDER-02 --target render_glyph -j 2"
+  test: "ctest --test-dir build/tasks/M3-RENDER-02 -R render --output-on-failure"
+acceptance:
+  - "DF-палитра совместима со старым маппингом"
+  - "colorblind-палитра различима для 5 цветов"
+  - "диапазоны глифов не выходят за uint16"
+  - "20k глифов <4 мс Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,18 @@
+id: M6-FLUIDS-02
+owner: coder
+milestone: M6
+title: "Трубы: насосы, клапаны и давление"
+goal: "Расширить PipeNetwork: насосы, клапаны, давление/поток, утечки и приоритеты без изменения контракта."
+zone: ["src/industry/fluids/**", "tests/industry/fluids/**"]
+contracts: ["include/contracts/industry.hpp", "include/contracts/world.hpp"]
+depends_on: ["M6-FLUIDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-FLUIDS-02 && cmake --build build/tasks/M6-FLUIDS-02 --target industry_fluids -j 2"
+  test: "ctest --test-dir build/tasks/M6-FLUIDS-02 -R fluids --output-on-failure"
+acceptance:
+  - "насос создаёт поток, клапан перекрывает"
+  - "давление не отрицательно, масса сохраняется"
+  - "утечка уменьшает объём"
+  - "10k труб <5 мс Debug"
+report: "AGENTS.md §10"

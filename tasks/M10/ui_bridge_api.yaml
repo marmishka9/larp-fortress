@@ -1,0 +1,18 @@
+id: M10-UI-BRIDGE-01
+owner: coder
+milestone: M10
+title: "UI-мост: конкретный SimApi и очередь команд"
+goal: "Реализовать godot-независимый ConcreteSimApi: очередь команд, применение на tick-барьере, query-снимки, тесты без Godot."
+zone: ["src/ui_bridge/**", "tests/ui_bridge/**"]
+contracts: ["include/contracts/ui_bridge.hpp", "include/contracts/core.hpp"]
+depends_on: ["M1-TIME-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M10-UI-BRIDGE-01 && cmake --build build/tasks/M10-UI-BRIDGE-01 --target ui_bridge -j 2"
+  test: "ctest --test-dir build/tasks/M10-UI-BRIDGE-01 -R ui_bridge --output-on-failure"
+acceptance:
+  - "команды копятся и применяются на tick-барьере, ошибки как CommandCode"
+  - "query отдаёт снимок, не мутируя симуляцию"
+  - "set_sink получает TickDone/Alert"
+  - "нет godot-cpp в цели"
+report: "AGENTS.md §10"

@@ -1,0 +1,18 @@
+id: M7-THREAT-02
+owner: coder
+milestone: M7
+title: "Угрозы: масштабирование рейдов"
+goal: "Расширить threat: сила рейда от богатства/населения/репутации, состав волн, cooldown и предупреждения."
+zone: ["src/combat/threat/**", "tests/combat/threat/**"]
+contracts: ["include/contracts/combat.hpp", "include/contracts/core.hpp"]
+depends_on: ["M7-BALLISTICS-01", "M8-FACTIONS-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-THREAT-02 && cmake --build build/tasks/M7-THREAT-02 --target combat_threat -j 2"
+  test: "ctest --test-dir build/tasks/M7-THREAT-02 -R threat --output-on-failure"
+acceptance:
+  - "сила рейда растёт с богатством/населением"
+  - "состав волны и cooldown детерминированы"
+  - "предупреждение приходит до атаки"
+  - "1000 расчётов <1 мс Debug"
+report: "AGENTS.md §10"

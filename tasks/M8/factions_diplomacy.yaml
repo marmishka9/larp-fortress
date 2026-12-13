@@ -1,0 +1,18 @@
+id: M8-FACTIONS-02
+owner: coder
+milestone: M8
+title: "Фракции: дипломатия и войны"
+goal: "Расширить фракции: отношения, союзы, войны, мир, репутация и влияние на караваны/рейды."
+zone: ["src/economy/factions/**", "tests/economy/factions/**"]
+contracts: ["include/contracts/economy.hpp", "include/contracts/core.hpp"]
+depends_on: ["M8-MARKET-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-FACTIONS-02 && cmake --build build/tasks/M8-FACTIONS-02 --target economy_factions -j 2"
+  test: "ctest --test-dir build/tasks/M8-FACTIONS-02 -R factions --output-on-failure"
+acceptance:
+  - "война/мир меняют состояние и репутацию"
+  - "союз влияет на торговлю, вражда — на рейды"
+  - "состояние детерминировано от seed/дня"
+  - "20 фракций <1 мс/день Debug"
+report: "AGENTS.md §10"

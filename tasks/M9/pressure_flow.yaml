@@ -1,0 +1,17 @@
+id: M9-PRESSURE-02
+owner: coder
+milestone: M9
+title: "Давление: выравнивание и пробоины"
+goal: "Расширить давление: выравнивание между тайлами, пробоина/утечка, влияние на двери и затопление."
+zone: ["src/world/pressure/**", "tests/world/pressure/**"]
+contracts: ["include/contracts/world.hpp", "include/contracts/core.hpp"]
+depends_on: ["M9-WEATHER-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M9-PRESSURE-02 && cmake --build build/tasks/M9-PRESSURE-02 --target world_pressure -j 2"
+  test: "ctest --test-dir build/tasks/M9-PRESSURE-02 -R pressure --output-on-failure"
+acceptance:
+  - "давление выравнивается, не уходит в отрицательное"
+  - "пробоина создаёт поток, дверь замедляет"
+  - "40k тайлов в бюджете"
+report: "AGENTS.md §10"

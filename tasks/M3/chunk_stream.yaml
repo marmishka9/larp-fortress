@@ -1,0 +1,18 @@
+id: M3-CHUNK-02
+owner: coder
+milestone: M3
+title: "Чанки: residency и LRU-стриминг"
+goal: "Добавить LRU-residency чанков и стриминг без изменения World API: загрузка/выгрузка, dirty-учёт, лимит памяти."
+zone: ["src/world/tile/**", "tests/world/tile/**"]
+contracts: ["include/contracts/world.hpp", "include/contracts/core.hpp"]
+depends_on: ["M3-TILE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M3-CHUNK-02 && cmake --build build/tasks/M3-CHUNK-02 --target world -j 2"
+  test: "ctest --test-dir build/tasks/M3-CHUNK-02 -R world_tile --output-on-failure"
+acceptance:
+  - "LRU выгружает давние чанки, повторный доступ восстанавливает"
+  - "dirty-тайлы не теряются при выгрузке"
+  - "256³ под лимитом памяти"
+  - "10k обращений <5 мс Debug"
+report: "AGENTS.md §10"

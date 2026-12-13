@@ -1,0 +1,18 @@
+id: M7-DAMAGE-02
+owner: coder
+milestone: M7
+title: "Урон: броня, переломы и слои"
+goal: "Расширить урон: броня по слоям, тупой/режущий/проникающий, переломы и артерии, совместимо со старыми тестами."
+zone: ["src/combat/damage/**", "tests/combat/damage/**"]
+contracts: ["include/contracts/combat.hpp", "include/contracts/entities.hpp", "include/contracts/data.hpp"]
+depends_on: ["M7-BALLISTICS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-DAMAGE-02 && cmake --build build/tasks/M7-DAMAGE-02 --target combat_damage -j 2"
+  test: "ctest --test-dir build/tasks/M7-DAMAGE-02 -R damage --output-on-failure"
+acceptance:
+  - "броня снижает урон по слоям, не ниже 0"
+  - "перелом/артерия возникают по порогам"
+  - "старые DamageEvent работают"
+  - "1000 ударов <2 мс Debug"
+report: "AGENTS.md §10"

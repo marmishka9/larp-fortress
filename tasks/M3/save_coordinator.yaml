@@ -1,0 +1,18 @@
+id: M3-SAVE-02
+owner: coder
+milestone: M3
+title: "Сейвы: координатор и ModuleSerializer"
+goal: "Реализовать SaveCoordinator: регистрация ModuleSerializer, snapshot на барьере, версии модулей, round-trip и ошибки."
+zone: ["src/save/**", "tests/save/**"]
+contracts: ["include/contracts/save.hpp", "include/contracts/core.hpp"]
+depends_on: ["M3-SAVE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M3-SAVE-02 && cmake --build build/tasks/M3-SAVE-02 --target save -j 2"
+  test: "ctest --test-dir build/tasks/M3-SAVE-02 -R save --output-on-failure"
+acceptance:
+  - "два модуля сериализуются/читаются round-trip"
+  - "неизвестная версия отклоняется"
+  - "SaveWriter busy/flush работает"
+  - "10 МБ snapshot <20 мс Debug"
+report: "AGENTS.md §10"

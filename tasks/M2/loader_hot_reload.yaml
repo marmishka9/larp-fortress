@@ -1,0 +1,18 @@
+id: M2-DATA-03
+owner: coder
+milestone: M2
+title: "Данные: hot reload дефов"
+goal: "Добавить hot reload JSON-дефов по mtime/hash с атомарной заменой Registry, без падения на ошибке."
+zone: ["src/data/loader/**", "tests/data/loader/**"]
+contracts: ["include/contracts/data.hpp", "include/contracts/core.hpp"]
+depends_on: ["M2-LOAD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M2-DATA-03 && cmake --build build/tasks/M2-DATA-03 --target data_loader -j 2"
+  test: "ctest --test-dir build/tasks/M2-DATA-03 -R data_loader --output-on-failure"
+acceptance:
+  - "изменённый файл перезагружается, старый Registry не ломается"
+  - "невалидный JSON откатывается и возвращает ошибку"
+  - "hash/mtime не перезагружают без изменений"
+  - "245+ дефов <250 мс Debug"
+report: "AGENTS.md §10"

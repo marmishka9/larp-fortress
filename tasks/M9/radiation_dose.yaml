@@ -1,0 +1,17 @@
+id: M9-RADIATION-02
+owner: coder
+milestone: M9
+title: "Радиация: дозы и защита"
+goal: "Расширить радиацию: накопление дозы, распад, экранирование стенами, пороги болезни."
+zone: ["src/world/radiation/**", "tests/world/radiation/**"]
+contracts: ["include/contracts/world.hpp", "include/contracts/entities.hpp"]
+depends_on: ["M9-WEATHER-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M9-RADIATION-02 && cmake --build build/tasks/M9-RADIATION-02 --target world_radiation -j 2"
+  test: "ctest --test-dir build/tasks/M9-RADIATION-02 -R radiation --output-on-failure"
+acceptance:
+  - "доза копится/распадается, экран снижает"
+  - "пороги дают condition/симптомы"
+  - "10k тайлов <5 мс Debug"
+report: "AGENTS.md §10"

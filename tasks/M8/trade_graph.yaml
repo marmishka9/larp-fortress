@@ -1,0 +1,18 @@
+id: M8-TRADE-03
+owner: coder
+milestone: M8
+title: "Торговля: граф маршрутов и расписание"
+goal: "Добавить граф торговых постов, кратчайшие маршруты, расписание караванов и конфликты прибытия."
+zone: ["src/economy/trade/**", "tests/economy/trade/**"]
+contracts: ["include/contracts/economy.hpp", "include/contracts/core.hpp"]
+depends_on: ["M8-TRADE-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-TRADE-03 && cmake --build build/tasks/M8-TRADE-03 --target economy_trade -j 2"
+  test: "ctest --test-dir build/tasks/M8-TRADE-03 -R trade --output-on-failure"
+acceptance:
+  - "кратчайший маршрут детерминирован, без отрицательных весов"
+  - "расписание не создаёт два каравана в одном посте"
+  - "изменение маршрута переназначает ETA"
+  - "1000 караванов <2 мс/день Debug"
+report: "AGENTS.md §10"
