@@ -1,0 +1,23 @@
+id: M19-INT-01
+owner: integrator
+milestone: M19
+title: "Приём пищи по времени и могилы погибших"
+goal: "Житель тратит еду и ест 40 тиков (не двигается/не получает Hunger сразу), затем восстанавливает Hunger; при смерти создаётся могила в MemorialSystem и sc_graves."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M16-INT-01", "M5-MEMORIAL-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "голодный житель списывает 1 еду, 40 тиков ест, затем Hunger +35"
+  - "во время еды не двигается и не получает вторую порцию"
+  - "при смерти добавляется могила (имя/год), sc_graves растёт"
+  - "CMake линкует sim_memorial; headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"

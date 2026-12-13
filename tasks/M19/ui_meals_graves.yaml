@@ -1,0 +1,19 @@
+id: M19-UI-02
+owner: coder
+milestone: M19
+title: "UI: едят/могилы в колонии"
+goal: "Показать sc_eating и sc_graves в панели G/меню, последнюю смерть в журнале, не ломая панели."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M11-UI-06"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "G показывает sc_eating/sc_graves"
+  - "правое меню/журнал показывает могилы"
+  - "headless без SCRIPT ERROR, панели живы"
+report: "AGENTS.md §10"
