@@ -1,0 +1,23 @@
+id: M5-MEMORIAL-01
+owner: coder
+milestone: M5
+title: "Память мёртвых: могилы и скорбь"
+goal: "Модуль мемориала: могилы/могильник, похороны, память о погибших, мысли близких и запись в легенды; без призраков."
+zone:
+  - "src/sim/memorial/**"
+  - "tests/sim/memorial/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+  - "include/contracts/worldgen.hpp"
+depends_on: ["M5-REL-01", "M8-LEGENDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-MEMORIAL-01 && cmake --build build/tasks/M5-MEMORIAL-01 --target sim_memorial"
+  test: "ctest --test-dir build/tasks/M5-MEMORIAL-01 -R memorial --output-on-failure"
+acceptance:
+  - "могила создаётся с именем/годом/причиной, могильник ограничен"
+  - "похороны и скорбь меняют настроение близких"
+  - "запись о смерти попадает в историю/легенды"
+  - "1000 могил/скорбящих < 1 мс Debug"
+report: "AGENTS.md §10"

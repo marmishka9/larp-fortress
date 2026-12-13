@@ -1,0 +1,23 @@
+id: M8-EVENTS-01
+owner: coder
+milestone: M8
+title: "События колонии: петиции, беженцы и предложения"
+goal: "Детерминированный генератор событий колонии в духе RimWorld/DF: петиции о приёме, беженцы, торговые предложения, предупреждения о рейде; выбор игрока/AI."
+zone:
+  - "src/sim/colony_events/**"
+  - "tests/sim/colony_events/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/economy.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M5-NEEDS-01", "M8-MARKET-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-EVENTS-01 && cmake --build build/tasks/M8-EVENTS-01 --target sim_colony_events"
+  test: "ctest --test-dir build/tasks/M8-EVENTS-01 -R colony_events --output-on-failure"
+acceptance:
+  - "петиция о приёме содержит число людей, фракцию, причину и последствия"
+  - "решение accept/decline меняет население/репутацию/еду детерминированно"
+  - "события не повторяются чаще cooldown, seed воспроизводим"
+  - "10k решений < 5 мс Debug"
+report: "AGENTS.md §10"

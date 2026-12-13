@@ -1,0 +1,22 @@
+id: M5-FAMILY-01
+owner: coder
+milestone: M5
+title: "Семьи: пары, дети и медленный рост"
+goal: "Модуль семей: формирование пары из отношений, брак, редкая беременность, ребёнок растёт годами и получает навыки; без мгновенного бума."
+zone:
+  - "src/sim/family/**"
+  - "tests/sim/family/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-REL-01", "M5-REL-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-FAMILY-01 && cmake --build build/tasks/M5-FAMILY-01 --target sim_family"
+  test: "ctest --test-dir build/tasks/M5-FAMILY-01 -R family --output-on-failure"
+acceptance:
+  - "пара образуется только при взаимном мнении выше порога"
+  - "беременность редкая, ребёнок имеет возраст/рост/навыки"
+  - "смерть родителя влияет на семью и настроение"
+  - "1000 пар/детей < 1 мс Debug"
+report: "AGENTS.md §10"

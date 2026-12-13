@@ -1,0 +1,22 @@
+id: M10-ML-04
+owner: coder
+milestone: M10
+title: "ML-диалоги жителей с fallback"
+goal: "Сервис реплик NPC: промпт из личности/настроения/события, вызов MlClient, кэш и детерминированный fallback-набор фраз; без сети в тестах."
+zone:
+  - "src/ml/dialogue/**"
+  - "tests/ml/dialogue/**"
+contracts:
+  - "include/contracts/ml.hpp"
+  - "include/contracts/sim.hpp"
+depends_on: ["M10-ML-01", "M5-AI-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M10-ML-04 && cmake --build build/tasks/M10-ML-04 --target ml_dialogue"
+  test: "ctest --test-dir build/tasks/M10-ML-04 -R ml_dialogue --output-on-failure"
+acceptance:
+  - "при выключенном ML реплика всегда есть, детерминирована и соответствует настроению"
+  - "промпт включает имя/настроение/роль/событие, без секретов"
+  - "кэш ограничен, cancel_stale не оставляет устаревших реплик"
+  - "высокая/низкая уверенность модели обрабатываются как в классификаторе"
+report: "AGENTS.md §10"

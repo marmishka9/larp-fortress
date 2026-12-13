@@ -1,0 +1,23 @@
+id: M5-FOOD-01
+owner: coder
+milestone: M5
+title: "Еда: общий склад, столовая и приём пищи"
+goal: "Модуль питания: складские запасы по item, выбор блюда, столовая/место, время еды и восстановление Hunger; без абстрактного списания."
+zone:
+  - "src/sim/food/**"
+  - "tests/sim/food/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/data.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-NEEDS-01", "M6-ITEMS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-FOOD-01 && cmake --build build/tasks/M5-FOOD-01 --target sim_food"
+  test: "ctest --test-dir build/tasks/M5-FOOD-01 -R food --output-on-failure"
+acceptance:
+  - "FoodStock учитывает item/count и не уходит в минус"
+  - "голодный выбирает доступное блюдо, ест заданное время, восстанавливает Hunger"
+  - "при пустом складе/занятой столовой поведение определено"
+  - "1000 жителей и 100 блюд < 1 мс Debug"
+report: "AGENTS.md §10"
