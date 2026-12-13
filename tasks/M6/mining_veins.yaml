@@ -1,0 +1,17 @@
+id: M6-MINING-02
+owner: coder
+milestone: M6
+title: "Добыча: жилы, качество и истощение"
+goal: "Расширить добычу: качество руды, истощение/регенерация жил, побочные ресурсы."
+zone: ["src/industry/mining/**", "tests/industry/mining/**"]
+contracts: ["include/contracts/industry.hpp", "include/contracts/world.hpp"]
+depends_on: ["M6-MINING-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-MINING-02 && cmake --build build/tasks/M6-MINING-02 --target industry_mining -j 2"
+  test: "ctest --test-dir build/tasks/M6-MINING-02 -R mining --output-on-failure"
+acceptance:
+  - "качество/выход зависят от жилы"
+  - "истощение и регенерация детерминированы"
+  - "нет потерь/дублей"
+report: "AGENTS.md §10"

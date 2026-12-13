@@ -1,0 +1,17 @@
+id: M3-RUINS-02
+owner: coder
+milestone: M3
+title: "Руины: шаблоны, лут и связность"
+goal: "Улучшить руины: шаблоны комнат, двери/лестницы, лут-таблицы и гарантированная связность."
+zone: ["src/worldgen/ruins/**", "tests/worldgen/ruins/**"]
+contracts: ["include/contracts/worldgen.hpp", "include/contracts/world.hpp"]
+depends_on: ["M3-GEN-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M3-RUINS-02 && cmake --build build/tasks/M3-RUINS-02 --target worldgen_ruins -j 2"
+  test: "ctest --test-dir build/tasks/M3-RUINS-02 -R ruins --output-on-failure"
+acceptance:
+  - "все комнаты достижимы, двери/лестницы связны"
+  - "лут детерминирован и не дублируется"
+  - "шаблоны не пересекаются/не ломают мир"
+report: "AGENTS.md §10"

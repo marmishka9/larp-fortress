@@ -1,0 +1,17 @@
+id: M8-HISTORY-03
+owner: coder
+milestone: M8
+title: "История: имена, династии и детали войн"
+goal: "Расширить историю: имена фракций/поселений, династии, причины и итоги войн, больше payload."
+zone: ["src/worldgen/history/**", "tests/worldgen/history/**"]
+contracts: ["include/contracts/worldgen.hpp", "include/contracts/core.hpp"]
+depends_on: ["M8-HIST-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-HISTORY-03 && cmake --build build/tasks/M8-HISTORY-03 --target worldgen_history -j 2"
+  test: "ctest --test-dir build/tasks/M8-HISTORY-03 -R history --output-on-failure"
+acceptance:
+  - "имена детерминированы и уникальны в рамках истории"
+  - "войны имеют причину/итог, династии связаны с поселениями"
+  - "старые события совместимы"
+report: "AGENTS.md §10"

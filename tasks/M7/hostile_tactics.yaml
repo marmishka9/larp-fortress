@@ -1,0 +1,17 @@
+id: M7-HOSTILE-02
+owner: coder
+milestone: M7
+title: "Враждебный ИИ: укрытия и фокус"
+goal: "Расширить hostile AI: укрытия, фокус огня, отступление, координация групп."
+zone: ["src/combat/hostile_ai/**", "tests/combat/hostile_ai/**"]
+contracts: ["include/contracts/combat.hpp", "include/contracts/world.hpp"]
+depends_on: ["M7-BALLISTICS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-HOSTILE-02 && cmake --build build/tasks/M7-HOSTILE-02 --target combat_hostile_ai -j 2"
+  test: "ctest --test-dir build/tasks/M7-HOSTILE-02 -R hostile --output-on-failure"
+acceptance:
+  - "укрытие снижает шанс попадания"
+  - "фокус на одной цели, отступление при потерях"
+  - "100 агентов <2 мс Debug"
+report: "AGENTS.md §10"

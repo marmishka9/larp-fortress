@@ -1,0 +1,17 @@
+id: M8-LEGENDS-03
+owner: coder
+milestone: M8
+title: "Легенды: саги и родословные"
+goal: "Расширить легенды: саги героев, родословные, связи артефактов с событиями, годы и исходы."
+zone: ["src/worldgen/legends/**", "tests/worldgen/legends/**"]
+contracts: ["include/contracts/worldgen.hpp", "include/contracts/core.hpp"]
+depends_on: ["M8-LEGENDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-LEGENDS-03 && cmake --build build/tasks/M8-LEGENDS-03 --target worldgen_legends -j 2"
+  test: "ctest --test-dir build/tasks/M8-LEGENDS-03 -R legends --output-on-failure"
+acceptance:
+  - "саги связывают героя/артефакт/осаду без висячих ссылок"
+  - "родословные детерминированы"
+  - "пустая история — пустые саги"
+report: "AGENTS.md §10"

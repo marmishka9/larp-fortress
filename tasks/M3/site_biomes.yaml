@@ -1,0 +1,17 @@
+id: M3-SITE-02
+owner: coder
+milestone: M3
+title: "Участок: биомы, жилы и вода"
+goal: "Улучшить генерацию участка: переходы биомов, распределение руд/угля/воды, рельеф и пещеры без изменения SiteParams."
+zone: ["src/worldgen/site/**", "tests/worldgen/site/**"]
+contracts: ["include/contracts/worldgen.hpp", "include/contracts/world.hpp"]
+depends_on: ["M3-GEN-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M3-SITE-02 && cmake --build build/tasks/M3-SITE-02 --target worldgen_site -j 2"
+  test: "ctest --test-dir build/tasks/M3-SITE-02 -R site --output-on-failure"
+acceptance:
+  - "биомы имеют связные переходы, без шахматной каши"
+  - "руды/вода распределены по глубине и биому"
+  - "детерминизм от seed, 256³ <3 с Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,18 @@
+id: M6-MACHINES-02
+owner: coder
+milestone: M6
+title: "Станки: очередь рецептов и производство"
+goal: "Расширить станки: очередь рецептов, входы/выходы, простой, износ и приоритеты."
+zone: ["src/industry/machines/**", "tests/industry/machines/**"]
+contracts: ["include/contracts/industry.hpp", "include/contracts/data.hpp"]
+depends_on: ["M2-LOAD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-MACHINES-02 && cmake --build build/tasks/M6-MACHINES-02 --target industry_machines -j 2"
+  test: "ctest --test-dir build/tasks/M6-MACHINES-02 -R machines --output-on-failure"
+acceptance:
+  - "рецепт выполняется при наличии входов и энергии"
+  - "выход не теряется при полном буфере"
+  - "износ/приоритеты работают"
+  - "1000 станков <2 мс Debug"
+report: "AGENTS.md §10"

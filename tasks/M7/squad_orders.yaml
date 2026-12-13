@@ -1,0 +1,17 @@
+id: M7-SQUAD-02
+owner: coder
+milestone: M7
+title: "Отряды: построения и приказы"
+goal: "Расширить отряды: построения, приказы move/attack/hold/retreat, мораль и потери."
+zone: ["src/combat/squad/**", "tests/combat/squad/**"]
+contracts: ["include/contracts/combat.hpp", "include/contracts/core.hpp"]
+depends_on: ["M7-BALLISTICS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-SQUAD-02 && cmake --build build/tasks/M7-SQUAD-02 --target combat_squad -j 2"
+  test: "ctest --test-dir build/tasks/M7-SQUAD-02 -R squad --output-on-failure"
+acceptance:
+  - "приказы меняют позиции/цели детерминированно"
+  - "мораль падает от потерь"
+  - "100 отрядов <2 мс Debug"
+report: "AGENTS.md §10"
