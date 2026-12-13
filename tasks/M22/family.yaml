@@ -1,0 +1,24 @@
+id: M22-INT-01
+owner: integrator
+milestone: M22
+title: "Семьи и дети в колонии"
+goal: "Подключить RelationshipGraph + FamilySystem: взаимные симпатии, браки, редкие беременности/роды (новый житель), смерть родителя; sc_families/sc_children/sc_births."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-FAMILY-01", "M11-INT-07"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "жители с взаимным мнением >=50 образуют пару (form_pairs)"
+  - "раз в день tick_day; беременность редкая, роды добавляют жителя через spawn_resident"
+  - "смерть родителя вызывает on_death и дельты Mood"
+  - "sc_families/sc_children/sc_births в статусе"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"

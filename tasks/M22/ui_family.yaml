@@ -1,0 +1,18 @@
+id: M22-UI-01
+owner: coder
+milestone: M22
+title: "UI: семьи/дети в колонии"
+goal: "Показать sc_families/sc_children/sc_births в панели G и правом меню; не ломать панели."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M19-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "G/меню показывают семьи/детей/рождения"
+  - "headless без SCRIPT ERROR, панели живы"
+report: "AGENTS.md §10"
