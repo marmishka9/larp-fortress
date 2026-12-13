@@ -1,12 +1,12 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
-## здоровье (V), хроника (C), производство (F), колония (G), справка (?/H),
-## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06.
+## здоровье (V), хроника (C), производство (F), колония (G), легенды (Y),
+## справка (?/H), M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/H/?) и Esc. WASD,
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/H/?) и Esc. WASD,
 ## стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше. Overlay
 ## имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
@@ -17,6 +17,7 @@ const DASH := "—"
 const RULE := "------------------------------"
 const MAX_RESIDENTS_LINES := 14
 const MAX_HISTORY_LINES := 5
+const MAX_LEGEND_LINES := 5
 ## Ключи панели E: если хотя бы один не отдан, внизу печатается прочерк-пояснение.
 const POWER_KEYS := [
 	"sc_power_gen", "sc_power_demand", "sc_power_served", "sc_battery_pct",
@@ -24,7 +25,7 @@ const POWER_KEYS := [
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
-## "chronicle", "production", "colony" или "help".
+## "chronicle", "production", "colony", "legends" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -91,6 +92,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_G:
 		toggle("colony")
+		return true
+	if code == KEY_Y:
+		toggle("legends")
 		return true
 	return false
 
@@ -181,6 +185,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_production(data)
 	elif active == "colony":
 		text = _text_colony(data)
+	elif active == "legends":
+		text = _text_legends(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -335,6 +341,12 @@ func _text_colony(status: Dictionary) -> String:
 	lines.append("  лимит      %s" % _num_text(status, "sc_population_cap", 0))
 	lines.append("  мигранты   %s" % _num_text(status, "sc_migrants", 0))
 	lines.append("")
+	lines.append("запасы")
+	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
+	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
+	lines.append("  кормлений  %s" % _num_text(status, "sc_fed", 0))
+	lines.append("  питей      %s" % _num_text(status, "sc_watered", 0))
+	lines.append("")
 	lines.append("состояние")
 	lines.append("  голодают   %s" % _num_text(status, "sc_starving", 0))
 	lines.append("  обезвожены %s" % _num_text(status, "sc_dehydrated", 0))
@@ -345,6 +357,31 @@ func _text_colony(status: Dictionary) -> String:
 	lines.append("  леченых    %s" % _num_text(status, "sc_treated", 0))
 	lines.append("  погибших   %s" % _num_text(status, "sc_deaths", 0))
 	lines.append("  среднее    %s" % _ratio_text(status, "sc_health_avg"))
+	return "\n".join(lines)
+
+
+func _text_legends(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ЛЕГЕНДЫ [Y] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("героев     %s" % _num_text(status, "legend_heroes", 0))
+	lines.append("артефактов %s" % _num_text(status, "legend_artifacts", 0))
+	lines.append("осад       %s" % _num_text(status, "legend_sieges", 0))
+	lines.append("")
+	lines.append("последние предания:")
+	var recent: Variant = status.get("legend_recent", null)
+	if not (recent is Array):
+		lines.append("  %s" % DASH)
+		return "\n".join(lines)
+	var events: Array = recent
+	if events.is_empty():
+		lines.append("  %s" % DASH)
+		return "\n".join(lines)
+	var shown: int = mini(events.size(), MAX_LEGEND_LINES)
+	for index in shown:
+		lines.append("  %d. %s" % [index + 1, _recent_text(events[index])])
+	if events.size() > shown:
+		lines.append("  … ещё %d" % (events.size() - shown))
 	return "\n".join(lines)
 
 
@@ -367,6 +404,7 @@ func _text_help() -> String:
 	lines.append("C          хроника")
 	lines.append("F          производство")
 	lines.append("G          колония")
+	lines.append("Y          легенды")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)

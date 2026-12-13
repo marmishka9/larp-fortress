@@ -100,6 +100,7 @@
 #include "sim/work/work_system.hpp"
 #include "worldgen/global/world_generator.hpp"
 #include "worldgen/history/history.hpp"
+#include "worldgen/legends/legends.hpp"
 #include "worldgen/ruins/ruins_generator.hpp"
 #include "worldgen/site/site_generator.hpp"
 
@@ -177,6 +178,9 @@ constexpr std::size_t kBeltSegmentCapacity = 8; // add_segment один, зап�
 constexpr Tick kSmeltIntervalTicks = 20;
 constexpr Tick kProductionLogTicks = 200;
 constexpr std::uint32_t kDemoStateVersionVitals = 2;
+// M11-INT-07: v3 дописывает в конец файла запасы еды/воды и счётчики
+// кормления. v1 и v2 читаются прежними ветками (для них еда/вода — дефолт).
+constexpr std::uint32_t kDemoStateVersionFood = 3;
 constexpr std::uint32_t kDemoStateMaxResidents = 4096;
 constexpr std::uint32_t kDemoStateMaxWounds = 4096;
 constexpr std::uint32_t kDemoStateMaxConditions = 4096;
@@ -219,6 +223,26 @@ constexpr std::size_t kPopulationCap = 1000;
 constexpr Tick kMigrantWaveTicks = 600;
 constexpr std::size_t kMigrantWaveMin = 5;
 constexpr std::size_t kMigrantWaveMax = 10;
+
+// M11-INT-07: еда, вода и кормление колонии.
+//   * старт 600 еды / 800 воды, потолки 2000 / 3000;
+//   * ежедневно (ветка смены суток) +40 еды и +60 воды, но не выше потолка;
+//   * кормление: hunger < 60 и есть еда → −1 еда, satisfy_need(Hunger, 35);
+//     жажда < 60 и есть вода → −1 вода, satisfy_need(Thirst, 45); не больше
+//     одной порции каждого ресурса на жителя за тик;
+//   * при нуле запасов голод/жажда снова убивают (NeedEffects без изменений);
+//   * sc_food/sc_water/sc_fed/sc_watered входят в sidecar v3.
+constexpr std::int64_t kFoodStart = 600;
+constexpr std::int64_t kWaterStart = 800;
+constexpr std::int64_t kFoodCap = 2000;
+constexpr std::int64_t kWaterCap = 3000;
+constexpr std::int64_t kFoodPerDay = 40;
+constexpr std::int64_t kWaterPerDay = 60;
+constexpr float kFeedHungerThreshold = 60.0f;
+constexpr float kDrinkThirstThreshold = 60.0f;
+constexpr float kFoodRationPoints = 35.0f;
+constexpr float kWaterRationPoints = 45.0f;
+constexpr Tick kFoodLogTicks = 200;
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -660,6 +684,13 @@ private:
   // --- M11-INT-06: население и потребности ---------------------------------
   std::vector<NeedEffects> resident_effects_; // параллелен residents_
   std::int64_t sc_migrants_ = 0;              // всего прибыло мигрантов
+
+  // --- M11-INT-07: еда/вода и легенды --------------------------------------
+  std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
+  std::int64_t sc_water_stock_ = kWaterStart; // запас воды колонии (порций)
+  std::int64_t sc_fed_ = 0;                   // выдано порций еды за сессию
+  std::int64_t sc_watered_ = 0;               // выдано порций воды за сессию
+  LegendsResult legends_{};                   // герои/артефакты/осады из history_
 };
 
 void NeonDepths::_bind_methods() {
@@ -975,7 +1006,21 @@ void NeonDepths::step_health() {
     // apply_need_effects списывает кровь/сознание только в критической полосе
     // 0..10. Флаги кешируются для статуса и остановки работ истощённых.
     if (i < resident_effects_.size() && i < residents_.size()) {
-      const NeedEffects effects = evaluate_need_effects(residents_[i].needs, residents_[i].mood);
+      Needs& needs = residents_[i].needs;
+      // M11-INT-07: кормление и питьё из запасов колонии. Не более одной
+      // порции еды и одной порции воды на жителя за тик; при нуле запасов
+      // порция не выдаётся и голод/жажда продолжают работать.
+      if (need_value(needs, NeedKind::Hunger) < kFeedHungerThreshold && sc_food_stock_ > 0) {
+        --sc_food_stock_;
+        satisfy_need(needs, NeedKind::Hunger, kFoodRationPoints);
+        ++sc_fed_;
+      }
+      if (need_value(needs, NeedKind::Thirst) < kDrinkThirstThreshold && sc_water_stock_ > 0) {
+        --sc_water_stock_;
+        satisfy_need(needs, NeedKind::Thirst, kWaterRationPoints);
+        ++sc_watered_;
+      }
+      const NeedEffects effects = evaluate_need_effects(needs, residents_[i].mood);
       resident_effects_[i] = effects;
       apply_need_effects(vitals.health, effects, dt);
     }
@@ -1088,6 +1133,12 @@ void NeonDepths::generate_history() {
   history_config.faction_count = kDefaultHistoryFactions;
   history_ = HistoryGenerator(history_config).generate(history_map_);
   history_years_ = history_config.years;
+
+  // M11-INT-07: легенды-lite строятся из готовой истории тем же seed. Класс
+  // без состояния: повторный build() даёт тот же результат.
+  LegendsConfig legends_config;
+  legends_config.seed = seed_;
+  legends_ = LegendsGenerator(legends_config).build(history_);
 }
 
 // Караваны витрины: 1–2 штуки и один контракт на старте. Дальше торговлю
@@ -1138,6 +1189,11 @@ void NeonDepths::reset_extra_systems() {
   sc_stock_bars_ = 0;
   sc_bars_smelted_ = 0;
   sc_smelt_waste_ = 0;
+  // M11-INT-07: свежая колония начинает со стартовых запасов еды/воды.
+  sc_food_stock_ = kFoodStart;
+  sc_water_stock_ = kWaterStart;
+  sc_fed_ = 0;
+  sc_watered_ = 0;
   init_vitals();
   generate_history();
   setup_trade();
@@ -1521,6 +1577,9 @@ void NeonDepths::advance_clock() {
     // advance_day стоит только в ветке смены дня.
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
+    // M11-INT-07: ежедневный подвоз еды и воды, но не выше потолков.
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDay);
+    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDay);
   }
   const float dt = 1.0f / static_cast<float>(kTickHz);
   if (power_system_) {
@@ -1542,6 +1601,15 @@ void NeonDepths::advance_clock() {
   smelt_step();
   // M11-INT-06: волна мигрантов раз в kMigrantWaveTicks тиков (и colony-лог).
   step_migration();
+  // M11-INT-07: строка про запасы еды/воды раз в 200 тиков (10 с).
+  if (clock_.tick % kFoodLogTicks == 0u && clock_.tick != 0u) {
+    std::string food = "[neon-depths] food: food=";
+    food += std::to_string(sc_food_stock_);
+    food += " water=" + std::to_string(sc_water_stock_);
+    food += " fed=" + std::to_string(sc_fed_);
+    food += " watered=" + std::to_string(sc_watered_);
+    godot::UtilityFunctions::print(to_godot_string(food));
+  }
   if (clock_.tick % kProductionLogTicks == 0u && clock_.tick != 0u) {
     std::string production = "[neon-depths] production: ore=";
     production += std::to_string(sc_stock_ore_);
@@ -2333,6 +2401,59 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_dehydrated"] = dehydrated;
   status["sc_exhausted"] = exhausted;
 
+  // --- M11-INT-07: еда/вода и легенды -------------------------------------
+  status["sc_food"] = sc_food_stock_;
+  status["sc_water"] = sc_water_stock_;
+  status["sc_fed"] = sc_fed_;
+  status["sc_watered"] = sc_watered_;
+
+  status["legend_heroes"] = static_cast<std::int64_t>(legends_.figures.size());
+  status["legend_artifacts"] = static_cast<std::int64_t>(legends_.artifacts.size());
+  status["legend_sieges"] = static_cast<std::int64_t>(legends_.sieges.size());
+  // Последние 5 записей среди героев/артефактов/осад по году, затем по виду:
+  // формат строк — "figure: имя / fN (Y..Y)", "artifact: ...", "siege: ...".
+  struct LegendLine {
+    std::uint32_t year = 0;
+    std::uint8_t kind = 0;
+    std::string text;
+  };
+  std::vector<LegendLine> legend_lines;
+  legend_lines.reserve(legends_.figures.size() + legends_.artifacts.size() +
+                       legends_.sieges.size());
+  for (const LegendaryFigure& figure : legends_.figures) {
+    std::string text = "figure: " + figure.name + " / f" + std::to_string(figure.faction);
+    text +=
+        " (Y" + std::to_string(figure.birth_year) + ".." + std::to_string(figure.death_year) + ")";
+    legend_lines.push_back(LegendLine{figure.death_year, 0, std::move(text)});
+  }
+  for (const Artifact& artifact : legends_.artifacts) {
+    std::string text =
+        "artifact: " + artifact.name + " / f" + std::to_string(artifact.owner_faction) + " (site " +
+        std::to_string(artifact.origin_site) + ", Y" + std::to_string(artifact.year) + ")";
+    legend_lines.push_back(LegendLine{artifact.year, 1, std::move(text)});
+  }
+  for (const Siege& siege : legends_.sieges) {
+    std::string text = "siege: f" + std::to_string(siege.attacker) + " vs f" +
+                       std::to_string(siege.defender) + " (site " + std::to_string(siege.site) +
+                       ", Y" + std::to_string(siege.year) + ", " +
+                       siege_outcome_name(siege.outcome) + ")";
+    legend_lines.push_back(LegendLine{siege.year, 2, std::move(text)});
+  }
+  std::sort(legend_lines.begin(), legend_lines.end(), [](const LegendLine& a, const LegendLine& b) {
+    if (a.year != b.year) {
+      return a.year < b.year;
+    }
+    return a.kind < b.kind;
+  });
+  godot::Array recent_legends;
+  const std::size_t legend_limit = 5;
+  const std::size_t legend_first =
+      legend_lines.size() > legend_limit ? legend_lines.size() - legend_limit : 0;
+  for (std::size_t i = legend_first; i < legend_lines.size(); ++i) {
+    recent_legends.push_back(to_godot_string(legend_lines[i].text));
+  }
+  status["legend_recent"] = recent_legends;
+
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
       "L lamp C crate = belt & smelt sink | D drill W pump | a deer b boar w wolf | "
@@ -2446,7 +2567,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionVitals;
+  std::uint32_t version = kDemoStateVersionFood;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -2538,6 +2659,12 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   put(&sc_smelt_waste_, sizeof(sc_smelt_waste_));
   put(&sc_smelters_, sizeof(sc_smelters_));
   put(&trade_days_, sizeof(trade_days_));
+
+  // --- v3: запасы еды/воды и счётчики кормления ----------------------------
+  put(&sc_food_stock_, sizeof(sc_food_stock_));
+  put(&sc_water_stock_, sizeof(sc_water_stock_));
+  put(&sc_fed_, sizeof(sc_fed_));
+  put(&sc_watered_, sizeof(sc_watered_));
   return out.good();
 }
 
@@ -2557,7 +2684,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   std::uint32_t version = 0;
   get(&version, sizeof(version));
   loaded_state_version_ = 0;
-  if (version != 1 && version != kDemoStateVersionVitals) {
+  if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood) {
     return false;
   }
   loaded_state_version_ = version;
@@ -2708,6 +2835,22 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   get(&sc_smelt_waste_, sizeof(sc_smelt_waste_));
   get(&sc_smelters_, sizeof(sc_smelters_));
   get(&loaded_trade_days_, sizeof(loaded_trade_days_));
+
+  // v2 и старше: запасов еды/воды в файле нет — load() выставит стартовые.
+  if (loaded_state_version_ < kDemoStateVersionFood) {
+    sc_food_stock_ = kFoodStart;
+    sc_water_stock_ = kWaterStart;
+    sc_fed_ = 0;
+    sc_watered_ = 0;
+    return in.good() || in.eof();
+  }
+  // --- v3: запасы еды/воды и счётчики кормления ----------------------------
+  get(&sc_food_stock_, sizeof(sc_food_stock_));
+  get(&sc_water_stock_, sizeof(sc_water_stock_));
+  get(&sc_fed_, sizeof(sc_fed_));
+  get(&sc_watered_, sizeof(sc_watered_));
+  sc_food_stock_ = std::clamp<std::int64_t>(sc_food_stock_, 0, kFoodCap);
+  sc_water_stock_ = std::clamp<std::int64_t>(sc_water_stock_, 0, kWaterCap);
   return in.good() || in.eof();
 }
 

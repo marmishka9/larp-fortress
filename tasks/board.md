@@ -144,6 +144,9 @@ WIP: один агент — одна задача. Батч — не больш
 | M11-INT-06 | Рост колонии и последствия потребностей | done | m11-wave-7 | `src/main.cpp` |
 | M11-UI-06 | UI: панель колонии G | done | m11-wave-7 | `godot/ui/**` |
 | M11-CONTENT-04 | Медицина: жаропонижающее/антирад/маска | done | m11-wave-7 | `data/items/**`, `data/recipes/**` |
+| M11-INT-07 | Еда/вода и легенды в статусе | done | m11-wave-8 | `src/main.cpp`, `CMakeLists.txt` |
+| M11-UI-07 | UI: еда/вода и легенды Y | done | m11-wave-8 | `godot/ui/**` |
+| M9-WEATHER-01 | Погода: сезоны/дождь/ветер | done | m11-wave-8 | `src/world/weather/**` |
 | M11-INT-04 | Витрина: плавильня, sidecar v2 | done | m11-wave-5 | `src/main.cpp` |
 | M11-UI-05 | UI: панель производства F | done | m11-wave-5 | `godot/ui/**` |
 | M8-LEGENDS-01 | Легенды-lite | done | m11-wave-5 | `src/worldgen/legends/**` |

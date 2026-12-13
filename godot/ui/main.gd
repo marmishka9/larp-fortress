@@ -38,7 +38,7 @@ func _ready() -> void:
 		int(status["world_x"]), int(status["world_y"]), int(status["world_z"]),
 		int(status["seed"]), int(status["surface_z"]),
 	])
-	print("[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · [ ] z-slice · U/K/E/V/C/F/G/? panels")
+	print("[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · [ ] z-slice · U/K/E/V/C/F/G/Y/? panels")
 	_refresh(true)
 
 
@@ -142,7 +142,7 @@ func _sidebar_text(status: Dictionary) -> String:
 	lines.append("U жители · K работы · E энергия")
 	lines.append("V здоровье · C хроника")
 	lines.append("F производство · G колония")
-	lines.append("? справка")
+	lines.append("Y легенды · ? справка")
 	lines.append("")
 	lines.append("@ вы · d житель · r рейдер")
 	lines.append("V караван · S/A/R/M станки")
