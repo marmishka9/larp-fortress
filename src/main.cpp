@@ -95,10 +95,12 @@
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
 #include "sim/colony_events/colony_events.hpp"
+#include "sim/family/family.hpp"
 #include "sim/memorial/memorial.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
 #include "sim/needs/needs.hpp"
+#include "sim/relations/relationship_graph.hpp"
 #include "sim/work/construction.hpp"
 #include "sim/work/stockpile.hpp"
 #include "sim/work/work_system.hpp"
@@ -248,8 +250,10 @@ constexpr std::int64_t kFoodStart = 600;
 constexpr std::int64_t kWaterStart = 800;
 constexpr std::int64_t kFoodCap = 2000;
 constexpr std::int64_t kWaterCap = 3000;
-constexpr std::int64_t kFoodPerDay = 40;
-constexpr std::int64_t kWaterPerDay = 60;
+// Базовый подвоз + 1 единица на жителя в сутки: иначе при росте до сотен
+// жителей фиксированные 40/60 не покрывают еду/воду и колония вымирает.
+constexpr std::int64_t kFoodPerDayBase = 20;
+constexpr std::int64_t kWaterPerDayBase = 20;
 constexpr float kFeedHungerThreshold = 60.0f;
 constexpr float kDrinkThirstThreshold = 60.0f;
 constexpr float kFoodRationPoints = 35.0f;
@@ -785,6 +789,12 @@ public:
   // M15-INT-01: склад камня/дерева и стройка.
   void setup_stockpile();
   void stockpile_add(DefId def, std::uint32_t count);
+  // M22-INT-01: семьи/дети.
+  void setup_family();
+  void seed_relations();
+  EntityId spawn_family_child(EntityId mother, EntityId father);
+  static EntityId family_child_spawn(void* user, EntityId mother, EntityId father);
+  void apply_family_grief_to(EntityId id, std::int16_t mood_delta, std::int16_t stress_delta);
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -934,6 +944,12 @@ private:
   std::vector<Tick> meal_until_;
   std::int64_t sc_graves_ = 0; // могил добавлено (MemorialSystem)
   MemorialSystem memorial_{1024};
+
+  // --- M22-INT-01: семьи и дети -------------------------------------------
+  RelationshipGraph relations_;  // мнение жителей друг о друге
+  FamilySystem family_;          // пары/браки/беременности/дети
+  Rng family_rng_{kDefaultSeed}; // сид из seed_ в setup_family()
+  std::int64_t sc_births_ = 0;   // родов за сессию
 
   // --- M11-INT-07: еда/вода и легенды --------------------------------------
   std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
@@ -1310,6 +1326,76 @@ void NeonDepths::setup_work() {
   }
 }
 
+// --- M22-INT-01: семьи и дети ---------------------------------------------
+
+// Свежая колония: граф отношений и FamilySystem чистые, Rng от seed_. Пары
+// ещё не созданы — их формирует form_pairs() на первом игровом дне.
+void NeonDepths::setup_family() {
+  relations_.clear();
+  family_.clear();
+  family_rng_ = Rng{seed_ ^ 0x9E3779B97F4A7C15ull};
+  sc_births_ = 0;
+  // Витрина сжимает время семьи: 9 месяцев (252 дня) и 1/200 на пару не
+  // влезают в демо-сессию, а мигранты заполняют cap 1000 раньше. 8 дней
+  // беременности и 1/60 на пару дают редкие, но видимые роды; пара по-прежнему
+  // требует взаимного мнения >= 50 (form_pairs), т.е. «мгновенного бума» нет.
+  FamilyTuning tuning;
+  tuning.gestation_days = 8;
+  tuning.daily_pregnancy_chance = 1.0f / 60.0f;
+  family_.set_tuning(tuning);
+  seed_relations();
+}
+
+// Взаимные симпатии 55 (выше порога пары 50, но не 100 — иначе мгновенный
+// демографический взрыв): соседи по worker_ids_ (i,i+1) и (i,i+2). Новые
+// жители (мигранты, дети) связей не получают — так и задумано.
+void NeonDepths::seed_relations() {
+  relations_.clear();
+  for (std::size_t i = 0; i < worker_ids_.size(); ++i) {
+    for (std::size_t step = 1; step <= 2; ++step) {
+      const std::size_t j = i + step;
+      if (j >= worker_ids_.size() || worker_ids_[i] == kNoEntity || worker_ids_[j] == kNoEntity) {
+        continue;
+      }
+      (void)relations_.set_opinion(worker_ids_[i], worker_ids_[j], 55);
+      (void)relations_.set_opinion(worker_ids_[j], worker_ids_[i], 55);
+    }
+  }
+}
+
+// Роды: новый житель через общий spawn_resident() (Body/Health/WorkSystem,
+// инварианты worker_ids_/vitals/meal сохраняются). Возврат — id новорождённого
+// или kNoEntity, если населения уже cap.
+EntityId NeonDepths::spawn_family_child(EntityId mother, EntityId father) {
+  (void)mother;
+  (void)father;
+  if (!spawn_resident() || worker_ids_.empty()) {
+    return kNoEntity;
+  }
+  ++sc_births_;
+  return worker_ids_.back();
+}
+
+EntityId NeonDepths::family_child_spawn(void* user, EntityId mother, EntityId father) {
+  auto* self = static_cast<NeonDepths*>(user);
+  if (self == nullptr) {
+    return kNoEntity;
+  }
+  return self->spawn_family_child(mother, father);
+}
+
+// Применяет горе к Mood жителя с данным EntityId (нет записи — no-op).
+void NeonDepths::apply_family_grief_to(EntityId id, std::int16_t mood_delta,
+                                       std::int16_t stress_delta) {
+  for (std::size_t j = 0; j < worker_ids_.size() && j < residents_.size(); ++j) {
+    if (worker_ids_[j] != id) {
+      continue;
+    }
+    apply_family_grief(residents_[j].mood, mood_delta, stress_delta);
+    return;
+  }
+}
+
 // --- M15-INT-01: склад камня/дерева и стройка ------------------------------
 
 // Свежий склад: 300 камня и 100 дерева (ItemStack::count — байт, поэтому
@@ -1527,6 +1613,22 @@ void NeonDepths::update_deaths() {
     if (memorial_.add_grave(grave) != kNoGrave) {
       ++sc_graves_;
     }
+    // M22-INT-01: смерть в семье — распускаем брак, дети остаются сиротами,
+    // дельты горя применяем к Mood пережившего супруга и детей.
+    if (i < worker_ids_.size() && worker_ids_[i] != kNoEntity) {
+      const EntityId dead_id = worker_ids_[i];
+      const FamilyDeath grief = family_.on_death(dead_id);
+      if (grief.had_spouse) {
+        apply_family_grief_to(grief.spouse, grief.spouse_mood_delta, grief.spouse_stress_delta);
+      }
+      if (grief.orphaned_children > 0) {
+        for (const Child& child : family_.children()) {
+          if ((child.mother == dead_id || child.father == dead_id) && child.id != dead_id) {
+            apply_family_grief_to(child.id, grief.child_mood_delta, grief.child_stress_delta);
+          }
+        }
+      }
+    }
     std::string line = "[neon-depths] resident " + std::to_string(i) + " died at tick " +
                        std::to_string(clock_.tick) + " (";
     line += by_body ? death_cause_name(body_cause) : medical_death_cause_name(medical_cause);
@@ -1629,6 +1731,8 @@ void NeonDepths::reset_extra_systems() {
   // M19-INT-01: могильник очищается вместе с населением.
   memorial_.clear();
   sc_graves_ = 0;
+  // M22-INT-01: граф отношений и семьи — заново (worker_ids_ уже созданы).
+  setup_family();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2025,11 +2129,36 @@ void NeonDepths::advance_clock() {
     // advance_day стоит только в ветке смены дня.
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
-    // M11-INT-07: ежедневный подвоз еды и воды, но не выше потолков.
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDay);
-    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDay);
+    // M11-INT-07/M22: подвоз еды/воды масштабируется с населением.
+    const std::int64_t fed_pop = static_cast<std::int64_t>(residents_.size());
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop);
+    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase + fed_pop);
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
+    // M22-INT-01: раз в день — пары по взаимному мнению, затем беременность/
+    // роды/взросление. События пишем в журнал (виден в UI/статусе).
+    {
+      std::vector<FamilyEvent> family_events;
+      family_.form_pairs(relations_, worker_ids_, clock_.tick, &family_events);
+      const FamilyChildSpawner spawner{&NeonDepths::family_child_spawn, this};
+      (void)family_.tick_day(family_rng_, spawner, clock_.tick, &family_events);
+      for (const FamilyEvent& event : family_events) {
+        const char* text = "семья";
+        if (event.kind == FamilyEventKind::PairFormed) {
+          text = "семья: образована пара";
+        } else if (event.kind == FamilyEventKind::Pregnancy) {
+          text = "семья: беременность";
+        } else if (event.kind == FamilyEventKind::Birth) {
+          text = "семья: родился ребёнок";
+        } else if (event.kind == FamilyEventKind::Adulthood) {
+          text = "семья: ребёнок вырос";
+        }
+        event_log_.push_back(std::string("[neon-depths] ") + text);
+        if (event_log_.size() > 5) {
+          event_log_.erase(event_log_.begin());
+        }
+      }
+    }
   }
   // M13-INT-01: погода детерминирована от seed и тика (ленивый догон отрезков).
   weather_system_.tick(clock_.tick);
@@ -3161,6 +3290,11 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_eating"] = eating;
   status["sc_graves"] = sc_graves_;
 
+  // --- M22-INT-01: семьи и дети -------------------------------------------
+  status["sc_families"] = static_cast<std::int64_t>(family_.married_count());
+  status["sc_children"] = static_cast<std::int64_t>(family_.child_count());
+  status["sc_births"] = sc_births_;
+
   godot::Array positions;
   for (const Resident& resident : residents_) {
     positions.push_back(godot::Vector3i(resident.pos.x, resident.pos.y, resident.pos.z));
@@ -3486,6 +3620,8 @@ bool NeonDepths::load(godot::String path) {
                        : 0;
     // M13-INT-01: погода и генератор петиций в sidecar не входят — заново от seed.
     setup_weather();
+    // M22-INT-01: семьи/отношения не сериализуются — граф и пары заново.
+    setup_family();
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();

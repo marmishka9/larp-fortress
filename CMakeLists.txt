@@ -185,7 +185,7 @@ if(NEON_BUILD_GODOT)
     target_link_libraries(neon_depths PRIVATE world worldgen_site worldgen_ruins render_glyph
                                   save_world sim_needs industry_power industry_mining industry_belts sim_work
                                   entities_body entities_medical worldgen_global worldgen_history economy_trade
-                                  worldgen_legends sim_colony_events sim_memorial)
+                                  worldgen_legends sim_colony_events sim_memorial sim_family)
 endif()
 
 # --- сводка ---------------------------------------------------------------

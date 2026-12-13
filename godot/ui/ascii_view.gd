@@ -1196,6 +1196,11 @@ func _refresh_right_menu() -> void:
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]СОСТОЯНИЕ[/color]" % DF_YELLOW)
 	lines.append(_kv_line("население", str(population), DF_WHITE))
+	lines.append("[color=#%s]семьи[/color] [color=#%s]%s[/color] · [color=#%s]дети[/color] [color=#%s]%s[/color] · [color=#%s]рождения[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, DF_WHITE, _stat_count("sc_families"),
+		DF_GRAY, DF_WHITE, _stat_count("sc_children"),
+		DF_GRAY, DF_WHITE, _stat_count("sc_births"),
+	])
 	lines.append(_kv_line("еда", str(food), _stock_color(food)))
 	lines.append(_kv_line("вода", str(water), _stock_color(water)))
 	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
