@@ -1,0 +1,22 @@
+id: M5-REL-02
+owner: coder
+milestone: M5
+title: "Отношения: соцвзаимодействия и память"
+goal: "Расширить отношения: разговор/помощь/конфликт меняют opinion, память событий, угасание и пороги дружбы/вражды."
+zone:
+  - "src/sim/relations/**"
+  - "tests/sim/relations/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-REL-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-REL-02 && cmake --build build/tasks/M5-REL-02 --target sim_relations"
+  test: "ctest --test-dir build/tasks/M5-REL-02 -R relations --output-on-failure"
+acceptance:
+  - "взаимодействия меняют opinion в пределах -100..100 и угасают"
+  - "пороги друг/враг стабильны, симметрия/асимметрия описана"
+  - "память событий ограничена по числу"
+  - "1000 жителей × 32 связи < 1 мс Debug"
+report: "AGENTS.md §10"

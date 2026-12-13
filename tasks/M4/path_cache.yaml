@@ -1,0 +1,22 @@
+id: M4-PATH-02
+owner: coder
+milestone: M4
+title: "Пути: кэш и иерархический поиск"
+goal: "Ускорить повторные пути: LRU-кэш PathSearch и двухуровневый поиск по регионам без изменения контрактных сигнатур."
+zone:
+  - "src/world/path/**"
+  - "tests/world/path/**"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M4-PATH-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M4-PATH-02 && cmake --build build/tasks/M4-PATH-02 --target world_path"
+  test: "ctest --test-dir build/tasks/M4-PATH-02 -R path --output-on-failure"
+acceptance:
+  - "повторный путь из кэша не длиннее прямого поиска и корректен"
+  - "кэш ограничен, вытеснение LRU, инвалидация по изменению тайла"
+  - "иерархический поиск не теряет путь и не проходит сквозь стены"
+  - "1000 запросов 128 тайлов < 3 мс Debug"
+report: "AGENTS.md §10"

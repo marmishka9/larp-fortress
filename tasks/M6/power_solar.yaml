@@ -1,0 +1,22 @@
+id: M6-POWER-02
+owner: coder
+milestone: M6
+title: "Энергия: солнечный профиль и приоритетное отключение"
+goal: "Добавить в PowerSystem суточный профиль генерации (солнце/ветер), приоритетное отключение и учёт батареи без изменения контракта."
+zone:
+  - "src/industry/power/**"
+  - "tests/industry/power/**"
+contracts:
+  - "include/contracts/industry.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M6-POWER-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-POWER-02 && cmake --build build/tasks/M6-POWER-02 --target industry_power"
+  test: "ctest --test-dir build/tasks/M6-POWER-02 -R power --output-on-failure"
+acceptance:
+  - "солнечная генерация зависит от часа суток, ночью 0"
+  - "при дефиците отключаются низкоприоритетные потребители первыми"
+  - "батарея заряжается/разряжается и не превышает capacity"
+  - "1000 узлов < 10 мс Debug"
+report: "AGENTS.md §10"

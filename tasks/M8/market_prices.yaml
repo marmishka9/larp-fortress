@@ -1,0 +1,22 @@
+id: M8-MARKET-02
+owner: coder
+milestone: M8
+title: "Рынок: эластичность и дефицит"
+goal: "Расширить Market: цена от спроса/предложения, эластичность по категориям, дефицит/избыток, дневное обновление и сглаживание."
+zone:
+  - "src/economy/market/**"
+  - "tests/economy/market/**"
+contracts:
+  - "include/contracts/economy.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M8-MARKET-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-MARKET-02 && cmake --build build/tasks/M8-MARKET-02 --target economy_market"
+  test: "ctest --test-dir build/tasks/M8-MARKET-02 -R market --output-on-failure"
+acceptance:
+  - "рост спроса повышает цену, рост предложения понижает"
+  - "эластичность ограничивает скачки, цена не уходит в 0/бесконечность"
+  - "дневное обновление детерминировано от seed/времени"
+  - "1000 товаров × 100 дней < 2 мс Debug"
+report: "AGENTS.md §10"
