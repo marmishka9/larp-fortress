@@ -1,0 +1,22 @@
+id: M10-ML-03
+owner: coder
+milestone: M10
+title: "ML: роутер текстовых команд с fallback"
+goal: "Поверх классификатора намерений: разбор свободной команды в CommandSpec (name + i32/f32 args) с уверенностью, fallback по ключевым словам и объяснением; без сети."
+zone:
+  - "src/ml/classify/**"
+  - "tests/ml/classify/**"
+contracts:
+  - "include/contracts/ml.hpp"
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M10-ML-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M10-ML-03 && cmake --build build/tasks/M10-ML-03 --target ml_classify"
+  test: "ctest --test-dir build/tasks/M10-ML-03 -R ml_classify --output-on-failure"
+acceptance:
+  - "роутер понимает dig/build/haul/trade/attack/idle и извлекает координаты/числа"
+  - "неизвестная/низкоуверенная команда уходит в fallback с reason"
+  - "CommandSpec сериализуется в i32/f32/text без потери аргументов"
+  - "детерминизм и отсутствие сети покрыты тестами"
+report: "AGENTS.md §10"

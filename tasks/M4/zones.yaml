@@ -1,0 +1,22 @@
+id: M4-ZONES-01
+owner: coder
+milestone: M4
+title: "Складские зоны и фильтры"
+goal: "Независимый модуль складских зон: границы, приоритеты, фильтры по item/tag/category, вместимость, поиск лучшей зоны для предмета."
+zone:
+  - "src/world/zones/**"
+  - "tests/world/zones/**"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M3-TILE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M4-ZONES-01 && cmake --build build/tasks/M4-ZONES-01 --target world_zones"
+  test: "ctest --test-dir build/tasks/M4-ZONES-01 -R zones --output-on-failure"
+acceptance:
+  - "зона принимает только разрешённые item/tag/category и уважает вместимость"
+  - "приоритет и расстояние выбирают лучшую зону детерминированно"
+  - "пересечение/пустые/вне-границ зоны обрабатываются без падения"
+  - "1000 зон и 10k запросов < 5 мс Debug"
+report: "AGENTS.md §10"

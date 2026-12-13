@@ -1,0 +1,23 @@
+id: M7-MELEE-01
+owner: coder
+milestone: M7
+title: "Ближний бой: достижимость, парирование, уклонение"
+goal: "Модуль ближнего боя: выбор цели в reach, шанс попадания от навыка/усталости, парирование/уклонение, урон через контрактные Wound/Health, без глобального состояния."
+zone:
+  - "src/combat/melee/**"
+  - "tests/combat/melee/**"
+contracts:
+  - "include/contracts/combat.hpp"
+  - "include/contracts/entities.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M7-BALLISTICS-01", "M5-BODY-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M7-MELEE-01 && cmake --build build/tasks/M7-MELEE-01 --target combat_melee"
+  test: "ctest --test-dir build/tasks/M7-MELEE-01 -R melee --output-on-failure"
+acceptance:
+  - "атака вне reach отклоняется, в reach — детерминированный исход от seed/навыка"
+  - "parry/dodge снижают урон, усталость/боль повышают промах"
+  - "попадание создаёт Wound и снижает Health.blood/consciousness"
+  - "1000 дуэлей < 2 мс Debug"
+report: "AGENTS.md §10"

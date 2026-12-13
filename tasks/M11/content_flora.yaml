@@ -1,0 +1,23 @@
+id: M11-CONTENT-05
+owner: content
+milestone: M11
+title: "Флора, синдромы и еда: лесные ресурсы"
+goal: "Добавить 4 растения (волокно, лекарственные травы, ягоды, грибы), 2 синдрома (отравление грибами, аллергия) и 2 рецепта; ru/en локализация."
+zone:
+  - "data/plants/**"
+  - "data/syndromes/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "4 растения с growth/parts/regrowth по схеме"
+  - "2 синдрома с effects/routes, 2 рецепта из существующих defs"
+  - "ru/en паритет ключей"
+  - "validate-schemas 19 схем, data ok без unresolved/duplicate"
+report: "AGENTS.md §10"

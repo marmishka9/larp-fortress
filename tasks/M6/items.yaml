@@ -1,0 +1,23 @@
+id: M6-ITEMS-01
+owner: coder
+milestone: M6
+title: "Предметы: качество, порча и операции со стеками"
+goal: "Модуль ItemStack-операций: split/merge без потерь, качество, износ, порча еды/органики по времени и температуре, стабильные имена уровней."
+zone:
+  - "src/industry/items/**"
+  - "tests/industry/items/**"
+contracts:
+  - "include/contracts/data.hpp"
+  - "include/contracts/entities.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M2-LOAD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-ITEMS-01 && cmake --build build/tasks/M6-ITEMS-01 --target industry_items"
+  test: "ctest --test-dir build/tasks/M6-ITEMS-01 -R items --output-on-failure"
+acceptance:
+  - "split/merge сохраняют сумму count и не создают нулевых стеков"
+  - "порча детерминирована от dt/температуры, не портит неорганика"
+  - "quality 0..4 и durability клампятся, ceiling/floor не NaN"
+  - "10k стеков обрабатываются < 2 мс Debug"
+report: "AGENTS.md §10"

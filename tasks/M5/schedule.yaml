@@ -1,0 +1,23 @@
+id: M5-SCHEDULE-01
+owner: coder
+milestone: M5
+title: "Расписания и смены жителей"
+goal: "Дневное расписание 24 ч с активностями sleep/work/eat/leisure, смены и сезонная поправка; API для AI без глобального состояния."
+zone:
+  - "src/sim/schedule/**"
+  - "tests/sim/schedule/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/data.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M5-NEEDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-SCHEDULE-01 && cmake --build build/tasks/M5-SCHEDULE-01 --target sim_schedule"
+  test: "ctest --test-dir build/tasks/M5-SCHEDULE-01 -R schedule --output-on-failure"
+acceptance:
+  - "Schedule из 24 часов валидируется, пересечения/дыры обрабатываются явно"
+  - "activity_at(day_minute) детерминирован, границы часов включены корректно"
+  - "смены (day/night) меняют приоритет работы/сна без магии"
+  - "1000 жителей × 1440 минут < 2 мс Debug"
+report: "AGENTS.md §10"
