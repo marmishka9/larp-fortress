@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_controller",
+  "name_key": "recipe.make_controller",
+  "desc_key": "recipe.make_controller.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:circuit_board", "count": 2 },
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "item", "def": "item:pressure_sensor", "count": 1 },
+    { "kind": "item", "def": "item:thermo_sensor", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:controller", "count": 1 }
+  ],
+  "work_seconds": 150,
+  "power_w": 200,
+  "skill": "skill:electronics",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics"]
+}

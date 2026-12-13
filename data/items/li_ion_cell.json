@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:li_ion_cell",
+  "name_key": "item.li_ion_cell",
+  "desc_key": "item.li_ion_cell.desc",
+  "category": "electronics",
+  "mass_kg": 0.9,
+  "volume_l": 0.6,
+  "stack_max": 20,
+  "tags": ["tag:power", "tag:storage", "tag:electronics"]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_photovoltaic_cell",
+  "name_key": "recipe.make_photovoltaic_cell",
+  "desc_key": "recipe.make_photovoltaic_cell.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:purified_silicon", "count": 1 },
+    { "kind": "material", "def": "material:glass", "count": 1 },
+    { "kind": "material", "def": "material:copper", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:photovoltaic_cell", "count": 2 }
+  ],
+  "work_seconds": 120,
+  "power_w": 250,
+  "skill": "skill:electronics",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics", "tag:power"]
+}

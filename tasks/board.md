@@ -135,5 +135,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M10-ML-02 | Классификатор намерений + fallback | done | m11-wave-1 | `src/ml/classify/**` |
 | M11-INT-01 | Витрина: здоровье/медицина, история, караваны | done | m11-wave-3 | `src/main.cpp` |
 | M11-UI-03 | UI: панели здоровья и хроники | done | m11-wave-3 | `godot/ui/**` |
+| M11-INT-03 | Витрина: энергосеть/добыча/ленты | done | m11-wave-4 | `src/main.cpp` |
+| M11-CONTENT-01 | Тех-контент 2040-х | done | m11-wave-4 | `data/items/**`, `data/recipes/**`, `data/machines/**`, `locales/**` |
 
 

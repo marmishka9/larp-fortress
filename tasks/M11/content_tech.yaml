@@ -8,6 +8,7 @@ zone:
   - "data/recipes/**"
   - "data/machines/**"
   - "locales/**"
+  - "tests/data/validate/**"
 contracts:
   - "data/schema/**"
 depends_on: ["M2-CONTENT-01"]

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_heavy_copper_wire",
+  "name_key": "recipe.make_heavy_copper_wire",
+  "desc_key": "recipe.make_heavy_copper_wire.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:copper", "count": 2 },
+    { "kind": "material", "def": "material:rubber", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:heavy_copper_wire", "count": 3 }
+  ],
+  "work_seconds": 30,
+  "power_w": 150,
+  "skill": "skill:mechanics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics", "tag:power"]
+}

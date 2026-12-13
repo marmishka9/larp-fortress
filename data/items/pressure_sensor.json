@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:pressure_sensor",
+  "name_key": "item.pressure_sensor",
+  "desc_key": "item.pressure_sensor.desc",
+  "category": "electronics",
+  "mass_kg": 0.15,
+  "volume_l": 0.1,
+  "stack_max": 30,
+  "tags": ["tag:electronics", "tag:sensor", "tag:logic"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:heavy_copper_wire",
+  "name_key": "item.heavy_copper_wire",
+  "desc_key": "item.heavy_copper_wire.desc",
+  "category": "component",
+  "mass_kg": 0.6,
+  "volume_l": 0.3,
+  "stack_max": 50,
+  "tags": ["tag:electronics", "tag:power", "tag:stock"]
+}

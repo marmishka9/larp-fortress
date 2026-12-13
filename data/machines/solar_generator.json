@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "machine:solar_generator",
+  "name_key": "machine.solar_generator",
+  "desc_key": "machine.solar_generator.desc",
+  "size": [5, 1, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:solar_module", "count": 3 },
+    { "kind": "item", "def": "item:steel_bar", "count": 4 },
+    { "kind": "item", "def": "item:heavy_copper_wire", "count": 4 }
+  ],
+  "build_labor": 150,
+  "build_skill": "skill:construction",
+  "work_location": [0, 0, 1],
+  "power_produce_w": 3600,
+  "power_demand_w": 0,
+  "heat_w": 0,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "queue": 0,
+  "recipe_tags": [],
+  "tags": ["tag:power", "tag:outdoor"]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_heat_exchanger",
+  "name_key": "recipe.make_heat_exchanger",
+  "desc_key": "recipe.make_heat_exchanger.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:steel_bar", "count": 2 },
+    { "kind": "material", "def": "material:copper", "count": 4 },
+    { "kind": "material", "def": "material:rubber", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:heat_exchanger", "count": 1 }
+  ],
+  "work_seconds": 200,
+  "power_w": 300,
+  "skill": "skill:mechanics",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:heat"]
+}

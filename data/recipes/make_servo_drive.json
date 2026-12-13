@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_servo_drive",
+  "name_key": "recipe.make_servo_drive",
+  "desc_key": "recipe.make_servo_drive.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "item", "def": "item:steel_bar", "count": 1 },
+    { "kind": "item", "def": "item:heavy_copper_wire", "count": 1 },
+    { "kind": "item", "def": "item:plastic", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:servo_drive", "count": 1 }
+  ],
+  "work_seconds": 120,
+  "power_w": 250,
+  "skill": "skill:mechanics",
+  "skill_level": 3,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:logistics"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:thermo_sensor",
+  "name_key": "item.thermo_sensor",
+  "desc_key": "item.thermo_sensor.desc",
+  "category": "electronics",
+  "mass_kg": 0.12,
+  "volume_l": 0.08,
+  "stack_max": 30,
+  "tags": ["tag:electronics", "tag:sensor", "tag:logic"]
+}

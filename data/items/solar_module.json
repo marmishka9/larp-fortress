@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:solar_module",
+  "name_key": "item.solar_module",
+  "desc_key": "item.solar_module.desc",
+  "category": "component",
+  "mass_kg": 14,
+  "volume_l": 45,
+  "stack_max": 4,
+  "tags": ["tag:power", "tag:machine_part"]
+}

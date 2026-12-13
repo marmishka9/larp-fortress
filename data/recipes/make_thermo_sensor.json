@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_thermo_sensor",
+  "name_key": "recipe.make_thermo_sensor",
+  "desc_key": "recipe.make_thermo_sensor.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "material", "def": "material:copper", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:thermo_sensor", "count": 2 }
+  ],
+  "work_seconds": 50,
+  "power_w": 100,
+  "skill": "skill:electronics",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics"]
+}

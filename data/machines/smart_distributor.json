@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "id": "machine:smart_distributor",
+  "name_key": "machine.smart_distributor",
+  "desc_key": "machine.smart_distributor.desc",
+  "size": [2, 1, 1],
+  "build_cost": [
+    { "kind": "item", "def": "item:inverter", "count": 1 },
+    { "kind": "item", "def": "item:controller", "count": 2 },
+    { "kind": "item", "def": "item:steel_bar", "count": 4 },
+    { "kind": "item", "def": "item:heavy_copper_wire", "count": 6 }
+  ],
+  "build_labor": 120,
+  "build_skill": "skill:electronics",
+  "work_location": [0, 0, 1],
+  "power_demand_w": 60,
+  "heat_w": 80,
+  "operating_temp_dk": 2930,
+  "fuel_slot": -1,
+  "allowed_skills": ["skill:electronics"],
+  "queue": 0,
+  "recipe_tags": [],
+  "tags": ["tag:power", "tag:logic"]
+}

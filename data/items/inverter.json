@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:inverter",
+  "name_key": "item.inverter",
+  "desc_key": "item.inverter.desc",
+  "category": "electronics",
+  "mass_kg": 6,
+  "volume_l": 9,
+  "stack_max": 6,
+  "tags": ["tag:power", "tag:electronics", "tag:machine_part"]
+}

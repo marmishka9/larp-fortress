@@ -1,4 +1,4 @@
-# Статус проекта — 2026-12-13, 09:40
+# Статус проекта — 2026-12-13, 11:20
 
 ## Коротко
 
@@ -14,8 +14,15 @@
   медик бинтует, смерти считаются; история 256×256 на 30 лет и 2 каравана с
   контрактом тикают по суткам; панели `V` (здоровье) и `C` (хроника) в
   `godot/ui/panels.gd`. ML-классификатор остаётся library-only.
-- Проверки M11: CTest 59/59, Godot headless 600 кадров без ошибок, smoke всех
-  6 панелей, рейд-проб 3000 тиков → 2 раненых, 16 перевязок, 1 смерть.
+- **M11-INT-03/M11-CONTENT-01**: power/mining/belts работают в витрине —
+  генератор 5 кВт + батарея + 3 потребителя (600/400/200 Вт), 2 буровые и
+  насос, лента 16 тайлов с подачей добычи; контент вырос до **271 дефа**
+  (+12 предметов, +12 рецептов, 2 машины `solar_generator`/`smart_distributor`,
+  ru/en локализация).
+- Проверки M11: CTest 59/59, CI Debug+ASan зелёный, Godot headless без ERROR,
+  smoke всех 6 панелей; рейд-проб 3000 тиков → 2 раненых, 16 перевязок,
+  1 смерть; промышленный проб 900 тиков → mined=180, litres=225, working=3,
+  belt=90.
 
 ## Запуск
 
@@ -40,11 +47,11 @@ ctest --test-dir build/check --output-on-failure
 | Слой | Модули/тесты | Факты |
 |---|---|---|
 | Ядро | ECS, TaskPool+TaskGraph, Clock, RNG, EventBus, Profiler | 1000 сущностей × 1000 тиков, golden детерминизм, p95 в бюджете |
-| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 245 дефов, 19 схем, загрузка 9.17 мс, 0 unresolved |
+| Данные | RegistryStore, TagTable, LocaleTable, DefLoader, Validator | 271 деф (было 245), 19 схем, загрузка 9.17 мс, 0 unresolved; validate-schemas 19/271, data ok 271; ru/en локализация |
 | Мир | TileGrid 16³, site gen, global map, ASCII renderer, save | 256³ оценка ~192 МиБ; 20k глифов 2.05 мс; round-trip 1M тайлов |
 | Работы | Designations, construction, hauling, JobBoard | dig/build/remove, переноска на станки, p95 <1 мс |
 | Жители | Body/Health, Needs/Mood, Relationships, Skills, Utility AI | 1000 тел p95 1.08 мс; 1000 жителей AI 0.015 мс; 32k рёбер |
-| Промышленность | Belts, Power, Fluids, Logic, Mining, Machines | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс |
+| Промышленность | Belts, Power, Fluids, Logic, Mining, Machines | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс. В showcase: генератор 5 кВт + батарея 2 МДж/2 кВт, 3 потребителя 600/400/200 Вт (`power_gen=5000, demand=1200, served=1200, battery=50%`), 2 буровые + насос на руде/воде (проба 900 тиков: mined=180, litres=225, working=3), лента 16 тайлов, добыча на вход каждые 20 тиков (belt=90) |
 | Бой | Ballistics, Damage/Armor, Squads, Threat, Hostile AI | 11+13+9+?+5 тестов; 200 снарядов 0.98 мс; 100 отрядов/объектов в бюджете |
 | Медицина | `src/entities/medical` | триаж, бинт/давление/жгут, антисептик, операции, заживление, причины смерти; 9 кейсов, p95 0.327 мс; по умолчанию кровь НЕ списывает (владелец — `body::HealthSystem`). В showcase: у 20 жителей своё Body/Health, рейд `R` ранит, медик бинтует раз в 10 с, считаются `sc_wounded/sc_treated/sc_deaths/sc_health_avg` |
 | Экономика | Market, Trade/Caravans, Factions | 49 товаров; 100 караванов 0.0019 мс/день; 20 фракций 0.015 мс/день |
@@ -87,6 +94,17 @@ ctest --test-dir build/check --output-on-failure
     `get_status`, а не `ui_bridge::query`/`SimApi`.
 15. **Trade `events_`** не ограничен по размеру — вызывающий должен
     периодически очищать/резервировать (follow-up задача).
+16. **Лента без приёмника**: в витрине нет станка-получателя, поэтому лента
+    заполняется до плато, а добыча копится в `pending_items` — не теряется, но
+    и не потребляется.
+17. **Mining и учёт энергии**: буровая/насос питаются флагом `set_powered`, их
+    ~500 Вт не входят в `sc_power_demand` — баланс витрины считает только
+    «машинных» потребителей.
+18. **Battery bank схемой machine не выражается**: в схеме нет
+    `power_storage_j`/`charge_rate_w`, батарея витрины заведена кодом —
+    нужна задача архитектору на расширение схемы.
+19. **Контент**: `solar_module` частично дублирует `solar_panel` — дедуп при
+    следующей правке данных.
 
 ## Следующие шаги
 

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:controller",
+  "name_key": "item.controller",
+  "desc_key": "item.controller.desc",
+  "category": "electronics",
+  "mass_kg": 0.6,
+  "volume_l": 0.8,
+  "stack_max": 15,
+  "tags": ["tag:electronics", "tag:logic", "tag:stock"]
+}

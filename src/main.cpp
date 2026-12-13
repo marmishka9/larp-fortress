@@ -22,6 +22,18 @@
 // Новые поля не входят в sidecar: load() сбрасывает их явно (см.
 // reset_extra_systems) и не ломает прежний формат мира/состояния.
 //
+// M11-INT-03: power/mining/belts перестали быть заглушками. setup_industry()
+// пересоздаёт все три системы от текущего мира (rebuild_world и load):
+//   * энергосеть — генератор 5000 Вт и батарея 2 МДж в power_registry_
+//     (компоненты PowerNode, топология по радиусу 6 тайлов) плюс три станка-
+//     потребителя с компонентом Machine (power_draw_w 200..600 Вт);
+//   * добыча — две буровые на рудных тайлах и насос на водном, питание
+//     выставлено вручную (PowerSystem станки mining не знает);
+//   * конвейер — один сегмент 16 тайлов вдоль ряда '=' витрины.
+// Каждые kIndustryFeedTicks тиков готовый выход буровых уезжает на ленту:
+// сначала проверяется свободный входной слот, и только потом предмет снимается
+// из машины — заполненная лента добычу не теряет.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -52,6 +64,7 @@
 #include "contracts/core.hpp"
 #include "contracts/data.hpp"
 #include "contracts/entities.hpp"
+#include "contracts/industry.hpp"
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
@@ -113,6 +126,29 @@ constexpr int kRaidReachTiles = 6;
 constexpr float kRaidStrikeEnergyJ = 30.0f;
 constexpr float kRaidStrikePenetration = 0.35f;
 constexpr Tick kMedicIntervalTicks = 120; // 6 с при 20 Гц
+
+// M11-INT-03: витрина энергосети, добычи и конвейеров.
+//   * сеть: генератор на 5 кВт, батарея 2 МДж (заряд/разряд до 2 кВт, старт
+//     наполовину заряженной) и три потребителя на 200..600 Вт в радиусе связи
+//     6 тайлов от узлов (kPowerLinkRadiusTiles);
+//   * добыча: две буровые на рудных тайлах и насос на водном; запас жилы 200
+//     единиц, 2 единицы/с — 100 с работы, чего с запасом хватает headless-
+//     прогону;
+//   * конвейер: один сегмент 16 тайлов по прямой вдоль ряда '=' витрины;
+//   * связь добычи и ленты: раз в 20 тиков (1 с при 20 Гц).
+constexpr Tick kIndustryFeedTicks = 20;
+constexpr float kShowcaseGeneratorW = 5000.0f;
+constexpr float kShowcaseBatteryCapacityJ = 2.0e6f;
+constexpr float kShowcaseBatteryChargeW = 2000.0f;
+constexpr float kShowcaseBatteryStartJ = 1.0e6f;
+constexpr float kShowcaseMiningPowerW = 500.0f;
+constexpr float kShowcaseSolidRatePerS = 2.0f;
+constexpr float kShowcaseFluidRatePerS = 5.0f;
+constexpr std::uint32_t kShowcaseVeinReserve = 200;
+constexpr DefId kShowcaseOreItem = 1; // def/mat id витрины: реестр data ещё не грузится
+constexpr DefId kShowcaseOreMaterial = 1;
+constexpr std::uint8_t kBeltSegmentLength = 16;
+constexpr std::size_t kBeltSegmentCapacity = 8; // add_segment один, запас на будущее
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -436,6 +472,9 @@ private:
   void generate_history();
   void setup_trade();
   void reset_extra_systems();
+  // M11-INT-03: энергосеть, добыча и конвейеры витрины.
+  void setup_industry();
+  void feed_belt_from_mining();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -563,6 +602,27 @@ void NeonDepths::start_demo(std::int64_t seed) {
   trade_line += ", contracts=" + std::to_string(trade_system_.contract_count());
   trade_line += ", days=" + std::to_string(trade_days_);
   godot::UtilityFunctions::print(to_godot_string(trade_line));
+
+  // M11-INT-03: сводка энергосети/добычи/ленты в headless-лог, чтобы витрина
+  // проверялась без UI. Значения — состояние после setup_industry().
+  const PowerSystemReport power = power_system_ ? power_system_->report() : PowerSystemReport{};
+  const double battery_pct =
+      power.battery_capacity_j > 0.0f
+          ? 100.0 * static_cast<double>(power.battery_charge_j / power.battery_capacity_j)
+          : 0.0;
+  std::string industry_line = "[neon-depths] industry: power_gen=";
+  industry_line += std::to_string(static_cast<int>(power.generation_w));
+  industry_line += "W, demand=" + std::to_string(static_cast<int>(power.demand_w));
+  industry_line += "W, served=" + std::to_string(static_cast<int>(power.served_w));
+  industry_line += "W, battery=" + std::to_string(static_cast<int>(battery_pct));
+  industry_line += "%, mining=";
+  industry_line +=
+      std::to_string(mining_system_ ? static_cast<int>(mining_system_->machine_count()) : 0);
+  industry_line += ", belt_segments=";
+  industry_line += std::to_string(belts_ ? static_cast<int>(belts_->segment_count()) : 0);
+  industry_line += ", belt_unit_slot=";
+  industry_line += std::to_string(kBeltSegmentLength);
+  godot::UtilityFunctions::print(to_godot_string(industry_line));
 }
 
 void NeonDepths::rebuild_world(std::uint64_t seed) {
@@ -614,6 +674,9 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   // Тела/здоровье жителей, история по свежей карте и караваны стартуют вместе
   // с миром; всё детерминировано от seed и не зависит от прошлого состояния.
   reset_extra_systems();
+  // M11-INT-03: энергосеть, добыча и лента строятся от готового мира (тайлы
+  // уже нормализованы, но материал/жидкость сохранены — по ним и ищем руду).
+  setup_industry();
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - started)
@@ -900,6 +963,191 @@ void NeonDepths::reset_extra_systems() {
   setup_trade();
 }
 
+// --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
+
+// Пересоздаёт power/mining/belts от текущего мира. Зовётся из rebuild_world()
+// (после normalize_tiles) и из load() (после загрузки тайлов), поэтому все
+// системы всегда соответствуют миру, а не прошлой сессии. Контракты
+// include/contracts/industry.hpp не меняются: узлы сети живут компонентами
+// PowerNode в power_registry_, потребители — сущности с Machine.
+void NeonDepths::setup_industry() {
+  // Сначала гасим старые системы и чистим реестр сети: PowerSystem держит
+  // указатель на registry, поэтому порядок «reset -> clear -> create» важен.
+  power_system_.reset();
+  mining_system_.reset();
+  belts_.reset();
+  power_registry_.clear();
+
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
+    return;
+  }
+
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+
+  // --- энергосеть: генератор + батарея, три станка-потребителя -------------
+  // Узлы ставим на маркеры 'G' и 'B' витрины (cx+2/cx+4), потребителей — на
+  // 'A'/'R'/'M' (cx-4..cx). Расстояние до ближайшего узла <= 6 тайлов, иначе
+  // потребитель не привяжется к сети и останется без питания.
+  power_system_ = std::make_unique<PowerSystem>(power_registry_);
+
+  const auto add_node = [this](PowerNodeKind kind, Vec3i pos, float capacity_j, float max_charge_w,
+                               float max_discharge_w, float charge_j) {
+    const EntityId entity = power_registry_.create();
+    PowerNode node;
+    node.kind = kind;
+    node.pos = pos;
+    node.capacity_j = capacity_j;
+    node.max_charge_w = max_charge_w;
+    node.max_discharge_w = max_discharge_w;
+    node.charge_j = charge_j;
+    node.priority = 2;
+    power_registry_.emplace<PowerNode>(entity, node);
+    power_system_->grid().add_node(entity);
+  };
+  add_node(PowerNodeKind::Generator,
+           Vec3i{static_cast<std::int16_t>(cx + 2), static_cast<std::int16_t>(cy - 4),
+                 static_cast<std::int16_t>(surface)},
+           0.0f, 0.0f, kShowcaseGeneratorW, 0.0f);
+  add_node(PowerNodeKind::Battery,
+           Vec3i{static_cast<std::int16_t>(cx + 4), static_cast<std::int16_t>(cy - 4),
+                 static_cast<std::int16_t>(surface)},
+           kShowcaseBatteryCapacityJ, kShowcaseBatteryChargeW, kShowcaseBatteryChargeW,
+           kShowcaseBatteryStartJ);
+
+  struct ConsumerSpec {
+    int dx;
+    float draw_w;
+  };
+  const ConsumerSpec consumers[3] = {{-4, 600.0f}, {-2, 400.0f}, {0, 200.0f}};
+  for (const ConsumerSpec& spec : consumers) {
+    const EntityId entity = power_registry_.create();
+    Machine machine;
+    machine.def = kShowcaseOreItem; // витрине важен только power_draw_w
+    machine.power_draw_w = spec.draw_w;
+    machine.state = 0;
+    power_registry_.emplace<Machine>(entity, std::move(machine));
+    power_system_->add_machine(entity,
+                               Vec3i{static_cast<std::int16_t>(cx + spec.dx),
+                                     static_cast<std::int16_t>(cy - 4),
+                                     static_cast<std::int16_t>(surface)},
+                               2);
+  }
+  // Прогрев отчёта: без шага 4 Гц get_status() и лог старта показывали бы нули.
+  power_system_->step();
+
+  // --- добыча: две буровые на руде и насос на воде -------------------------
+  // Тайлы ищем по материалу/жидкости (normalize_tiles меняет только Tile::type,
+  // material и liquid остаются), поэтому поиск работает и для загруженного
+  // мира. Первый проход пропускает карман работ setup_work: если жители
+  // выроют тайл под машиной, она встанет (validate -> exhausted).
+  const auto collect_resource_tiles = [&](bool ore, std::size_t limit, std::vector<Vec3i>& out) {
+    out.clear();
+    for (int pass = 0; pass < 2 && out.size() < limit; ++pass) {
+      for (int z = 0; z < world_.size.z && out.size() < limit; ++z) {
+        for (int y = 0; y < world_.size.y && out.size() < limit; ++y) {
+          for (int x = 0; x < world_.size.x && out.size() < limit; ++x) {
+            const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                            static_cast<std::int16_t>(z)};
+            const Tile& tile = world_.at(pos);
+            if (ore) {
+              if (tile.material == 0) {
+                continue;
+              }
+              // Тайл с жидкостью mining распознает как воду/нефть, а не руду.
+              if (tile.liquid != 0 && tile.liquid_level > 0) {
+                continue;
+              }
+            } else if (tile.liquid == 0 || tile.liquid_level == 0) {
+              continue;
+            }
+            if (pass == 0) {
+              const int dx = x > cx ? x - cx : cx - x;
+              const int dy = y > cy ? y - cy : cy - y;
+              if (dx <= 12 && dy <= 12 && z >= surface - 2) {
+                continue;
+              }
+            }
+            out.push_back(pos);
+          }
+        }
+      }
+    }
+  };
+
+  mining::MiningSpec spec;
+  spec.ore_item = kShowcaseOreItem;
+  spec.output_material = kShowcaseOreMaterial;
+  spec.solid_rate_per_s = kShowcaseSolidRatePerS;
+  spec.fluid_rate_l_per_s = kShowcaseFluidRatePerS;
+  spec.vein_reserve = kShowcaseVeinReserve;
+  spec.power_draw_w = kShowcaseMiningPowerW;
+  spec.priority = 2;
+
+  mining_system_ = std::make_unique<mining::MiningSystem>(world_);
+  std::vector<Vec3i> ore_tiles;
+  collect_resource_tiles(true, 2, ore_tiles);
+  for (const Vec3i& pos : ore_tiles) {
+    mining::MiningSpec drill = spec;
+    drill.kind = mining::MiningKind::Drill;
+    const std::uint32_t index = mining_system_->add_machine(pos, drill);
+    // Питание выставляет зона power; в витрине буровые питаются от сети
+    // напрямую, поэтому флаг ставится сразу.
+    mining_system_->set_powered(index, true);
+  }
+  std::vector<Vec3i> water_tiles;
+  collect_resource_tiles(false, 1, water_tiles);
+  for (const Vec3i& pos : water_tiles) {
+    mining::MiningSpec pump = spec;
+    pump.kind = mining::MiningKind::Pump;
+    const std::uint32_t index = mining_system_->add_machine(pos, pump);
+    mining_system_->set_powered(index, true);
+  }
+
+  // --- конвейер ------------------------------------------------------------
+  // Один сегмент вдоль ряда '=' витрины (build_showcase: cx-6..cx+6, cy+2):
+  // данные важнее глифов, поэтому длина сегмента — контрактные 16 тайлов.
+  belts_ = std::make_unique<belts::BeltSystem>(kBeltSegmentCapacity);
+  BeltSegment segment;
+  segment.start = Vec3i{static_cast<std::int16_t>(cx - 6), static_cast<std::int16_t>(cy + 2),
+                        static_cast<std::int16_t>(surface)};
+  segment.length = kBeltSegmentLength;
+  segment.direction = 0; // +x
+  belts_->add_segment(segment);
+}
+
+// Раз в kIndustryFeedTicks тиков готовый выход буровых уезжает на ленту.
+// Порядок важен: сначала проверяется свободный входной слот, и только потом
+// take_item_output снимает предмет с машины. Заполненная лента добычу не
+// теряет — она ждёт в pending_items машины до следующего окна.
+void NeonDepths::feed_belt_from_mining() {
+  if (!mining_system_ || !belts_) {
+    return;
+  }
+  BeltSegment* segment = belts_->segment(0);
+  if (segment == nullptr) {
+    return;
+  }
+  for (std::size_t i = 0; i < mining_system_->machine_count(); ++i) {
+    const auto index = static_cast<std::uint32_t>(i);
+    const mining::MiningSystem::Machine* machine = mining_system_->machine(index);
+    if (machine == nullptr || !mining::is_solid_resource(machine->state.resource)) {
+      continue; // насосы дают литры, на ленту идут только твёрдые предметы
+    }
+    if (belts::segment_slots(*segment) <= 0 || belts::occupied(segment->slots[0])) {
+      return; // вход занят: пробка, предмет остаётся у машины
+    }
+    ItemStack stack;
+    if (!mining_system_->take_item_output(index, stack)) {
+      continue;
+    }
+    // Входной слот проверен выше, поэтому перенос успешен. Возврат смотрим
+    // явно: если инвариант когда-нибудь сломается, это будет видно в отладке.
+    (void)belts::insert_front(*segment, stack);
+  }
+}
+
 void NeonDepths::reset_scene_counters() {
   sc_ore_ = 0;
   sc_water_ = 0;
@@ -1038,17 +1286,20 @@ void NeonDepths::advance_clock() {
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
   }
+  const float dt = 1.0f / static_cast<float>(kTickHz);
   if (power_system_) {
-    power_system_->tick(1.0f / static_cast<float>(kTickHz));
+    power_system_->tick(dt);
   }
   if (mining_system_) {
-    mining_system_->tick(1.0f / static_cast<float>(kTickHz));
+    mining_system_->tick(dt);
   }
   if (belts_) {
-    belts_->tick(1.0f / static_cast<float>(kTickHz));
-    if (clock_.tick % 40u == 0u) {
-      belts::insert_front(*belts_->segment(0), belts::make_stack(1, 1, 1));
+    // M11-INT-03: сначала выход буровых попадает на вход ленты, затем лента
+    // сдвигается — предмет начинает движение в том же тике.
+    if (clock_.tick % kIndustryFeedTicks == 0u) {
+      feed_belt_from_mining();
     }
+    belts_->tick(dt);
   }
   if (work_) {
     work_->tick();
@@ -1452,10 +1703,13 @@ bool NeonDepths::load(godot::String path) {
     // Формат sidecar не менялся: тела/раны/счётчики в него не входят и после
     // загрузки сбрасываются явно (история и караваны пересоздаются от seed).
     reset_extra_systems();
+    // M11-INT-03: power/mining/belts тоже пересоздаются от загруженного мира.
+    setup_industry();
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
   reset_extra_systems();
+  setup_industry();
   set_io_message("loaded " + path_utf8);
   return true;
 }

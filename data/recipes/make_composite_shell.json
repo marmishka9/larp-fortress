@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_composite_shell",
+  "name_key": "recipe.make_composite_shell",
+  "desc_key": "recipe.make_composite_shell.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:fiber", "count": 3 },
+    { "kind": "item", "def": "item:plastic", "count": 2 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:composite_shell", "count": 2 }
+  ],
+  "work_seconds": 90,
+  "power_w": 200,
+  "skill": "skill:mechanics",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:material"]
+}

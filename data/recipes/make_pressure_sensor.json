@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_pressure_sensor",
+  "name_key": "recipe.make_pressure_sensor",
+  "desc_key": "recipe.make_pressure_sensor.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "material", "def": "material:ceramic", "count": 1 },
+    { "kind": "material", "def": "material:copper", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:pressure_sensor", "count": 2 }
+  ],
+  "work_seconds": 60,
+  "power_w": 120,
+  "skill": "skill:electronics",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:electronics"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:composite_shell",
+  "name_key": "item.composite_shell",
+  "desc_key": "item.composite_shell.desc",
+  "category": "component",
+  "mass_kg": 3.5,
+  "volume_l": 8,
+  "stack_max": 10,
+  "tags": ["tag:composite", "tag:machine_part"]
+}

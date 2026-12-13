@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:servo_drive",
+  "name_key": "item.servo_drive",
+  "desc_key": "item.servo_drive.desc",
+  "category": "component",
+  "mass_kg": 2.4,
+  "volume_l": 2.2,
+  "stack_max": 10,
+  "tags": ["tag:machine_part", "tag:actuator", "tag:logistics"]
+}

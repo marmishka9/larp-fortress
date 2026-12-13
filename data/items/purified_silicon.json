@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:purified_silicon",
+  "name_key": "item.purified_silicon",
+  "desc_key": "item.purified_silicon.desc",
+  "category": "material",
+  "mass_kg": 0.5,
+  "volume_l": 0.3,
+  "stack_max": 50,
+  "tags": ["tag:material", "tag:electronics", "tag:stock"]
+}

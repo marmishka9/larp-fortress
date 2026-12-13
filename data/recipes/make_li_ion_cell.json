@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_li_ion_cell",
+  "name_key": "recipe.make_li_ion_cell",
+  "desc_key": "recipe.make_li_ion_cell.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:salt", "count": 4 },
+    { "kind": "fluid", "def": "fluid:acid", "count": 2 },
+    { "kind": "material", "def": "material:copper", "count": 1 },
+    { "kind": "item", "def": "item:plastic", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:li_ion_cell", "count": 2 }
+  ],
+  "work_seconds": 180,
+  "power_w": 350,
+  "skill": "skill:chemistry",
+  "skill_level": 3,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:power", "tag:chemical"]
+}

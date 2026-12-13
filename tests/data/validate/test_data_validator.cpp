@@ -4,7 +4,7 @@
 // через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt).
 //
 // Покрытие:
-//   * реальный data/**: 245 дефов, 0 unresolved; warnings/orphans пусты;
+//   * реальный data/**: 271 деф, 0 unresolved; warnings/orphans пусты;
 //   * висячая ссылка -> error с файлом и полем (через loader warnings);
 //   * недостижимый предмет -> warning/orphan; item с тегом tag:raw/tag:debug
 //     не считается сиротой;
@@ -104,14 +104,14 @@ void print_report(const char* label, const ValidationReport& report) {
 
 } // namespace
 
-TEST_CASE("data_validate: shipped data/** has 245 defs and no unresolved references",
+TEST_CASE("data_validate: shipped data/** has 271 defs and no unresolved references",
           "[data_validate]") {
   const ValidationReport report = validate_data(shipped_data());
   print_report("data_validate", report);
 
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked == 245u);
+  CHECK(report.defs_checked == 271u);
   CHECK(report.orphans.empty());
 }
 

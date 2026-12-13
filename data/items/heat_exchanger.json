@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:heat_exchanger",
+  "name_key": "item.heat_exchanger",
+  "desc_key": "item.heat_exchanger.desc",
+  "category": "component",
+  "mass_kg": 9,
+  "volume_l": 14,
+  "stack_max": 5,
+  "tags": ["tag:machine_part", "tag:heat", "tag:plumbing"]
+}
