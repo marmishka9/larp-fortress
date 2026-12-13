@@ -188,6 +188,11 @@ constexpr std::uint32_t kDemoStateVersionVitals = 2;
 constexpr std::uint32_t kDemoStateVersionFood = 3;
 // M16-INT-01: v4 дописывает в конец счётчики склада (камень/дерево).
 constexpr std::uint32_t kDemoStateVersionStockpile = 4;
+// M21-SAVE-02: v5 дописывает pending-петицию, event_log и могилы.
+constexpr std::uint32_t kDemoStateVersionEvents = 5;
+constexpr std::uint16_t kDemoStateMaxString = 512;  // имя/строка лога/ключ причины
+constexpr std::uint32_t kDemoStateMaxLogLines = 5;  // event_log_ держит 5
+constexpr std::uint32_t kDemoStateMaxGraves = 1024; // ёмкость MemorialSystem
 constexpr std::uint32_t kDemoStateMaxResidents = 4096;
 constexpr std::uint32_t kDemoStateMaxWounds = 4096;
 constexpr std::uint32_t kDemoStateMaxConditions = 4096;
@@ -941,7 +946,17 @@ private:
   WeatherSystem weather_system_{}; // автомат погоды от seed_
   colony_events::EventGenerator event_generator_;
   colony_events::ColonyEvent pending_event_{}; // неразрешённая петиция
+  // Владелец текста для pending_event_.text_key: у ColonyEvent это
+  // string_view, поэтому строка живёт в члене, а не в локальной переменной.
+  std::string pending_event_key_;
   bool event_pending_ = false;
+  // M21-SAVE-02: v5-поля читаются в load_demo_state, но применяются в load()
+  // после setup_weather(), которая сбрасывает петицию и журнал.
+  bool loaded_pending_valid_ = false;
+  colony_events::ColonyEvent loaded_pending_event_{};
+  std::string loaded_pending_key_;
+  std::vector<std::string> loaded_event_log_;
+  std::vector<Grave> loaded_graves_;
   std::vector<std::string> event_log_; // последние 5 решённых событий
 };
 
@@ -2581,6 +2596,7 @@ void NeonDepths::setup_weather() {
   event_generator_.set_population(static_cast<std::uint32_t>(residents_.size()));
   event_generator_.set_wealth(0.5f);
   pending_event_ = colony_events::ColonyEvent{};
+  pending_event_key_.clear();
   event_pending_ = false;
   event_log_.clear();
 }
@@ -2599,6 +2615,10 @@ void NeonDepths::poll_colony_event() {
   }
   pending_event_ = *event;
   pending_event_.decision = colony_events::ColonyDecision::Pending;
+  // ColonyEvent::text_key — string_view: владельца строки держим в члене,
+  // иначе после load/копирования он указывал бы в никуда.
+  pending_event_key_.assign(pending_event_.text_key.data(), pending_event_.text_key.size());
+  pending_event_.text_key = pending_event_key_;
   event_pending_ = true;
   const std::string line = "[neon-depths] event: " + event_text_for(pending_event_);
   godot::UtilityFunctions::print(to_godot_string(line));
@@ -2663,6 +2683,7 @@ void NeonDepths::resolve_colony_event(bool accept) {
     event_log_.erase(event_log_.begin());
   }
   pending_event_ = colony_events::ColonyEvent{};
+  pending_event_key_.clear();
   event_pending_ = false;
   godot::UtilityFunctions::print(to_godot_string(line));
   set_io_message(line);
@@ -3485,6 +3506,22 @@ bool NeonDepths::load(godot::String path) {
   } else if (loaded_state_version_ < kDemoStateVersionStockpile) {
     setup_stockpile();
   }
+  // M21-SAVE-02: pending-петиция, журнал и могилы из v5 применяются после
+  // setup_weather() (она очищает петицию и журнал для нового мира).
+  if (loaded_state_version_ >= kDemoStateVersionEvents) {
+    if (loaded_pending_valid_) {
+      pending_event_ = loaded_pending_event_;
+      pending_event_key_ = loaded_pending_key_;
+      pending_event_.text_key = pending_event_key_;
+      event_pending_ = true;
+    }
+    event_log_ = loaded_event_log_;
+    memorial_.clear();
+    for (const Grave& grave : loaded_graves_) {
+      (void)memorial_.add_grave(grave);
+    }
+    sc_graves_ = static_cast<std::int64_t>(memorial_.size());
+  }
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -3502,7 +3539,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionStockpile;
+  std::uint32_t version = kDemoStateVersionEvents;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -3606,6 +3643,43 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   std::uint32_t wood = stockpile_.count_of(kWoodDefId);
   put(&stone, sizeof(stone));
   put(&wood, sizeof(wood));
+
+  // --- v5: петиция, журнал событий и могилы --------------------------------
+  const auto put_string = [&put](const std::string& text) {
+    std::uint16_t size = static_cast<std::uint16_t>(
+        std::min<std::size_t>(text.size(), static_cast<std::size_t>(kDemoStateMaxString)));
+    put(&size, sizeof(size));
+    if (size != 0) {
+      put(text.data(), size);
+    }
+  };
+  const std::uint8_t pending = event_pending_ ? 1u : 0u;
+  put(&pending, sizeof(pending));
+  if (event_pending_) {
+    const std::uint16_t kind = static_cast<std::uint16_t>(pending_event_.kind);
+    put(&kind, sizeof(kind));
+    put(&pending_event_.day, sizeof(pending_event_.day));
+    put(&pending_event_.faction, sizeof(pending_event_.faction));
+    put(&pending_event_.people, sizeof(pending_event_.people));
+    const std::uint8_t severity = pending_event_.severity;
+    put(&severity, sizeof(severity));
+    // Причина (text_key) — строкой, чтобы после load восстановить текст.
+    put_string(std::string(pending_event_.text_key));
+  }
+  const auto log_count = static_cast<std::uint32_t>(event_log_.size());
+  put(&log_count, sizeof(log_count));
+  for (const std::string& note : event_log_) {
+    put_string(note);
+  }
+  const auto grave_count = static_cast<std::uint32_t>(memorial_.size());
+  put(&grave_count, sizeof(grave_count));
+  for (const Grave& grave : memorial_.graves()) {
+    put_string(grave.name);
+    put(&grave.year, sizeof(grave.year));
+    const std::uint16_t cause = static_cast<std::uint16_t>(grave.cause);
+    put(&cause, sizeof(cause));
+    put(&grave.site, sizeof(grave.site));
+  }
   return out.good();
 }
 
@@ -3628,8 +3702,20 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_stock_valid_ = false;
   loaded_stock_stone_ = 0;
   loaded_stock_wood_ = 0;
+  // M21-SAVE-02: новые поля v5 по умолчанию пусты; ниже их перезапишет v5.
+  pending_event_ = colony_events::ColonyEvent{};
+  pending_event_key_.clear();
+  event_pending_ = false;
+  event_log_.clear();
+  memorial_.clear();
+  sc_graves_ = 0;
+  loaded_pending_valid_ = false;
+  loaded_pending_event_ = colony_events::ColonyEvent{};
+  loaded_pending_key_.clear();
+  loaded_event_log_.clear();
+  loaded_graves_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
-      version != kDemoStateVersionStockpile) {
+      version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents) {
     return false;
   }
   loaded_state_version_ = version;
@@ -3810,6 +3896,93 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_stock_stone_ = stone;
   loaded_stock_wood_ = wood;
   loaded_stock_valid_ = true;
+
+  // v4 и старше: петиции/журнала/могил в файле нет — они уже сброшены выше.
+  if (loaded_state_version_ < kDemoStateVersionEvents) {
+    return in.good() || in.eof();
+  }
+  // --- v5: петиция, журнал событий и могилы --------------------------------
+  const auto get_string = [&get](std::string& out) {
+    std::uint16_t size = 0;
+    get(&size, sizeof(size));
+    if (size > kDemoStateMaxString) {
+      return false;
+    }
+    out.assign(size, '\0');
+    if (size != 0) {
+      get(out.data(), size);
+    }
+    return true;
+  };
+
+  std::uint8_t pending = 0;
+  get(&pending, sizeof(pending));
+  if (pending != 0) {
+    std::uint16_t kind = 0;
+    get(&kind, sizeof(kind));
+    if (kind >= static_cast<std::uint16_t>(colony_events::ColonyEventKind::Count)) {
+      return false; // битый файл: неизвестный вид события
+    }
+    std::uint32_t day = 0;
+    get(&day, sizeof(day));
+    FactionId faction = 0;
+    get(&faction, sizeof(faction));
+    std::uint16_t people = 0;
+    get(&people, sizeof(people));
+    std::uint8_t severity = 0;
+    get(&severity, sizeof(severity));
+    std::string key;
+    if (!get_string(key)) {
+      return false;
+    }
+    loaded_pending_event_ = colony_events::ColonyEvent{};
+    loaded_pending_event_.kind = static_cast<colony_events::ColonyEventKind>(kind);
+    loaded_pending_event_.day = day;
+    loaded_pending_event_.faction = faction;
+    loaded_pending_event_.people = people;
+    loaded_pending_event_.severity = static_cast<std::uint8_t>(
+        std::clamp<int>(severity, static_cast<int>(colony_events::kMinSeverity),
+                        static_cast<int>(colony_events::kMaxSeverity)));
+    loaded_pending_event_.decision = colony_events::ColonyDecision::Pending;
+    loaded_pending_key_ = std::move(key);
+    loaded_pending_valid_ = true;
+  }
+
+  std::uint32_t log_count = 0;
+  get(&log_count, sizeof(log_count));
+  if (log_count > kDemoStateMaxLogLines) {
+    return false; // event_log_ держит не больше 5 строк
+  }
+  event_log_.clear();
+  for (std::uint32_t i = 0; i < log_count; ++i) {
+    std::string note;
+    if (!get_string(note)) {
+      return false;
+    }
+    loaded_event_log_.push_back(std::move(note));
+  }
+
+  std::uint32_t grave_count = 0;
+  get(&grave_count, sizeof(grave_count));
+  if (grave_count > kDemoStateMaxGraves) {
+    return false; // могильник витрины вмещает 1024 записи
+  }
+  loaded_graves_.clear();
+  for (std::uint32_t i = 0; i < grave_count; ++i) {
+    Grave grave;
+    if (!get_string(grave.name)) {
+      return false;
+    }
+    get(&grave.year, sizeof(grave.year));
+    std::uint16_t cause = 0;
+    get(&cause, sizeof(cause));
+    grave.cause = cause < static_cast<std::uint16_t>(GraveCause::Count)
+                      ? static_cast<GraveCause>(cause)
+                      : GraveCause::Unknown;
+    get(&grave.site, sizeof(grave.site));
+    grave.deceased = kNoEntity; // сущности после load живут заново
+    loaded_graves_.push_back(std::move(grave));
+  }
   return in.good() || in.eof();
 }
 
