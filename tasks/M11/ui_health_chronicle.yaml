@@ -1,0 +1,20 @@
+id: M11-UI-03
+owner: coder
+milestone: M11
+title: "UI: панели здоровья и хроники"
+goal: "Добавить панели V (здоровье/ранения) и C (хроника/история), читающие согласованные ключи get_status; не ломать U/K/E/?/Esc и остальной ввод."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M8-UI-02", "M11-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "V открывает панель здоровья: sc_wounded, sc_treated, sc_deaths, sc_health_avg; отсутствующие ключи — «—»"
+  - "C открывает хронику: history_events, history_years, history_factions, history_settlements, history_wars, history_plagues и history_recent"
+  - "U/K/E/V/C/?/H и Esc не конфликтуют; закрытые панели не перехватывают ввод"
+  - "headless-запуск без SCRIPT ERROR"
+report: "AGENTS.md §10"

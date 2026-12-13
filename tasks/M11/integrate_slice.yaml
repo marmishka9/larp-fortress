@@ -1,0 +1,26 @@
+id: M11-INT-01
+owner: integrator
+milestone: M11
+title: "Витрина: здоровье/медицина, история и караваны в главном цикле"
+goal: "Подключить medical/body, history и trade к src/main.cpp: жители получают Body/Health, рейд ранит, медицина лечит, история генерируется при старте, караваны тикают по дням; статус отдаёт новые ключи для UI."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/worldgen.hpp"
+  - "include/contracts/economy.hpp"
+  - "include/contracts/sim.hpp"
+depends_on: ["M7-MED-01", "M8-HIST-01", "M8-TRADE-02", "M8-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "у каждого жителя есть Body/Health; рейд (R) наносит раны, медицина стабилизирует и лечит"
+  - "история генерируется детерминированно и не перезаписывает уже размеченную карту"
+  - "караваны тикают по игровым дням и не ломают 20 Гц"
+  - "get_status отдаёт sc_wounded/sc_treated/sc_deaths/health_avg, history_* и trade_*"
+  - "save/load не падает; новые поля либо сохраняются, либо явно сбрасываются"
+  - "контракты и godot/ui/** не изменены"
+report: "AGENTS.md §10"
