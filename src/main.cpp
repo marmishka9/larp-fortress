@@ -775,6 +775,7 @@ protected:
 private:
   void rebuild_world(std::uint64_t seed);
   void normalize_tiles();
+  void decorate_surface();
   void place_residents();
   void place_raiders();
   void setup_work();
@@ -1075,6 +1076,7 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
 
   world_ = std::move(generated);
   normalize_tiles();
+  decorate_surface();
 
   clock_ = Clock{};
   dig_count_ = 0;
@@ -1108,14 +1110,57 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
 }
 
 void NeonDepths::normalize_tiles() {
+  const int surface = site_surface_z(params_);
   for (int z = 0; z < world_.size.z; ++z) {
     for (int y = 0; y < world_.size.y; ++y) {
       for (int x = 0; x < world_.size.x; ++x) {
         const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                         static_cast<std::int16_t>(z)};
         Tile& tile = world_.at(pos);
-        tile.type = render_type_for_tile(tile.type);
+        // Почва/трава НА поверхности — проходимый пол. Раньше normalize_tiles
+        // переводил Soil в стену, и половина поверхности была непроходимой.
+        const bool surface_soil =
+            z >= surface && (tile.type == static_cast<std::uint8_t>(SiteTile::Soil) ||
+                             tile.type == static_cast<std::uint8_t>(SiteTile::Grass));
+        tile.type =
+            surface_soil ? render_type_for(SiteTile::Grass) : render_type_for_tile(tile.type);
       }
+    }
+  }
+}
+
+// Детерминированные деревья/валуны на поверхности: после normalize_tiles
+// почва стала полом, и поле выглядело пустым. 6% деревьев и 3% камней дают
+// DF-пейзаж и реальные препятствия для назначений/путей.
+void NeonDepths::decorate_surface() {
+  const int surface = site_surface_z(params_);
+  if (surface < 0 || surface >= world_.size.z) {
+    return;
+  }
+  for (int y = 0; y < world_.size.y; ++y) {
+    for (int x = 0; x < world_.size.x; ++x) {
+      const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                      static_cast<std::int16_t>(surface)};
+      Tile& tile = world_.at(pos);
+      if (tile.type != kTileTypeFloor || (tile.liquid != 0 && tile.liquid_level > 0)) {
+        continue;
+      }
+      std::uint64_t h = seed_ + 0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(x + 1);
+      h ^= 0xBF58476D1CE4E5B9ull * static_cast<std::uint64_t>(y + 1);
+      h ^= h >> 30u;
+      h *= 0xBF58476D1CE4E5B9ull;
+      h ^= h >> 27u;
+      const std::uint32_t roll = static_cast<std::uint32_t>(h % 100u);
+      if (roll < 6u) {
+        tile.type = kTileTypeWall;
+        tile.material = static_cast<std::uint16_t>(SiteMaterial::Wood);
+      } else if (roll < 9u) {
+        tile.type = kTileTypeWall;
+        tile.material = static_cast<std::uint16_t>(SiteMaterial::Rock);
+      } else {
+        continue;
+      }
+      world_.mark_dirty(pos);
     }
   }
 }
@@ -1131,9 +1176,28 @@ void NeonDepths::place_residents() {
   const int floor_z = static_cast<int>(site_surface_z(params_));
 
   const auto at = [&](int x, int y) {
+    int px = std::clamp(x, 0, world_.size.x - 1);
+    int py = std::clamp(y, 0, world_.size.y - 1);
+    // Не спавним жителя внутри дерева/валуна: ищем ближайший проходимый тайл.
+    bool free = false;
+    for (int radius = 0; radius <= 8 && !free; ++radius) {
+      for (int dy = -radius; dy <= radius && !free; ++dy) {
+        for (int dx = -radius; dx <= radius && !free; ++dx) {
+          const int tx = std::clamp(px + dx, 0, world_.size.x - 1);
+          const int ty = std::clamp(py + dy, 0, world_.size.y - 1);
+          const Vec3i p{static_cast<std::int16_t>(tx), static_cast<std::int16_t>(ty),
+                        static_cast<std::int16_t>(floor_z)};
+          const Tile& tile = world_.at(p);
+          if (tile.type != kTileTypeWall && (tile.liquid == 0 || tile.liquid_level == 0)) {
+            px = tx;
+            py = ty;
+            free = true;
+          }
+        }
+      }
+    }
     Resident resident;
-    resident.pos = Vec3i{static_cast<std::int16_t>(std::clamp(x, 0, world_.size.x - 1)),
-                         static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
+    resident.pos = Vec3i{static_cast<std::int16_t>(px), static_cast<std::int16_t>(py),
                          static_cast<std::int16_t>(floor_z)};
     resident.needs = full_needs();
     return resident;
