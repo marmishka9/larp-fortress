@@ -84,6 +84,8 @@ func _status_text(status: Dictionary) -> String:
 	parts.append("z=%d/%d" % [view.slice_z, world_z])
 	parts.append("FPS %d" % Engine.get_frames_per_second())
 	parts.append("seed %d" % _safe_int(status, "seed"))
+	parts.append(view.designation_label())
+	parts.append("назначений %d" % _safe_int(status, "sc_designations"))
 	var cursor := _cursor_text(status)
 	if cursor != "":
 		parts.append(cursor)

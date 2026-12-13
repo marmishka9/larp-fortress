@@ -21,10 +21,23 @@ extends Control
 ##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (panels.gd), Esc закрывает
 ##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
 
+## Прямоугольник выделения рисуется отдельным Control поверх карты, но до
+## непрозрачных полос меню/лога, поэтому не перекрывает их.
+class SelectionOverlay extends Control:
+	var rect_px: Rect2 = Rect2()
+	var line_color: Color = Color(1.0, 1.0, 1.0)
+
+	func _draw() -> void:
+		if rect_px.size.x <= 0.0 or rect_px.size.y <= 0.0:
+			return
+		draw_rect(rect_px, Color(line_color.r, line_color.g, line_color.b, 0.16), true)
+		draw_rect(rect_px, line_color, false, 1.0)
+
+
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const FONT_SIZE := 15
-const MENU_FONT_SIZE := 15
+const MENU_FONT_SIZE := 14
 const LOG_FONT_SIZE := 13
 const STATUS_FONT_SIZE := 13
 const TITLE_FONT_SIZE := 20
@@ -99,6 +112,10 @@ var _bottom_log: RichTextLabel = null
 var _status_panel: Panel = null
 var _status_label: Label = null
 var _cursor: ColorRect = null
+var _selection_overlay: SelectionOverlay = null
+
+## Режим назначения: "" — выкл, иначе dig/chop/build/remove.
+var designation_mode: String = ""
 
 var _status: Dictionary = {}
 var _date_text: String = ""
@@ -107,6 +124,8 @@ var _last_top: String = ""
 var _last_menu: String = ""
 var _last_log: String = ""
 
+var _hover_col: int = -1
+var _hover_row: int = -1
 var _hover_x: int = 0
 var _hover_y: int = 0
 var _hover_valid: bool = false
@@ -114,6 +133,13 @@ var _cursor_cleared: bool = true
 var _last_sim_x: int = 0
 var _last_sim_y: int = 0
 var _last_sim_z: int = 0
+
+var _selecting: bool = false
+var _select_kind: String = ""
+var _select_start_col: int = 0
+var _select_start_row: int = 0
+var _select_cur_col: int = 0
+var _select_cur_row: int = 0
 
 
 func _ready() -> void:
@@ -127,6 +153,7 @@ func _ready() -> void:
 	_build_background()
 	_build_frame()
 	_build_cursor()
+	_build_selection_overlay()
 	_build_top_bar()
 	_build_right_menu()
 	_build_bottom_log()
@@ -195,6 +222,16 @@ func _build_cursor() -> void:
 	_cursor.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cursor.visible = false
 	add_child(_cursor)
+
+
+## Отдельный Control для рамки выделения: рисуется поверх карты, но под
+## непрозрачными полосами TopBar/RightMenu/BottomLog/StatusLine.
+func _build_selection_overlay() -> void:
+	_selection_overlay = SelectionOverlay.new()
+	_selection_overlay.name = "Selection"
+	_selection_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_selection_overlay.clip_contents = true
+	add_child(_selection_overlay)
 
 
 ## Верхняя строка: непрозрачная чёрная полоса с нижней серой линией.
@@ -361,6 +398,65 @@ func set_report(count: int) -> void:
 	_refresh_top_bar()
 
 
+## Текущий режим назначения для StatusLine: "РЕЖИМ: копать" / "РЕЖИМ: выкл".
+func designation_label() -> String:
+	return "РЕЖИМ: " + _designation_name(designation_mode)
+
+
+## 1/2/3/4/0: переключение режима; Esc и 0 также отменяют текущий драг.
+func _set_designation(kind: String) -> void:
+	designation_mode = kind
+	_cancel_selection()
+	_refresh_right_menu()
+	if _host != null:
+		_host.request_frame()
+
+
+func _cancel_selection() -> void:
+	_selecting = false
+	_select_kind = ""
+	_update_selection_overlay()
+
+
+func _designation_name(kind: String) -> String:
+	match kind:
+		"dig":
+			return "копать"
+		"chop":
+			return "рубить"
+		"build":
+			return "строить"
+		"remove":
+			return "сносить"
+	return "выкл"
+
+
+func _designation_hex(kind: String) -> String:
+	match kind:
+		"dig":
+			return DF_LGREEN
+		"chop":
+			return DF_LCYAN
+		"build":
+			return DF_YELLOW
+		"remove":
+			return DF_LRED
+	return DF_DGRAY
+
+
+func _designation_color(kind: String) -> Color:
+	match kind:
+		"dig":
+			return Color(0.333, 1.0, 0.333)
+		"chop":
+			return Color(0.333, 1.0, 1.0)
+		"build":
+			return Color(1.0, 1.0, 0.333)
+		"remove":
+			return Color(1.0, 0.333, 0.333)
+	return Color(0.667, 0.667, 0.667)
+
+
 ## Прокидывает статус в открытую панель и обновляет DF-меню/лог.
 ## Срез z живёт здесь, а не в статусе симуляции — мини-карте он нужен каждый кадр.
 func set_panels_status(status: Dictionary) -> void:
@@ -377,6 +473,7 @@ func _on_resized() -> void:
 	_apply_layout()
 	_recompute_grid()
 	_update_cursor()
+	_update_selection_overlay()
 	if _host != null:
 		_host.request_frame()
 
@@ -419,6 +516,14 @@ func _apply_layout() -> void:
 	# Карта — только левая область.
 	_frame_panel.position = Vector2(MARGIN, map_top)
 	_frame_panel.size = Vector2(map_width, map_height)
+	if _selection_overlay != null:
+		_selection_overlay.position = _frame_panel.position + Vector2(
+			FRAME_CONTENT_MARGIN, FRAME_CONTENT_MARGIN
+		)
+		_selection_overlay.size = Vector2(
+			maxf(1.0, map_width - FRAME_CONTENT_MARGIN * 2.0),
+			maxf(1.0, map_height - FRAME_CONTENT_MARGIN * 2.0)
+		)
 
 	# Правое меню — непрозрачная панель поверх всего правого края.
 	_right_panel.position = Vector2(right_x, map_top)
@@ -497,6 +602,18 @@ func _input(event: InputEvent) -> void:
 	match key.keycode:
 		KEY_D:
 			_dig()
+		KEY_1:
+			_set_designation("dig")
+		KEY_2:
+			_set_designation("chop")
+		KEY_3:
+			_set_designation("build")
+		KEY_4:
+			_set_designation("remove")
+		KEY_0:
+			_set_designation("")
+		KEY_ESCAPE:
+			_set_designation("")
 		KEY_SPACE:
 			_host.toggle_pause()
 		KEY_EQUAL, KEY_KP_ADD:
@@ -531,12 +648,18 @@ func _input(event: InputEvent) -> void:
 ## Мышь приходит сюда, потому что все дочерние Control имеют MOUSE_FILTER_IGNORE.
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		if _selecting:
+			_update_selection_from_mouse()
 		_update_cursor()
 		return
 	if event is InputEventMouseButton:
 		var mouse := event as InputEventMouseButton
-		if mouse.pressed and mouse.button_index == MOUSE_BUTTON_LEFT:
-			_dig_at_cursor()
+		if mouse.button_index != MOUSE_BUTTON_LEFT:
+			return
+		if mouse.pressed:
+			_begin_left_click()
+		else:
+			_finish_left_click()
 
 
 func _dig() -> void:
@@ -574,6 +697,131 @@ func _dig_at_cursor() -> void:
 	_host.request_frame()
 
 
+## --- назначения мышью ------------------------------------------------------
+
+func _begin_left_click() -> void:
+	if _sim == null or _host == null:
+		return
+	_update_cursor()
+	if not _hover_valid:
+		return
+	if designation_mode == "":
+		# Режим выключен: сохраняем прежнее поведение — клик копает тайл.
+		_dig_at_cursor()
+		return
+	if _selecting:
+		return
+	_selecting = true
+	_select_kind = designation_mode
+	_select_start_col = _hover_col
+	_select_start_row = _hover_row
+	_select_cur_col = _hover_col
+	_select_cur_row = _hover_row
+	_update_selection_overlay()
+
+
+func _finish_left_click() -> void:
+	if not _selecting:
+		return
+	var kind := _select_kind
+	_selecting = false
+	var x0 := _world_x(_select_start_col)
+	var y0 := _world_y(_select_start_row)
+	var x1 := _world_x(_select_cur_col)
+	var y1 := _world_y(_select_cur_row)
+	var x_min := mini(x0, x1)
+	var x_max := maxi(x0, x1)
+	var y_min := mini(y0, y1)
+	var y_max := maxi(y0, y1)
+	_select_kind = ""
+	_update_selection_overlay()
+	if kind != "":
+		_designate_rect(x_min, y_min, x_max, y_max, kind)
+	if _host != null:
+		_host.request_frame()
+	_refresh_status_from_sim()
+
+
+func _update_selection_from_mouse() -> void:
+	if _frame_label == null or _advance <= 0.0 or _line_height <= 0.0:
+		return
+	if columns <= 0 or rows <= 0:
+		return
+	var local: Vector2 = _frame_label.get_local_mouse_position()
+	_select_cur_col = clampi(int(floor(local.x / _advance)), 0, columns - 1)
+	_select_cur_row = clampi(int(floor(local.y / _line_height)), 0, rows - 1)
+	_update_selection_overlay()
+
+
+func _update_selection_overlay() -> void:
+	if _selection_overlay == null:
+		return
+	# Рамка должна совпадать с реальным origin текста Frame (дробный advance,
+	# content margin рамки), а не с приблизительным rect панели.
+	if _frame_label != null:
+		_selection_overlay.position = _frame_label.get_global_rect().position - get_global_rect().position
+		_selection_overlay.size = _frame_label.size
+	if not _selecting:
+		_selection_overlay.rect_px = Rect2()
+		_selection_overlay.queue_redraw()
+		return
+	var col0 := mini(_select_start_col, _select_cur_col)
+	var col1 := maxi(_select_start_col, _select_cur_col)
+	var row0 := mini(_select_start_row, _select_cur_row)
+	var row1 := maxi(_select_start_row, _select_cur_row)
+	var pos := Vector2(float(col0) * _advance, float(row0) * _line_height)
+	var area := Vector2(
+		float(col1 - col0 + 1) * _advance,
+		float(row1 - row0 + 1) * _line_height
+	)
+	# Не даём рамке вылезти за область карты (дробный advance/округления).
+	area.x = minf(area.x, maxf(0.0, _selection_overlay.size.x - pos.x))
+	area.y = minf(area.y, maxf(0.0, _selection_overlay.size.y - pos.y))
+	_selection_overlay.rect_px = Rect2(pos, area)
+	_selection_overlay.line_color = _designation_color(_select_kind)
+	_selection_overlay.queue_redraw()
+
+
+func _world_x(col: int) -> int:
+	return _stat_int("camera_x", 0) + col - columns / 2
+
+
+func _world_y(row: int) -> int:
+	return _stat_int("camera_y", 0) + row - rows / 2
+
+
+## designate_rect(x0,y0,x1,y1,z,kind): kind — int 0..3 (DesignationKind).
+func _designate_rect(x0: int, y0: int, x1: int, y1: int, kind: String) -> void:
+	if _sim == null or not _sim.has_method("designate_rect"):
+		return
+	_sim.designate_rect(x0, y0, x1, y1, slice_z, _designation_index(kind))
+
+
+## C++ DesignationKind: Dig=0, Chop=1, Build=2, Remove=3.
+func _designation_index(kind: String) -> int:
+	match kind:
+		"dig":
+			return 0
+		"chop":
+			return 1
+		"build":
+			return 2
+		"remove":
+			return 3
+	return 0
+
+
+func _refresh_status_from_sim() -> void:
+	if _sim == null:
+		return
+	var fresh: Variant = _sim.get_status()
+	if fresh is Dictionary:
+		_status = fresh
+		_refresh_right_menu()
+		_refresh_bottom_log()
+		_refresh_top_bar()
+
+
 func _shift_slice(step: int) -> void:
 	slice_z = max(0, slice_z + step)
 	_cursor_cleared = true
@@ -606,6 +854,8 @@ func _update_cursor() -> void:
 	if col < 0 or row < 0 or col >= columns or row >= rows:
 		_hide_cursor()
 		return
+	_hover_col = col
+	_hover_row = row
 	var cam_x := _stat_int("camera_x", 0)
 	var cam_y := _stat_int("camera_y", 0)
 	_hover_x = cam_x + col - columns / 2
@@ -636,6 +886,8 @@ func _set_sim_cursor() -> void:
 
 func _hide_cursor() -> void:
 	_hover_valid = false
+	_hover_col = -1
+	_hover_row = -1
 	if _cursor != null:
 		_cursor.visible = false
 	if not _cursor_cleared:
@@ -753,6 +1005,7 @@ func _refresh_right_menu() -> void:
 	var served := _stat_int("sc_power_served", 0)
 	var demand := _stat_int("sc_power_demand", 0)
 	var bars := _stat_int("sc_stock_bars", 0)
+	var designations := _stat_int("sc_designations", 0)
 	var world_z := maxi(1, _stat_int("world_z", 1))
 	var raiders := _stat_int("sc_raiders", 0)
 	var season := _season_name()
@@ -776,6 +1029,13 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("S", "сейв", "L", "загрузка"))
 	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
 	lines.append(_menu_line("R", "рейд", "", ""))
+	lines.append("[color=#%s]НАЗНАЧЕНИЯ[/color]" % DF_YELLOW)
+	lines.append(_menu_line("1", "копать", "2", "рубить"))
+	lines.append(_menu_line("3", "стена", "4", "снести"))
+	lines.append(_menu_line("0/Esc", "отмена", "", ""))
+	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode),
+	])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]СОСТОЯНИЕ[/color]" % DF_YELLOW)
 	lines.append(_kv_line("население", str(population), DF_WHITE))
@@ -783,6 +1043,7 @@ func _refresh_right_menu() -> void:
 	lines.append(_kv_line("вода", str(water), _stock_color(water)))
 	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
 	lines.append(_kv_line("слитки", str(bars), DF_WHITE))
+	lines.append(_kv_line("назначения", str(designations), DF_WHITE))
 	lines.append(_kv_line("сезон", season, DF_LCYAN))
 	if raiders > 0:
 		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))

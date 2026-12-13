@@ -246,6 +246,18 @@ constexpr float kFoodRationPoints = 35.0f;
 constexpr float kWaterRationPoints = 45.0f;
 constexpr Tick kFoodLogTicks = 200;
 
+// M14-INT-01: назначения прямоугольником (DF dig/chop/build/remove).
+//   * вид: 0 dig, 1 chop, 2 build wall, 3 remove;
+//   * прямоугольник нормализуется (min/max) и клипается по миру; z вне мира — 0;
+//   * лимит 512 тайлов за вызов: обходим клипнутый прямоугольник row-major и
+//     останавливаемся на 512-м тайле (лишние тайлы игрок назначает повторно);
+//   * возврат — число реально созданных Job (add_* вернул id != 0).
+constexpr std::size_t kDesignationRectLimit = 512;
+constexpr int kDesignationDig = 0;
+constexpr int kDesignationChop = 1;
+constexpr int kDesignationBuild = 2;
+constexpr int kDesignationRemove = 3;
+
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
 struct Resident {
@@ -741,6 +753,8 @@ public:
   void clear_cursor();
   // M13-INT-01: решение по петиции колонии (Accept/Decline).
   void resolve_colony_event(bool accept);
+  // M14-INT-01: назначения прямоугольником (dig/chop/build/remove).
+  int designate_rect(int x0, int y0, int x1, int y1, int z, int kind);
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -907,6 +921,10 @@ void NeonDepths::_bind_methods() {
   // M13-INT-01: Accept/Decline для петиции колонии.
   godot::ClassDB::bind_method(godot::D_METHOD("resolve_colony_event", "accept"),
                               &NeonDepths::resolve_colony_event);
+  // M14-INT-01: прямоугольник назначений (0 dig, 1 chop, 2 build, 3 remove).
+  godot::ClassDB::bind_method(
+      godot::D_METHOD("designate_rect", "x0", "y0", "x1", "y1", "z", "kind"),
+      &NeonDepths::designate_rect);
   // Раньше R в godot/ui/ascii_view.gd звал toggle_raid(), но метод не был
   // забинжен — рейд из UI не запускался (M11-INT-01).
   godot::ClassDB::bind_method(godot::D_METHOD("toggle_raid"), &NeonDepths::toggle_raid);
@@ -2650,6 +2668,94 @@ void NeonDepths::clear_cursor() {
   set_io_message("cursor cleared");
 }
 
+// --- M14-INT-01: назначения прямоугольником --------------------------------
+
+int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) {
+  if (!demo_started_ || !work_) {
+    set_io_message("designate: demo not started");
+    return 0;
+  }
+  if (kind < kDesignationDig || kind > kDesignationRemove) {
+    set_io_message("designate: bad kind " + std::to_string(kind));
+    return 0;
+  }
+  if (z < 0 || z >= world_.size.z) {
+    set_io_message("designate: z out of bounds");
+    return 0;
+  }
+  const int raw_min_x = std::min(x0, x1);
+  const int raw_max_x = std::max(x0, x1);
+  const int raw_min_y = std::min(y0, y1);
+  const int raw_max_y = std::max(y0, y1);
+  // Прямоугольник целиком вне мира — 0 назначений (не сжимаем его в угол).
+  if (raw_max_x < 0 || raw_min_x >= world_.size.x || raw_max_y < 0 || raw_min_y >= world_.size.y) {
+    set_io_message("designate: rect outside world");
+    return 0;
+  }
+  const int min_x = std::clamp(raw_min_x, 0, static_cast<int>(world_.size.x) - 1);
+  const int max_x = std::clamp(raw_max_x, 0, static_cast<int>(world_.size.x) - 1);
+  const int min_y = std::clamp(raw_min_y, 0, static_cast<int>(world_.size.y) - 1);
+  const int max_y = std::clamp(raw_max_y, 0, static_cast<int>(world_.size.y) - 1);
+
+  const work::BuildSpec build_spec = [kind] {
+    work::BuildSpec spec;
+    if (kind == kDesignationBuild) {
+      spec.tile_type = kTileTypeWall; // строим стену; материал — по умолчанию
+    }
+    return spec;
+  }();
+
+  int created = 0;
+  std::size_t processed = 0;
+  for (int y = min_y; y <= max_y && processed < kDesignationRectLimit; ++y) {
+    for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
+      ++processed;
+      const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                      static_cast<std::int16_t>(z)};
+      JobId job = 0;
+      switch (kind) {
+      case kDesignationDig:
+        job = work_->add_dig(pos);
+        break;
+      case kDesignationChop:
+        job = work_->add_chop(pos);
+        break;
+      case kDesignationBuild:
+        job = work_->add_build(pos, build_spec);
+        break;
+      case kDesignationRemove:
+        job = work_->add_remove(pos, build_spec);
+        break;
+      default:
+        break;
+      }
+      if (job != 0) {
+        ++created;
+      }
+    }
+  }
+
+  const char* kind_name = "dig";
+  if (kind == kDesignationChop) {
+    kind_name = "chop";
+  } else if (kind == kDesignationBuild) {
+    kind_name = "build";
+  } else if (kind == kDesignationRemove) {
+    kind_name = "remove";
+  }
+  std::string message = "designate ";
+  message += kind_name;
+  message += " " + std::to_string(max_x - min_x + 1) + "x" + std::to_string(max_y - min_y + 1) +
+             ": " + std::to_string(created);
+  message += " jobs";
+  if (processed >= kDesignationRectLimit &&
+      static_cast<std::size_t>((max_x - min_x + 1) * (max_y - min_y + 1)) > kDesignationRectLimit) {
+    message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
+  }
+  set_io_message(message);
+  return created;
+}
+
 void NeonDepths::toggle_raid() {
   raid_active_ = !raid_active_;
   set_io_message(raid_active_ ? "raid started" : "raid cancelled");
@@ -2789,7 +2895,11 @@ godot::Dictionary NeonDepths::get_status() const {
   if (work_) {
     status["sc_jobs"] = static_cast<std::int64_t>(work_->job_count());
     status["sc_completed_jobs"] = static_cast<std::int64_t>(work_->completed_count());
+    // M14-INT-01: открытые назначения (dig/chop/build/remove) и лимит
+    // прямоугольника за один вызов designate_rect.
+    status["sc_designations"] = static_cast<std::int64_t>(work_->job_count());
   }
+  status["designation_limit"] = static_cast<std::int64_t>(kDesignationRectLimit);
 
   godot::Array positions;
   for (const Resident& resident : residents_) {
