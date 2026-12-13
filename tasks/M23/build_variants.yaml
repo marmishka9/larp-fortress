@@ -1,0 +1,21 @@
+id: M23-INT-01
+owner: integrator
+milestone: M23
+title: "Стройка: двери, полы и лестницы"
+goal: "Расширить designate_rect: kind 4=дверь (1 камень), 5=пол (1 камень), 6=лестница (1 камень); WorkSystem ставит соответствующие тайлы."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M15-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "kind 4/5/6 создают BuildSpec door/floor/ramp с item=1 count=1"
+  - "после завершения тайл становится дверью/полом/лестницей, камень списывается"
+  - "невалидный kind/пустой тайл отсекаются"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"

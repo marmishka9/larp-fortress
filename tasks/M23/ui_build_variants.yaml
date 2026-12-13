@@ -1,0 +1,19 @@
+id: M23-UI-01
+owner: coder
+milestone: M23
+title: "UI: режимы 5/6/7 для двери/пола/лестницы"
+goal: "Добавить клавиши 5=дверь, 6=пол, 7=лестница; показывать в меню/справке и вызывать designate_rect с kind 4/5/6."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M14-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "5/6/7 включают режимы, 0/Esc выключают"
+  - "drag/click вызывает designate_rect с kind 4/5/6"
+  - "панели/курсор/зум не ломаются, headless без ERROR"
+report: "AGENTS.md §10"
