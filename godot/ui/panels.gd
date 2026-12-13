@@ -1,11 +1,12 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
-## здоровье (V), хроника (C), справка (?/H), M8-UI-02 / M11-UI-03.
+## здоровье (V), хроника (C), производство (F), справка (?/H),
+## M8-UI-02 / M11-UI-03 / M11-UI-05.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/H/?) и Esc. WASD,
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/H/?) и Esc. WASD,
 ## стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше. Overlay
 ## имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
@@ -23,7 +24,7 @@ const POWER_KEYS := [
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
-## "chronicle" или "help".
+## "chronicle", "production" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -84,6 +85,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_C:
 		toggle("chronicle")
+		return true
+	if code == KEY_F:
+		toggle("production")
 		return true
 	return false
 
@@ -170,6 +174,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_health(data)
 	elif active == "chronicle":
 		text = _text_chronicle(data)
+	elif active == "production":
+		text = _text_production(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -291,6 +297,30 @@ func _text_chronicle(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+func _text_production(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ПРОИЗВОДСТВО [F] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("энергия")
+	lines.append("  генерация  %s" % _unit_text(status, "sc_power_gen", 0, " W"))
+	lines.append("  спрос      %s" % _unit_text(status, "sc_power_demand", 0, " W"))
+	lines.append("  покрыто    %s" % _unit_text(status, "sc_power_served", 0, " W"))
+	lines.append("  батарея    %s" % _unit_text(status, "sc_battery_pct", 0, "%"))
+	lines.append("")
+	lines.append("добыча")
+	lines.append("  предметы   %s" % _num_text(status, "sc_mined_items", 0))
+	lines.append("  литры      %s" % _unit_text(status, "sc_mined_litres", 1, " L"))
+	lines.append("  работают   %s" % _num_text(status, "sc_mining_working", 0))
+	lines.append("")
+	lines.append("лента и плавка")
+	lines.append("  на ленте   %s" % _num_text(status, "sc_belt_items", 0))
+	lines.append("  руда       %s" % _num_text(status, "sc_stock_ore", 0))
+	lines.append("  слитки     %s" % _num_text(status, "sc_stock_bars", 0))
+	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
+	lines.append("  печи       %s" % _num_text(status, "sc_smelters", 0))
+	return "\n".join(lines)
+
+
 func _text_help() -> String:
 	var lines := PackedStringArray()
 	lines.append("СПРАВКА [H / ?] · Esc закрыть")
@@ -308,6 +338,7 @@ func _text_help() -> String:
 	lines.append("E          энергия / добыча")
 	lines.append("V          здоровье")
 	lines.append("C          хроника")
+	lines.append("F          производство")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)

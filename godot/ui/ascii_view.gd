@@ -10,7 +10,7 @@ extends Control
 ##   + / -   — скорость симуляции
 ##   S / L   — сохранить / загрузить мир (user://neon_depths_demo.ndw)
 ##   [ / ]   — срез по z (вниз / вверх)
-##   U/K/E/V/C/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
+##   U/K/E/V/C/F/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]

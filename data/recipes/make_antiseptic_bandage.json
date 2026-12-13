@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_antiseptic_bandage",
+  "name_key": "recipe.make_antiseptic_bandage",
+  "desc_key": "recipe.make_antiseptic_bandage.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:cloth", "count": 1 },
+    { "kind": "item", "def": "item:herb", "count": 2 },
+    { "kind": "fluid", "def": "fluid:water", "count": 3 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:bandage", "count": 3 }
+  ],
+  "heat_required_k": 373,
+  "work_seconds": 240,
+  "power_w": 200,
+  "skill": "skill:medicine",
+  "skill_level": 2,
+  "machine_tags": ["tag:chemical"],
+  "categories": ["tag:production", "tag:medicine"]
+}

@@ -1,0 +1,21 @@
+id: M11-TEST-01
+owner: tester
+milestone: M11
+title: "Стабилизация перф-тестов под параллельный CI"
+goal: "Убрать флейки: medical_perf мерит CPU-время, best-of-3 и отдельный ASan-бюджет; data_loader мерит лучший из трёх прогонов."
+zone:
+  - "tests/entities/medical/**"
+  - "tests/data/loader/**"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M7-MED-01", "M2-LOAD-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j && cmake --build build/asan -j"
+  test: "ctest --test-dir build/debug -R 'medical_perf|data_loader' --output-on-failure && ctest --test-dir build/asan -R medical_perf --output-on-failure"
+acceptance:
+  - "medical_perf проходит в Debug и ASan под параллельной нагрузкой"
+  - "data_loader не падает из-за планировщика (best-of-3)"
+  - "бюджеты не ослаблены для обычной Debug-сборки"
+report: "AGENTS.md §10"

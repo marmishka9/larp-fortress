@@ -34,6 +34,15 @@
 // сначала проверяется свободный входной слот, и только потом предмет снимается
 // из машины — заполненная лента добычу не теряет.
 //
+// M11-INT-04: у ленты появился приёмник — плавильня в конце сегмента
+// (segment.start + length). Каждый тик после belts_->tick() с конца ленты
+// снимается один стек: руда идёт в sc_stock_ore_, не-руда — в брак
+// (sc_smelt_waste_). Раз в 20 тиков, пока есть руда, плавится 1 слиток
+// (sc_stock_bars_/sc_bars_smelted_); раз в 200 тиков в лог пишется строка
+// `[neon-depths] production: ...`. Sidecar поднят до v2: здоровье/раны жителей
+// и sc_* счётчики сохраняются, история и караваны пересоздаются от seed (у их
+// систем нет публичного serialize), формат мира не менялся. v1 читается.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -149,6 +158,20 @@ constexpr DefId kShowcaseOreItem = 1; // def/mat id витрины: реестр
 constexpr DefId kShowcaseOreMaterial = 1;
 constexpr std::uint8_t kBeltSegmentLength = 16;
 constexpr std::size_t kBeltSegmentCapacity = 8; // add_segment один, запас на будущее
+
+// M11-INT-04: приёмник ленты (плавильня) и sidecar.
+//   * приёмник стоит на segment.start + length и забирает один стек за тик;
+//   * плавка — 1 слиток за 20 тиков (1 с), ровно по одной единице руды;
+//   * production-строка в лог — раз в 200 тиков (10 с), не каждый тик;
+//   * v2 sidecar добавляет здоровье/раны жителей и sc_* счётчики в конец файла,
+//     поэтому v1 читается прежним разбором.
+constexpr Tick kSmeltIntervalTicks = 20;
+constexpr Tick kProductionLogTicks = 200;
+constexpr std::uint32_t kDemoStateVersionVitals = 2;
+constexpr std::uint32_t kDemoStateMaxResidents = 4096;
+constexpr std::uint32_t kDemoStateMaxWounds = 4096;
+constexpr std::uint32_t kDemoStateMaxConditions = 4096;
+constexpr std::uint32_t kDemoStateMaxParts = 1024;
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -475,6 +498,9 @@ private:
   // M11-INT-03: энергосеть, добыча и конвейеры витрины.
   void setup_industry();
   void feed_belt_from_mining();
+  // M11-INT-04: приёмник ленты (плавильня) и sidecar v2.
+  void sink_belt_output();
+  void smelt_step();
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -526,6 +552,19 @@ private:
   std::uint32_t history_years_ = 0;
   trade::TradeSystem trade_system_{};
   std::uint32_t trade_days_ = 0; // сколько раз вызывался advance_day
+
+  // --- M11-INT-04: приёмник ленты, плавка и sidecar v2 ---------------------
+  Vec3i smelter_pos_{}; // конец ленты: туда рисуется '&' и уходит руда
+  bool smelter_placed_ = false;
+  std::int64_t sc_stock_ore_ = 0;    // руда на складе плавильни, единиц
+  std::int64_t sc_stock_bars_ = 0;   // слитки на складе, штук
+  std::int64_t sc_bars_smelted_ = 0; // всего выплавлено слитков за сессию
+  std::int64_t sc_smelt_waste_ = 0;  // снято с ленты не-руды (брак), единиц
+  std::int64_t sc_smelters_ = 0;     // плавилен в витрине (0 или 1)
+  // Какая версия sidecar реально прочитана (0 — файла не было). load() по ней
+  // решает, сбрасывать ли новые поля (v1) или восстановить их (v2).
+  std::uint32_t loaded_state_version_ = 0;
+  std::uint32_t loaded_trade_days_ = 0; // trade_days_ из v2 до setup_trade()
 };
 
 void NeonDepths::_bind_methods() {
@@ -958,6 +997,10 @@ void NeonDepths::setup_trade() {
 void NeonDepths::reset_extra_systems() {
   sc_deaths_ = 0;
   sc_treated_ = 0;
+  sc_stock_ore_ = 0;
+  sc_stock_bars_ = 0;
+  sc_bars_smelted_ = 0;
+  sc_smelt_waste_ = 0;
   init_vitals();
   generate_history();
   setup_trade();
@@ -977,6 +1020,8 @@ void NeonDepths::setup_industry() {
   mining_system_.reset();
   belts_.reset();
   power_registry_.clear();
+  sc_smelters_ = 0;
+  smelter_placed_ = false;
 
   if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
     return;
@@ -1115,6 +1160,14 @@ void NeonDepths::setup_industry() {
   segment.length = kBeltSegmentLength;
   segment.direction = 0; // +x
   belts_->add_segment(segment);
+
+  // --- приёмник ленты: плавильня сразу за концом сегмента -------------------
+  // Логическая сущность витрины: позиция нужна только для оверлея и отчёта,
+  // системы belts она не касается — предметы снимает sink_belt_output().
+  smelter_pos_ = Vec3i{static_cast<std::int16_t>(segment.start.x + kBeltSegmentLength),
+                       segment.start.y, segment.start.z};
+  smelter_placed_ = true;
+  sc_smelters_ = 1;
 }
 
 // Раз в kIndustryFeedTicks тиков готовый выход буровых уезжает на ленту.
@@ -1146,6 +1199,52 @@ void NeonDepths::feed_belt_from_mining() {
     // явно: если инвариант когда-нибудь сломается, это будет видно в отладке.
     (void)belts::insert_front(*segment, stack);
   }
+}
+
+// Приёмник ленты (M11-INT-04): снимает один стек с КОНЦА сегмента. Руда идёт
+// на склад плавильни, всё остальное считается браком (счётчик), потерь нет:
+// take_front очищает слот только при успешном изъятии. В отличие от вставки,
+// приёмник стоит физически за последним тайлом, поэтому берёт предмет только
+// когда тот реально доехал до последнего слота — иначе он «телепортировал» бы
+// предметы с входа и лента была бы всегда пустой.
+void NeonDepths::sink_belt_output() {
+  if (!belts_) {
+    return;
+  }
+  BeltSegment* segment = belts_->segment(0);
+  if (segment == nullptr) {
+    return;
+  }
+  const int slots = belts::segment_slots(*segment);
+  const int front = belts::front_index(*segment);
+  if (slots <= 0 || front != slots - 1) {
+    return; // на конце пусто: предметы ещё в пути
+  }
+  ItemStack stack;
+  if (!belts::take_front(*segment, stack)) {
+    return;
+  }
+  if (stack.def == kShowcaseOreItem) {
+    sc_stock_ore_ += stack.count;
+  } else {
+    sc_smelt_waste_ += stack.count;
+  }
+  // stats() обновляется в тике до изъятия; пересчёт держит sc_belt_items честным.
+  belts_->recount();
+}
+
+// Плавка: один слиток за kSmeltIntervalTicks тиков, пока на складе есть руда.
+// Детерминированно и без потерь — каждая единица руды даёт ровно один слиток.
+void NeonDepths::smelt_step() {
+  if (sc_smelters_ <= 0 || sc_stock_ore_ <= 0) {
+    return;
+  }
+  if (clock_.tick % kSmeltIntervalTicks != 0u) {
+    return;
+  }
+  --sc_stock_ore_;
+  ++sc_stock_bars_;
+  ++sc_bars_smelted_;
 }
 
 void NeonDepths::reset_scene_counters() {
@@ -1300,6 +1399,17 @@ void NeonDepths::advance_clock() {
       feed_belt_from_mining();
     }
     belts_->tick(dt);
+    // M11-INT-04: приёмник забирает то, что доехало до конца ленты.
+    sink_belt_output();
+  }
+  smelt_step();
+  if (clock_.tick % kProductionLogTicks == 0u && clock_.tick != 0u) {
+    std::string production = "[neon-depths] production: ore=";
+    production += std::to_string(sc_stock_ore_);
+    production += " bars=" + std::to_string(sc_stock_bars_);
+    production += " smelted=" + std::to_string(sc_bars_smelted_);
+    production += " waste=" + std::to_string(sc_smelt_waste_);
+    godot::UtilityFunctions::print(to_godot_string(production));
   }
   if (work_) {
     work_->tick();
@@ -1638,10 +1748,17 @@ godot::Dictionary NeonDepths::get_status() const {
   status["trade_contracts"] = static_cast<std::int64_t>(trade_system_.contract_count());
   status["trade_days"] = static_cast<std::int64_t>(trade_days_);
 
+  // --- M11-INT-04: приёмник ленты и плавка --------------------------------
+  status["sc_stock_ore"] = sc_stock_ore_;
+  status["sc_stock_bars"] = sc_stock_bars_;
+  status["sc_bars_smelted"] = sc_bars_smelted_;
+  status["sc_smelt_waste"] = sc_smelt_waste_;
+  status["sc_smelters"] = sc_smelters_;
+
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
-      "L lamp C crate = belt | D drill W pump | ? loot ! power X ai | V caravan r raider "
-      "@ you | D dig Space pause +/- speed S/L save [ ] slice arrows pan");
+      "L lamp C crate = belt & smelt sink | D drill W pump | ? loot ! power X ai | "
+      "V caravan r raider @ you | D dig Space pause +/- speed S/L save [ ] slice arrows pan");
   return status;
 }
 
@@ -1708,7 +1825,18 @@ bool NeonDepths::load(godot::String path) {
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
-  reset_extra_systems();
+  if (loaded_state_version_ >= kDemoStateVersionVitals) {
+    // v2: здоровье/раны жителей и sc_* счётчики прочитаны из файла, поэтому
+    // тела не трогаем. История и караваны у своих систем без публичного
+    // serialize — пересоздаём детерминированно от seed (clock_ уже загружен),
+    // а счётчик дней возвращаем сохранённый.
+    generate_history();
+    setup_trade();
+    trade_days_ = loaded_trade_days_;
+  } else {
+    // v1: новых полей в файле нет — сбрасываем их явно.
+    reset_extra_systems();
+  }
   setup_industry();
   set_io_message("loaded " + path_utf8);
   return true;
@@ -1724,7 +1852,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  std::uint32_t version = 1;
+  // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
+  // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
+  // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
+  std::uint32_t version = kDemoStateVersionVitals;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -1764,6 +1895,58 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   const std::int32_t counters[7] = {sc_ore_,   sc_water_,    sc_ruins_, sc_loot_,
                                     sc_power_, sc_machines_, sc_belts_};
   put(counters, sizeof(counters));
+
+  // --- v2: здоровье/раны жителей ------------------------------------------
+  // Body восстанавливается из того же показательного плана (showcase_body_plan),
+  // поэтому сохраняем только изменяемое: целостность слоёв тканей. Health
+  // пишется по полям, Wound/Condition — сырыми байтами: оба trivially copyable,
+  // а sizeof(Wound) закреплён контрактом как часть формата сейва.
+  const auto vitals_count = static_cast<std::uint32_t>(resident_vitals_.size());
+  put(&vitals_count, sizeof(vitals_count));
+  for (const ResidentVitals& vitals : resident_vitals_) {
+    const std::uint8_t dead = vitals.dead ? 1u : 0u;
+    put(&dead, sizeof(dead));
+    put(&vitals.death_tick, sizeof(vitals.death_tick));
+    const Health& health = vitals.health;
+    put(&health.blood, sizeof(health.blood));
+    put(&health.pain, sizeof(health.pain));
+    put(&health.shock, sizeof(health.shock));
+    put(&health.consciousness, sizeof(health.consciousness));
+    put(&health.oxygen, sizeof(health.oxygen));
+    put(&health.temperature_dk, sizeof(health.temperature_dk));
+    put(&health.dizziness, sizeof(health.dizziness));
+    put(&health.nausea, sizeof(health.nausea));
+    put(&health.grime, sizeof(health.grime));
+    const auto wound_count = static_cast<std::uint32_t>(health.wounds.size());
+    put(&wound_count, sizeof(wound_count));
+    for (const Wound& wound : health.wounds) {
+      put(&wound, sizeof(wound));
+    }
+    const auto condition_count = static_cast<std::uint32_t>(health.conditions.size());
+    put(&condition_count, sizeof(condition_count));
+    for (const Condition& condition : health.conditions) {
+      put(&condition, sizeof(condition));
+    }
+    const auto part_count = static_cast<std::uint32_t>(vitals.body.parts.size());
+    put(&part_count, sizeof(part_count));
+    for (const BodyPart& part : vitals.body.parts) {
+      put(&part.tissue_count, sizeof(part.tissue_count));
+      for (std::size_t layer = 0; layer < part.tissue_count && layer < kMaxTissueLayers; ++layer) {
+        const float integrity = part.tissues[layer].integrity;
+        put(&integrity, sizeof(integrity));
+      }
+    }
+  }
+
+  // --- v2: счётчики витрины M11-INT-01/04 ---------------------------------
+  put(&sc_deaths_, sizeof(sc_deaths_));
+  put(&sc_treated_, sizeof(sc_treated_));
+  put(&sc_stock_ore_, sizeof(sc_stock_ore_));
+  put(&sc_stock_bars_, sizeof(sc_stock_bars_));
+  put(&sc_bars_smelted_, sizeof(sc_bars_smelted_));
+  put(&sc_smelt_waste_, sizeof(sc_smelt_waste_));
+  put(&sc_smelters_, sizeof(sc_smelters_));
+  put(&trade_days_, sizeof(trade_days_));
   return out.good();
 }
 
@@ -1782,9 +1965,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   std::uint32_t version = 0;
   get(&version, sizeof(version));
-  if (version != 1) {
+  loaded_state_version_ = 0;
+  if (version != 1 && version != kDemoStateVersionVitals) {
     return false;
   }
+  loaded_state_version_ = version;
   get(&clock_.tick, sizeof(clock_.tick));
   get(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
   get(&clock_.day, sizeof(clock_.day));
@@ -1803,7 +1988,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     list.clear();
     std::uint32_t count = 0;
     get(&count, sizeof(count));
-    if (count > 4096) {
+    if (count > kDemoStateMaxResidents) {
       return false;
     }
     list.resize(count);
@@ -1848,6 +2033,90 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   sc_power_ = counters[4];
   sc_machines_ = counters[5];
   sc_belts_ = counters[6];
+
+  // v1: новый блок отсутствует — новые поля сбрасывает load() через
+  // reset_extra_systems(), здесь только фиксируем версию.
+  if (loaded_state_version_ < kDemoStateVersionVitals) {
+    return in.good() || in.eof();
+  }
+
+  // --- v2: здоровье/раны жителей ------------------------------------------
+  std::uint32_t vitals_count = 0;
+  get(&vitals_count, sizeof(vitals_count));
+  if (vitals_count > kDemoStateMaxResidents || vitals_count != residents_.size()) {
+    return false; // битый sidecar: тело-план и residents_ разошлись
+  }
+  resident_vitals_.clear();
+  resident_vitals_.resize(vitals_count);
+  for (ResidentVitals& vitals : resident_vitals_) {
+    vitals.body = body::build_body(showcase_body_plan());
+    std::uint8_t dead = 0;
+    get(&dead, sizeof(dead));
+    vitals.dead = dead != 0;
+    get(&vitals.death_tick, sizeof(vitals.death_tick));
+    Health& health = vitals.health;
+    get(&health.blood, sizeof(health.blood));
+    get(&health.pain, sizeof(health.pain));
+    get(&health.shock, sizeof(health.shock));
+    get(&health.consciousness, sizeof(health.consciousness));
+    get(&health.oxygen, sizeof(health.oxygen));
+    get(&health.temperature_dk, sizeof(health.temperature_dk));
+    get(&health.dizziness, sizeof(health.dizziness));
+    get(&health.nausea, sizeof(health.nausea));
+    get(&health.grime, sizeof(health.grime));
+    health.blood = std::clamp(health.blood, 0.0f, 1.0f);
+    health.pain = std::clamp(health.pain, 0.0f, 1.0f);
+    health.shock = std::clamp(health.shock, 0.0f, 1.0f);
+    health.consciousness = std::clamp(health.consciousness, 0.0f, 1.0f);
+
+    std::uint32_t wound_count = 0;
+    get(&wound_count, sizeof(wound_count));
+    if (wound_count > kDemoStateMaxWounds) {
+      return false;
+    }
+    health.wounds.resize(wound_count);
+    for (Wound& wound : health.wounds) {
+      get(&wound, sizeof(wound));
+    }
+    std::uint32_t condition_count = 0;
+    get(&condition_count, sizeof(condition_count));
+    if (condition_count > kDemoStateMaxConditions) {
+      return false;
+    }
+    health.conditions.resize(condition_count);
+    for (Condition& condition : health.conditions) {
+      get(&condition, sizeof(condition));
+    }
+    std::uint32_t part_count = 0;
+    get(&part_count, sizeof(part_count));
+    if (part_count > kDemoStateMaxParts) {
+      return false;
+    }
+    for (std::uint32_t p = 0; p < part_count; ++p) {
+      std::uint8_t tissue_count = 0;
+      get(&tissue_count, sizeof(tissue_count));
+      if (tissue_count > kMaxTissueLayers) {
+        return false;
+      }
+      for (std::uint8_t layer = 0; layer < tissue_count; ++layer) {
+        float integrity = 1.0f;
+        get(&integrity, sizeof(integrity));
+        if (p < vitals.body.parts.size() && layer < vitals.body.parts[p].tissue_count) {
+          vitals.body.parts[p].tissues[layer].integrity = std::clamp(integrity, 0.0f, 1.0f);
+        }
+      }
+    }
+  }
+
+  // --- v2: счётчики витрины M11-INT-01/04 ---------------------------------
+  get(&sc_deaths_, sizeof(sc_deaths_));
+  get(&sc_treated_, sizeof(sc_treated_));
+  get(&sc_stock_ore_, sizeof(sc_stock_ore_));
+  get(&sc_stock_bars_, sizeof(sc_stock_bars_));
+  get(&sc_bars_smelted_, sizeof(sc_bars_smelted_));
+  get(&sc_smelt_waste_, sizeof(sc_smelt_waste_));
+  get(&sc_smelters_, sizeof(sc_smelters_));
+  get(&loaded_trade_days_, sizeof(loaded_trade_days_));
   return in.good() || in.eof();
 }
 
@@ -1873,6 +2142,15 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
     break;
+  }
+
+  // 1b) Приёмник ленты (M11-INT-04): плавильня сразу за концом сегмента.
+  if (self->smelter_placed_ && self->smelter_pos_.x == tile.x && self->smelter_pos_.y == tile.y &&
+      self->smelter_pos_.z == tile.z) {
+    glyph.glyph = '&';
+    glyph.fg = static_cast<std::uint8_t>(DfColor::Red);
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
   }
 
   // 2) Предметы на живой ленте: '*' поверх terrain/props.

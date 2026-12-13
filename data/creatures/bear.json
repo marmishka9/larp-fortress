@@ -17,7 +17,7 @@
       "verb": "claw",
       "verb_plural": "claws",
       "skill": "skill:melee",
-      "selector": { "by": "category", "category": "arm" },
+      "selector": { "by": "category", "category": "core" },
       "contact_pct": 70,
       "penetration_pct": 35,
       "prepare_ticks": 10,
