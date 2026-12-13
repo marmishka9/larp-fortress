@@ -252,3 +252,11 @@ WIP: один агент — одна задача. Батч — не больш
 | M23-UI-01 | Режимы 5/6/7 | done | m23 | `godot/ui/**` |
 | M24-WORLD-01 | Мир 256×256×192, surface 160 | done | world | `src/main.cpp` |
 | M24-UI-01 | Заставка генерации мира | done | world | `godot/ui/main.gd` |
+
+## M25–M26 — цели и save v6
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M25-INT-01 | Цели колонии: milestones | done | m25 | `src/main.cpp` |
+| M25-UI-01 | Панель целей O | done | m25 | `godot/ui/**` |
+| M26-SAVE-03 | Save v6: браки/дети | done | m26 | `src/main.cpp` |
