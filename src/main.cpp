@@ -98,6 +98,8 @@
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
 #include "sim/needs/needs.hpp"
+#include "sim/work/construction.hpp"
+#include "sim/work/stockpile.hpp"
 #include "sim/work/work_system.hpp"
 #include "world/weather/weather.hpp"
 #include "worldgen/global/world_generator.hpp"
@@ -257,6 +259,18 @@ constexpr int kDesignationDig = 0;
 constexpr int kDesignationChop = 1;
 constexpr int kDesignationBuild = 2;
 constexpr int kDesignationRemove = 3;
+
+// M15-INT-01: склад камня/дерева и стоимость стены.
+//   * DefId заданы константами витрины: 1 — камень, 2 — дерево (реестр def
+//     пока не грузится в демо, id совпадают с kShowcaseOreItem/Material);
+//   * старт: 300 камня и 100 дерева; стена стоит 2 камня, снос возвращает 2;
+//   * склад и цена в sidecar не входят: после load/rebuild он пересоздаётся
+//     со стартовыми значениями (см. setup_stockpile).
+constexpr DefId kStoneDefId = 1;
+constexpr DefId kWoodDefId = 2;
+constexpr std::uint32_t kStoneStart = 300;
+constexpr std::uint32_t kWoodStart = 100;
+constexpr std::uint16_t kBuildWallStoneCost = 2;
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -755,6 +769,8 @@ public:
   void resolve_colony_event(bool accept);
   // M14-INT-01: назначения прямоугольником (dig/chop/build/remove).
   int designate_rect(int x0, int y0, int x1, int y1, int z, int kind);
+  // M15-INT-01: склад камня/дерева и стройка.
+  void setup_stockpile();
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -832,6 +848,10 @@ private:
   std::unique_ptr<belts::BeltSystem> belts_;
   std::unique_ptr<JobBoard> job_board_;
   std::unique_ptr<work::WorkSystem> work_;
+  // M15-INT-01: склад материалов и бухгалтерия стройки (указатель на склад
+  // внутри construction_, указатель на construction — внутри WorkSystem).
+  work::Stockpile stockpile_{};
+  work::ConstructionSystem construction_{};
   entt::registry worker_registry_;
   std::vector<EntityId> worker_ids_;
   std::vector<Resident> raiders_;
@@ -1218,6 +1238,9 @@ void NeonDepths::setup_work() {
   worker_registry_.clear();
   worker_ids_.clear();
   work_ = std::make_unique<work::WorkSystem>(world_, *job_board_);
+  // M15-INT-01: склад материалов и стройка. Пока work_ только создан —
+  // setup_stockpile связывает construction_ со складом, а WorkSystem с ним.
+  setup_stockpile();
   worker_ids_.reserve(residents_.size());
   for (const Resident& resident : residents_) {
     const EntityId worker = worker_registry_.create();
@@ -1250,6 +1273,33 @@ void NeonDepths::setup_work() {
         }
       }
     }
+  }
+}
+
+// --- M15-INT-01: склад камня/дерева и стройка ------------------------------
+
+// Свежий склад: 300 камня и 100 дерева (ItemStack::count — байт, поэтому
+// камень кладётся двумя стеками 255+45). construction_ всегда смотрит на
+// stockpile_, WorkSystem — на construction_; members живут весь срок класса,
+// поэтому указатели стабильны и после load/rebuild остаются валидными.
+void NeonDepths::setup_stockpile() {
+  stockpile_.clear();
+  stockpile_.set_max_stacks(0); // без ограничения на число стеков
+  stockpile_.set_pos(Vec3i{static_cast<std::int16_t>(world_.size.x / 2),
+                           static_cast<std::int16_t>(world_.size.y / 2), site_surface_z(params_)});
+  ItemStack stone;
+  stone.def = kStoneDefId;
+  stone.count = static_cast<std::uint8_t>(255);
+  (void)stockpile_.add(stone);
+  stone.count = static_cast<std::uint8_t>(kStoneStart - 255u);
+  (void)stockpile_.add(stone);
+  ItemStack wood;
+  wood.def = kWoodDefId;
+  wood.count = static_cast<std::uint8_t>(kWoodStart);
+  (void)stockpile_.add(wood);
+  construction_.set_store(&stockpile_);
+  if (work_) {
+    work_->set_construction(&construction_);
   }
 }
 
@@ -1494,6 +1544,8 @@ void NeonDepths::reset_extra_systems() {
   setup_trade();
   // M13-INT-01: погода и генератор событий стартуют от того же seed.
   setup_weather();
+  // M15-INT-01: склад камня/дерева тоже начинается со стартовых запасов.
+  setup_stockpile();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2761,13 +2813,16 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   const int min_y = std::clamp(raw_min_y, 0, static_cast<int>(world_.size.y) - 1);
   const int max_y = std::clamp(raw_max_y, 0, static_cast<int>(world_.size.y) - 1);
 
-  const work::BuildSpec build_spec = [kind] {
-    work::BuildSpec spec;
-    if (kind == kDesignationBuild) {
-      spec.tile_type = kTileTypeWall; // строим стену; материал — по умолчанию
-    }
-    return spec;
-  }();
+  // M15-INT-01: стена стоит 2 камня (item 1), снос возвращает те же 2 камня.
+  work::BuildSpec build_spec;
+  if (kind == kDesignationBuild) {
+    build_spec.tile_type = kTileTypeWall;
+    build_spec.item = kStoneDefId;
+    build_spec.item_count = kBuildWallStoneCost;
+  } else if (kind == kDesignationRemove) {
+    build_spec.item = kStoneDefId;
+    build_spec.item_count = kBuildWallStoneCost;
+  }
 
   int created = 0;
   std::size_t processed = 0;
@@ -2964,6 +3019,11 @@ godot::Dictionary NeonDepths::get_status() const {
     status["sc_designations"] = static_cast<std::int64_t>(work_->job_count());
   }
   status["designation_limit"] = static_cast<std::int64_t>(kDesignationRectLimit);
+
+  // --- M15-INT-01: склад камня/дерева и цена стены ------------------------
+  status["sc_stone"] = static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId));
+  status["sc_wood"] = static_cast<std::int64_t>(stockpile_.count_of(kWoodDefId));
+  status["sc_build_cost"] = static_cast<std::int64_t>(kBuildWallStoneCost);
 
   godot::Array positions;
   for (const Resident& resident : residents_) {

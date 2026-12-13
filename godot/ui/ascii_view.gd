@@ -1004,7 +1004,6 @@ func _refresh_right_menu() -> void:
 	var water := _stat_int("sc_water", 0)
 	var served := _stat_int("sc_power_served", 0)
 	var demand := _stat_int("sc_power_demand", 0)
-	var bars := _stat_int("sc_stock_bars", 0)
 	var designations := _stat_int("sc_designations", 0)
 	var world_z := maxi(1, _stat_int("world_z", 1))
 	var raiders := _stat_int("sc_raiders", 0)
@@ -1032,6 +1031,7 @@ func _refresh_right_menu() -> void:
 	lines.append("[color=#%s]НАЗНАЧЕНИЯ[/color]" % DF_YELLOW)
 	lines.append(_menu_line("1", "копать", "2", "рубить"))
 	lines.append(_menu_line("3", "стена", "4", "снести"))
+	lines.append("[color=#%s]стена: 2 камня[/color]" % DF_GRAY)
 	lines.append(_menu_line("0/Esc", "отмена", "", ""))
 	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color]" % [
 		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode),
@@ -1042,7 +1042,9 @@ func _refresh_right_menu() -> void:
 	lines.append(_kv_line("еда", str(food), _stock_color(food)))
 	lines.append(_kv_line("вода", str(water), _stock_color(water)))
 	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
-	lines.append(_kv_line("слитки", str(bars), DF_WHITE))
+	lines.append(_kv_line("камень", _stat_count("sc_stone"), DF_WHITE))
+	lines.append(_kv_line("дерево", _stat_count("sc_wood"), DF_WHITE))
+	lines.append(_kv_line("слитки", _stat_count("sc_stock_bars"), DF_WHITE))
 	lines.append(_kv_line("назначения", str(designations), DF_WHITE))
 	lines.append(_kv_line("сезон", season, DF_LCYAN))
 	if raiders > 0:
@@ -1298,6 +1300,13 @@ func _stat_int(key: String, fallback: int = 0) -> int:
 		if text.is_valid_int():
 			return int(text)
 	return fallback
+
+
+## Число-запас для меню: отсутствующий ключ показываем как «—».
+func _stat_count(key: String) -> String:
+	if not _status.has(key) or _status[key] == null:
+		return "—"
+	return str(_stat_int(key, 0))
 
 
 func _stat_float(key: String, fallback: float = 0.0) -> float:
