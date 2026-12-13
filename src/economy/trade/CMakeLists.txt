@@ -1,5 +1,6 @@
-# Цель economy_trade (M8-TRADE-01): караваны, маршруты/ETA, охрана, контракты,
-# репутация. Оценка груза — через PriceSource-колбэк (без include market.hpp).
+# Цель economy_trade (M8-TRADE-01, расширена M8-TRADE-02): караваны, маршруты/
+# ETA, жизненный цикл прибытия, опоздание/цены, охрана, контракты, репутация.
+# Оценка груза — через PriceSource-колбэк (без include market.hpp).
 #
 # Зона файла: src/economy/trade/** (AGENTS.md §2). src/economy/CMakeLists.txt
 # подключает этот файл автоматически (neon_add_module_subdirs) и линкует

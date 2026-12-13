@@ -1,0 +1,272 @@
+#pragma once
+
+// ---------------------------------------------------------------------------
+// src/entities/medical/medical_system.hpp — медицина: триаж, остановка крови,
+// антисептика, операции, естественное заживление и смерть (задача M7-MED-01).
+//
+// Зона: src/entities/medical/** (AGENTS.md §2). Контракты не меняются:
+//   * Body / BodyPart / Health / Wound / Condition — include/contracts/entities.hpp;
+//   * WoundType / BodyFunction — include/contracts/data.hpp;
+//   * Tick / BodyPartId / kBaseTickHz — include/contracts/core.hpp.
+// Своих зависимостей нет: ни EnTT-реестра, ни data-лоадера, ни Rng. Модуль не
+// включает src/<другой модуль>/** (AGENTS.md §2), в том числе
+// src/entities/body/**: единственная точка соприкосновения — контрактные
+// Body/Health/Wound. Поэтому хелперы адресации частей (find_part,
+// part_severed, part_destroyed) продублированы локально в medical_detail.hpp.
+//
+// Единицы (как в контракте):
+//   * Wound::bleeding — доля объёма крови в секунду (0..1/с), не мл;
+//   * Wound::depth/size — метры; depth нормирован контрактом как 0..size части,
+//     поэтому доля depth / BodyPart::size безразмерна;
+//   * Wound::infection/pain/nerve_damage — 0..1;
+//   * Health::blood/shock/consciousness/grime — 0..1.
+//
+// Модель (docs/SPEC.md §12.4):
+//   * триаж — чистая функция от Body+Health: приоритет (Minimal/Delayed/
+//     Immediate/Expectant), оценка срочности 0..1 и самая тяжёлая рана.
+//     Ничего не меняет и не аллоцирует;
+//   * остановка кровотечения пошаговая: bandage (бинт) и pressure_dressing
+//     (давящая повязка) уменьшают bleeding одной раны; артериальная рана
+//     закрывается хуже (отдельные arterial-доли), tourniquet обнуляет bleeding
+//     всех ран части и добавляет боль. Боль повязка не снимает;
+//   * антисептик уменьшает Wound::infection; эффективность падает с грязью
+//     тела (Health::grime). «Полеченного» флага в Wound нет, поэтому лечение —
+//     мгновенное снижение, а не состояние;
+//   * операция: extract_shard вынимает осколок из глубокой огнестрельной/
+//     взрывной/колотой раны (depth не ниже доли размера части), уменьшает
+//     кровотечение и глубину ниже порога осколка — повторная операция на той же
+//     ране отклоняется (NoShard); stop_internal_bleeding ушивает сосуд
+//     артериальной раны: снимает флаг arterial и оставляет малую долю
+//     кровотечения;
+//   * естественное заживление в tick(): свёртывание bleeding, уменьшение
+//     size/depth, затухание боли, рост infection (грязь ускоряет); severed-рана
+//     не заживает;
+//   * смерть: BloodLoss / Shock / Sepsis / VitalOrgan / Brain. Флага «мёртв» в
+//     контрактном Health нет, поэтому смерть — это death_cause()/is_dead(),
+//     вычисляемые от Body+Health, как и в entities::body.
+//
+// Детерминизм: модели нет случайности вообще (ни Rng, ни времени). Одинаковые
+// входные Body/Health/параметры дают побитово одинаковый результат, а порядок
+// обхода wounds/parts фиксирован.
+//
+// Владение: MedicalSystem не владеет Body/Health; все методы константные и
+// возвращают значения по стоимости. Тик не аллоцирует: wounds уже принадлежат
+// Health, локальные отчёты — плоские структуры.
+//
+// Кровопотеря: по умолчанию medical её НЕ списывает. Канонический владелец
+// Health::blood — entities::body::HealthSystem; medical::tick() при дефолтных
+// параметрах только лечит и заживляет (свёртывание bleeding, size/depth,
+// infection, боль), а blood не трогает. MedicalParams::advance_blood_loss = true
+// включает списание blood внутри tick(); включать только если body-система на
+// этом Health не тикает (автономный медицинский проход, тесты). Если тикают
+// оба, кровь спишется дважды.
+// ---------------------------------------------------------------------------
+
+#include <cstddef>
+#include <cstdint>
+
+#include "contracts/core.hpp"
+#include "contracts/data.hpp"
+#include "contracts/entities.hpp"
+
+namespace nd::medical {
+
+// Индекс раны, которой нет (в Health::wounds).
+inline constexpr std::size_t kNoWoundIndex = static_cast<std::size_t>(-1);
+
+// «Все части» для операций по телу. 0 — валидный parent (корень), поэтому
+// сигнатура «все части» занимает верхнее значение BodyPartId.
+inline constexpr BodyPartId kAllBodyParts = 0xFFFFu;
+
+// Приоритет сортировки пострадавших (docs/SPEC.md §12.4).
+enum class TriagePriority : std::uint8_t {
+  Minimal = 0,   // лёгкие раны, помощь не срочна
+  Delayed = 1,   // стабилен, но лечение откладывать нельзя надолго
+  Immediate = 2, // кровотечение/шок: помощь сейчас
+  Expectant = 3, // при текущих ресурсах безнадёжен
+};
+
+// Причина смерти на текущий момент. None — тело живо.
+enum class DeathCause : std::uint8_t {
+  None = 0,
+  BloodLoss = 1,
+  Shock = 2,
+  Sepsis = 3,
+  VitalOrgan = 4,
+  Brain = 5,
+};
+
+// Почему уход за раной не применён. None — применён.
+enum class CareReject : std::uint8_t {
+  None = 0,
+  BadIndex = 1,    // wound_index вне Health::wounds
+  BadPart = 2,     // на части нет ни одной раны
+  NothingToDo = 3, // кровотечения/инфекции уже нет
+};
+
+// Почему операция не выполнена. None — выполнена.
+enum class SurgeryReject : std::uint8_t {
+  None = 0,
+  BadIndex = 1,           // wound_index вне Health::wounds
+  NoPart = 2,             // в теле нет части раны
+  Severed = 3,            // часть отделена, оперировать нечего
+  NoShard = 4,            // в ране нет осколка
+  NoInternalBleeding = 5, // нет артериального кровотечения
+};
+
+// Результат триажа. Чистый снимок, без ссылок на Health.
+struct TriageResult {
+  TriagePriority priority = TriagePriority::Minimal;
+  float score = 0.0f;                      // 0..1, срочность
+  std::uint32_t open_wounds = 0;           // раны с size > 0 или bleeding > 0
+  std::uint32_t critical_wounds = 0;       // раны немедленной очереди
+  std::size_t worst_wound = kNoWoundIndex; // самая тяжёлая рана, если есть
+};
+
+// Результат ухода за раной (бинт/давление/жгут/антисептик).
+struct TreatmentOutcome {
+  bool applied = false;
+  CareReject reject = CareReject::None;
+  std::uint32_t wounds_treated = 0;
+  float before = 0.0f; // bleeding или infection до ухода
+  float after = 0.0f;  // то же поле после (для жгута — 0)
+};
+
+// Результат операции. Значения до/после — для лога, UI и тестов.
+struct SurgeryOutcome {
+  bool performed = false;
+  SurgeryReject reject = SurgeryReject::None;
+  std::size_t wound_index = kNoWoundIndex;
+  float bleeding_before = 0.0f;
+  float bleeding_after = 0.0f;
+  float depth_before = 0.0f;
+  float depth_after = 0.0f;
+  bool cleared_arterial = false; // stop_internal_bleeding снял флаг arterial
+};
+
+// Что сделал один тик медицинской системы.
+struct HealingReport {
+  std::uint32_t wounds_healed = 0;   // у скольких ран уменьшились size/depth
+  std::uint32_t wounds_clotted = 0;  // у скольких упало bleeding
+  std::uint32_t wounds_closed = 0;   // раны, закрывшиеся в этом тике
+  std::uint32_t infections_grew = 0; // раны, где infection вырос
+  float blood_lost = 0.0f;           // доля объёма крови, потерянная за тик
+  bool dead = false;
+  DeathCause cause = DeathCause::None;
+};
+
+// Параметры модели. Единицы: секунды, доли 0..1, метры.
+struct MedicalParams {
+  // --- триаж ---------------------------------------------------------------
+  float triage_immediate_blood = 0.75f;     // кровь ниже — немедленная очередь
+  float triage_immediate_bleeding = 0.004f; // 0.4 % объёма крови в секунду
+  float triage_immediate_shock = 0.6f;
+  float triage_delayed_bleeding = 0.0005f; // медленная, но реальная утечка
+  float triage_delayed_infection = 0.4f;
+  float triage_delayed_pain = 0.5f;
+  float triage_expectant_blood = 0.3f; // ниже порога смерти и всё ещё течёт
+  float triage_expectant_shock = 0.95f;
+
+  // --- остановка кровотечения ---------------------------------------------
+  float bandage_closure = 0.85f;         // доля снятого bleeding, неартериальная
+  float bandage_arterial_closure = 0.4f; // артерию бинт держит плохо
+  float pressure_closure = 0.97f;
+  float pressure_arterial_closure = 0.8f;
+  float tourniquet_pain_add = 0.1f; // жгут больно
+  float min_bleeding = 1.0e-4f;     // ниже — считаем остановленным
+
+  // --- антисептик ----------------------------------------------------------
+  float antiseptic_efficacy = 0.7f;       // доля снятой infection при grime == 0
+  float antiseptic_min_infection = 0.01f; // ниже лечить нечего
+
+  // --- операции ------------------------------------------------------------
+  float shard_depth_fraction = 0.35f;            // depth/size части — осколок в глубине
+  float shard_bleeding_removed = 0.5f;           // доля bleeding, ушедшая с осколком
+  float internal_bleeding_remaining = 0.2f;      // остаток после ушивания сосуда
+  float surgery_residual_depth_fraction = 0.15f; // глубина после извлечения (< shard)
+  float surgery_infection_relief = 0.2f;
+  float surgery_pain_relief = 0.85f; // снятое давление осколка
+
+  // --- естественное заживление (на секунду) --------------------------------
+  float natural_clot_per_s = 0.02f;
+  float heal_size_m_per_s = 1.0e-5f;
+  float heal_depth_m_per_s = 5.0e-6f;
+  float pain_recovery_per_s = 0.005f;
+  float infection_growth_per_s = 4.0e-5f;
+  float closed_wound_size_m = 1.0e-5f;
+
+  // --- смерть --------------------------------------------------------------
+  float blood_death_threshold = 0.35f;
+  float shock_death = 0.98f;
+  float sepsis_infection = 0.85f;
+  float vital_destroyed_integrity = 0.15f;
+  bool speech_marks_brain = true;  // часть с BodyFunction::Speech — мозг
+  bool advance_blood_loss = false; // tick() списывает blood (см. шапку):
+                                   // включать только без body-системы
+};
+
+// ---------------------------------------------------------------------------
+// MedicalSystem — независимый медицинский проход поверх контрактных Body/Health.
+//
+// Все методы константные: состояние живёт в Body/Health, система лишь читает
+// параметры. Порядок вызовов: сначала триаж (или сразу уход), затем уход/
+// операции, затем tick() как медицинский проход времени.
+// ---------------------------------------------------------------------------
+class MedicalSystem {
+public:
+  explicit MedicalSystem(MedicalParams params = {}) noexcept : params_(params) {}
+
+  const MedicalParams& params() const noexcept {
+    return params_;
+  }
+
+  // Приоритет, срочность и худшая рана. Health не меняется.
+  TriageResult triage(const Body& body, const Health& health) const;
+
+  // Бинт на одну рану: уменьшает bleeding по bandage_closure
+  // (bandage_arterial_closure для arterial).
+  TreatmentOutcome bandage(Health& health, std::size_t wound_index) const;
+
+  // Давящая повязка: сильнее бинта, arterial закрывает лучше.
+  TreatmentOutcome pressure_dressing(Health& health, std::size_t wound_index) const;
+
+  // Жгут на часть (или на всё тело): обнуляет bleeding всех её ран и добавляет
+  // tourniquet_pain_add к боли каждой. Боль не снимает.
+  TreatmentOutcome tourniquet(Health& health, BodyPartId part = kAllBodyParts) const;
+
+  // Антисептик на одну рану: снижает infection. Грязь тела ослабляет эффект.
+  TreatmentOutcome antiseptic(Health& health, std::size_t wound_index) const;
+
+  // true, если рана глубокая и огнестрельная/взрывная/колотая: в тканях
+  // остался осколок. Часть ищется в Body по Wound::part.
+  bool has_embedded_shard(const Body& body, const Wound& wound) const;
+
+  // true, если рана открыла артерию и всё ещё течёт (кандидат на операцию).
+  bool is_internal_bleeding(const Wound& wound) const;
+
+  // Извлечение осколка. Глубина раны уходит ниже порога осколка, повторная
+  // операция на той же ране отклоняется (NoShard).
+  SurgeryOutcome extract_shard(const Body& body, Health& health, std::size_t wound_index) const;
+
+  // Ушивание сосуда: снимает arterial и оставляет internal_bleeding_remaining
+  // от текущего кровотечения.
+  SurgeryOutcome stop_internal_bleeding(const Body& body, Health& health,
+                                        std::size_t wound_index) const;
+
+  // Один медицинский проход времени dt (обычно 1/20 с): свёртывание,
+  // заживление, инфекция, боль, кровопотеря, смерть.
+  HealingReport tick(const Body& body, Health& health, float dt) const;
+
+  // Причина смерти на текущий момент (None, пока тело живо). Порядок проверок:
+  // кровопотеря -> шок -> сепсис -> жизненно важная часть.
+  DeathCause death_cause(const Body& body, const Health& health) const;
+
+  bool is_dead(const Body& body, const Health& health) const {
+    return death_cause(body, health) != DeathCause::None;
+  }
+
+private:
+  MedicalParams params_;
+};
+
+} // namespace nd::medical

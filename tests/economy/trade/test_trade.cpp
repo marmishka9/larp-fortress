@@ -1,17 +1,28 @@
-// tests/economy/trade/test_trade.cpp — тесты задачи M8-TRADE-01.
+// tests/economy/trade/test_trade.cpp — тесты задач M8-TRADE-01 и M8-TRADE-02.
 //
 // Зона: tests/economy/trade/** (AGENTS.md §2).
 //
 // Покрытие:
 //   * караван создаётся, ETA убывает, прибывает, груз доставлен;
+//   * жизненный цикл прибывшего каравана Arriving -> Trading -> Leaving -> Gone
+//     детерминирован от времени;
+//   * маршрут: число дней задаёт ETA, world_pos едет по дороге между
+//     origin/destination;
+//   * опоздание снижает стоимость доставленного груза (price_factor);
 //   * прибытие оценивает груз через PriceSource-колбэк (связь с рынком без
 //     include market.hpp) и продвигает привязанный контракт доставки;
-//   * контракт выполняется (награда + репутация) и проваливается по дедлайну
-//     (штраф репутации, без повторного штрафа и выдачи награды);
+//   * контракт выполняется только при достатке товара и списывает его ровно
+//     один раз; при недостатке товара не списывается ничего; прямой
+//     advance_progress для Delivery без списания отклоняется;
+//   * ограбление проваливает привязанные Delivery и Escort;
+//   * списание по uint8-стекам не переполняет count и идёт через несколько
+//     стеков;
+//   * контракт проваливается по дедлайну (штраф репутации, без повторного
+//     штрафа и выдачи награды);
 //   * охрана снижает шанс ограбления до нуля; без охраны караваны грабят,
 //     груз теряется, событие Robbed фиксируется;
 //   * 100 караванов × 100 дней укладываются в бюджет (5 мс/день Release,
-//     10 мс/день Debug);
+//     10 мс/день Debug); 1000 караванов проверяет отдельный trade_perf;
 //   * повторное создание/удаление систем (RAII; утечки ловит ASan-сборка).
 //
 // Бюджеты — docs/PERFORMANCE.md §2; здесь мягкий запас на Debug, как в
@@ -72,6 +83,24 @@ TradeRoute make_route(std::uint32_t distance) {
   route.destination_post = 2;
   route.distance = distance;
   return route;
+}
+
+bool has_event(const TradeSystem& system, TradeEventKind kind) {
+  for (const trade::TradeEvent& event : system.events()) {
+    if (event.kind == kind) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const trade::TradeEvent* find_event(const TradeSystem& system, TradeEventKind kind) {
+  for (const trade::TradeEvent& event : system.events()) {
+    if (event.kind == kind) {
+      return &event;
+    }
+  }
+  return nullptr;
 }
 
 } // namespace
@@ -281,6 +310,262 @@ TEST_CASE("economy_trade: 100 caravans x 100 days fit the daily budget", "[econo
   constexpr double kBudgetMsPerDay = 10.0; // Debug: без оптимизаций
 #endif
   REQUIRE(per_day_ms < kBudgetMsPerDay);
+}
+
+TEST_CASE("economy_trade: lifecycle Arriving -> Trading -> Leaving -> Gone", "[economy_trade]") {
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+
+  const std::uint32_t id = system.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  REQUIRE(system.caravan(id)->planned_days == 1u);
+  REQUIRE(system.caravan(id)->eta_tick == trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::EnRoute);
+
+  // День прибытия: Arriving (и legacy-alias Arrived — то же значение).
+  system.advance_day(trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Arriving);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Arrived);
+  REQUIRE(system.caravan(id)->arrival_tick == trade::kTradeTicksPerDay);
+  REQUIRE(has_event(system, TradeEventKind::Arrived));
+
+  // Каждый следующий день — следующая фаза, детерминированно.
+  system.advance_day(2u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Trading);
+  REQUIRE(has_event(system, TradeEventKind::Trading));
+
+  system.advance_day(3u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Leaving);
+  REQUIRE(has_event(system, TradeEventKind::Leaving));
+
+  system.advance_day(4u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Gone);
+  REQUIRE(has_event(system, TradeEventKind::Gone));
+  REQUIRE(system.arrived_count() == 1u);
+
+  // Дальше состояние не меняется (Gone — конечная фаза).
+  system.advance_day(100u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Gone);
+}
+
+TEST_CASE("economy_trade: route days drive ETA and world position", "[economy_trade]") {
+  TradeRoute route;
+  route.origin_post = 1;
+  route.destination_post = 2;
+  route.distance = 5;
+  route.days = 4; // явный срок важнее distance/travel_factor
+  route.origin = nd::Vec3i{0, 0, 0};
+  route.destination = nd::Vec3i{20, 0, 0};
+
+  REQUIRE(trade::route_days(route, CaravanKind::Pack) == 4u);
+  REQUIRE(trade::route_days(make_route(3), CaravanKind::Pack) == 3u);
+
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t id = system.spawn_caravan(CaravanKind::Pack, 1, route, 0);
+  REQUIRE(system.caravan(id)->planned_days == 4u);
+  REQUIRE(system.caravan(id)->eta_tick == 4u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->world_pos.x == 0);
+
+  // Дорога линейна по времени: четверть -> 5 клеток, половина -> 10.
+  system.advance_day(1u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->world_pos.x == 5);
+  system.advance_day(2u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->world_pos.x == 10);
+
+  // Прибытие ставит караван в конец дороги без опоздания.
+  system.advance_day(4u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Arriving);
+  REQUIRE(system.caravan(id)->world_pos.x == 20);
+  REQUIRE(system.caravan(id)->late_days == 0u);
+}
+
+TEST_CASE("economy_trade: lateness lowers delivered value", "[economy_trade]") {
+  const TradeRoute route = make_route(1); // один день пути
+
+  TradeSystem on_time(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t on_time_id = on_time.spawn_caravan(CaravanKind::Pack, 2, route, 0);
+  REQUIRE(on_time.add_cargo(on_time_id, make_stack(9, 4)));
+  float unit_price = 5.0f;
+  const PriceSource prices{&unit_price, fixed_unit_value};
+  on_time.advance_day(trade::kTradeTicksPerDay, &prices);
+  REQUIRE(on_time.caravan(on_time_id)->late_days == 0u);
+  REQUIRE(close(on_time.caravan(on_time_id)->price_factor, 1.0f));
+  REQUIRE(close(on_time.caravan(on_time_id)->delivered_value, 20.0f)); // 5 * 4
+
+  // Пропустили день прибытия: опоздание ровно на день.
+  TradeSystem late(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t late_id = late.spawn_caravan(CaravanKind::Pack, 2, route, 0);
+  REQUIRE(late.add_cargo(late_id, make_stack(9, 4)));
+  late.advance_day(2u * trade::kTradeTicksPerDay, &prices);
+  REQUIRE(late.caravan(late_id)->late_days == 1u);
+  REQUIRE(close(late.caravan(late_id)->price_factor, 0.85f));    // 1 - 1*0.15
+  REQUIRE(close(late.caravan(late_id)->delivered_value, 17.0f)); // 20 * 0.85
+  const trade::TradeEvent* delayed = find_event(late, TradeEventKind::Delayed);
+  REQUIRE(delayed != nullptr);
+  REQUIRE(delayed->late_days == 1u);
+}
+
+TEST_CASE("economy_trade: delivery contract deducts goods exactly once", "[economy_trade]") {
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+
+  TradeContract delivery;
+  delivery.kind = nd::ContractKind::Delivery;
+  delivery.faction = 7;
+  delivery.required = 5;
+  delivery.deadline = 100000;
+  delivery.demand.def = 42;
+  delivery.reward.def = 1;
+  delivery.reward.count = 1;
+  const std::uint32_t contract_id = system.add_contract(delivery);
+
+  const std::uint32_t caravan_id = system.spawn_caravan(CaravanKind::Pack, 7, make_route(1), 0);
+  REQUIRE(system.add_cargo(caravan_id, make_stack(42, 6))); // ровно нужный товар
+  REQUIRE(system.add_cargo(caravan_id, make_stack(43, 2))); // другой товар не трогаем
+  REQUIRE(system.link_contract(caravan_id, contract_id));
+
+  system.advance_day(trade::kTradeTicksPerDay);
+  REQUIRE(system.contract(contract_id)->completed);
+  REQUIRE(system.contract(contract_id)->progress == 5u);
+  REQUIRE(system.contract(contract_id)->goods_deducted);
+  REQUIRE(system.caravan(caravan_id)->cargo_units() == 3u); // 6-5 + 2
+
+  // Повторные дни не списывают товар ещё раз.
+  system.advance_day(2u * trade::kTradeTicksPerDay);
+  system.advance_day(3u * trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(caravan_id)->cargo_units() == 3u);
+  REQUIRE(system.contract(contract_id)->progress == 5u);
+
+  nd::ItemStack reward;
+  REQUIRE(system.claim(contract_id, &reward));
+  REQUIRE(reward.def == 1);
+  REQUIRE_FALSE(system.claim(contract_id, &reward)); // награда только один раз
+}
+
+TEST_CASE("economy_trade: delivery contract needs enough goods", "[economy_trade]") {
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+
+  TradeContract delivery;
+  delivery.kind = nd::ContractKind::Delivery;
+  delivery.faction = 8;
+  delivery.required = 5;
+  delivery.deadline = 100000;
+  delivery.demand.def = 42;
+  const std::uint32_t contract_id = system.add_contract(delivery);
+
+  const std::uint32_t caravan_id = system.spawn_caravan(CaravanKind::Pack, 8, make_route(1), 0);
+  REQUIRE(system.add_cargo(caravan_id, make_stack(42, 2))); // не хватает
+  REQUIRE(system.add_cargo(caravan_id, make_stack(43, 10)));
+  REQUIRE(system.link_contract(caravan_id, contract_id));
+
+  system.advance_day(trade::kTradeTicksPerDay);
+  REQUIRE_FALSE(system.contract(contract_id)->completed);
+  REQUIRE_FALSE(system.contract(contract_id)->goods_deducted);
+  REQUIRE(system.contract(contract_id)->progress == 0u);
+  REQUIRE_FALSE(system.contract(contract_id)->failed);
+  REQUIRE(system.caravan(caravan_id)->cargo_units() == 12u); // ничего не списано
+  REQUIRE_FALSE(has_event(system, TradeEventKind::ContractCompleted));
+}
+
+TEST_CASE("economy_trade: direct delivery progress requires deducted goods", "[economy_trade]") {
+  TradeSystem system;
+
+  TradeContract delivery;
+  delivery.kind = nd::ContractKind::Delivery;
+  delivery.faction = 10;
+  delivery.required = 3;
+  delivery.reward.def = 1;
+  const std::uint32_t delivery_id = system.add_contract(delivery);
+
+  // Прямой advance_progress без списания товара не закрывает Delivery.
+  REQUIRE_FALSE(system.advance_progress(delivery_id, 3));
+  REQUIRE_FALSE(system.contract(delivery_id)->completed);
+  REQUIRE(system.contract(delivery_id)->progress == 0u);
+  REQUIRE_FALSE(system.contract(delivery_id)->goods_deducted);
+
+  nd::ItemStack reward;
+  REQUIRE_FALSE(system.claim(delivery_id, &reward));
+
+  // Остальные виды контрактов по-прежнему двигаются напрямую.
+  TradeContract purchase;
+  purchase.kind = nd::ContractKind::Purchase;
+  purchase.faction = 10;
+  purchase.required = 2;
+  const std::uint32_t purchase_id = system.add_contract(purchase);
+  REQUIRE(system.advance_progress(purchase_id, 2));
+  REQUIRE(system.contract(purchase_id)->completed);
+}
+
+TEST_CASE("economy_trade: robbery fails linked escort contract", "[economy_trade]") {
+  TradeSystem system(TradeSystem::Config{1.0f, 1.0f}); // гарантированное ограбление
+  system.set_seed(1);
+
+  TradeContract escort;
+  escort.kind = nd::ContractKind::Escort;
+  escort.faction = 5;
+  escort.required = 2;
+  escort.penalty_reputation = 0.3f;
+  const std::uint32_t contract_id = system.add_contract(escort);
+
+  const std::uint32_t caravan_id = system.spawn_caravan(CaravanKind::Pack, 5, make_route(1000), 0);
+  REQUIRE(system.link_contract(caravan_id, contract_id));
+
+  system.advance_day(trade::kTradeTicksPerDay);
+  REQUIRE(system.caravan(caravan_id)->status == CaravanStatus::Robbed);
+  REQUIRE(system.contract(contract_id)->failed);
+  REQUIRE(close(system.reputation(5), -0.3f));
+  REQUIRE_FALSE(has_event(system, TradeEventKind::ContractCompleted));
+}
+
+TEST_CASE("economy_trade: deduction is capped per uint8 stack", "[economy_trade]") {
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+
+  TradeContract delivery;
+  delivery.kind = nd::ContractKind::Delivery;
+  delivery.faction = 11;
+  delivery.required = 150; // больше одного uint8-стека
+  delivery.demand.def = 42;
+  const std::uint32_t contract_id = system.add_contract(delivery);
+
+  // Freight: capacity 200, поэтому два стека по 100 проходят в трюм.
+  const std::uint32_t caravan_id = system.spawn_caravan(CaravanKind::Freight, 11, make_route(1), 0);
+  REQUIRE(system.add_cargo(caravan_id, make_stack(42, 100)));
+  REQUIRE(system.add_cargo(caravan_id, make_stack(42, 100)));
+  REQUIRE(system.link_contract(caravan_id, contract_id));
+
+  system.advance_day(2u * trade::kTradeTicksPerDay);
+  REQUIRE(system.contract(contract_id)->completed);
+  REQUIRE(system.contract(contract_id)->progress == 150u);
+  REQUIRE(system.contract(contract_id)->goods_deducted);
+  REQUIRE(system.caravan(caravan_id)->cargo_units() == 50u); // 200 - 150
+}
+
+TEST_CASE("economy_trade: lifecycle and robbery are deterministic from seed/time",
+          "[economy_trade]") {
+  const auto run = [](std::uint64_t seed) {
+    TradeSystem system(TradeSystem::Config{0.4f, 0.95f});
+    system.set_seed(seed);
+    for (std::uint32_t i = 0; i < 20; ++i) {
+      TradeRoute route = make_route(2 + i % 3);
+      const std::uint32_t id = system.spawn_caravan(static_cast<CaravanKind>(i % 3),
+                                                    static_cast<nd::FactionId>(i % 4), route, 0);
+      system.add_cargo(id, make_stack(5, 3));
+    }
+    for (int day = 1; day <= 12; ++day) {
+      system.advance_day(static_cast<nd::Tick>(day) * trade::kTradeTicksPerDay);
+    }
+    return system;
+  };
+
+  const TradeSystem first = run(4242);
+  const TradeSystem second = run(4242);
+  REQUIRE(first.caravan_count() == second.caravan_count());
+  REQUIRE(first.robbed_count() == second.robbed_count());
+  REQUIRE(first.arrived_count() == second.arrived_count());
+  for (std::uint32_t id = 1; id <= static_cast<std::uint32_t>(first.caravan_count()); ++id) {
+    const trade::TradeCaravan* a = first.caravan(id);
+    const trade::TradeCaravan* b = second.caravan(id);
+    REQUIRE(a->status == b->status);
+    REQUIRE(a->late_days == b->late_days);
+    REQUIRE(a->cargo_units() == b->cargo_units());
+  }
 }
 
 TEST_CASE("economy_trade: repeated construction releases state (RAII)", "[economy_trade]") {

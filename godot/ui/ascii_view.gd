@@ -10,7 +10,9 @@ extends Control
 ##   + / -   — скорость симуляции
 ##   S / L   — сохранить / загрузить мир (user://neon_depths_demo.ndw)
 ##   [ / ]   — срез по z (вниз / вверх)
+##   U/K/E/?/H — оверлеи-панели (см. panels.gd), Esc закрывает активную
 
+const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const FONT_SIZE := 18
 const SIDEBAR_FONT_SIZE := 16
@@ -27,6 +29,8 @@ var columns: int = 80
 var rows: int = 25
 ## Срез z, который рисуется. Верхнюю границу зажимает main.gd по world_z.
 var slice_z: int = 20
+## Оверлей-панели (M8-UI-02); создаются в _ready, если их нет в сцене.
+var panels: Control = null
 
 var _sim: NeonDepths = null
 var _host: Node = null
@@ -56,6 +60,7 @@ func _ready() -> void:
 		_status_label.add_theme_font_size_override("font_size", FONT_SIZE)
 
 	_setup_sidebar()
+	_setup_panels()
 	resized.connect(_on_resized)
 	_recompute_grid()
 
@@ -87,11 +92,22 @@ func _setup_sidebar() -> void:
 		_frame_label.offset_right = -SIDEBAR_RESERVE
 
 
+## Оверлеи-панели поднимаются из скрипта, а не из main.tscn: общий файл сцены
+## принадлежит integrator, а панели — зона godot/ui/** (M8-UI-02).
+func _setup_panels() -> void:
+	panels = PANELS_SCRIPT.new() as Control
+	panels.name = "Panels"
+	add_child(panels)
+	panels.setup(_sim, _mono_font)
+
+
 ## Связывает вид с мостом C++ и хостом (main.gd), который владеет паузой,
 ## скоростью и счётчиком накопленных тиков.
 func setup(sim: NeonDepths, host: Node) -> void:
 	_sim = sim
 	_host = host
+	if panels != null:
+		panels.setup(sim, _mono_font)
 	_recompute_grid()
 
 
@@ -108,6 +124,13 @@ func set_status(text: String) -> void:
 func set_sidebar(text: String) -> void:
 	if _sidebar_label != null:
 		_sidebar_label.text = text
+
+
+## Прокидывает статус в открытую панель (main.gd зовёт его каждый кадр уже
+## после sim.get_status(), поэтому панели не делают собственных запросов).
+func set_panels_status(status: Dictionary) -> void:
+	if panels != null:
+		panels.update_status(status)
 
 
 func _on_resized() -> void:
@@ -136,6 +159,10 @@ func _input(event: InputEvent) -> void:
 		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
+		return
+	# Панели забирают только U/K/E/?/H и Esc; когда закрыты, остальное
+	# (WASD, стрелки, Space, +/-, [ ], S/L) уходит в match ниже как раньше.
+	if panels != null and panels.handle_key(key):
 		return
 	match key.keycode:
 		KEY_D:
@@ -196,6 +223,9 @@ func _gui_input(event: InputEvent) -> void:
 	if not mouse.pressed or mouse.button_index != MOUSE_BUTTON_LEFT:
 		return
 	if _advance <= 0.0 or _line_height <= 0.0:
+		return
+	# Сцену может собрать integrator без узла Frame — тогда коорды клика брать не из чего.
+	if _frame_label == null:
 		return
 	var local: Vector2 = _frame_label.get_local_mouse_position()
 	var col: int = int(local.x / _advance)

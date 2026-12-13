@@ -38,7 +38,7 @@ func _ready() -> void:
 		int(status["world_x"]), int(status["world_y"]), int(status["world_z"]),
 		int(status["seed"]), int(status["surface_z"]),
 	])
-	print("[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · [ ] z-slice")
+	print("[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · [ ] z-slice · U/K/E/? panels")
 	_refresh(true)
 
 
@@ -66,6 +66,7 @@ func _refresh(force: bool) -> void:
 		view.draw_frame(sim.get_frame_bbcode(view.columns, view.rows, view.slice_z))
 	view.set_status(_status_text(status))
 	view.set_sidebar(_sidebar_text(status))
+	view.set_panels_status(status)
 	if tick - _last_log_tick >= LOG_EVERY_TICKS:
 		_last_log_tick = tick
 		print("[demo] tick=%d z=%d fps=%d" % [tick, view.slice_z, Engine.get_frames_per_second()])
@@ -138,6 +139,7 @@ func _sidebar_text(status: Dictionary) -> String:
 	lines.append("LMB/D dig · arrows pan · R raid")
 	lines.append("Space pause · +/- speed")
 	lines.append("S/L save/load · [ ] z")
+	lines.append("U жители · K работы · E энергия · ? справка")
 	lines.append("")
 	lines.append("@ вы · d житель · r рейдер")
 	lines.append("V караван · S/A/R/M станки")

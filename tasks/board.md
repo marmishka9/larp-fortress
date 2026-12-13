@@ -101,7 +101,7 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M7-BALLISTICS-01 | Баллистика | done | m7-wave-1 | `src/combat/projectile/**` |
-| M7-MED-01 | Медицина: триаж/кровь/инфекции/операции | in_progress | m11-wave-1 | `src/entities/medical/**` |
+| M7-MED-01 | Медицина: триаж/кровь/инфекции/операции | done | m11-wave-1 | `src/entities/medical/**` |
 
 
 
@@ -116,9 +116,9 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M8-MARKET-01 | Рынок | done | m8-wave-1 | `src/economy/market/**` |
-| M8-HIST-01 | История-lite: 30 лет | in_progress | m11-wave-1 | `src/worldgen/history/**` |
-| M8-TRADE-02 | Караваны и контракты | in_progress | m11-wave-1 | `src/economy/trade/**` |
-| M8-UI-02 | Панели жителей/работ/энергии | in_progress | m11-wave-1 | `godot/ui/**` |
+| M8-HIST-01 | История-lite: 30 лет | done | m11-wave-1 | `src/worldgen/history/**` |
+| M8-TRADE-02 | Караваны и контракты | done | m11-wave-1 | `src/economy/trade/**` |
+| M8-UI-02 | Панели жителей/работ/энергии | done | m11-wave-1 | `godot/ui/**` |
 
 
 
@@ -132,6 +132,6 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M10-ML-01 | HTTP ML-клиент | done | m10-wave-1 | `src/ml/client/**` |
-| M10-ML-02 | Классификатор намерений + fallback | in_progress | m11-wave-1 | `src/ml/classify/**` |
+| M10-ML-02 | Классификатор намерений + fallback | done | m11-wave-1 | `src/ml/classify/**` |
 
 

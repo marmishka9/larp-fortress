@@ -34,3 +34,26 @@ Baseline: `a8ceab6` (`showcase: live work system — residents dig designated ti
 4. `integrator`: полная сборка и `scripts/ci.sh`.
 5. `reviewer` + `critic` параллельно; замечания — исправить или отклонить письменно.
 6. Коммит с id задач, обновление доски.
+
+## Результат
+
+Все пять задач закрыты, baseline `a8ceab6` → коммит батча.
+
+| ID | Итог | Проверки |
+|---|---|---|
+| M7-MED-01 | триаж/бинт/давление/жгут/антисептик/операции/заживление; кровопотеря по умолчанию выключена | 9 кейсов, p95 0.327 мс |
+| M8-HIST-01 | 30 лет, 5 типов событий; переиспользует faction-id, идемпотентные флаги | 9 кейсов, 0.11 с на 1024² |
+| M8-TRADE-02 | полный цикл каравана, delivery только с товаром, грабёж проваливает контракт | 15 кейсов, p95 0.0188 мс/день |
+| M10-ML-02 | один запрос в полёте, resync после cancel_stale, cache=false, RU/EN fallback | 12 кейсов |
+| M8-UI-02 | U/K/E/?/H панели, Esc, null-check Frame | Godot headless + panel smoke |
+
+CI: 59/59 в Debug и ASan, формат, данные и схемы — зелёные.
+
+## Принятые риски и follow-up
+
+- `medical/history/classify` пока library-only: не подключены к `src/main.cpp`,
+  нет сохранения состояния — следующая интеграционная задача.
+- Два `DeathCause` (body/medical) и отсутствие контрактных типов
+  `HistoryResult`/`Intent` — задача архитектора до интеграции.
+- `TradeSystem::events_` не ограничен; вызывающий должен чистить/резервировать.
+- UI-панели читают demo `get_status`, а не `ui_bridge::query`/`SimApi`.

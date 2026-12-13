@@ -1,23 +1,35 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/economy/trade/trade.hpp — караваны и контракты (задача M8-TRADE-01).
+// src/economy/trade/trade.hpp — караваны и контракты.
+// Задача M8-TRADE-02 (расширение M8-TRADE-01).
 //
 // Зона: src/economy/trade/** (AGENTS.md §2). Контракт: contracts/economy.hpp.
 //
 // Модель (docs/SPEC.md §14):
 //   * караваны трёх видов — вьючные (Pack), грузовые (Freight) и бронированные
 //     (Armored). Вид определяет трюм, базовую охрану, скорость и риск;
-//   * маршрут — между двумя торговыми постами; ETA считается из distance и
-//     вида каравана (`travel_factor`), хранится как абсолютный тик прибытия;
-//   * ежедневный шаг (`advance_day`) двигает время: караван либо прибывает на
-//     пост (груз доставлен), либо, пока он в пути, может быть ограблен. Охрана
-//     снижает шанс, полный комплект охраны (`guard_required`) — обнуляет;
+//   * маршрут — между двумя торговыми постами; у маршрута есть длина в клетках
+//     карты, необязательный явный срок в днях и координаты начала/конца дороги.
+//     ETA считается из числа дней и вида каравана (`travel_factor`) и хранится
+//     как абсолютный тик прибытия; `world_pos` линейно едет по дороге;
+//   * жизненный цикл прибывшего каравана детерминирован от времени:
+//     EnRoute -> Arriving -> Trading -> Leaving -> Gone. Длительности фаз
+//     задаются Config; по умолчанию одна игровая фаза = один день. Переходы
+//     пишут события для летописи/UI;
+//   * опоздание: если караван впервые наблюдён после ETA, `late_days` растёт,
+//     а стоимость доставленного груза умножается на price_factor
+//     (1 - late_days * late_price_penalty, не ниже минимума). Оценка груза —
+//     через PriceSource-колбэк;
 //   * контракты: доставка/закупка/охрана (ContractKind из contracts/data.hpp),
-//     с дедлайном, наградой (ItemStack) и репутацией. Прогресс двигается
-//     явно (`advance_progress`) или сам при прибытии привязанного каравана;
-//     награда и репутация выдаются по `claim`, провал по дедлайну/ограблению
-//     штрафует репутацию;
+//     с дедлайном, наградой (ItemStack) и репутацией. Для доставки можно задать
+//     `demand` (конкретный товар); товар списывается из трюма ровно один раз и
+//     только если его достаточно. Delivery нельзя завершить без списания
+//     (advance_progress требует goods_deducted). Прогресс охраны двигается
+//     прибытием, остальные виды — явным `advance_progress` или прибытием
+//     привязанного каравана; награда и репутация выдаются по `claim`, провал по
+//     дедлайну/ограблению штрафует репутацию. Ограбление проваливает
+//     привязанные Delivery и Escort;
 //   * репутация фракции — [-1, 1], отдельно по фракциям, хранится в системе.
 //
 // Связь с рынком (цены) — ТОЛЬКО через `PriceSource` (колбэк). TradeSystem не
@@ -56,7 +68,7 @@ struct CaravanProfile {
   std::uint16_t capacity = 0;       // максимум единиц груза
   std::uint16_t base_guard = 0;     // охрана по умолчанию при спавне
   std::uint16_t guard_required = 0; // охрана, полностью снимающая риск (0 = нет)
-  float travel_factor = 1.0f;       // >1 — медленнее (тиков на единицу пути)
+  float travel_factor = 1.0f;       // >1 — медленнее (дней на единицу пути)
   float risk_factor = 1.0f;         // множитель базового риска ограбления
 };
 
@@ -64,30 +76,48 @@ struct CaravanProfile {
 CaravanProfile caravan_profile(CaravanKind kind) noexcept;
 
 enum class CaravanStatus : std::uint8_t {
-  EnRoute = 0, // в пути
-  Arrived = 1, // дошёл до поста, груз выгружен
-  Robbed = 2,  // ограблен в пути, груз потерян
+  EnRoute = 0,        // в пути
+  Arriving = 1,       // дошёл до поста, груз выгружен и оценён
+  Arrived = Arriving, // legacy alias M8-TRADE-01: тот же момент прибытия
+  Robbed = 2,         // ограблен в пути, груз потерян
+  Trading = 3,        // торгует на посту
+  Leaving = 4,        // сворачивает торговлю и уходит
+  Gone = 5,           // покинул пост, жизненный цикл завершён
 };
 
-// Маршрут между двумя торговыми постами. `distance` — абстрактные единицы
-// (клетки карты); из них считается ETA с учётом вида каравана.
+// Маршрут между двумя торговыми постами. `distance` — длина дороги в клетках
+// глобальной карты; `days` — явный срок в днях (0 — вывести из distance и вида
+// каравана). `origin`/`destination` — концы дороги для линейного движения
+// world_pos; если не заданы, караван остаётся в (0,0,0).
 struct TradeRoute {
   std::uint16_t origin_post = 0;
   std::uint16_t destination_post = 0;
   std::uint32_t distance = 1;
+  std::uint32_t days = 0; // 0 = вывести из distance и CaravanKind
+  Vec3i origin{};
+  Vec3i destination{};
 };
 
+// Сколько дней займёт маршрут для данного вида каравана. Явный `route.days`
+// имеет приоритет; иначе distance * travel_factor, минимум один день.
+std::uint32_t route_days(const TradeRoute& route, CaravanKind kind) noexcept;
+
 // Рантайм-состояние каравана. Отдельно от контрактного `nd::Caravan`: здесь
-// есть вид, маршрут, охрана, статус и связь с контрактом.
+// есть вид, маршрут, охрана, статус, фазы жизненного цикла и связь с
+// контрактом.
 struct TradeCaravan {
   std::uint32_t id = 0;
   FactionId faction = 0;
   CaravanKind kind = CaravanKind::Pack;
   TradeRoute route;
-  Vec3i world_pos{}; // gлобальная клетка карты
+  Vec3i world_pos{}; // глобальная клетка карты, едет по дороге route
   std::vector<ItemStack> cargo;
   Tick depart_tick = 0;
-  Tick eta_tick = 0; // абсолютный тик прибытия
+  Tick eta_tick = 0;     // абсолютный тик прибытия
+  Tick arrival_tick = 0; // тик, когда прибытие впервые наблюдено
+  std::uint32_t planned_days = 0;
+  std::uint32_t late_days = 0; // на сколько дней опоздал (0 = вовремя)
+  float price_factor = 1.0f;   // множитель стоимости из-за опоздания
   std::uint32_t guard = 0;
   CaravanStatus status = CaravanStatus::EnRoute;
   bool cargo_delivered = false;
@@ -105,6 +135,10 @@ enum class TradeEventKind : std::uint8_t {
   Robbed = 2,
   ContractCompleted = 3,
   ContractFailed = 4,
+  Trading = 5,
+  Leaving = 6,
+  Gone = 7,
+  Delayed = 8,
 };
 
 struct TradeEvent {
@@ -113,6 +147,8 @@ struct TradeEvent {
   std::uint32_t contract = 0;
   FactionId faction = 0;
   Tick tick = 0;
+  float value = 0.0f;          // стоимость груза / награды, если применимо
+  std::uint32_t late_days = 0; // опоздание на момент события
 };
 
 // Контракт. Использует контрактный `ContractKind` и `ItemStack::reward`.
@@ -130,6 +166,8 @@ struct TradeContract {
   bool failed = false;
   bool claimed = false; // награда уже выдана
   std::uint32_t linked_caravan = 0;
+  ItemStack demand{};          // требуемый товар; def == 0 — любой товар
+  bool goods_deducted = false; // товар по контракту уже списан
 };
 
 // Внешний источник цен. TradeSystem не включает market.hpp; вызывающий
@@ -147,6 +185,14 @@ public:
   struct Config {
     float robbery_base = 0.20f; // базовый дневной шанс ограбления в пути
     float max_robbery = 0.95f;  // потолок шанса
+    // Длительности фаз прибывшего каравана в тиках. По умолчанию день на фазу.
+    std::uint32_t arriving_ticks = kTradeTicksPerDay;
+    std::uint32_t trading_ticks = kTradeTicksPerDay;
+    std::uint32_t leaving_ticks = kTradeTicksPerDay;
+    // Доля стоимости, теряемая за каждый день опоздания, и нижняя граница
+    // множителя цены.
+    float late_price_penalty = 0.15f;
+    float min_late_price_factor = 0.20f;
   };
 
   TradeSystem() = default;
@@ -156,7 +202,7 @@ public:
   void set_seed(std::uint64_t seed) noexcept;
 
   // --- Караваны -----------------------------------------------------------
-  // Спавнит караван; ETA = now + travel_ticks(route, kind). Возвращает id.
+  // Спавнит караван; ETA = now + planned_days * kTradeTicksPerDay. Возвращает id.
   std::uint32_t spawn_caravan(CaravanKind kind, FactionId faction, const TradeRoute& route,
                               Tick now);
 
@@ -205,8 +251,9 @@ public:
   void set_reputation(FactionId faction, float value);
 
   // --- Ежедневный шаг -----------------------------------------------------
-  // Двигает время до `now`: прибытия, ограбления, провалы по дедлайну.
-  // `prices` (необязателен) оценивает доставленный груз.
+  // Двигает время до `now`: движение по дороге, прибытия (с опозданием и
+  // оценкой груза), ограбления, фазы Arriving -> Trading -> Leaving -> Gone и
+  // провалы по дедлайну. `prices` (необязателен) оценивает доставленный груз.
   void advance_day(Tick now, const PriceSource* prices = nullptr);
 
   // --- События ------------------------------------------------------------
@@ -224,7 +271,10 @@ private:
   float& reputation_slot(FactionId faction);
   void apply_reputation(FactionId faction, float delta);
 
-  void arrive(TradeCaravan& caravan, const PriceSource* prices, Tick now);
+  void update_world_pos(TradeCaravan& caravan, Tick now) noexcept;
+  void begin_arrival(TradeCaravan& caravan, const PriceSource* prices, Tick now);
+  void advance_phases(TradeCaravan& caravan, Tick now);
+  void fulfill_contract(TradeCaravan& caravan);
   void rob(TradeCaravan& caravan, Tick now);
   void fail_contract(TradeContract& contract, Tick now);
 
