@@ -95,6 +95,7 @@
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
 #include "sim/colony_events/colony_events.hpp"
+#include "sim/memorial/memorial.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
 #include "sim/needs/needs.hpp"
@@ -273,6 +274,11 @@ constexpr DefId kWoodDefId = 2;
 constexpr std::uint32_t kStoneStart = 300;
 constexpr std::uint32_t kWoodStart = 100;
 constexpr std::uint16_t kBuildWallStoneCost = 2;
+
+// M19-INT-01: приём пищи по времени. Житель берёт порцию еды (Hunger < 60),
+// 40 тиков ест и не двигается, затем получает +35 к Hunger. Пока ест — вторую
+// порцию не берёт и не кормится повторно.
+constexpr Tick kMealTicks = 40;
 
 // Один «житель» демо: позиция в тайлах. Полноценные сущности (entities)
 // подключатся позже — здесь достаточно позиции для оверлея.
@@ -919,6 +925,10 @@ private:
   // --- M11-INT-06: население и потребности ---------------------------------
   std::vector<NeedEffects> resident_effects_; // параллелен residents_
   std::int64_t sc_migrants_ = 0;              // всего прибыло мигрантов
+  // M19-INT-01: до какого тика житель ест (0 — не ест). Параллелен residents_.
+  std::vector<Tick> meal_until_;
+  std::int64_t sc_graves_ = 0; // могил добавлено (MemorialSystem)
+  MemorialSystem memorial_{1024};
 
   // --- M11-INT-07: еда/вода и легенды --------------------------------------
   std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
@@ -1351,6 +1361,8 @@ void NeonDepths::init_vitals() {
   }
   // Эффекты потребностей (M11-INT-06) стартуют нейтральными: сытые жители.
   resident_effects_.assign(residents_.size(), NeedEffects{});
+  // M19-INT-01: никто ещё не ест.
+  meal_until_.assign(residents_.size(), 0);
 }
 
 // Проход тела и медицины по всем живым жителям. body::HealthSystem —
@@ -1368,13 +1380,22 @@ void NeonDepths::step_health() {
     // 0..10. Флаги кешируются для статуса и остановки работ истощённых.
     if (i < resident_effects_.size() && i < residents_.size()) {
       Needs& needs = residents_[i].needs;
-      // M11-INT-07: кормление и питьё из запасов колонии. Не более одной
-      // порции еды и одной порции воды на жителя за тик; при нуле запасов
-      // порция не выдаётся и голод/жажда продолжают работать.
-      if (need_value(needs, NeedKind::Hunger) < kFeedHungerThreshold && sc_food_stock_ > 0) {
-        --sc_food_stock_;
-        satisfy_need(needs, NeedKind::Hunger, kFoodRationPoints);
-        ++sc_fed_;
+      // M19-INT-01: еда по времени. Житель берёт порцию (Hunger < 60 и есть
+      // запас), 40 тиков ест и только потом получает +35 к Hunger. Пока ест —
+      // вторую порцию не берёт; воду пьёт сразу (как раньше).
+      if (i < meal_until_.size()) {
+        Tick& meal_until = meal_until_[i];
+        if (meal_until != 0) {
+          if (clock_.tick >= meal_until) {
+            satisfy_need(needs, NeedKind::Hunger, kFoodRationPoints);
+            meal_until = 0;
+          }
+        } else if (need_value(needs, NeedKind::Hunger) < kFeedHungerThreshold &&
+                   sc_food_stock_ > 0) {
+          --sc_food_stock_;
+          meal_until = clock_.tick + kMealTicks;
+          ++sc_fed_;
+        }
       }
       if (need_value(needs, NeedKind::Thirst) < kDrinkThirstThreshold && sc_water_stock_ > 0) {
         --sc_water_stock_;
@@ -1470,11 +1491,39 @@ void NeonDepths::update_deaths() {
     vitals.dead = true;
     vitals.death_tick = clock_.tick;
     ++sc_deaths_;
+    // M19-INT-01: могила в MemorialSystem. Причина: голод/жажда → Starvation,
+    // сепсис → Illness, остальное (рейд, волки, шок) → Violence.
+    Grave grave;
+    grave.deceased = i < worker_ids_.size() ? worker_ids_[i] : kNoEntity;
+    grave.name = "житель " + std::to_string(i);
+    grave.year = clock_.year;
+    grave.site = 0;
+    const bool starving = i < resident_effects_.size() &&
+                          (resident_effects_[i].starving || resident_effects_[i].dehydrated);
+    if (starving) {
+      grave.cause = GraveCause::Starvation;
+    } else if (!by_body && medical_cause == medical::DeathCause::Sepsis) {
+      grave.cause = GraveCause::Illness;
+    } else if (by_body || medical_cause != medical::DeathCause::None) {
+      grave.cause = GraveCause::Violence;
+    } else {
+      grave.cause = GraveCause::Unknown;
+    }
+    if (memorial_.add_grave(grave) != kNoGrave) {
+      ++sc_graves_;
+    }
     std::string line = "[neon-depths] resident " + std::to_string(i) + " died at tick " +
                        std::to_string(clock_.tick) + " (";
     line += by_body ? death_cause_name(body_cause) : medical_death_cause_name(medical_cause);
     line += ")";
     godot::UtilityFunctions::print(to_godot_string(line));
+    // Последняя смерть видна в event_log_ (доска событий) и в io-строке.
+    event_log_.push_back("[neon-depths] " + grave.name +
+                         " умер: " + nd::death_cause_name(grave.cause));
+    if (event_log_.size() > 5) {
+      event_log_.erase(event_log_.begin());
+    }
+    set_io_message(grave.name + " умер (" + nd::death_cause_name(grave.cause) + ")");
   }
 }
 
@@ -1562,6 +1611,9 @@ void NeonDepths::reset_extra_systems() {
   setup_weather();
   // M15-INT-01: склад камня/дерева тоже начинается со стартовых запасов.
   setup_stockpile();
+  // M19-INT-01: могильник очищается вместе с населением.
+  memorial_.clear();
+  sc_graves_ = 0;
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2027,6 +2079,10 @@ void NeonDepths::advance_clock() {
       if (i < resident_effects_.size() && resident_effects_[i].exhausted) {
         continue;
       }
+      // M19-INT-01: обедающий тоже не двигается.
+      if (i < meal_until_.size() && meal_until_[i] > clock_.tick) {
+        continue;
+      }
       if (const work::WorkerState* state = work_->worker(worker_ids_[i]); state != nullptr) {
         residents_[i].pos = state->pos;
       }
@@ -2471,6 +2527,7 @@ bool NeonDepths::spawn_resident() {
   vitals.body = body::build_body(showcase_body_plan());
   resident_vitals_.push_back(std::move(vitals));
   resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
+  meal_until_.push_back(0);                   // M19-INT-01: ещё не ест
 
   if (work_) {
     const EntityId worker = worker_registry_.create();
@@ -2504,6 +2561,9 @@ bool NeonDepths::remove_last_resident() {
   }
   if (last < resident_effects_.size()) {
     resident_effects_.pop_back();
+  }
+  if (last < meal_until_.size()) {
+    meal_until_.pop_back();
   }
   return true;
 }
@@ -2617,6 +2677,10 @@ void NeonDepths::step_residents() {
     }
     // Истощённый (недосып в сильной полосе) не двигается (M11-INT-06).
     if (i < resident_effects_.size() && resident_effects_[i].exhausted) {
+      continue;
+    }
+    // M19-INT-01: пока ест — стоит на месте.
+    if (i < meal_until_.size() && meal_until_[i] > clock_.tick) {
       continue;
     }
     // Каждый житель шагает раз в 8 тиков (0.4 с при 20 Гц); шаг детерминирован
@@ -3065,6 +3129,16 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_stone"] = static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId));
   status["sc_wood"] = static_cast<std::int64_t>(stockpile_.count_of(kWoodDefId));
   status["sc_build_cost"] = static_cast<std::int64_t>(kBuildWallStoneCost);
+
+  // --- M19-INT-01: обедающие и могилы -------------------------------------
+  std::int64_t eating = 0;
+  for (const Tick until : meal_until_) {
+    if (until > clock_.tick) {
+      ++eating;
+    }
+  }
+  status["sc_eating"] = eating;
+  status["sc_graves"] = sc_graves_;
 
   godot::Array positions;
   for (const Resident& resident : residents_) {

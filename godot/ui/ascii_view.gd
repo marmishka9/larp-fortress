@@ -1203,6 +1203,8 @@ func _refresh_right_menu() -> void:
 	lines.append(_kv_line("дерево", _stat_count("sc_wood"), DF_WHITE))
 	lines.append(_kv_line("слитки", _stat_count("sc_stock_bars"), DF_WHITE))
 	lines.append(_kv_line("назначения", str(designations), DF_WHITE))
+	lines.append(_kv_line("едят", _stat_count("sc_eating"), DF_WHITE))
+	lines.append(_kv_line("могилы", _stat_count("sc_graves"), DF_WHITE))
 	lines.append(_kv_line("сезон", season, DF_LCYAN))
 	if raiders > 0:
 		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))

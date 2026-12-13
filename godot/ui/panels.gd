@@ -235,6 +235,7 @@ func _build() -> void:
 	_label.name = "Text"
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_label.clip_text = true
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	_label.add_theme_font_size_override("font_size", FONT_SIZE)
 	_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
@@ -469,6 +470,7 @@ func _text_colony(status: Dictionary) -> String:
 	lines.append("  всего      %s" % _num_text(status, "sc_population", 0))
 	lines.append("  лимит      %s" % _num_text(status, "sc_population_cap", 0))
 	lines.append("  мигранты   %s" % _num_text(status, "sc_migrants", 0))
+	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
 	lines.append("")
 	lines.append("запасы")
 	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
@@ -485,6 +487,7 @@ func _text_colony(status: Dictionary) -> String:
 	lines.append("  раненых    %s" % _num_text(status, "sc_wounded", 0))
 	lines.append("  леченых    %s" % _num_text(status, "sc_treated", 0))
 	lines.append("  погибших   %s" % _num_text(status, "sc_deaths", 0))
+	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
 	lines.append("  среднее    %s" % _ratio_text(status, "sc_health_avg"))
 	return "\n".join(lines)
 
@@ -519,6 +522,13 @@ func _text_journal(status: Dictionary) -> String:
 	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
 	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
 	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
+	lines.append("")
+	lines.append("колония")
+	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
+	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
+	lines.append("")
+	lines.append("последняя смерть:")
+	lines.append("  %s" % _last_event_note(status))
 	lines.append("")
 	lines.append("события:")
 	lines.append_array(_recent_lines(status.get("history_recent", null), MAX_HISTORY_LINES))
@@ -753,6 +763,25 @@ func _recent_lines(value: Variant, limit: int) -> PackedStringArray:
 	if entries.size() > shown:
 		lines.append("  … ещё %d" % (entries.size() - shown))
 	return lines
+
+
+## Последняя смерть из event_log как есть; нет смерти/ключа — прочерк.
+func _last_event_note(status: Dictionary) -> String:
+	var value: Variant = status.get("event_log", null)
+	if not (value is Array):
+		return DASH
+	var entries: Array = value
+	if entries.is_empty():
+		return DASH
+	for index in range(entries.size() - 1, -1, -1):
+		var text := _recent_text(entries[index])
+		if text == DASH:
+			continue
+		var lower := text.to_lower()
+		if (lower.find("умер") != -1 or lower.find("погиб") != -1
+				or lower.find("death") != -1 or lower.find("died") != -1):
+			return text
+	return DASH
 
 
 ## io-сообщение моста: путь сохранения бывает длинным, поэтому обрезаем по
