@@ -1,0 +1,22 @@
+id: M18-WORK-01
+owner: coder
+milestone: M18
+title: "Работы: очередь завершений с материалом"
+goal: "WorkSystem сообщает о завершённых dig/chop/remove/build: kind, target, материал/предмет до изменения тайла, чтобы вызывающий мог выдать ресурсы без потерь."
+zone:
+  - "src/sim/work/**"
+  - "tests/sim/work/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M4-WORK-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M18-WORK-01 && cmake --build build/tasks/M18-WORK-01 --target sim_work -j 2"
+  test: "ctest --test-dir build/tasks/M18-WORK-01 -R work --output-on-failure"
+acceptance:
+  - "завершение dig сообщает материал/предмет до очистки тайла"
+  - "завершение chop сообщает wood item"
+  - "remove/build не ломают существующий refund"
+  - "очередь ограничена, take_completed() забирает без дублей"
+report: "AGENTS.md §10"

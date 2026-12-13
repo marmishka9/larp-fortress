@@ -1,0 +1,19 @@
+id: M18-UI-02
+owner: coder
+milestone: M18
+title: "UI: клик по жителю центрирует камеру"
+goal: "В панели U клик по строке жителя центрирует камеру на нём (через move_camera), не ломая остальной ввод."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M11-UI-03"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "клик по строке жителя в U центрирует камеру"
+  - "Esc/панели/карта не ломаются"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"
