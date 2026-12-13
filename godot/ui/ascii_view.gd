@@ -7,16 +7,17 @@ extends Control
 ## BottomLog / StatusLine — непрозрачные чёрные полосы поверх неё.
 ##
 ## Раскладка:
-##   TopBar      — по центру «ГЛУБИНА», справа дата и Report: N;
+##   TopBar      — «ГЛУБИНА», дата/Report и строка погоды (сезон, °C, ветер);
 ##   Frame       — карта в тонкой серой рамке, clip_contents;
-##   RightMenu   — непрозрачная чёрная панель с рамкой и цветным DF-меню;
-##   BottomLog   — 3 строки: io, тревога/хроника, легенды;
+##   RightMenu   — непрозрачная чёрная панель: меню, состояние, СОБЫТИЕ;
+##   BottomLog   — 3 строки: io, событие/тревога/хроника, легенды;
 ##   StatusLine  — tick / скорость / FPS / seed / z / курсор.
 ##
 ## Управление:
 ##   D       — копать в центре кадра
 ##   Space   — пауза; + / - — скорость; S / L — save / load
 ##   [ / ]   — срез по z; R — рейд; стрелки — панорама
+##   F1 / F2 — принять / отказать событие колонии
 ##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (panels.gd), Esc закрывает
 ##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
 
@@ -27,8 +28,9 @@ const MENU_FONT_SIZE := 15
 const LOG_FONT_SIZE := 13
 const STATUS_FONT_SIZE := 13
 const TITLE_FONT_SIZE := 20
+const TOP_RIGHT_FONT_SIZE := 13
 
-const TOP_BAR_HEIGHT := 30.0
+const TOP_BAR_HEIGHT := 46.0
 const BOTTOM_LOG_HEIGHT := 60.0
 const STATUS_LINE_HEIGHT := 22.0
 ## Ширина правой панели-меню в стиле DF.
@@ -48,6 +50,8 @@ const MAX_ROWS := 60
 ## Две колонки меню: ширина в глифах под моноширинный шрифт.
 const MENU_COL_WIDTH := 17
 const BOTTOM_MAX_CHARS := 120
+## Текст события в правом меню: длинное описание обрезаем под 360px.
+const EVENT_TEXT_MAX_CHARS := 34
 
 ## DF-палитра (BBCode hex). Заголовки — cyan/yellow, hotkeys — light green,
 ## опасность — light red, подписи — white/gray.
@@ -223,7 +227,7 @@ func _build_top_bar() -> void:
 	_top_right.clip_contents = true
 	_top_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_top_right.add_theme_font_override("normal_font", _mono_font)
-	_top_right.add_theme_font_size_override("normal_font_size", 15)
+	_top_right.add_theme_font_size_override("normal_font_size", TOP_RIGHT_FONT_SIZE)
 	_top_right.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	_top_panel.add_child(_top_right)
 
@@ -366,6 +370,7 @@ func set_panels_status(status: Dictionary) -> void:
 		panels.update_status(status)
 	_refresh_right_menu()
 	_refresh_bottom_log()
+	_refresh_top_bar()
 
 
 func _on_resized() -> void:
@@ -502,6 +507,10 @@ func _input(event: InputEvent) -> void:
 			_host.save_demo()
 		KEY_L:
 			_host.load_demo()
+		KEY_F1:
+			_resolve_colony_event(true)
+		KEY_F2:
+			_resolve_colony_event(false)
 		KEY_BRACKETLEFT:
 			_shift_slice(-1)
 		KEY_BRACKETRIGHT:
@@ -536,6 +545,23 @@ func _dig() -> void:
 	if not dug:
 		print("[demo] dig at z=%d: nothing to dig" % slice_z)
 	_host.request_frame()
+
+
+## F1/F2: принять/отказать петицию. Метод появляется в M13-INT-01, поэтому
+## до его мержа клавиши безопасно игнорируются (has_method).
+func _resolve_colony_event(accept: bool) -> void:
+	if _sim == null:
+		return
+	if _sim.has_method("resolve_colony_event"):
+		_sim.resolve_colony_event(accept)
+	var fresh: Variant = _sim.get_status()
+	if fresh is Dictionary:
+		_status = fresh
+		_refresh_right_menu()
+		_refresh_bottom_log()
+		_refresh_top_bar()
+	if _host != null:
+		_host.request_frame()
 
 
 func _dig_at_cursor() -> void:
@@ -626,12 +652,94 @@ func _refresh_top_bar() -> void:
 	if _top_right == null:
 		return
 	var date_part := _date_text if _date_text != "" else "—"
-	var text := "[right][color=#%s]%s[/color]   [color=#%s]Report: %d[/color][/right]" % [
-		DF_LCYAN, date_part, DF_YELLOW, _report_count,
+	var line1 := "[color=#%s]%s[/color]   [color=#%s]Report: %d[/color]" % [
+		DF_LCYAN, _bbcode_escape(date_part), DF_YELLOW, _report_count,
 	]
+	var line2 := _weather_line()
+	var text := "[right]%s[/right]\n[right]%s[/right]" % [line1, line2]
 	if text != _last_top:
 		_last_top = text
 		_top_right.text = text
+
+
+## Вторая строка TopBar: погода · сезон · температура · ветер · осадки.
+## Ключи M13-INT-01 необязательны: до их появления строка деградирует в «—».
+func _weather_line() -> String:
+	var weather := _weather_name(_stat_str("weather", ""))
+	var season := _season_name()
+	var temp := "—"
+	if _status.has("weather_temp_dk") and _status["weather_temp_dk"] != null:
+		var dk := _stat_float("weather_temp_dk", 0.0)
+		temp = "%.1f°C" % (dk / 10.0 - 273.15)
+	var wind := "ветер —"
+	if (_status.has("weather_wind_x") and _status.has("weather_wind_y")
+			and _status["weather_wind_x"] != null and _status["weather_wind_y"] != null):
+		wind = "ветер %.0f/%.0f" % [
+			_stat_float("weather_wind_x", 0.0), _stat_float("weather_wind_y", 0.0),
+		]
+	var precip := ""
+	if _status.has("weather_precip") and _status["weather_precip"] != null:
+		# В C++ WeatherState.precipitation — доля 0..1; в UI показываем %.
+		precip = " · %d%%" % int(round(_stat_float("weather_precip", 0.0) * 100.0))
+	return "[color=#%s]%s[/color] · [color=#%s]%s[/color] · [color=#%s]%s[/color] · [color=#%s]%s%s[/color]" % [
+		DF_LCYAN, _bbcode_escape(weather), DF_YELLOW, season, DF_WHITE, temp,
+		DF_GRAY, wind, precip,
+	]
+
+
+## weather: clear/cloudy/rain/storm/snow → русская подпись.
+func _weather_name(raw: String) -> String:
+	match raw.to_lower():
+		"clear":
+			return "Ясно"
+		"cloudy":
+			return "Облачно"
+		"rain":
+			return "Дождь"
+		"storm":
+			return "Буря"
+		"snow":
+			return "Снег"
+		"unknown", "":
+			return "—"
+	if raw.is_valid_int():
+		match int(raw):
+			0:
+				return "Ясно"
+			1:
+				return "Облачно"
+			2:
+				return "Дождь"
+			3:
+				return "Буря"
+			4:
+				return "Снег"
+	return raw
+
+
+## season: 0..3 (или строка spring/summer/...); при отсутствии — по месяцу.
+func _season_name() -> String:
+	var season_names := ["Весна", "Лето", "Осень", "Зима"]
+	if _status.has("season") and _status["season"] != null:
+		var value: Variant = _status["season"]
+		var kind := typeof(value)
+		if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+			var raw := String(value).to_lower()
+			match raw:
+				"spring":
+					return "Весна"
+				"summer":
+					return "Лето"
+				"autumn", "fall":
+					return "Осень"
+				"winter":
+					return "Зима"
+			if raw.is_valid_int():
+				return season_names[clampi(int(raw), 0, 3)]
+		if kind == TYPE_INT or kind == TYPE_FLOAT or kind == TYPE_BOOL:
+			return season_names[clampi(int(value), 0, 3)]
+	var month := _stat_int("month", 1)
+	return season_names[clampi(int(floor(float(month - 1) / 3.0)), 0, 3)]
 
 
 ## --- правое меню -----------------------------------------------------------
@@ -647,8 +755,7 @@ func _refresh_right_menu() -> void:
 	var bars := _stat_int("sc_stock_bars", 0)
 	var world_z := maxi(1, _stat_int("world_z", 1))
 	var raiders := _stat_int("sc_raiders", 0)
-	var season := clampi(_stat_int("season", 0), 0, 3)
-	var season_names := ["весна", "лето", "осень", "зима"]
+	var season := _season_name()
 	var energy_color := DF_WHITE
 	if demand > 0 and served < demand:
 		energy_color = DF_LRED
@@ -676,12 +783,31 @@ func _refresh_right_menu() -> void:
 	lines.append(_kv_line("вода", str(water), _stock_color(water)))
 	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
 	lines.append(_kv_line("слитки", str(bars), DF_WHITE))
-	lines.append(_kv_line("сезон", season_names[season], DF_LCYAN))
+	lines.append(_kv_line("сезон", season, DF_LCYAN))
 	if raiders > 0:
 		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))
 	var alerts := _menu_alert_parts()
 	if alerts != "":
 		lines.append("[color=#%s]! %s[/color]" % [DF_LRED, alerts])
+	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
+	lines.append("[color=#%s]СОБЫТИЕ[/color]" % DF_YELLOW)
+	if _event_pending():
+		var event_text := _stat_str("event_text", "—")
+		lines.append("[color=#%s]%s[/color]" % [
+			DF_WHITE, _bbcode_escape(_clip(event_text, EVENT_TEXT_MAX_CHARS)),
+		])
+		var details := PackedStringArray()
+		var people := _event_people()
+		if people > 0:
+			details.append("люди %d" % people)
+		var importance := _event_importance()
+		if importance > 0:
+			details.append("важность %d" % importance)
+		if not details.is_empty():
+			lines.append("[color=#%s]%s[/color]" % [DF_GRAY, " · ".join(details)])
+		lines.append(_menu_line("F1", "принять", "F2", "отказать"))
+	else:
+		lines.append("[color=#%s]нет событий[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]z-level[/color] [color=#%s]%d/%d[/color]" % [
 		DF_LCYAN, DF_WHITE, slice_z, world_z,
@@ -731,13 +857,22 @@ func _refresh_bottom_log() -> void:
 		io_color = DF_LRED
 	var lines := PackedStringArray()
 	lines.append("[color=#%s]io[/color] [color=#%s]%s[/color]" % [
-		DF_YELLOW, io_color, _clip(io_text, BOTTOM_MAX_CHARS),
+		DF_YELLOW, io_color, _bbcode_escape(_clip(io_text, BOTTOM_MAX_CHARS)),
 	])
-	var alerts := _alert_parts()
-	if alerts != "":
-		lines.append("[color=#%s]! %s[/color]" % [DF_LRED, _clip(alerts, BOTTOM_MAX_CHARS)])
+	var event_line := _last_event_log()
+	if event_line != "":
+		lines.append("[color=#%s]событие[/color] [color=#%s]%s[/color]" % [
+			DF_YELLOW, DF_WHITE,
+			_bbcode_escape(_clip(event_line, BOTTOM_MAX_CHARS - 10)),
+		])
 	else:
-		lines.append(_recent_line("history_recent", "хроника", DF_CYAN))
+		var alerts := _alert_parts()
+		if alerts != "":
+			lines.append("[color=#%s]! %s[/color]" % [
+				DF_LRED, _bbcode_escape(_clip(alerts, BOTTOM_MAX_CHARS)),
+			])
+		else:
+			lines.append(_recent_line("history_recent", "хроника", DF_CYAN))
 	lines.append(_recent_line("legend_recent", "легенды", DF_YELLOW))
 	var text := "\n".join(lines)
 	if text != _last_log:
@@ -750,8 +885,72 @@ func _recent_line(key: String, title: String, color: String) -> String:
 	if entry == "":
 		return "[color=#%s]%s[/color] [color=#%s]—[/color]" % [DF_DGRAY, title, DF_DGRAY]
 	return "[color=#%s]%s[/color] [color=#%s]%s[/color]" % [
-		DF_DGRAY, title, color, _clip(entry, BOTTOM_MAX_CHARS - 14),
+		DF_DGRAY, title, color, _bbcode_escape(_clip(entry, BOTTOM_MAX_CHARS - 14)),
 	]
+
+
+## --- событие колонии -------------------------------------------------------
+
+## event_pending может прийти bool/int/string; всё остальное считаем false.
+func _event_pending() -> bool:
+	if not _status.has("event_pending"):
+		return false
+	var value: Variant = _status["event_pending"]
+	if value == null:
+		return false
+	var kind := typeof(value)
+	if kind == TYPE_BOOL:
+		return bool(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT:
+		return int(value) != 0
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value).to_lower()
+		return text == "1" or text == "true" or text == "yes" or text == "pending"
+	return false
+
+
+## Люди/участники события: интегратор может назвать ключ по-разному.
+func _event_people() -> int:
+	for key in ["event_people", "event_migrants", "event_count"]:
+		var name := str(key)
+		if _status.has(name) and _status[name] != null:
+			return _stat_int(name, 0)
+	return 0
+
+
+## Важность 1..5: event_importance или event_severity.
+func _event_importance() -> int:
+	for key in ["event_importance", "event_severity", "event_weight"]:
+		var name := str(key)
+		if _status.has(name) and _status[name] != null:
+			return _stat_int(name, 0)
+	return 0
+
+
+## Последняя запись event_log: строка или словарь с text/message.
+func _last_event_log() -> String:
+	if not _status.has("event_log"):
+		return ""
+	var value: Variant = _status["event_log"]
+	if value is PackedStringArray:
+		var packed: PackedStringArray = value
+		if packed.is_empty():
+			return ""
+		return packed[packed.size() - 1]
+	if not (value is Array):
+		return ""
+	var entries: Array = value
+	if entries.is_empty():
+		return ""
+	var last: Variant = entries[entries.size() - 1]
+	if last is Dictionary:
+		var entry: Dictionary = last
+		for key in ["text", "event_text", "message", "line", "title"]:
+			var name := str(key)
+			if entry.has(name) and entry[name] != null:
+				return str(entry[name])
+		return str(entry)
+	return str(last)
 
 
 ## Короткие тревоги для правого меню: без чисел, чтобы не вылезать за 360px.
@@ -808,6 +1007,12 @@ func _clip(text: String, max_chars: int) -> String:
 	return text.substr(0, max_chars - 1) + "…"
 
 
+## Динамический текст (io, event_log) может содержать "[neon-depths]";
+## экранируем только открывающую скобку, чтобы BBCode не съел строку.
+func _bbcode_escape(text: String) -> String:
+	return text.replace("[", "[lb]")
+
+
 func _pad_text(text: String, width: int) -> String:
 	if text.length() >= width:
 		return text
@@ -831,6 +1036,24 @@ func _stat_int(key: String, fallback: int = 0) -> int:
 		var text := String(value)
 		if text.is_valid_int():
 			return int(text)
+	return fallback
+
+
+func _stat_float(key: String, fallback: float = 0.0) -> float:
+	if not _status.has(key):
+		return fallback
+	var value: Variant = _status[key]
+	if value == null:
+		return fallback
+	var kind := typeof(value)
+	if kind == TYPE_FLOAT:
+		return float(value)
+	if kind == TYPE_INT or kind == TYPE_BOOL:
+		return float(value)
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value)
+		if text.is_valid_float():
+			return float(text)
 	return fallback
 
 

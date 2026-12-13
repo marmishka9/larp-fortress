@@ -601,6 +601,8 @@ func _text_help() -> String:
 	lines.append("S / L      сохранить / загрузить")
 	lines.append("[ / ]      срез по z")
 	lines.append("R          рейд")
+	lines.append("F1         принять событие")
+	lines.append("F2         отказать")
 	lines.append("")
 	lines.append("U          жители")
 	lines.append("K          работы")

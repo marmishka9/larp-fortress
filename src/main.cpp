@@ -94,10 +94,12 @@
 #include "industry/power/power_system.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
+#include "sim/colony_events/colony_events.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
 #include "sim/needs/needs.hpp"
 #include "sim/work/work_system.hpp"
+#include "world/weather/weather.hpp"
 #include "worldgen/global/world_generator.hpp"
 #include "worldgen/history/history.hpp"
 #include "worldgen/legends/legends.hpp"
@@ -397,6 +399,98 @@ bool material_is_ore(std::uint16_t material) noexcept {
          value == SiteMaterial::Coal;
 }
 
+// --- M13-INT-01: подписи погоды и событий колонии --------------------------
+
+const char* weather_kind_name(WeatherKind kind) noexcept {
+  switch (kind) {
+  case WeatherKind::Clear:
+    return "clear";
+  case WeatherKind::Cloudy:
+    return "cloudy";
+  case WeatherKind::Rain:
+    return "rain";
+  case WeatherKind::Storm:
+    return "storm";
+  case WeatherKind::Snow:
+    return "snow";
+  case WeatherKind::Count:
+    break;
+  }
+  return "unknown";
+}
+
+const char* colony_event_ru(colony_events::ColonyEventKind kind) noexcept {
+  switch (kind) {
+  case colony_events::ColonyEventKind::MigrantPetition:
+    return "петиция мигрантов";
+  case colony_events::ColonyEventKind::Refugees:
+    return "беженцы";
+  case colony_events::ColonyEventKind::TradeOffer:
+    return "торговое предложение";
+  case colony_events::ColonyEventKind::RaidWarning:
+    return "предупреждение о рейде";
+  case colony_events::ColonyEventKind::PlagueRumor:
+    return "слух о море";
+  case colony_events::ColonyEventKind::Count:
+    break;
+  }
+  return "событие";
+}
+
+// Причина из ключа локализации ("colony.petition.drought" → "засуха").
+const char* colony_reason_ru(std::string_view key) noexcept {
+  const auto ends_with = [key](std::string_view suffix) {
+    return key.size() >= suffix.size() &&
+           key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0;
+  };
+  if (ends_with("drought")) {
+    return "засуха";
+  }
+  if (ends_with("overcrowding")) {
+    return "перенаселение";
+  }
+  if (ends_with("war")) {
+    return "война";
+  }
+  if (ends_with("plague")) {
+    return "эпидемия";
+  }
+  if (ends_with("flood")) {
+    return "паводок";
+  }
+  if (ends_with("purge")) {
+    return "чистка";
+  }
+  if (ends_with("surplus")) {
+    return "излишек";
+  }
+  if (ends_with("demand")) {
+    return "спрос";
+  }
+  if (ends_with("festival")) {
+    return "праздник";
+  }
+  if (ends_with("scouts")) {
+    return "разведка";
+  }
+  if (ends_with("grudge")) {
+    return "обида";
+  }
+  if (ends_with("greed")) {
+    return "жадность";
+  }
+  if (ends_with("outbreak")) {
+    return "вспышка";
+  }
+  if (ends_with("spoiled_food")) {
+    return "испорченная еда";
+  }
+  if (ends_with("stranger")) {
+    return "чужаки";
+  }
+  return "причина неизвестна";
+}
+
 // UTF-8 из кодпоинта: ASCII пишется байтом, DF-символы (♠ ≈ ☺ ☻) — 2–3
 // байта. get_frame_bbcode отдаёт их в RichTextLabel без маски 0x7F.
 void append_glyph_utf8(std::string& out, std::uint16_t codepoint) {
@@ -645,6 +739,8 @@ public:
   godot::Dictionary get_tile_info(int x, int y, int z) const;
   void set_cursor(int x, int y, int z);
   void clear_cursor();
+  // M13-INT-01: решение по петиции колонии (Accept/Decline).
+  void resolve_colony_event(bool accept);
   // Включает/выключает налёт рейдеров (демо-событие).
   void toggle_raid();
   std::int64_t get_tick() const;
@@ -697,6 +793,12 @@ private:
   // M11-INT-06: приток мигрантов и последствия потребностей.
   void step_migration();
   bool spawn_tile_free(Vec3i pos) const;
+  // M13-INT-01: погода и события колонии.
+  void setup_weather();
+  bool spawn_resident();
+  bool remove_last_resident();
+  void poll_colony_event();
+  std::string event_text_for(const colony_events::ColonyEvent& event) const;
   void draw_frame(int width, int height, int z);
   void set_io_message(std::string message);
   bool save_demo_state(const std::filesystem::path& path);
@@ -781,6 +883,13 @@ private:
   std::int64_t sc_fed_ = 0;                   // выдано порций еды за сессию
   std::int64_t sc_watered_ = 0;               // выдано порций воды за сессию
   LegendsResult legends_{};                   // герои/артефакты/осады из history_
+
+  // --- M13-INT-01: погода и события колонии --------------------------------
+  WeatherSystem weather_system_{}; // автомат погоды от seed_
+  colony_events::EventGenerator event_generator_;
+  colony_events::ColonyEvent pending_event_{}; // неразрешённая петиция
+  bool event_pending_ = false;
+  std::vector<std::string> event_log_; // последние 5 решённых событий
 };
 
 void NeonDepths::_bind_methods() {
@@ -795,6 +904,9 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("set_cursor", "x", "y", "z"),
                               &NeonDepths::set_cursor);
   godot::ClassDB::bind_method(godot::D_METHOD("clear_cursor"), &NeonDepths::clear_cursor);
+  // M13-INT-01: Accept/Decline для петиции колонии.
+  godot::ClassDB::bind_method(godot::D_METHOD("resolve_colony_event", "accept"),
+                              &NeonDepths::resolve_colony_event);
   // Раньше R в godot/ui/ascii_view.gd звал toggle_raid(), но метод не был
   // забинжен — рейд из UI не запускался (M11-INT-01).
   godot::ClassDB::bind_method(godot::D_METHOD("toggle_raid"), &NeonDepths::toggle_raid);
@@ -1298,6 +1410,8 @@ void NeonDepths::reset_extra_systems() {
   init_vitals();
   generate_history();
   setup_trade();
+  // M13-INT-01: погода и генератор событий стартуют от того же seed.
+  setup_weather();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -1681,7 +1795,11 @@ void NeonDepths::advance_clock() {
     // M11-INT-07: ежедневный подвоз еды и воды, но не выше потолков.
     sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDay);
     sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDay);
+    // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
+    poll_colony_event();
   }
+  // M13-INT-01: погода детерминирована от seed и тика (ленивый догон отрезков).
+  weather_system_.tick(clock_.tick);
   const float dt = 1.0f / static_cast<float>(kTickHz);
   if (power_system_) {
     power_system_->tick(dt);
@@ -2067,87 +2185,15 @@ void NeonDepths::step_migration() {
   if (!demo_started_ || clock_.tick == 0 || clock_.tick % kMigrantWaveTicks != 0u) {
     return;
   }
-  const int cx = static_cast<int>(world_.size.x) / 2;
-  const int cy = static_cast<int>(world_.size.y) / 2;
-  const int surface = static_cast<int>(site_surface_z(params_));
-
   if (residents_.size() < kPopulationCap) {
     const std::uint64_t wave_noise = animal_noise(seed_, clock_.tick / kMigrantWaveTicks + 9000u);
     std::size_t wave = kMigrantWaveMin + static_cast<std::size_t>(
                                              wave_noise % (kMigrantWaveMax - kMigrantWaveMin + 1u));
     wave = std::min(wave, kPopulationCap - residents_.size());
     for (std::size_t m = 0; m < wave; ++m) {
-      const std::uint64_t noise = animal_noise(seed_, 700000u + clock_.tick + m * 131u);
-      Vec3i tile{};
-      bool found = false;
-      for (int attempt = 0; attempt < 64 && !found; ++attempt) {
-        const std::uint64_t pick = noise + static_cast<std::uint64_t>(attempt) * 7919u;
-        const int side = static_cast<int>(pick % 4u);
-        const int radius = 6 + static_cast<int>((pick >> 8u) % 18u); // 6..23 тайла
-        int x = cx;
-        int y = cy;
-        if (side == 0) {
-          x = cx + radius;
-        } else if (side == 1) {
-          x = cx - radius;
-        } else if (side == 2) {
-          y = cy + radius;
-        } else {
-          y = cy - radius;
-        }
-        const Vec3i candidate{
-            static_cast<std::int16_t>(std::clamp(x, 0, static_cast<int>(world_.size.x) - 1)),
-            static_cast<std::int16_t>(std::clamp(y, 0, static_cast<int>(world_.size.y) - 1)),
-            static_cast<std::int16_t>(surface)};
-        if (spawn_tile_free(candidate)) {
-          tile = candidate;
-          found = true;
-        }
-      }
-      if (!found) {
-        // Запасной путь: кольца вокруг центра, детерминированно.
-        for (int ring = 1; ring <= 48 && !found; ++ring) {
-          for (int dy = -ring; dy <= ring && !found; ++dy) {
-            for (int dx = -ring; dx <= ring && !found; ++dx) {
-              if (dx * dx + dy * dy > ring * ring) {
-                continue;
-              }
-              const Vec3i candidate{static_cast<std::int16_t>(std::clamp(
-                                        cx + dx, 0, static_cast<int>(world_.size.x) - 1)),
-                                    static_cast<std::int16_t>(std::clamp(
-                                        cy + dy, 0, static_cast<int>(world_.size.y) - 1)),
-                                    static_cast<std::int16_t>(surface)};
-              if (spawn_tile_free(candidate)) {
-                tile = candidate;
-                found = true;
-              }
-            }
-          }
-        }
-      }
-      if (!found) {
+      if (!spawn_resident()) {
         break; // ставить некуда — волна заканчивается раньше
       }
-
-      Resident resident;
-      resident.pos = tile;
-      resident.needs = full_needs();
-      residents_.push_back(resident);
-
-      ResidentVitals vitals;
-      vitals.body = body::build_body(showcase_body_plan());
-      resident_vitals_.push_back(std::move(vitals));
-      resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
-
-      if (work_) {
-        const EntityId worker = worker_registry_.create();
-        (void)work_->add_worker(worker, tile);
-        worker_ids_.push_back(worker);
-      } else {
-        // Инвариант «worker_ids_[i] ↔ residents_[i]» держим даже без WorkSystem.
-        worker_ids_.push_back(kNoEntity);
-      }
-      ++sc_migrants_;
     }
   }
 
@@ -2175,6 +2221,216 @@ void NeonDepths::step_migration() {
     colony += " exhausted=" + std::to_string(exhausted);
     godot::UtilityFunctions::print(to_godot_string(colony));
   }
+}
+
+// Один новый житель: свободный тайл рядом с центром, полные нужды, своё Body/
+// Health, запись в WorkSystem. Векторы residents_/resident_vitals_/
+// resident_effects_/worker_ids_ растут вместе, поэтому индексы воркеров не
+// сдвигаются. Общий путь для волн миграции (M11-INT-06) и петиций (M13-INT-01).
+bool NeonDepths::spawn_resident() {
+  if (residents_.size() >= kPopulationCap) {
+    return false;
+  }
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+
+  Vec3i tile{};
+  bool found = false;
+  const std::uint64_t noise = animal_noise(seed_, 700000u + clock_.tick + residents_.size() * 131u);
+  for (int attempt = 0; attempt < 64 && !found; ++attempt) {
+    const std::uint64_t pick = noise + static_cast<std::uint64_t>(attempt) * 7919u;
+    const int side = static_cast<int>(pick % 4u);
+    const int radius = 6 + static_cast<int>((pick >> 8u) % 18u); // 6..23 тайла
+    int x = cx;
+    int y = cy;
+    if (side == 0) {
+      x = cx + radius;
+    } else if (side == 1) {
+      x = cx - radius;
+    } else if (side == 2) {
+      y = cy + radius;
+    } else {
+      y = cy - radius;
+    }
+    const Vec3i candidate{
+        static_cast<std::int16_t>(std::clamp(x, 0, static_cast<int>(world_.size.x) - 1)),
+        static_cast<std::int16_t>(std::clamp(y, 0, static_cast<int>(world_.size.y) - 1)),
+        static_cast<std::int16_t>(surface)};
+    if (spawn_tile_free(candidate)) {
+      tile = candidate;
+      found = true;
+    }
+  }
+  if (!found) {
+    // Запасной путь: кольца вокруг центра, детерминированно.
+    for (int ring = 1; ring <= 48 && !found; ++ring) {
+      for (int dy = -ring; dy <= ring && !found; ++dy) {
+        for (int dx = -ring; dx <= ring && !found; ++dx) {
+          if (dx * dx + dy * dy > ring * ring) {
+            continue;
+          }
+          const Vec3i candidate{static_cast<std::int16_t>(
+                                    std::clamp(cx + dx, 0, static_cast<int>(world_.size.x) - 1)),
+                                static_cast<std::int16_t>(
+                                    std::clamp(cy + dy, 0, static_cast<int>(world_.size.y) - 1)),
+                                static_cast<std::int16_t>(surface)};
+          if (spawn_tile_free(candidate)) {
+            tile = candidate;
+            found = true;
+          }
+        }
+      }
+    }
+  }
+  if (!found) {
+    return false;
+  }
+
+  Resident resident;
+  resident.pos = tile;
+  resident.needs = full_needs();
+  residents_.push_back(resident);
+
+  ResidentVitals vitals;
+  vitals.body = body::build_body(showcase_body_plan());
+  resident_vitals_.push_back(std::move(vitals));
+  resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
+
+  if (work_) {
+    const EntityId worker = worker_registry_.create();
+    (void)work_->add_worker(worker, tile);
+    worker_ids_.push_back(worker);
+  } else {
+    // Инвариант «worker_ids_[i] ↔ residents_[i]» держим даже без WorkSystem.
+    worker_ids_.push_back(kNoEntity);
+  }
+  ++sc_migrants_;
+  return true;
+}
+
+// Убирает последнего жителя вместе с его телом/эффектами/воркером. Нужен для
+// отрицательного population_delta петиции (M13-INT-01): инвариант векторов и
+// индексы остальных жителей при этом сохраняются.
+bool NeonDepths::remove_last_resident() {
+  if (residents_.size() <= 1) {
+    return false; // игрока не убираем
+  }
+  const std::size_t last = residents_.size() - 1;
+  if (last < worker_ids_.size()) {
+    if (work_ && worker_ids_[last] != kNoEntity) {
+      (void)work_->remove_worker(worker_ids_[last]);
+    }
+    worker_ids_.pop_back();
+  }
+  residents_.pop_back();
+  if (last < resident_vitals_.size()) {
+    resident_vitals_.pop_back();
+  }
+  if (last < resident_effects_.size()) {
+    resident_effects_.pop_back();
+  }
+  return true;
+}
+
+// --- M13-INT-01: погода и события колонии ---------------------------------
+
+void NeonDepths::setup_weather() {
+  WeatherConfig config;
+  config.seed = seed_;
+  weather_system_ = WeatherSystem(config);
+  weather_system_.tick(clock_.tick); // состояние на текущий тик без ожидания
+
+  event_generator_ = colony_events::EventGenerator{};
+  event_generator_.set_seed(seed_);
+  event_generator_.set_population(static_cast<std::uint32_t>(residents_.size()));
+  event_generator_.set_wealth(0.5f);
+  pending_event_ = colony_events::ColonyEvent{};
+  event_pending_ = false;
+  event_log_.clear();
+}
+
+// Раз в игровые сутки: обновить входы генератора и, если повезёт, выдать
+// петицию. Абсолютный день (tick / 1200) монотонен и годится для cooldown
+// генератора; clock_.day сбрасывается каждый месяц и для этого не подходит.
+void NeonDepths::poll_colony_event() {
+  const auto population = static_cast<std::uint32_t>(residents_.size());
+  event_generator_.set_population(population);
+  event_generator_.set_wealth(std::clamp(static_cast<float>(sc_food_stock_) / 2000.0f, 0.0f, 1.0f));
+  const auto day = static_cast<std::uint32_t>(clock_.tick / kTicksPerDay);
+  const std::optional<colony_events::ColonyEvent> event = event_generator_.poll(day);
+  if (!event.has_value()) {
+    return;
+  }
+  pending_event_ = *event;
+  pending_event_.decision = colony_events::ColonyDecision::Pending;
+  event_pending_ = true;
+  const std::string line = "[neon-depths] event: " + event_text_for(pending_event_);
+  godot::UtilityFunctions::print(to_godot_string(line));
+  set_io_message(line);
+}
+
+std::string NeonDepths::event_text_for(const colony_events::ColonyEvent& event) const {
+  std::string text = colony_event_ru(event.kind);
+  text += ": ";
+  text += colony_reason_ru(event.text_key);
+  text += " (день " + std::to_string(event.day);
+  text += ", человек " + std::to_string(event.people);
+  text += ", важность " + std::to_string(event.severity);
+  if (event.faction != 0) {
+    text += ", фракция " + std::to_string(event.faction);
+  }
+  text += ")";
+  return text;
+}
+
+// Accept/Decline по текущей петиции: population_delta через spawn/remove,
+// food_delta в склад (clamp 0..kFoodCap), репутация — только в лог. После
+// применения pending очищается, решение попадает в event_log_ (последние 5).
+void NeonDepths::resolve_colony_event(bool accept) {
+  if (!event_pending_) {
+    set_io_message("event: none");
+    return;
+  }
+  const auto decision =
+      accept ? colony_events::ColonyDecision::Accept : colony_events::ColonyDecision::Decline;
+  const colony_events::EventEffects effects =
+      colony_events::resolve_event(pending_event_, decision);
+
+  std::int32_t population_applied = 0;
+  if (effects.population_delta > 0) {
+    for (std::int32_t i = 0; i < effects.population_delta; ++i) {
+      if (!spawn_resident()) {
+        break;
+      }
+      ++population_applied;
+    }
+  } else if (effects.population_delta < 0) {
+    for (std::int32_t i = 0; i < -effects.population_delta; ++i) {
+      if (!remove_last_resident()) {
+        break;
+      }
+      --population_applied;
+    }
+  }
+  sc_food_stock_ = std::clamp<std::int64_t>(sc_food_stock_ + effects.food_delta, 0, kFoodCap);
+
+  std::string line = "[neon-depths] event resolved: ";
+  line += colony_event_ru(pending_event_.kind);
+  line += accept ? " — принято" : " — отклонено";
+  line += std::string("; люди ") + (population_applied >= 0 ? "+" : "") +
+          std::to_string(population_applied);
+  line += std::string(", еда ") + (effects.food_delta >= 0 ? "+" : "") +
+          std::to_string(effects.food_delta);
+  line += ", репутация " + std::to_string(effects.reputation_delta);
+  event_log_.push_back(line);
+  if (event_log_.size() > 5) {
+    event_log_.erase(event_log_.begin());
+  }
+  pending_event_ = colony_events::ColonyEvent{};
+  event_pending_ = false;
+  godot::UtilityFunctions::print(to_godot_string(line));
+  set_io_message(line);
 }
 
 void NeonDepths::step_residents() {
@@ -2694,6 +2950,35 @@ godot::Dictionary NeonDepths::get_status() const {
   // Сезон: 12 месяцев по 3 → 0..3 (зима/весна/лето/осень от месяца 1).
   status["season"] = static_cast<std::int64_t>((static_cast<std::int64_t>(clock_.month) - 1) / 3);
 
+  // --- M13-INT-01: погода и события колонии -------------------------------
+  const WeatherState& weather = weather_system_.state();
+  status["weather"] = to_godot_string(weather_kind_name(weather.kind));
+  // Абсолютная температура воздуха: комнатная + сезонный/погодный сдвиг.
+  status["weather_temp_dk"] =
+      static_cast<std::int64_t>(kRoomTemperatureDk + weather.temperature_offset_dk);
+  status["weather_wind_x"] = static_cast<double>(weather.wind_x);
+  status["weather_wind_y"] = static_cast<double>(weather.wind_y);
+  status["weather_precip"] = static_cast<double>(weather.precipitation);
+
+  status["event_pending"] = event_pending_;
+  if (event_pending_) {
+    status["event_kind"] =
+        to_godot_string(std::string(colony_events::event_kind_key(pending_event_.kind)));
+    status["event_text"] = to_godot_string(event_text_for(pending_event_));
+    status["event_people"] = static_cast<std::int64_t>(pending_event_.people);
+    status["event_severity"] = static_cast<std::int64_t>(pending_event_.severity);
+  } else {
+    status["event_kind"] = to_godot_string(std::string());
+    status["event_text"] = to_godot_string(std::string());
+    status["event_people"] = static_cast<std::int64_t>(0);
+    status["event_severity"] = static_cast<std::int64_t>(0);
+  }
+  godot::Array event_log_array;
+  for (const std::string& note : event_log_) {
+    event_log_array.push_back(to_godot_string(note));
+  }
+  status["event_log"] = event_log_array;
+
   status["legend_heroes"] = static_cast<std::int64_t>(legends_.figures.size());
   status["legend_artifacts"] = static_cast<std::int64_t>(legends_.artifacts.size());
   status["legend_sieges"] = static_cast<std::int64_t>(legends_.sieges.size());
@@ -2829,6 +3114,8 @@ bool NeonDepths::load(godot::String path) {
     sc_migrants_ = residents_.size() > kResidentCount
                        ? static_cast<std::int64_t>(residents_.size() - kResidentCount)
                        : 0;
+    // M13-INT-01: погода и генератор петиций в sidecar не входят — заново от seed.
+    setup_weather();
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();
