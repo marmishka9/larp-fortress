@@ -1,0 +1,14 @@
+id: M1-TASKS-02
+owner: coder
+milestone: M1
+title: "Задачи: work-stealing и приоритеты"
+goal: "Улучшить TaskPool: work-stealing, приоритеты и отмена без изменения сигнатур."
+zone: ["src/core/tasks/**", "tests/core/tasks/**"]
+contracts: ["include/contracts/core.hpp"]
+depends_on: ["M1-TASKS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M1-TASKS-02 && cmake --build build/tasks/M1-TASKS-02 --target core_tasks -j 2"
+  test: "ctest --test-dir build/tasks/M1-TASKS-02 -R tasks --output-on-failure"
+acceptance: ["все задачи выполняются ровно раз", "приоритет высокий раньше", "отмена безопасна", "1000 задач <1 мс накладных"]
+report: "AGENTS.md §10"

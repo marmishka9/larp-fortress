@@ -1,0 +1,14 @@
+id: M1-PROF-02
+owner: coder
+milestone: M1
+title: "Профилировщик: scopes и экспорт"
+goal: "Добавить RAII-scopes, вложенные зоны и CSV/JSON-экспорт профиля."
+zone: ["src/core/prof/**", "tests/core/prof/**"]
+contracts: ["include/contracts/core.hpp"]
+depends_on: ["M1-PROF-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M1-PROF-02 && cmake --build build/tasks/M1-PROF-02 --target core_prof -j 2"
+  test: "ctest --test-dir build/tasks/M1-PROF-02 -R prof --output-on-failure"
+acceptance: ["вложенные scopes считаются", "экспорт парсится", "накладные <50 нс"]
+report: "AGENTS.md §10"

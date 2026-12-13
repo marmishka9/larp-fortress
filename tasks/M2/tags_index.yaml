@@ -1,0 +1,14 @@
+id: M2-TAGS-02
+owner: coder
+milestone: M2
+title: "Теги: индекс запросов"
+goal: "Добавить индекс тегов для быстрых запросов по маске/категории без изменения TagTable API."
+zone: ["src/data/tags/**", "tests/data/tags/**"]
+contracts: ["include/contracts/data.hpp"]
+depends_on: ["M2-TAGS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M2-TAGS-02 && cmake --build build/tasks/M2-TAGS-02 --target data_tags -j 2"
+  test: "ctest --test-dir build/tasks/M2-TAGS-02 -R tags --output-on-failure"
+acceptance: ["запрос по маске корректен", "индекс обновляется", "10k запросов <2 мс"]
+report: "AGENTS.md §10"

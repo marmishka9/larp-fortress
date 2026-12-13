@@ -1,0 +1,14 @@
+id: M2-VAL-02
+owner: coder
+milestone: M2
+title: "Валидация: диагностика и быстрый отчёт"
+goal: "Улучшить валидатор: коды ошибок, координаты файла/поля, сводка по категориям, без изменения схем."
+zone: ["src/data/validate/**", "tests/data/validate/**"]
+contracts: ["include/contracts/data.hpp"]
+depends_on: ["M2-VAL-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M2-VAL-02 && cmake --build build/tasks/M2-VAL-02 --target data_validate -j 2"
+  test: "ctest --test-dir build/tasks/M2-VAL-02 -R data_validate --output-on-failure"
+acceptance: ["ошибка содержит файл/поле", "сводка по категориям", "нет ложных orphan", "302 дефа <250 мс Debug"]
+report: "AGENTS.md §10"

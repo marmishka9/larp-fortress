@@ -1,0 +1,14 @@
+id: M1-ECS-02
+owner: coder
+milestone: M1
+title: "ECS: views и групповая итерация"
+goal: "Добавить безопасные view/group-итерации и оценку архетипов без изменения EntityId."
+zone: ["src/core/ecs/**", "tests/core/ecs/**"]
+contracts: ["include/contracts/core.hpp"]
+depends_on: ["M1-ECS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M1-ECS-02 && cmake --build build/tasks/M1-ECS-02 --target core_ecs -j 2"
+  test: "ctest --test-dir build/tasks/M1-ECS-02 -R ecs --output-on-failure"
+acceptance: ["view даёт те же сущности, что фильтр", "удаление во время итерации безопасно", "1000 сущностей <1 мс Debug"]
+report: "AGENTS.md §10"

@@ -1,0 +1,14 @@
+id: M2-LOC-02
+owner: coder
+milestone: M2
+title: "Локализация: fallback и множественные"
+goal: "Добавить fallback ключей и множественные формы RU/EN без изменения LocaleTable API."
+zone: ["src/data/loc/**", "tests/data/loc/**"]
+contracts: ["include/contracts/data.hpp"]
+depends_on: ["M2-LOC-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M2-LOC-02 && cmake --build build/tasks/M2-LOC-02 --target data_loc -j 2"
+  test: "ctest --test-dir build/tasks/M2-LOC-02 -R loc --output-on-failure"
+acceptance: ["fallback ru→en", "plural 1/2/5/21", "отсутствующий ключ — key"]
+report: "AGENTS.md §10"

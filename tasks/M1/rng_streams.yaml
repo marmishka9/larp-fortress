@@ -1,0 +1,14 @@
+id: M1-RNG-02
+owner: coder
+milestone: M1
+title: "RNG: независимые потоки"
+goal: "Добавить раздельные потоки RNG (мир/бой/AI/события) и детерминированный replay."
+zone: ["src/core/rng/**", "tests/core/rng/**"]
+contracts: ["include/contracts/core.hpp"]
+depends_on: ["M1-RNG-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M1-RNG-02 && cmake --build build/tasks/M1-RNG-02 --target core_rng -j 2"
+  test: "ctest --test-dir build/tasks/M1-RNG-02 -R rng --output-on-failure"
+acceptance: ["потоки не влияют друг на друга", "replay совпадает", "равномерность/границы", "1M значений <5 мс"]
+report: "AGENTS.md §10"

@@ -1,0 +1,14 @@
+id: M2-REG-02
+owner: coder
+milestone: M2
+title: "Реестр: версии и атомарная замена"
+goal: "Добавить версионирование Registry и атомарную замену набора дефов без dangling id."
+zone: ["src/data/registry/**", "tests/data/registry/**"]
+contracts: ["include/contracts/data.hpp", "include/contracts/core.hpp"]
+depends_on: ["M2-REG-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M2-REG-02 && cmake --build build/tasks/M2-REG-02 --target data_registry -j 2"
+  test: "ctest --test-dir build/tasks/M2-REG-02 -R registry --output-on-failure"
+acceptance: ["старые view не ломаются", "новая версия атомарна", "поиск по key стабилен"]
+report: "AGENTS.md §10"

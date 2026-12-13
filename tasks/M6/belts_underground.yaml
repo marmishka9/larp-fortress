@@ -1,0 +1,14 @@
+id: M6-BELT-03
+owner: coder
+milestone: M6
+title: "Ленты: подземные и слияние"
+goal: "Добавить подземные ленты и слияние потоков без потерь, с тестами на пробки."
+zone: ["src/industry/belts/**", "tests/industry/belts/**"]
+contracts: ["include/contracts/industry.hpp"]
+depends_on: ["M6-BELT-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M6-BELT-03 && cmake --build build/tasks/M6-BELT-03 --target industry_belts -j 2"
+  test: "ctest --test-dir build/tasks/M6-BELT-03 -R belts --output-on-failure"
+acceptance: ["подземный вход/выход сохраняет предметы", "слияние без дублей", "пробка не теряет", "20k <10 мс"]
+report: "AGENTS.md §10"

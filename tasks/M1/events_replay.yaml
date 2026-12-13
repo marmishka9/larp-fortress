@@ -1,0 +1,14 @@
+id: M1-EVENTS-02
+owner: coder
+milestone: M1
+title: "События: детерминированный replay"
+goal: "Добавить журнал событий и replay с сохранением порядка/арен; без изменения EventBus API."
+zone: ["src/core/events/**", "tests/core/events/**"]
+contracts: ["include/contracts/core.hpp"]
+depends_on: ["M1-EVENTS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M1-EVENTS-02 && cmake --build build/tasks/M1-EVENTS-02 --target core_events -j 2"
+  test: "ctest --test-dir build/tasks/M1-EVENTS-02 -R events --output-on-failure"
+acceptance: ["replay воспроизводит порядок", "арены не растут бесконечно", "10k событий <2 мс Debug"]
+report: "AGENTS.md §10"
