@@ -1,0 +1,19 @@
+id: M11-UI-05
+owner: coder
+milestone: M11
+title: "UI: панель производства F"
+goal: "Панель F показывает энергосеть, добычу, ленту, плавку и запасы; отсутствующие ключи — прочерк; ввод не ломается."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M8-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "F открывает панель производства: sc_power_gen/demand/served/battery_pct, sc_mined_items/litres/working, sc_belt_items, sc_bars_smelted, sc_stock_ore, sc_stock_bars"
+  - "Esc закрывает, остальные клавиши работают как раньше"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"

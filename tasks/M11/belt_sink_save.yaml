@@ -1,0 +1,25 @@
+id: M11-INT-04
+owner: integrator
+milestone: M11
+title: "Витрина: приёмник ленты, плавка руды и sidecar v2"
+goal: "Добавить потребитель ленты: плавильня забирает руду, плавит в слитки и отдаёт их в статус; расширить sidecar v2 здоровьем жителей, историей и торговлей, чтобы save/load не терял новый срез."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/industry.hpp"
+  - "include/contracts/entities.hpp"
+  - "include/contracts/worldgen.hpp"
+  - "include/contracts/economy.hpp"
+depends_on: ["M11-INT-03"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 900"
+acceptance:
+  - "лента имеет приёмник: руда снимается, плавится в слитки, sc_bars_smelted растёт"
+  - "sc_stock_ore/sc_stock_bars/sc_smelters отражают состояние и не уходят в минус"
+  - "sidecar v2 сохраняет и восстанавливает здоровье/раны жителей, историю и караваны"
+  - "старый sidecar v1 загружается без падения (миграция/сброс новых полей)"
+  - "голова без ERROR, 20 Гц не блокируется"
+report: "AGENTS.md §10"

@@ -1,0 +1,22 @@
+id: M8-LEGENDS-01
+owner: coder
+milestone: M8
+title: "Легенды-lite: герои, артефакты и осады из истории"
+goal: "Слой легенд поверх HistoryResult: известные личности, артефакты и осады, выводимые из событий истории; детерминированно, без scripted-контента."
+zone:
+  - "src/worldgen/legends/**"
+  - "tests/worldgen/legends/**"
+contracts:
+  - "include/contracts/worldgen.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M8-HIST-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M8-LEGENDS-01 && cmake --build build/tasks/M8-LEGENDS-01 --target worldgen_legends"
+  test: "ctest --test-dir build/tasks/M8-LEGENDS-01 -R legends --output-on-failure"
+acceptance:
+  - "легенды строятся только из HistoryResult + seed, повторный вызов детерминирован"
+  - "есть герои (имя/фракция/годы), артефакты и осады; ссылки на события/сайты валидны"
+  - "пустая история даёт пустые легенды без падения"
+  - "10k событий обрабатываются в бюджете Debug <= 20 мс"
+report: "AGENTS.md §10"
