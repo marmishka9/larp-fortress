@@ -1,0 +1,22 @@
+id: M9-WEATHER-01
+owner: coder
+milestone: M9
+title: "Погода: сезоны, дождь, ветер и температура"
+goal: "Детерминированная погода поверх игрового времени: clear/cloudy/rain/storm/snow, ветер, осадки, температурный сдвиг; API для огня/газов/потребностей без чужих зон."
+zone:
+  - "src/world/weather/**"
+  - "tests/world/weather/**"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M1-TIME-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M9-WEATHER-01 && cmake --build build/tasks/M9-WEATHER-01 --target world_weather"
+  test: "ctest --test-dir build/tasks/M9-WEATHER-01 -R weather --output-on-failure"
+acceptance:
+  - "погода детерминирована от seed и day/tick; сезон влияет на snow/rain"
+  - "переходы состояний валидны, температура/ветер/осадки в разумных пределах"
+  - "API: state(), temperature_offset_dk(), wind(), precipitation(), tick()"
+  - "10k тиков < 5 мс Debug"
+report: "AGENTS.md §10"

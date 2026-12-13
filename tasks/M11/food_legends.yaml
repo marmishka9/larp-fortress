@@ -1,0 +1,24 @@
+id: M11-INT-07
+owner: integrator
+milestone: M11
+title: "Витрина: кормление, вода и легенды в статусе"
+goal: "Сделать колонию устойчивой: запасы еды/воды, ежедневное производство и кормление через satisfy_need; вывести легенды из истории в get_status."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/worldgen.hpp"
+depends_on: ["M11-INT-06", "M8-LEGENDS-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 900"
+acceptance:
+  - "sc_food/sc_water стартуют с запасом, ежедневно пополняются, тратятся на кормление/питьё"
+  - "голодный/жаждущий житель получает satisfy_need, sc_fed/sc_watered растут"
+  - "при достатке еды/воды deaths от голода/жажды не растут; при нуле — растут"
+  - "legend_heroes/legend_artifacts/legend_sieges/legend_recent в get_status"
+  - "headless без ERROR, CI 61/61"
+report: "AGENTS.md §10"

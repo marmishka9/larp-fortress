@@ -1,0 +1,20 @@
+id: M11-UI-07
+owner: coder
+milestone: M11
+title: "UI: еда/вода в колонии и панель легенд Y"
+goal: "Добавить в панель G запасы еды/воды и кормления, а также панель Y с героями/артефактами/осадами; отсутствующие ключи — прочерк."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M11-UI-06", "M11-INT-07"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "G показывает sc_food/sc_water/sc_fed/sc_watered"
+  - "Y показывает legend_heroes/legend_artifacts/legend_sieges/legend_recent"
+  - "Esc и остальной ввод не сломаны, 9 панелей"
+  - "headless без SCRIPT ERROR"
+report: "AGENTS.md §10"
