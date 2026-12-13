@@ -239,3 +239,16 @@ WIP: один агент — одна задача. Батч — не больш
 | M19-INT-01 | Еда по времени, могилы | done | m19 | `src/main.cpp` |
 | M19-UI-02 | Едят/могилы в UI | done | m19 | `godot/ui/**` |
 | M20-UI-01 | Панель торговли T | in_progress | m20 | `godot/ui/**` |
+
+## M21–M23 и масштаб мира (2026-12-14)
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M21-AUDIO-01 | Процедурный эмбиент/сигналы, F10 | done | m21 | `godot/audio/**`, `godot/ui/main.gd` |
+| M21-SAVE-02 | Sidecar v5: петиция/лог/могилы | done | m21 | `src/main.cpp` |
+| M22-INT-01 | Семьи, браки, роды, горе | done | m22 | `src/main.cpp` |
+| M22-UI-01 | Семьи/дети в G и меню | done | m22 | `godot/ui/**` |
+| M23-INT-01 | Двери/полы/лестницы | done | m23 | `src/main.cpp` |
+| M23-UI-01 | Режимы 5/6/7 | done | m23 | `godot/ui/**` |
+| M24-WORLD-01 | Мир 256×256×192, surface 160 | done | world | `src/main.cpp` |
+| M24-UI-01 | Заставка генерации мира | done | world | `godot/ui/main.gd` |
