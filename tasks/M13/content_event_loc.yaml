@@ -1,0 +1,19 @@
+id: M13-CONTENT-01
+owner: content
+milestone: M13
+title: "Локализация событий колонии и погоды"
+goal: "Добавить ru/en строки для всех colony.<kind>.<reason>, видов событий, решений и погодных состояний; паритет ключей."
+zone:
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-LOC-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "все ключи event_text_key из colony_events покрыты ru/en"
+  - "погодные состояния и решения Accept/Decline локализованы"
+  - "паритет ключей ru/en, JSON валиден"
+report: "AGENTS.md §10"
