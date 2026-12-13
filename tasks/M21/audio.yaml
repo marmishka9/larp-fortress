@@ -1,0 +1,21 @@
+id: M21-AUDIO-01
+owner: coder
+milestone: M21
+title: "Звук: процедурный эмбиент и события"
+goal: "Добавить лёгкий процедурный эмбиент (ветер/дождь/буря) и короткие сигналы рейда/смерти/петиции; F10 mute, без внешних ассетов."
+zone:
+  - "godot/audio/**"
+  - "godot/ui/main.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M13-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "в обычном запуске слышен тихий эмбиент, в headless нет ERROR"
+  - "дождь/буря меняют шум, рейд/смерть/петиция дают короткий сигнал"
+  - "F10 выключает/включает звук, состояние видно в статусе"
+  - "панели/назначения/курсор не ломаются"
+report: "AGENTS.md §10"

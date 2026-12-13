@@ -1,0 +1,21 @@
+id: M21-SAVE-02
+owner: integrator
+milestone: M21
+title: "Save v5: петиция, event_log, могилы"
+goal: "Sidecar v5 сохраняет/восстанавливает pending-петицию, последние 5 событий и могилы (имя/год/причина/site); v1–v4 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M19-INT-01", "M13-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v5 сохраняет pending event (kind/day/faction/people/severity), event_log, могилы"
+  - "после load pending и могилы восстанавливаются; resolve работает"
+  - "v1–v4 читаются, новые поля сбрасываются"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
