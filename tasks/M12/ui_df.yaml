@@ -1,0 +1,21 @@
+id: M12-UI-01
+owner: coder
+milestone: M12
+title: "Интерфейс в стиле классического Dwarf Fortress"
+goal: "Крупная переработка godot/ui: чёрный фон, верхняя строка с датой/отчётом, карта в рамке, правая меню-панель в цветах DF, нижний лог/статус, курсор мыши с подсветкой тайла; убрать «стену текста»."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M8-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "карта в рамке на чёрном фоне, сверху заголовок/дата/отчёт, справа меню с горячими клавишами, снизу лог/статус"
+  - "палитра DF: зелёный/циан/жёлтый/красный, без пёстрого текста"
+  - "курсор мыши подсвечивает тайл, клик копает, координаты видны"
+  - "все панели U/K/E/V/C/F/G/Y/M/N/H/? по-прежнему открываются"
+  - "headless без SCRIPT ERROR, smoke панелей OK"
+report: "AGENTS.md §10"

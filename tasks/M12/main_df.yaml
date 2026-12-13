@@ -1,0 +1,25 @@
+id: M12-MAIN-01
+owner: integrator
+milestone: M12
+title: "Данные для DF-интерфейса: тайлы, курсор, глифы, окно"
+goal: "Добавить get_tile_info/set_cursor, DF-глифы и цвета тайлов/юнитов, ключи статуса для верхней строки/лога, размер окна 1440x900."
+zone:
+  - "src/main.cpp"
+  - "godot/main.tscn"
+  - "godot/project.godot"
+contracts:
+  - "include/contracts/render.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M11-INT-07"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "get_tile_info(x,y,z) отдаёт kind/material/liquid/unit/desc"
+  - "set_cursor/clear_cursor и selected_x/y/z/tile_desc в статусе"
+  - "DF-глифы: дерево ♠, вода ≈, трава \", руда *, житель ☺, рейдер ☻ (ASCII fallback)"
+  - "report_count/idle_count/season в статусе; окно 1440x900"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
