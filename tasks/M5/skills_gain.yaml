@@ -1,0 +1,22 @@
+id: M5-SKILLS-02
+owner: coder
+milestone: M5
+title: "Навыки: рост, обучение и ржавчина"
+goal: "Расширить навыки: опыт за работу, обучение наставником, ржавчина без практики, уровни и легендарные навыки."
+zone:
+  - "src/sim/skills/**"
+  - "tests/sim/skills/**"
+contracts:
+  - "include/contracts/data.hpp"
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-SKILLS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-SKILLS-02 && cmake --build build/tasks/M5-SKILLS-02 --target sim_skills"
+  test: "ctest --test-dir build/tasks/M5-SKILLS-02 -R skills --output-on-failure"
+acceptance:
+  - "опыт растёт от работы и медленнее без неё (ржавчина)"
+  - "наставник ускоряет обучение ученика"
+  - "уровни не прыгают больше чем на 1 за операцию"
+  - "1000 жителей < 1 мс Debug"
+report: "AGENTS.md §10"

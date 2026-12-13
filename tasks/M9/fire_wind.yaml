@@ -1,0 +1,22 @@
+id: M9-FIRE-02
+owner: coder
+milestone: M9
+title: "Огонь: ветер, топливо и дым"
+goal: "Расширить огонь: распространение по ветру и топливу, дым/удушье, затухание без топлива, детерминированные очаги."
+zone:
+  - "src/world/fire/**"
+  - "tests/world/fire/**"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M9-FIRE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M9-FIRE-02 && cmake --build build/tasks/M9-FIRE-02 --target world_fire"
+  test: "ctest --test-dir build/tasks/M9-FIRE-02 -R fire --output-on-failure"
+acceptance:
+  - "ветер задаёт преимущественное направление распространения"
+  - "без топлива огонь затухает, дым уходит"
+  - "огонь не проходит сквозь камень/воду"
+  - "10k тайлов < 5 мс Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,22 @@
+id: M5-MOOD-02
+owner: coder
+milestone: M5
+title: "Психика: срывы и восстановление"
+goal: "Расширить настроение: типы срывов (ярость/паника/ступор/уход), триггеры, длительность и восстановление; без глобального состояния."
+zone:
+  - "src/sim/mood/**"
+  - "tests/sim/mood/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M5-NEEDS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M5-MOOD-02 && cmake --build build/tasks/M5-MOOD-02 --target sim_mood"
+  test: "ctest --test-dir build/tasks/M5-MOOD-02 -R mood --output-on-failure"
+acceptance:
+  - "стресс 80..100 даёт детерминированный тип срыва"
+  - "срыв длится ограниченно и заканчивается восстановлением"
+  - "позитивные мысли/отдых ускоряют восстановление"
+  - "1000 жителей < 1 мс Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,22 @@
+id: M9-GAS-02
+owner: coder
+milestone: M9
+title: "Газ: диффузия и вентиляция"
+goal: "Расширить газ: диффузия по проходимым тайлам, вентиляция, утечки и концентрации; без взрыва (отдельная задача)."
+zone:
+  - "src/world/gas/**"
+  - "tests/world/gas/**"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M9-GAS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M9-GAS-02 && cmake --build build/tasks/M9-GAS-02 --target world_gas"
+  test: "ctest --test-dir build/tasks/M9-GAS-02 -R gas --output-on-failure"
+acceptance:
+  - "газ диффундирует в проходимые тайлы и не в стены"
+  - "вентиляция снижает концентрацию, утечка повышает"
+  - "масса сохраняется в пределах допуска"
+  - "10k активных тайлов < 5 мс Debug"
+report: "AGENTS.md §10"
