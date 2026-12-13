@@ -1,0 +1,23 @@
+id: M11-INT-03
+owner: integrator
+milestone: M11
+title: "Витрина: энергосеть, добыча и конвейеры реально работают"
+goal: "Инициализировать PowerSystem, MiningSystem и BeltSystem в src/main.cpp, связать их в видимую линию: генератор+батарея питают буровую и ленту, предметы едут по ленте, статус отражает мощность/добычу/ленту."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/industry.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M6-BELT-01", "M6-POWER-01", "M6-MINING-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 600"
+acceptance:
+  - "power_system_, mining_system_, belts_ инициализируются в rebuild_world и сбрасываются в load"
+  - "генератор/батарея дают ненулевые sc_power_gen/sc_battery_pct"
+  - "буровая на рудном тайле даёт sc_mined_items > 0"
+  - "лента двигает предметы, sc_belt_items > 0"
+  - "на 20 Гц не появляется блокирующих вызовов, headless без ERROR"
+report: "AGENTS.md §10"

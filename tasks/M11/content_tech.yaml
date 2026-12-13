@@ -1,0 +1,23 @@
+id: M11-CONTENT-01
+owner: content
+milestone: M11
+title: "Контент 2040-х: автоматизация, электроника, энергия"
+goal: "Добавить сбалансированный тех-контент: предметы, рецепты, машины/компоненты для солнечной/батарейной энергетики, сенсоров и переработки; ru/en локализация; данные валидируются."
+zone:
+  - "data/items/**"
+  - "data/recipes/**"
+  - "data/machines/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "добавлено не менее 10 предметов, 6 рецептов и 2 машины/энерго-компонента"
+  - "все новые def имеют уникальные id/key, материалы и корректные ссылки"
+  - "ru/en строки добавлены для новых ключей"
+  - "validate-data проходит без unresolved/duplicate"
+report: "AGENTS.md §10"
