@@ -113,6 +113,7 @@ var _frame_panel: PanelContainer = null
 var _frame_label: RichTextLabel = null
 var _right_panel: Panel = null
 var _right_menu: RichTextLabel = null
+var _menu_hover_rect: ColorRect = null
 var _bottom_panel: Panel = null
 var _bottom_log: RichTextLabel = null
 var _status_panel: Panel = null
@@ -129,6 +130,12 @@ var _report_count: int = 0
 var _last_top: String = ""
 var _last_menu: String = ""
 var _last_log: String = ""
+
+## Кликабельные строки правого меню: индекс строки → массив action (1 или 2).
+var _menu_click_rows: Dictionary = {}
+var _menu_line_height: float = 0.0
+var _menu_advance: float = 0.0
+var _menu_pressed_action: String = ""
 
 var _hover_col: int = -1
 var _hover_row: int = -1
@@ -286,8 +293,17 @@ func _build_right_menu() -> void:
 	_right_panel.name = "RightPanel"
 	_right_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_right_panel.clip_contents = true
-	_right_panel.add_theme_stylebox_override("panel", _panel_style(1, 1, 1, Color(0.667, 0.667, 0.667), 0.0))
+	_right_panel.add_theme_stylebox_override("panel", _panel_style(1, 1, 1, Color(0.4, 0.667, 0.4), 0.0))
 	add_child(_right_panel)
+
+	# Подсветка строки под курсором: лежит под текстом меню (RichTextLabel
+	# прозрачный), поэтому DF-цвета остаются читаемыми.
+	_menu_hover_rect = ColorRect.new()
+	_menu_hover_rect.name = "MenuHover"
+	_menu_hover_rect.color = Color(0.25, 0.5, 0.25, 0.22)
+	_menu_hover_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_menu_hover_rect.visible = false
+	_right_panel.add_child(_menu_hover_rect)
 
 	_right_menu = RichTextLabel.new()
 	_right_menu.name = "RightMenu"
@@ -301,6 +317,11 @@ func _build_right_menu() -> void:
 	_right_menu.add_theme_font_size_override("normal_font_size", MENU_FONT_SIZE)
 	_right_menu.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	_right_panel.add_child(_right_menu)
+
+	_menu_advance = _mono_font.get_string_size(
+		"M".repeat(128), HORIZONTAL_ALIGNMENT_LEFT, -1, MENU_FONT_SIZE
+	).x / 128.0
+	_menu_line_height = _mono_font.get_height(MENU_FONT_SIZE)
 
 
 ## Нижний лог: отдельная непрозрачная полоса, 3 цветные строки.
@@ -498,6 +519,9 @@ func _on_mouse_exited() -> void:
 		_pan_accum = Vector2.ZERO
 	if _selecting:
 		_cancel_selection()
+	if _menu_hover_rect != null:
+		_menu_hover_rect.visible = false
+	_menu_pressed_action = ""
 
 
 ## Явная раскладка: AsciiView занимает весь экран, все полосы получают
@@ -551,6 +575,7 @@ func _apply_layout() -> void:
 		max(1.0, RIGHT_MENU_WIDTH - RIGHT_PANEL_PAD * 2.0),
 		max(1.0, right_panel_height - RIGHT_PANEL_PAD * 2.0)
 	)
+	_update_menu_hover()
 
 	# Нижний лог — отдельная полоса под картой.
 	_bottom_panel.position = Vector2(MARGIN, log_y)
@@ -666,6 +691,7 @@ func _input(event: InputEvent) -> void:
 ## Мышь приходит сюда, потому что все дочерние Control имеют MOUSE_FILTER_IGNORE.
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
+		_update_menu_hover()
 		if _panning:
 			_update_pan(get_local_mouse_position())
 		elif _selecting:
@@ -692,9 +718,21 @@ func _gui_input(event: InputEvent) -> void:
 			MOUSE_BUTTON_LEFT:
 				if _panning:
 					return
+				_update_menu_hover()
 				if mouse.pressed:
+					var pressed_action := _menu_action_at_mouse()
+					if pressed_action != "" and not _selecting:
+						_menu_pressed_action = pressed_action
+						return
+					_menu_pressed_action = ""
 					_begin_left_click()
 				else:
+					if _menu_pressed_action != "":
+						var released_action := _menu_action_at_mouse()
+						if released_action == _menu_pressed_action:
+							_activate_menu(released_action)
+						_menu_pressed_action = ""
+						return
 					_finish_left_click()
 				return
 
@@ -1112,25 +1150,41 @@ func _refresh_right_menu() -> void:
 		energy_color = DF_LRED
 
 	var lines := PackedStringArray()
+	var click_rows: Dictionary = {}
 	lines.append("[color=#%s]МЕНЮ[/color]" % DF_LCYAN)
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW)
+	click_rows[lines.size()] = ["panel:residents", "panel:jobs"]
 	lines.append(_menu_line("U", "жители", "K", "работы"))
+	click_rows[lines.size()] = ["panel:power", "panel:health"]
 	lines.append(_menu_line("E", "энергия", "V", "здоровье"))
+	click_rows[lines.size()] = ["panel:chronicle", "panel:production"]
 	lines.append(_menu_line("C", "хроника", "F", "производство"))
+	click_rows[lines.size()] = ["panel:colony", "panel:legends"]
 	lines.append(_menu_line("G", "колония", "Y", "легенды"))
+	click_rows[lines.size()] = ["panel:minimap", "panel:journal"]
 	lines.append(_menu_line("M", "карта", "N", "журнал"))
+	click_rows[lines.size()] = ["panel:help"]
 	lines.append(_menu_line("?", "помощь", "", ""))
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
-	lines.append(_menu_line("Space", "пауза", "+/-", "скорость"))
+	click_rows[lines.size()] = ["pause", "speed_up"]
+	lines.append(_menu_line("Space", "пауза", "+", "скорость"))
+	click_rows[lines.size()] = ["speed_down"]
+	lines.append(_menu_line("-", "скорость", "", ""))
+	click_rows[lines.size()] = ["save", "load"]
 	lines.append(_menu_line("S", "сейв", "L", "загрузка"))
+	click_rows[lines.size()] = ["z_down", "z_up"]
 	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
+	click_rows[lines.size()] = ["raid"]
 	lines.append(_menu_line("R", "рейд", "", ""))
 	lines.append("[color=#%s]НАЗНАЧЕНИЯ[/color]" % DF_YELLOW)
+	click_rows[lines.size()] = ["design:dig", "design:chop"]
 	lines.append(_menu_line("1", "копать", "2", "рубить"))
+	click_rows[lines.size()] = ["design:build", "design:remove"]
 	lines.append(_menu_line("3", "стена", "4", "снести"))
 	lines.append("[color=#%s]стена: 2 камня[/color]" % DF_GRAY)
+	click_rows[lines.size()] = ["design:off"]
 	lines.append(_menu_line("0/Esc", "отмена", "", ""))
 	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color]" % [
 		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode),
@@ -1167,6 +1221,7 @@ func _refresh_right_menu() -> void:
 			details.append("важность %d" % importance)
 		if not details.is_empty():
 			lines.append("[color=#%s]%s[/color]" % [DF_GRAY, " · ".join(details)])
+		click_rows[lines.size()] = ["event_accept", "event_decline"]
 		lines.append(_menu_line("F1", "принять", "F2", "отказать"))
 	else:
 		lines.append("[color=#%s]нет событий[/color]" % DF_DGRAY)
@@ -1177,10 +1232,12 @@ func _refresh_right_menu() -> void:
 	lines.append("[color=#%s]популяция[/color] [color=#%s]%d[/color]" % [
 		DF_LCYAN, DF_WHITE, population,
 	])
+	_menu_click_rows = click_rows
 	var text := "\n".join(lines)
 	if text != _last_menu:
 		_last_menu = text
 		_right_menu.text = text
+	_update_menu_hover()
 
 
 ## Одна колонка меню: hotkey light green, подпись white, добивка пробелами
@@ -1199,6 +1256,92 @@ func _menu_line(key_left: String, label_left: String, key_right: String, label_r
 	if key_right == "":
 		return left
 	return left + _menu_cell(key_right, label_right, MENU_COL_WIDTH)
+
+
+## --- клики по правому меню -------------------------------------------------
+
+func _menu_line_at_mouse() -> int:
+	if _right_menu == null or _menu_line_height <= 0.0:
+		return -1
+	var local: Vector2 = _right_menu.get_local_mouse_position()
+	if local.x < 0.0 or local.y < 0.0 or local.x >= _right_menu.size.x or local.y >= _right_menu.size.y:
+		return -1
+	return int(floor(local.y / _menu_line_height))
+
+
+func _menu_action_at_mouse() -> String:
+	var line := _menu_line_at_mouse()
+	if line < 0 or not _menu_click_rows.has(line):
+		return ""
+	var actions_value: Variant = _menu_click_rows[line]
+	if not (actions_value is Array):
+		return ""
+	var actions: Array = actions_value
+	if actions.is_empty():
+		return ""
+	if actions.size() == 1:
+		return str(actions[0])
+	var local: Vector2 = _right_menu.get_local_mouse_position()
+	var boundary := float(MENU_COL_WIDTH) * _menu_advance
+	var column := 0 if local.x < boundary else 1
+	return str(actions[mini(column, actions.size() - 1)])
+
+
+func _update_menu_hover() -> void:
+	if _menu_hover_rect == null or _right_menu == null:
+		return
+	if _selecting or _panning:
+		_menu_hover_rect.visible = false
+		return
+	var line := _menu_line_at_mouse()
+	if line < 0 or not _menu_click_rows.has(line):
+		_menu_hover_rect.visible = false
+		return
+	_menu_hover_rect.position = _right_menu.position + Vector2(
+		0.0, float(line) * _menu_line_height
+	)
+	_menu_hover_rect.size = Vector2(_right_menu.size.x, _menu_line_height)
+	_menu_hover_rect.visible = true
+
+
+func _activate_menu(action: String) -> void:
+	if action.begins_with("panel:"):
+		if panels != null:
+			panels.toggle(action.substr(6))
+		return
+	if action.begins_with("design:"):
+		var kind := action.substr(7)
+		_set_designation("" if kind == "off" else kind)
+		return
+	match action:
+		"pause":
+			if _host != null:
+				_host.toggle_pause()
+		"speed_up":
+			if _host != null:
+				_host.change_speed(1)
+		"speed_down":
+			if _host != null:
+				_host.change_speed(-1)
+		"save":
+			if _host != null:
+				_host.save_demo()
+		"load":
+			if _host != null:
+				_host.load_demo()
+		"z_down":
+			_shift_slice(-1)
+		"z_up":
+			_shift_slice(1)
+		"raid":
+			if _sim != null:
+				_sim.toggle_raid()
+			if _host != null:
+				_host.request_frame()
+		"event_accept":
+			_resolve_colony_event(true)
+		"event_decline":
+			_resolve_colony_event(false)
 
 
 func _kv_line(label: String, value: String, value_color: String) -> String:
