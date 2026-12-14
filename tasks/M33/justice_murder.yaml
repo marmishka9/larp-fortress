@@ -1,0 +1,21 @@
+id: M33-JUSTICE-03
+owner: coder
+milestone: M33
+title: "Правосудие: убийство и тяжкие телесные"
+goal: "Добавить CrimeType::Murder (и тяжкое нападение) с приговором Exile и учётом смерти жертвы; тесты, старые значения не меняются."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M29-JUSTICE-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M33-JUSTICE-03 && cmake --build build/tasks/M33-JUSTICE-03 --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M33-JUSTICE-03 -R justice --output-on-failure"
+acceptance:
+  - "CrimeType::Murder добавлен перед Count, старые значения/имена не сдвинуты"
+  - "report_murder(attacker,victim,witnesses,tick) создаёт валидное дело"
+  - "recommended_verdict для Murder — Exile при уликах, Acquit при Insufficient"
+  - "evaluate_case Murder даёт health_damage/prison/opinion эффекты; 1000 дел <2 мс"
+report: "AGENTS.md §10"

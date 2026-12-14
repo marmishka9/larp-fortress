@@ -1,0 +1,22 @@
+id: M33-SAVE-06
+owner: integrator
+milestone: M33
+title: "Save v10: домашние животные и культура"
+goal: "Sidecar v10 сохраняет AnimalSystem (6 зверей) и CultureSystem (3 места), после load они восстанавливаются; v1–v9 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-INT-03", "M32-SAVE-05"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v10 пишет животных: id, kind, role, health01, hunger01, tameness01, tame, guarding, pos"
+  - "v10 пишет места культуры: kind, quality01, upkeep, active, pos"
+  - "load v10 восстанавливает ровно те же значения; tamed/culture счётчики совпадают"
+  - "v1–v9 читаются: животные/культура создаются заново, формат не ломается"
+  - "CTest 81/81, headless 0 ERROR, save байт-детерминирован"
+report: "AGENTS.md §10"

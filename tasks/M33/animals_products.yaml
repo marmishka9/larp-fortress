@@ -1,0 +1,21 @@
+id: M33-ANIMALS-04
+owner: coder
+milestone: M33
+title: "Животные: продукция и разведение"
+goal: "AnimalSystem: козы дают молоко, курицы яйца, собаки не дают; разведение с лимитом и кулдауном; тесты."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-ANIMALS-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M33-ANIMALS-04 && cmake --build build/tasks/M33-ANIMALS-04 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M33-ANIMALS-04 -R animals --output-on-failure"
+acceptance:
+  - "tick_day возвращает продукцию (молоко/яйца) по виду и сытости, без аллокаций"
+  - "голодное животное продукции не даёт"
+  - "разведение: пара домашних одного вида с кулдауном даёт потомка, лимит стада соблюдается"
+  - "1000 животных tick_day <2 мс Debug, детерминизм"
+report: "AGENTS.md §10"
