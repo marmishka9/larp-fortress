@@ -1,0 +1,21 @@
+id: M33-FAM-05
+owner: coder
+milestone: M33
+title: "Семьи: adult выводится из возраста при restore"
+goal: "restore_child не доверяет adult-флагу: взрослость вычисляется из age_days и adult_age_days; тест обновлён."
+zone:
+  - "src/sim/family/**"
+  - "tests/sim/family/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-FAM-04"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M33-FAM-05 && cmake --build build/tasks/M33-FAM-05 --target sim_family sim_family_tests -j 2"
+  test: "ctest --test-dir build/tasks/M33-FAM-05 -R family --output-on-failure"
+acceptance:
+  - "restore_child с adult=true и age_days<adult_age_days даёт adult=false"
+  - "restore_child с age_days>=adult_age_days даёт adult=true независимо от флага"
+  - "growth пересчитывается из возраста, is_child/form_pairs согласованы"
+  - "перф и старые тесты зелёные"
+report: "AGENTS.md §10"
