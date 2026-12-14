@@ -329,6 +329,15 @@ public:
   CaseId report_murder(EntityId attacker, EntityId victim, std::vector<EntityId> witnesses,
                        std::vector<DefId> evidence, Tick tick);
 
+  // Регистрирует кражу как дело типа Theft (M41-JUSTICE-06). Кража — имущественное
+  // преступление без телесного урона: damage всегда 0, а улики (украденное
+  // имущество) передаются вызывающей стороной. Свидетелей у этого удобного
+  // репортера нет — их можно доложить через record_crime(). Участники и улики
+  // проверяются record_crime(); невалидная запись (нет участников, совпадение
+  // обвиняемого и жертвы, дубликаты/переполнение улик) возвращает kNoCase и не
+  // сохраняется.
+  CaseId report_theft(EntityId thief, EntityId victim, std::vector<DefId> evidence, Tick tick);
+
   // Автоматический суд по сохранённому делу: следствие + рекомендованный
   // приговор. Осуждённому выносит Fine/Prison/Beating/Exile, при недостатке
   // улик или невиновности — Acquit. Результат сохраняется (result()) и

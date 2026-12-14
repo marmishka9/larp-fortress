@@ -463,6 +463,19 @@ CaseId JusticeSystem::report_murder(EntityId attacker, EntityId victim,
   return record_crime(std::move(crime));
 }
 
+CaseId JusticeSystem::report_theft(EntityId thief, EntityId victim, std::vector<DefId> evidence,
+                                   Tick tick) {
+  CrimeRecord crime;
+  crime.type = CrimeType::Theft;
+  crime.accused = thief;
+  crime.victim = victim;
+  crime.evidence = std::move(evidence);
+  // Кража не наносит телесного урона: damage фиксирован нулём.
+  crime.damage = 0.0f;
+  crime.tick = tick;
+  return record_crime(std::move(crime));
+}
+
 CaseResult JusticeSystem::auto_trial(CaseId case_id) {
   Case* stored = find_case(case_id);
   if (stored == nullptr) {

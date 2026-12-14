@@ -10,6 +10,7 @@ add_executable(sim_justice_tests
                test_justice.cpp
                test_report.cpp
                test_murder.cpp
+               test_theft.cpp
                test_perf.cpp
                test_restore.cpp)
 
