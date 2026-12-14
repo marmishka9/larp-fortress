@@ -1,0 +1,22 @@
+id: M29-JUSTICE-02
+owner: coder
+milestone: M29
+title: "Правосудие: регистрация нападений и приговор"
+goal: "Добавить report_assault(attacker,victim,witnesses,evidence,tick) и автоматический трибунал с приговором; тесты."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-JUSTICE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M29-JUSTICE-02 && cmake --build build/tasks/M29-JUSTICE-02 --target sim_justice -j 2"
+  test: "ctest --test-dir build/tasks/M29-JUSTICE-02 -R justice --output-on-failure"
+acceptance:
+  - "нападение создаёт дело с уликами/свидетелями"
+  - "трибунал даёт приговор и последствия"
+  - "невиновный/недостаток улик — оправдание"
+  - "1000 дел <2 мс Debug"
+report: "AGENTS.md §10"

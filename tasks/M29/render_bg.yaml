@@ -1,0 +1,21 @@
+id: M29-RENDER-03
+owner: coder
+milestone: M29
+title: "Рендер: фоны тайлов и CP437-диапазоны"
+goal: "Добавить фоновые цвета для воды/пола/стен и CP437-глифы (♣ ♠ ≈ ☺ ☻) в glyph_ranges с тестами."
+zone:
+  - "src/render/glyph/**"
+  - "tests/render/glyph/**"
+contracts:
+  - "include/contracts/render.hpp"
+depends_on: ["M3-RENDER-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M29-RENDER-03 && cmake --build build/tasks/M29-RENDER-03 --target render_glyph -j 2"
+  test: "ctest --test-dir build/tasks/M29-RENDER-03 -R render --output-on-failure"
+acceptance:
+  - "вода получает синий фон, глубокая — ярче; пол/стены чёрный"
+  - "CP437-глифы проходят glyph_ranges_valid и не ломают uint16"
+  - "20k глифов <4 мс Debug"
+  - "старые тесты зелёные"
+report: "AGENTS.md §10"

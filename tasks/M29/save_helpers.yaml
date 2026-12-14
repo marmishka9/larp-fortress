@@ -1,0 +1,21 @@
+id: M29-SAVE-04
+owner: coder
+milestone: M29
+title: "Save: универсальные Archive-хелперы"
+goal: "Добавить helpers для vector/POD/string/optional в src/save/**, чтобы модули сериализовались единообразно; тесты round-trip."
+zone:
+  - "src/save/**"
+  - "tests/save/**"
+contracts:
+  - "include/contracts/save.hpp"
+  - "include/contracts/core.hpp"
+depends_on: ["M3-SAVE-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M29-SAVE-04 && cmake --build build/tasks/M29-SAVE-04 --target save -j 2"
+  test: "ctest --test-dir build/tasks/M29-SAVE-04 -R save --output-on-failure"
+acceptance:
+  - "vector<T>/string/optional round-trip"
+  - "лимиты длины/количества, ошибки без падения"
+  - "10 МБ <20 мс Debug"
+report: "AGENTS.md §10"
