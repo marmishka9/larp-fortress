@@ -854,18 +854,17 @@ constexpr std::uint32_t body_function(BodyFunction function) noexcept {
 // Компактный humanoid-план витрины: 10 частей с теми же пропорциями тканей,
 // что data/bodies/humanoid.json (2/5/30/2/2/20 мм для торса). План строится
 // один раз и живёт в статической переменной: build_body() его только читает.
+constexpr float kShowcaseTissueRatios[6] = {0.0044f, 0.011f, 0.067f, 0.0044f, 0.0044f, 0.044f};
+
 const BodyPlanDef& showcase_body_plan() {
   static const BodyPlanDef plan = [] {
-    constexpr float kTissueRatios[6] = {0.0044f, 0.011f, 0.067f, 0.0044f, 0.0044f, 0.044f};
-
     BodyPlanDef result;
     result.id = 1;
     result.key = "body:showcase_humanoid";
     result.name_key = "body.showcase";
 
-    const auto add = [&result, &kTissueRatios](BodyPartId id, BodyPartId parent,
-                                               float relative_size, std::uint32_t functions,
-                                               bool vital) {
+    const auto add = [&result](BodyPartId id, BodyPartId parent, float relative_size,
+                               std::uint32_t functions, bool vital) {
       BodyPartDef def;
       def.id = id;
       def.parent = parent;
@@ -874,7 +873,7 @@ const BodyPlanDef& showcase_body_plan() {
       def.vital = vital;
       def.has_fast_tissues = true;
       for (std::size_t i = 0; i < 6; ++i) {
-        def.fast_tissue_thickness_m[i] = relative_size * kTissueRatios[i];
+        def.fast_tissue_thickness_m[i] = relative_size * kShowcaseTissueRatios[i];
       }
       result.parts.push_back(std::move(def));
     };
