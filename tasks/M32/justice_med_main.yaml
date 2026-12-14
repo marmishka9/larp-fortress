@@ -1,0 +1,24 @@
+id: M32-INT-02
+owner: integrator
+milestone: M32
+title: "Витрина: правосудие и очередь лечения"
+goal: "main: нападения волков/рейдеров создают дела, ежедневный трибунал даёт приговоры (тюрьма/порка/изгнание), раненые лечатся через TreatmentQueue с навыком врача; sc_* счётчики."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M32-SAVE-05", "M29-JUSTICE-02", "M30-MED-02"]
+parallel_safe: false
+reason: "та же зона src/main.cpp, что и M32-SAVE-05; выполняется после него"
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "когда волк/рейдер наносит рану жителю, JusticeSystem получает report_assault с damage и свидетелями"
+  - "раз в сутки tribunal судит новые дела; приговор применяет prison_days/health_damage/opinion_delta"
+  - "заключённый не работает N дней (или эффективно простаивает), изгнанный удаляется из residents_"
+  - "раненые попадают в TreatmentQueue по триажу, лечение зависит от Medicine жителя-врача"
+  - "sc_justice_cases/sc_verdicts/sc_prisoners/sc_queued в get_status; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"

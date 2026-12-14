@@ -1,0 +1,23 @@
+id: M32-INT-03
+owner: integrator
+milestone: M32
+title: "Витрина: животные и культура"
+goal: "main: приручаемые животные (козы/куры/собаки), кормление со склада, охрана от волков; храмы/таверны/искусство дают дневной бонус настроения и редкие праздники."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-INT-02", "M32-ANIMALS-03", "M31-CULTURE-01"]
+parallel_safe: false
+reason: "та же зона src/main.cpp; идёт после M32-INT-02"
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "на карте есть дикие и домашние животные; кормление едой повышает tameness и снижает голод"
+  - "прирученная собака-охранник выдаёт alert на волка/рейдера, жители реагируют в журнале"
+  - "храм/таверна/арт на карте дают ежедневный mood_bonus, праздник пишется в event_log"
+  - "sc_animals/sc_tamed/sc_culture_bonus/sc_festivals в get_status"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
