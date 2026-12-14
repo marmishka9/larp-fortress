@@ -1,0 +1,22 @@
+id: M32-FIX-01
+owner: integrator
+milestone: M32
+title: "Правки по ревью: изгнание, валидация v9, очередь лечения"
+goal: "Изгнанный удаляется из колонии; v9 отклоняет дубликаты и мусорные дни; очередь не сбрасывается при миграции; бытовые конфликты не трогают заключённых/изгнанных."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-INT-02", "M32-SAVE-05"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "Exile удаляет жителя из residents_/vitals/effects/workers/meal/prison/exiled, очередь лечения и WorkSystem очищаются"
+  - "v9 reject: дубликат брака/ребёнка/ребра, родитель=ребёнок, days_married/pregnancy_days/age_days сверх пределов"
+  - "спавн мигранта не сбрасывает очередь лечения (resident_vitals_ зарезервирован)"
+  - "бытовые конфликты не выбирают изгнанных/заключённых ни актором, ни жертвой"
+  - "битый sidecar не оставляет часы/seed от частичного чтения; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
