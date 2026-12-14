@@ -1,0 +1,21 @@
+id: M40-LABOR-01
+owner: integrator
+milestone: M40
+title: "Труд: фермы и скот требуют рабочих"
+goal: "main: урожай и продукция животных зависят от доступных рабочих; sc_farmers/sc_herders/sc_labor_factor; труд — дефицитный ресурс."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M39-RAID-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "farmers_needed = ceil(farms/6), herders_needed = ceil(animals/8), pool = living*3/4"
+  - "factor = clamp((pool - farmers)/herders, 0..1); при нехватке продукция скота падает, рост культур замедляется"
+  - "sc_farmers/sc_herders/sc_labor_factor в статусе; при 20 жителях и 90 грядках фактор ~0.9–1"
+  - "CTest 81/81, headless 0 ERROR, save v13 не ломается"
+report: "AGENTS.md §10"
