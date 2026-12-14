@@ -4,7 +4,8 @@ extends Control
 ## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
 ## правосудие (L), животные (P), культура (I), разговор (Q), справка (?/H),
 ## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 /
-## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01 / M36-UI-02.
+## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01 / M36-UI-02 /
+## M38-UI-03.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
@@ -624,7 +625,9 @@ func _text_journal(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-## Панель T: торговля и связанные запасы.
+## Панель T: торговля и связанные запасы. M38-UI-03 добавляет поставки
+## караванов (sc_caravans/sc_trade_food/sc_trade_stone); отсутствующие ключи
+## показываются прочерком через _num_text.
 func _text_trade(status: Dictionary) -> String:
 	var lines := PackedStringArray()
 	lines.append("ТОРГОВЛЯ [T] · Esc закрыть")
@@ -632,6 +635,11 @@ func _text_trade(status: Dictionary) -> String:
 	lines.append("караваны   %s" % _num_text(status, "trade_caravans", 0))
 	lines.append("контракты  %s" % _num_text(status, "trade_contracts", 0))
 	lines.append("дни        %s" % _num_text(status, "trade_days", 0))
+	lines.append("")
+	lines.append("поставки караванов")
+	lines.append("  караваны   %s" % _num_text(status, "sc_caravans", 0))
+	lines.append("  еда        %s" % _num_text(status, "sc_trade_food", 0))
+	lines.append("  камень     %s" % _num_text(status, "sc_trade_stone", 0))
 	lines.append("")
 	lines.append("запасы")
 	lines.append("  слитки     %s" % _num_text(status, "sc_stock_bars", 0))
