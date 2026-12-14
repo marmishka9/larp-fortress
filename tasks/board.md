@@ -368,4 +368,5 @@ WIP: один агент — одна задача. Батч — не больш
 | M37-INT-01 | Ежедневная социальная жизнь | done | m37 | `src/main.cpp` |
 | M37-FIX-01 | Живое население, вода насосов, стены | done | m37 | `src/main.cpp` |
 | M37-FIX-02 | Ссоры/изгнание/внешние жертвы | done | m37 | `src/main.cpp` |
-| M37-SAVE-09 | Save v13: кулдаун и стадо 512 | in_progress | m37 | `src/main.cpp` |
+| M37-SAVE-09 | Save v13: кулдаун и стадо 512 | done | m37 | `src/main.cpp` |
+| M37-FIX-03 | Все рёбра отношений в save | done | m37 | `src/main.cpp` |
