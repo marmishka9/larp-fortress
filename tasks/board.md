@@ -36,7 +36,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M1-ECS-01 | ECS-обёртки и пулы | done | m1-wave-1 | `src/core/ecs/**` |
 | M1-TASKS-01 | Пул потоков и граф | done | m1-wave-1 | `src/core/tasks/**` |
 | M1-TIME-01 | Тик и календарь | done | m1-wave-1 | `src/core/time/**` |
-| M1-EVENTS-01 | Шина событий | in_progress | m1-wave-2 | `src/core/events/**` |
+| M1-EVENTS-01 | Шина событий | done | m1-wave-2 | `src/core/events/**` |
 | M1-RNG-01 | RNG и фазы | done | m1-wave-2 | `src/core/rng/**` |
 | M1-PROF-01 | Профилирование | done | m1-wave-2 | `src/core/prof/**` |
 | M1-TESTS-01 | Интеграция ядра | draft | m1-wave-3 | `tests/integration/core/**` |
@@ -55,7 +55,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M2-REG-01 | RegistryStore и Registry | done | m2-wave-1 | `src/data/registry/**` |
 | M2-TAGS-01 | TagTable | done | m2-wave-1 | `src/data/tags/**` |
 | M2-LOC-01 | Локализация | done | m2-wave-1 | `src/data/loc/**` |
-| M2-CONTENT-01 | Контент-пак v0 | in_progress | m2-wave-1 | `data/**` |
+| M2-CONTENT-01 | Контент-пак v0 | done | m2-wave-1 | `data/**` |
 | M2-LOAD-01 | Загрузчик JSON | done | m2-wave-2 | `src/data/loader/**` |
 | M2-VAL-01 | Целостность/reachability | done | m2-wave-3 | `src/data/validate/**` |
 
@@ -238,7 +238,7 @@ WIP: один агент — одна задача. Батч — не больш
 | M18-UI-02 | Клик по жителю центрирует камеру | done | m18 | `godot/ui/**` |
 | M19-INT-01 | Еда по времени, могилы | done | m19 | `src/main.cpp` |
 | M19-UI-02 | Едят/могилы в UI | done | m19 | `godot/ui/**` |
-| M20-UI-01 | Панель торговли T | in_progress | m20 | `godot/ui/**` |
+| M20-UI-01 | Панель торговли T | done | m20 | `godot/ui/**` |
 
 ## M21–M23 и масштаб мира (2026-12-14)
 
