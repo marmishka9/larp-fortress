@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:sickle",
+  "name_key": "item.sickle",
+  "desc_key": "item.sickle.desc",
+  "category": "tool",
+  "mass_kg": 0.5,
+  "volume_l": 0.5,
+  "stack_max": 3,
+  "max_durability": 700,
+  "tags": ["tag:tool", "tag:blade"],
+  "tool": {
+    "skill": "skill:farming",
+    "efficiency": 1.3
+  }
+}

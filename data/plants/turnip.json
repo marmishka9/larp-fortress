@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "plant:turnip",
+  "name_key": "plant.turnip",
+  "desc_key": "plant.turnip.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 86400 },
+    { "stage": 2, "grow_ticks": 604800, "item": "item:turnip" }
+  ],
+  "seasons": ["spring", "summer", "autumn"],
+  "seeds": [
+    { "item": "item:turnip_seeds", "amount": 2, "skill": "skill:farming" }
+  ],
+  "byproducts": [
+    { "kind": "item", "def": "item:turnip", "count": 3 },
+    { "kind": "item", "def": "item:turnip_seeds", "count": 1 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:crop", "tag:food", "tag:farm", "tag:root"]
+}

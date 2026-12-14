@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:turnip_stew",
+  "name_key": "item.turnip_stew",
+  "desc_key": "item.turnip_stew.desc",
+  "category": "food",
+  "mass_kg": 0.6,
+  "volume_l": 0.6,
+  "stack_max": 10,
+  "tags": ["tag:food", "tag:cooked", "tag:vegetable"],
+  "food": {
+    "calories_kcal": 220,
+    "water_ml": 300,
+    "spoilage_s": 259200
+  }
+}

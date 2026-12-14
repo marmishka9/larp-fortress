@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "id": "recipe:cook_turnip_stew",
+  "name_key": "recipe.cook_turnip_stew",
+  "desc_key": "recipe.cook_turnip_stew.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:turnip", "count": 2 },
+    { "kind": "item", "def": "item:grain", "count": 1 },
+    { "kind": "fluid", "def": "fluid:water", "count": 2 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:turnip_stew", "count": 1 }
+  ],
+  "heat_required_k": 373,
+  "work_seconds": 900,
+  "power_w": 200,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

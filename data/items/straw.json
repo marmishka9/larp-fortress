@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:straw",
+  "name_key": "item.straw",
+  "desc_key": "item.straw.desc",
+  "category": "material",
+  "mass_kg": 0.08,
+  "volume_l": 0.4,
+  "stack_max": 80,
+  "tags": ["tag:plant", "tag:fiber", "tag:stock"]
+}

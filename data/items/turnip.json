@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:turnip",
+  "name_key": "item.turnip",
+  "desc_key": "item.turnip.desc",
+  "category": "food",
+  "mass_kg": 0.2,
+  "volume_l": 0.3,
+  "stack_max": 30,
+  "tags": ["tag:food", "tag:raw", "tag:plant", "tag:crop", "tag:root"],
+  "food": {
+    "calories_kcal": 90,
+    "water_ml": 60,
+    "spoilage_s": 1209600
+  }
+}
