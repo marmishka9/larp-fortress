@@ -1,0 +1,19 @@
+id: M27-UI-01
+owner: coder
+milestone: M27
+title: "UI: режим фермы 8 и счётчик грядок"
+goal: "Клавиша 8 = ферма, designate_rect kind 7; показ sc_farms в меню/панели G/справке."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M23-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "8 включает режим фермы, 0/Esc выключает"
+  - "drag/click вызывает designate_rect с kind 7"
+  - "sc_farms виден в меню/G, headless без ERROR"
+report: "AGENTS.md §10"

@@ -1,0 +1,21 @@
+id: M27-INT-01
+owner: integrator
+milestone: M27
+title: "Фермы: назначение грядок и урожай"
+goal: "Добавить designate_rect kind 7 = ферма: грядки на поверхности дают еду каждый день, sc_farms, глиф/описание; игрок может накормить растущую колонию."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M23-INT-01", "M16-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "kind 7 добавляет грядки на проходимые поверхностные тайлы, sc_farms растёт"
+  - "каждый игровой день фермы дают еду (например 2 за грядку), sc_food растёт"
+  - "get_tile_info и highlight_scene показывают kind=farm и глиф"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
