@@ -1,21 +1,21 @@
-# Статус проекта — 2026-12-14, 11:55
+# Статус проекта — 2026-12-14, 12:00
 
 ## Коротко
 
 - **81/81 тестов** зелёные в Debug **и** под ASan/UBSan; ASan/UBSan
   прогоняется через `scripts/ci.sh` (сборка, тесты, схемы, данные, задачи,
   clang-format, Godot headless 0 ERROR). **312 дефов / 19 схем**, smoke
-  **17 панелей**.
+  **PANELS18 OK**, проба `get_dialogue`.
 - **Демо играбельно в DF-стиле**: мир **256×256×192** (surface z=160), tick
   20 Гц, save/load, назначения, стройка, добыча/лента/плавка, колония, семьи,
   домашние животные, культура, фауна, погода, события, торговля, аудио.
-- **UI (M12–M14, M17–M20, M29, M32-UI-05)**: fullscreen 1440×900, карта в
-  рамке, `TopBar` (дата, Report, погода, сезон, температура), правое
-  кликабельное меню, нижний лог и статус, **17 панелей**
-  `U K E V C F G Y M N T O ? J L P I` (в т.ч. `L` — правосудие, `P` —
-  животные, `I` — культура). Курсор рисуется фоном в C++ по точной дробной
-  сетке (`advance ≈ 9.03`), зум `Ctrl`/`Shift`+колесо, панорама `MMB`/`RMB`,
-  клик по жителю центрирует камеру; `Shift+L` — load.
+- **UI (M12–M14, M17–M20, M29, M32-UI-05, M35-UI-01)**: fullscreen 1440×900,
+  карта в рамке, `TopBar` (дата, Report, погода, сезон, температура), правое
+  кликабельное меню, нижний лог и статус, **18 панелей**
+  `U K E V C F G Y M N T O ? J L P I Q` (в т.ч. `L` — правосудие, `P` —
+  животные, `I` — культура, `Q` — разговор). Курсор рисуется фоном в C++ по
+  точной дробной сетке (`advance ≈ 9.03`), зум `Ctrl`/`Shift`+колесо,
+  панорама `MMB`/`RMB`, клик по жителю центрирует камеру; `Shift+L` — load.
 - **DF-глифы**: `♠` деревья, `≈` вода, `"` трава, `*` руда, `☺` житель,
   `☻` рейдер, `+` дверь, `>` лестница, `♣` грядка (**зелёная** — растёт,
   **жёлтая** — зрелая, **серая** — мёртвая); добавлены фоны воды,
@@ -147,9 +147,27 @@
 - Проба M33: без ферм за 36000 тиков food **600→548**, produced 360,
   eaten 412, pop 24; с **90 грядками** food **600→1288**, produced 1170,
   eaten 482, pop 31, `starving 0`; save/load сохраняет farms/pop/food.
-- Проверки M28–M34: CTest **81/81** Debug и ASan/UBSan (`scripts/ci.sh`
-  `== ok ==`), headless **0 ERROR**; **312 дефов / 19 схем**, **17 панелей**.
-  Проба культур: 90 грядок, зрелость на 13-й день, save/load growth 1.0
+- **Диалоги NPC (M35-INT-01)**: `get_dialogue()` идёт по `residents_` от
+  `dialogue_index_` и берёт первого живого (`resident_vitals_[i].dead == false`),
+  затем сдвигает индекс на `i+1`, поэтому подряд идущие вызовы обходят колонию
+  по кругу; живых нет — пустой `Dictionary`. Вход `DialogueInput`: имя
+  «житель N», роль «раненый» при открытой ране (`has_open_wound`) или «житель
+  колонии», Mood из `residents_[i]`, контекст «рейд» (`raid_active_`) → «голод»
+  (`Hunger < 60`) → «обычный день», `created_tick = clock_.tick`. Реплика —
+  чистая `dialogue_fallback(ru)` из `src/ml/dialogue`: без `MlClient`,
+  `base_url` и сети, детерминирована при том же состоянии. `ml_dialogue`
+  слинкован в `neon_depths` (CMake). Проба: 3 реплики (индексы 0,1,2), тон
+  cheerful, текст непустой; рейд меняет текст.
+- **Панель `Q` «РАЗГОВОР» (M35-UI-01)**: имя, тон (по Mood) и текст с переносом
+  по словам (32 глифа), повторный `Q` — следующий житель, `Esc` закрывает;
+  реплику отдаёт хост через `get_dialogue()` (панель проверяет `has_method` и
+  показывает «диалоги недоступны», если метода нет); в правом меню строка
+  `R рейд | Q разговор`; **18 панелей**.
+- Проверки M28–M35: CTest **81/81** Debug и ASan/UBSan (`scripts/ci.sh`
+  `== ok ==`), headless **0 ERROR**, smoke **PANELS18 OK**; **312 дефов /
+  19 схем**, **18 панелей**. Проба `get_dialogue`: 3 реплики (индексы 0,1,2),
+  тон cheerful, текст непустой; рейд меняет текст.
+- Проба культур: 90 грядок, зрелость на 13-й день, save/load growth 1.0
   совпадает. Проба v9: `fam=10`, `children=3`, `edges=74`, `preg=3`,
   save/load совпадает, `save1 == save2` байт-в-байт, v8 читается
   (`edges=0`), trunc/corrupt reject. Проба **v10**: save/load
@@ -176,9 +194,10 @@ cmake --preset debug && cmake --build build/debug -j
 центрировать камеру; `F1`/`F2` — события/погода, панели `U` жители,
 `K` работы, `E` энергия, `V` здоровье, `C` хроника, `F` производство, `G` колония,
 `Y` легенды, `M` карта, `N` журнал, `T` торговля, `J` хозяйство, `O` цели,
-`?` помощь; `F10` — mute аудио (громкость −28 dB, не персистится);
+`Q` разговор (повторный `Q` — следующий житель, `Esc` закрывает), `?` помощь;
+`F10` — mute аудио (громкость −28 dB, не персистится);
 `Space` — пауза, `+/-` — скорость, `S`/`L` — save/load,
-`[`/`]` — срез z, `R` — рейд.
+`[`/`]` — срез z, `R` — рейд; в правом меню `R рейд | Q разговор`.
 
 Проверки:
 
@@ -211,16 +230,20 @@ ctest --test-dir build/check --output-on-failure
 | Среда | Fire (wind), Gas (vent), Pressure, Radiation, Weather, Ruins | 10k огня/газа/радиации и 40k жидкостей в Debug-бюджетах; `WeatherSystem` тикает в витрине (kind/temp/wind/precip в статусе, `TopBar`), radiation dose getter исправлен |
 | История-lite | `src/worldgen/history` | 30 лет: поселения/фракции/войны/эпидемии/миграции + имена; не перезаписывает размеченную карту. В showcase: карта 256×256, seed 20261213 → **21 событие**, 7 фракций, 6 поселений |
 | Легенды | `src/worldgen/legends` | герои/артефакты/осады + sagas из `HistoryResult`, 7 тестов, 10k событий < 20 мс; в showcase: `legend_heroes/artifacts/sieges/recent` = 7/6/1 |
-| ML | `src/ml/*` | classify (LRU, resync, RU/EN fallback) + command router + dialogue; в главный цикл не подключены |
+| ML | `src/ml/*` | classify (LRU, resync, RU/EN fallback) + command router + dialogue; dialogue fallback выведен в витрину `get_dialogue()` (M35-INT-01), `MlClient`/HTTP не создаются; classify/command router — library-only |
+| Диалоги | `src/main.cpp` (M35-INT-01), `src/ml/dialogue` | `get_dialogue()`: круговой обход живых `residents_` от `dialogue_index_`, `DialogueInput` (имя, роль «раненый» при открытой ране, Mood, контекст рейд/голод/обычный день), чистая `dialogue_fallback(ru)` → `{name,text,tone,index}`; `ml_dialogue` слинкован в `neon_depths`; без ML-клиента и сети; проба 3 реплик (0,1,2), тон cheerful, рейд меняет текст; панель `Q` — M35-UI-01 |
 | Save | `src/save/**` | координатор сейвов, `Archive::bytes`, world round-trip; sidecar витрины **v11** (v4: позиции, Body/Health, `sc_*`, еда/вода, `trade_days`, камень/дерево; v5: pending-петиция, `event_log`, могилы; v6: браки и дети индексами + `age_days`; v7: ключи грядок; v8: ключ+flags+`planted_tick`+growth; v9: рёбра `opinion/flags` (cap 200000), `days_married`/`married_tick`/`expectant`/`pregnancy_days`, фокус и 38 xp-треков детей + флаги смерти родителей; v10: домашние животные — id/kind/role/health/hunger/tameness/флаги tame/guarding/pos, места культуры — kind/quality/upkeep/active/pos, сортировка животных по сырому id и мест по `(kind,pos)`; v11: до 2048 последних judged-дел — type/verdict/damage/tick/индексы участников/свидетели/улики — и `prison_until_` по жителям); v1–v10 читаются (в v10 дел/сроков нет — правосудие пустое; животные/культура есть, для v1–v9 пересоздаются), недостающие грядки досаживаются; строгий `in.good()` — trunc/corrupt/дубликаты ключей reject; v9 отклоняет дубликаты браков/детей/рёбер, родителя-ребёнка и мусорные `days_married`/`pregnancy_days`/`age_days`, `adult` выводится из возраста (M32-FIX-01, M33-FAM-05); v10 отклоняет count > 64, kind/role/flags/доли вне диапазона, позиции вне мира и дубли id животных; v11 отклоняет type/verdict ≥ Count, индексы вне границ, witness/evidence сверх лимитов, damage вне 0..1, count > 2048 и размер блока тюрьмы ≠ населению (M34-SAVE-07); битый sidecar не оставляет часы/seed частичного чтения; байт-детерминизм (`farms_`/`crops_`/`relations_`/`animals`/`venues`/дела по порядку регистрации); `setup_work()` восстанавливает `worker_ids_` 1:1 с `residents_`; мир 192 МБ ≈ 0.5 с/1 с |
 | Цели | `src/main.cpp` (M25) | 10 milestones (население 10/50/100/500, камень 500/1000, слитки 100/500, семьи 5, пережить рейд), проверка раз в сутки, одноразовая фиксация + `event_log`; `sc_milestones_done`, `milestone_text`/`milestone_done`, панель `O`; в sidecar не сохраняются |
 | Аудио | `godot/audio/ambient.gd` (M21, M29) | процедурный эмбиент + сигналы raid/death/petition, `F10` — mute; ObjectDB leak устранён (stop + 60 мс + `stream=null` + `free`); громкость −28 dB, не персистится |
-| UI | Godot DF-демо + `ui_bridge` | fullscreen 1440×900, карта в рамке, `TopBar` (дата/Report/погода/сезон/темп), правое кликабельное меню, нижний лог/статус, **17 панелей** `U K E V C F G Y M N T O ? J L P I` (в т.ч. `L` — правосудие, `P` — животные, `I` — культура, `J` — производство/расход еды и воды + рост культур, M33-UI-06; `L`/`P` показывают `sc_murders` и `sc_milk/sc_eggs`, M34-UI-07); курсор фоном в C++ (дробная сетка, `advance ≈ 9.03`), зум Ctrl/Shift+колесо, панорама MMB/RMB; `Shift+L` — load; `ConcreteSimApi` есть, UI читает demo `get_status` |
+| UI | Godot DF-демо + `ui_bridge` | fullscreen 1440×900, карта в рамке, `TopBar` (дата/Report/погода/сезон/темп), правое кликабельное меню, нижний лог/статус, **18 панелей** `U K E V C F G Y M N T O ? J L P I Q` (в т.ч. `L` — правосудие, `P` — животные, `I` — культура, `Q` — разговор: имя, тон, текст с переносом, повторный Q — следующий, Esc закрывает, M35-UI-01, `J` — производство/расход еды и воды + рост культур, M33-UI-06; `L`/`P` показывают `sc_murders` и `sc_milk/sc_eggs`, M34-UI-07); курсор фоном в C++ (дробная сетка, `advance ≈ 9.03`), зум Ctrl/Shift+колесо, панорама MMB/RMB; `Shift+L` — load; `ConcreteSimApi` есть, UI читает demo `get_status` |
 
 ## Известные ограничения
 
 1. **Modding** готов: Lua 5.4 sandbox, JSON-манифесты/зависимости, staging-загрузка; merge модов поверх базовой базы (`load_with_base`).
-2. **ML-клиент** готов, но не подключён к UI-настройкам; command router/dialogue — library-only.
+2. **ML-клиент** готов, но не подключён к UI-настройкам; command router —
+   library-only. Диалоги жителей в витрине идут через чистую
+   `dialogue_fallback` (M35-INT-01): `MlClient` не создаётся,
+   HTTP-диалоги не включаются.
 3. **Контент skills**: 40 дефов (все 38 из SPEC + 2 legacy); остальные — следующей content-задачей.
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` вынесены в субмодули,
@@ -407,6 +430,14 @@ ctest --test-dir build/check --output-on-failure
     запись обрезается по возрастанию id, поэтому при стаде больше 64 приплод
     с бо́льшими id после `load()` теряется; cap стада в рантайме —
     `AnimalParams::max_animals` = 500.
+49. **Диалоги M35 — только локальный fallback**: `get_dialogue()` не создаёт
+    `MlClient` и не трогает `base_url` — HTTP-диалоги выключены, сети нет.
+    Тон реплики выводится только из Mood (`cheerful`/`neutral`/`grim`/
+    `stressed`): контекст «рейд»/«голод»/«обычный день» меняет текст, но не
+    тон, поэтому при рейде настроение колонии в реплике не отражается.
+50. **`get_dialogue()` вне sidecar**: `dialogue_index_`, последняя реплика и
+    позиция обхода не сохраняются — после `load()` обход начинается с
+    нулевого индекса, а тексты заново выводятся из живого состояния жителей.
 
 ## Следующие шаги
 
@@ -421,6 +452,8 @@ ctest --test-dir build/check --output-on-failure
    (смерть в пределах 200 тиков после нападения), молоко/яйца из
    `AnimalDayResult` в еду и контролируемый `breed` с лимитом стада
    (M34-INT-01/INT-02), judged-дела в v11 (M34-SAVE-07).
+   **M35 закрыт: диалоги NPC** — `get_dialogue()` с локальным
+   `dialogue_fallback` (M35-INT-01) и панель `Q` (M35-UI-01).
    Следующее — вывести остаток M30 в панели:
    justice `report_assault`/`auto_trial`, очередь лечения по триажу, события
    DiseaseOutbreak/CropBlight, 30-дневная история цен; животные и культура уже
@@ -433,7 +466,8 @@ ctest --test-dir build/check --output-on-failure
    грядкой, влияние почвы и мороза в витрине; снять потолок еды 2000 или
    показывать переполнение.
 5. **Modding**: hot reload в демо на `mods/example_crops`; ML:
-   OpenAI-совместимый клиент и command router в UI.
+   `MlClient`/HTTP-диалоги поверх локального fallback (M35) и command router
+   в UI.
 6. **Save/Content**: подключить entities/sim/industry к
    `Archive`/`FrozenSnapshot`; 38 навыков, рецепты/существа/синдромы,
    локализация болезней/порчи.
