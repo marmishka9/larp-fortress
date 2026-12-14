@@ -1,0 +1,22 @@
+id: M31-FAM-03
+owner: coder
+milestone: M31
+title: "Семьи: восстановление браков и беременности из сейва"
+goal: "FamilySystem: restore_marriage/set_marriage_state/restore_child для точного save/load дней брака, беременности и детей без потери фокуса."
+zone:
+  - "src/sim/family/**"
+  - "tests/sim/family/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M22-FAM-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M31-FAM-03 && cmake --build build/tasks/M31-FAM-03 --target sim_family sim_family_tests -j 2"
+  test: "ctest --test-dir build/tasks/M31-FAM-03 -R family --output-on-failure"
+acceptance:
+  - "restore_marriage(Marriage) валидирует id/дубликаты и сохраняет days_married/pregnant/expectant/pregnancy_days"
+  - "set_marriage_state по паре обновляет состояние, не создавая второй брак"
+  - "restore_child(Child) возвращает запись с age_days/focus/skills, отклоняет дубликат"
+  - "find_marriage/pregnant/find_child отражают восстановленное"
+  - "1000 браков + 1000 детей restore <2 мс Debug"
+report: "AGENTS.md §10"
