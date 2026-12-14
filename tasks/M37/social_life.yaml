@@ -1,0 +1,21 @@
+id: M37-INT-01
+owner: integrator
+milestone: M37
+title: "Социальная жизнь: новые пары после миграции"
+goal: "main: ежедневные разговоры жителей строят мнения, чтобы после смертей и миграций появлялись новые пары и дети; 100k тиков дают fam>0."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M36-INT-01", "M36-SAVE-08"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "раз в сутки до 32 пар живых взрослых получают Talk (intensity 3) и память weight 20"
+  - "новые мигранты включаются в социальную жизнь (не только стартовые 20)"
+  - "100000 тиков seed 20261213: sc_families > 0 хотя бы в середине прогона, sc_births > 0, sc_children > 0"
+  - "save v12 не ломается; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
