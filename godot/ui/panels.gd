@@ -4,7 +4,7 @@ extends Control
 ## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
 ## правосудие (L), животные (P), культура (I), справка (?/H), M8-UI-02 /
 ## M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09 /
-## M32-UI-05.
+## M32-UI-05 / M33-UI-06.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
@@ -40,6 +40,12 @@ const MINIMAP_CAMERA := "@"
 const POWER_KEYS := [
 	"sc_power_gen", "sc_power_demand", "sc_power_served", "sc_battery_pct",
 	"sc_mined_items", "sc_mined_litres", "sc_mining_working", "sc_belt_items",
+]
+## Ключи оборота еды/воды и роста культур в панели J: если хотя бы один не
+## отдан, внизу печатается прочерк-пояснение (по строке это уже видно).
+const HOUSEHOLD_FLOW_KEYS := [
+	"sc_food_produced", "sc_food_eaten", "sc_water_produced",
+	"sc_water_drunk", "sc_crop_growth",
 ]
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
@@ -641,7 +647,10 @@ func _truthy(value: Variant) -> bool:
 	return false
 
 
-## Панель J: хозяйство — фермы, еда/вода, едят, могилы, семьи/дети/рождения.
+## Панель J: хозяйство — фермы, еда/вода, едят, могилы, семьи/дети/рождения
+## и оборот еды/воды за сессию (M33-UI-06). Счётчики приходят из статуса
+## (sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk), рост
+## культур — среднее по грядкам sc_crop_growth (0..1, два знака).
 func _text_household(status: Dictionary) -> String:
 	var lines := PackedStringArray()
 	lines.append("ХОЗЯЙСТВО [J] · Esc закрыть")
@@ -654,6 +663,22 @@ func _text_household(status: Dictionary) -> String:
 	lines.append("  семьи      %s" % _num_text(status, "sc_families", 0))
 	lines.append("  детей      %s" % _num_text(status, "sc_children", 0))
 	lines.append("  рождений   %s" % _num_text(status, "sc_births", 0))
+	lines.append("")
+	# Приход/расход: пара «произведено / съедено (выпито)» в одной строке,
+	# чтобы панель не разрасталась; рост культур — среднее по всем грядкам.
+	lines.append("производство / расход")
+	lines.append("  еда        %s / %s" % [
+		_num_text(status, "sc_food_produced", 0),
+		_num_text(status, "sc_food_eaten", 0),
+	])
+	lines.append("  вода       %s / %s" % [
+		_num_text(status, "sc_water_produced", 0),
+		_num_text(status, "sc_water_drunk", 0),
+	])
+	lines.append("  культуры   %s" % _num_text(status, "sc_crop_growth", 2))
+	if not _all_present(status, HOUSEHOLD_FLOW_KEYS):
+		lines.append("")
+		lines.append("%s — счётчиков нет или ключ не отдан" % DASH)
 	return "\n".join(lines)
 
 
@@ -855,7 +880,8 @@ func _text_help() -> String:
 
 ## Число из Dictionary как строка; отсутствующий/чужой ключ — прочерк. Нужно,
 ## чтобы панель не падала на статусе без sc_* (системы ещё не подняты).
-## decimals: 0 — целое, >0 — один знак после запятой (больше панели не нужны).
+## decimals: 0 — целое, 1–2 — знаки после запятой (больше панели не нужны;
+## 2 используются для роста культур sc_crop_growth).
 func _num_text(status: Dictionary, key: String, decimals: int) -> String:
 	if not status.has(key):
 		return DASH
@@ -866,12 +892,19 @@ func _num_text(status: Dictionary, key: String, decimals: int) -> String:
 	if kind == TYPE_INT or kind == TYPE_BOOL:
 		if decimals <= 0:
 			return str(int(value))
-		return "%.1f" % float(value)
+		return _fixed_text(float(value), decimals)
 	if kind == TYPE_FLOAT:
-		if decimals <= 0:
-			return "%.0f" % float(value)
-		return "%.1f" % float(value)
+		return _fixed_text(float(value), decimals)
 	return DASH
+
+
+## Число с фиксированным числом знаков: 0/1/2 (см. _num_text).
+func _fixed_text(value: float, decimals: int) -> String:
+	if decimals <= 0:
+		return "%.0f" % value
+	if decimals == 1:
+		return "%.1f" % value
+	return "%.2f" % value
 
 
 func _unit_text(status: Dictionary, key: String, decimals: int, unit: String) -> String:
