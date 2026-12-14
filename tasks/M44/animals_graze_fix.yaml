@@ -1,0 +1,23 @@
+id: M44-ANIMALS-06
+owner: coder
+milestone: M44
+title: "Животные: дневной выпас с пастбищем"
+goal: "Выпас — дневная ставка, а не вычитание за вызов; скот на полном пастбище жив без корма, без пастбища голодает; тесты выживания."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M41-ANIMALS-05"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M44-ANIMALS-06 && cmake --build build/tasks/M44-ANIMALS-06 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M44-ANIMALS-06 -R animals --output-on-failure"
+acceptance:
+  - "AnimalParams::graze_hunger_per_day >= hunger_per_day, санитизация; Animal::pasture01 0..1"
+  - "tick_day применяет выпас один раз за день: голод падает на graze_hunger_per_day*pasture01"
+  - "30 дней полного пастбища без feed — скот жив и даёт продукт; без пастбища — голодает/гибнет"
+  - "1000 животных <2 мс"
+critic:
+  required: true
+  verdict: pending

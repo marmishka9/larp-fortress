@@ -1,0 +1,23 @@
+id: M44-JUSTICE-07
+owner: coder
+milestone: M44
+title: "Правосудие: кражи со свидетелями и повторами улик"
+goal: "report_theft с witnesses; повторяющиеся улики допустимы для Theft; тесты и restore_case."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M41-JUSTICE-06"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M44-JUSTICE-07 && cmake --build build/tasks/M44-JUSTICE-07 --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M44-JUSTICE-07 -R justice --output-on-failure"
+acceptance:
+  - "report_theft(thief,victim,witnesses,evidence,tick); один свидетель делает кражу Guilty"
+  - "3 одинаковые улики для Theft создают дело и считаются; restore_case сохраняет"
+  - "9 разных улик/переполнение — отказ или clamp, задокументировано"
+  - "1000 дел <2 мс, старые тесты"
+critic:
+  required: true
+  verdict: pending

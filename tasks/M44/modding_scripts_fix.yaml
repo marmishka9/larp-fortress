@@ -1,0 +1,24 @@
+id: M44-MODDING-04
+owner: coder
+milestone: M44
+title: "Моды: scripts.init и строгий on_load"
+goal: "Manifest scripts.init читается или удалён; on_load строгий, on_event логирует; тесты defs API."
+zone:
+  - "src/modding/**"
+  - "mods/**"
+  - "tests/modding/**"
+contracts:
+  - "include/contracts/modding.hpp"
+depends_on: ["M41-MODDING-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M44-MODDING-04 && cmake --build build/tasks/M44-MODDING-04 --target modding modding_tests -j 2"
+  test: "ctest --test-dir build/tasks/M44-MODDING-04 -R modding --output-on-failure"
+acceptance:
+  - "scripts.init либо реализован (путь внутри мода, ошибка при выходе), либо удалён из manifest/README/init.lua"
+  - "on_load example_events проверяет defs.exists и падает громко при отсутствии"
+  - "on_event печатает событие; тест с set_def_registry"
+  - "тесты modding 3/3"
+critic:
+  required: true
+  verdict: pending

@@ -1,0 +1,26 @@
+id: M44-DATA-03
+owner: content
+milestone: M44
+title: "Контент: семенной цикл репы и серп"
+goal: "Урожай семян репы >= посадки; tool:sickle связан с item; straw получает потребителя или удаляется."
+zone:
+  - "data/items/**"
+  - "data/plants/**"
+  - "data/recipes/**"
+  - "data/tools/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M41-DATA-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh && PATH=\"$TMPDIR/nd-venv/bin:$PATH\" python3 scripts/validate-schemas.py"
+acceptance:
+  - "plant:turnip byproducts seeds >= 2, цикл не убыточен"
+  - "data/tools/sickle.json + рецепт/ссылка; нет unresolved"
+  - "straw используется в рецепте или удалён; 0 orphan/warnings"
+  - "ru/en паритет"
+critic:
+  required: true
+  verdict: pending

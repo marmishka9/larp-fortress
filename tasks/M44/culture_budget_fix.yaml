@@ -1,0 +1,23 @@
+id: M44-CULTURE-03
+owner: coder
+milestone: M44
+title: "Культура: дневной бюджет посещаемости и upkeep"
+goal: "attendance_bonus не стекается сверх max_mood_bonus за день; set_upkeep; тесты бюджета/кеша."
+zone:
+  - "src/sim/culture/**"
+  - "tests/sim/culture/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M41-CULTURE-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M44-CULTURE-03 && cmake --build build/tasks/M44-CULTURE-03 --target sim_culture sim_culture_tests -j 2"
+  test: "ctest --test-dir build/tasks/M44-CULTURE-03 -R culture --output-on-failure"
+acceptance:
+  - "сумма attendance_bonus за день не превышает max_mood_bonus (дневной бюджет или охват capacity/pop)"
+  - "set_upkeep(id,value) и пересчёт daily_upkeep"
+  - "перф-тест обходит все 1000 мест, не одно"
+  - "старые тесты"
+critic:
+  required: true
+  verdict: pending
