@@ -232,10 +232,12 @@ Child* FamilySystem::restore_child(const Child& child) {
   }
 
   Child restored = child;
+  // growth и adult — производные от возраста, а не поля сейва: битый или
+  // устаревший файл не может сделать «взрослым» несовершеннолетнего и наоборот
+  // (M33-FAM-05). Взросление в tick_day() замораживает age_days, поэтому у
+  // легально выросшего ребёнка условие всегда выполняется.
   restored.growth = family_growth_for_age(restored.age_days, tuning_.child_growth_days);
-  // adult переносится из сейва; возрастное условие страхует старые сейвы без
-  // поля: уже выросший ребёнок не должен повторно эмитить Adulthood.
-  restored.adult = restored.adult || restored.age_days >= tuning_.adult_age_days;
+  restored.adult = restored.age_days >= tuning_.adult_age_days;
   children_.push_back(restored);
   ids_insert(child_ids_, restored.id);
   if (restored.adult) {

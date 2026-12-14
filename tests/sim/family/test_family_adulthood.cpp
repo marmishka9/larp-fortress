@@ -7,8 +7,9 @@
 //   * is_child(adult) == false, но find_child() находит запись (история семьи);
 //   * form_pairs() допускает взрослого ребёнка в пару и по-прежнему исключает
 //     несовершеннолетнего;
-//   * restore_child() переносит adult (даже если возраст ниже порога) и не
-//     даёт повторно растить взрослого; дедупликация видит и взрослую запись;
+//   * restore_child() выводит adult из age_days (флаг сейва не в приоритете):
+//     взрослый по возрасту остаётся взрослым и не растёт, «взрослый» с малым
+//     возрастом становится ребёнком; дедупликация видит запись любого статуса;
 //   * tuning.max_children блокирует зачатия и роды детерминированно, не
 //     вызывая spawner на лимите.
 
@@ -178,7 +179,7 @@ TEST_CASE("sim_family: max_children stops conception and births", "[sim_family]"
   REQUIRE(prefilled.child_count() == 2);
 }
 
-TEST_CASE("sim_family: restore_child transfers adult and keeps it frozen", "[sim_family]") {
+TEST_CASE("sim_family: restore_child derives adult from age and keeps it frozen", "[sim_family]") {
   nd::FamilyTuning tuning;
   tuning.daily_pregnancy_chance = 0.0f;
 
@@ -189,6 +190,7 @@ TEST_CASE("sim_family: restore_child transfers adult and keeps it frozen", "[sim
   const nd::Child saved = *source.find_child(ent(70));
   REQUIRE(saved.adult);
 
+  // Взрослый по возрасту остаётся взрослым и не растёт после загрузки.
   nd::FamilySystem loaded(tuning);
   nd::Child* restored = loaded.restore_child(saved);
   REQUIRE(restored != nullptr);
@@ -208,16 +210,44 @@ TEST_CASE("sim_family: restore_child transfers adult and keeps it frozen", "[sim
   REQUIRE(loaded.restore_child(saved) == nullptr);
   REQUIRE(loaded.child_count() == 1);
 
-  // adult переносится и напрямую (даже при возрасте ниже порога): это флаг
-  // сейва, а не производная только от возраста.
+  // adult=true при возрасте ниже порога не принимается: взрослость выводится
+  // из возраста, иначе битый сейв навсегда заморозил бы ребёнка.
   nd::Child flagged;
   flagged.id = ent(80);
   flagged.age_days = 10;
   flagged.adult = true;
   nd::FamilySystem direct(tuning);
   REQUIRE(direct.restore_child(flagged) != nullptr);
-  REQUIRE(direct.find_child(ent(80))->adult);
-  REQUIRE_FALSE(direct.is_child(ent(80)));
+  REQUIRE_FALSE(direct.find_child(ent(80))->adult);
+  REQUIRE(direct.is_child(ent(80)));
+  REQUIRE(direct.find_child(ent(80))->growth ==
+          nd::family_growth_for_age(flagged.age_days, tuning.child_growth_days));
+  // Запись остаётся растущей: флаг не заморозил её.
+  nd::Rng direct_rng{18};
+  REQUIRE(direct.tick_day(direct_rng, {}, 1).children == 1);
+  REQUIRE(direct.find_child(ent(80))->age_days == 11);
+  REQUIRE_FALSE(direct.find_child(ent(80))->adult);
+
+  // age_days >= порога даёт adult=true независимо от флага в записи.
+  nd::Child aged;
+  aged.id = ent(81);
+  aged.age_days = tuning.adult_age_days;
+  aged.adult = false;
+  nd::FamilySystem by_age(tuning);
+  REQUIRE(by_age.restore_child(aged) != nullptr);
+  REQUIRE(by_age.find_child(ent(81))->adult);
+  REQUIRE_FALSE(by_age.is_child(ent(81)));
+  REQUIRE(by_age.find_child(ent(81))->growth == 1.0f);
+  // Индексы согласованы: дубликат по-прежнему отклоняется, запись одна.
+  REQUIRE(by_age.restore_child(aged) == nullptr);
+  REQUIRE(by_age.add_child(ent(81), ent(1), ent(2), 0) == nullptr);
+  REQUIRE(by_age.child_count() == 1);
+  // Повторного взросления нет: запись уже взрослая по возрасту.
+  nd::Rng by_age_rng{19};
+  const nd::FamilyDayResult by_age_day = by_age.tick_day(by_age_rng, {}, 1);
+  REQUIRE(by_age_day.children == 0);
+  REQUIRE(by_age_day.adults == 0);
+  REQUIRE(by_age.find_child(ent(81))->age_days == tuning.adult_age_days);
 
   // Ребёнок, зарегистрированный уже взрослым по возрасту, тоже не растёт.
   nd::FamilySystem old(tuning);
