@@ -19,7 +19,8 @@ add_library(ml_client STATIC http_ml_client.cpp)
 target_include_directories(
     ml_client
     PUBLIC "${PROJECT_SOURCE_DIR}/include"
-    PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts" "${CMAKE_CURRENT_SOURCE_DIR}")
+    PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts" "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${PROJECT_SOURCE_DIR}/src/ml")
 
 target_link_libraries(ml_client PUBLIC core neon_deps)
 

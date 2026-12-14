@@ -17,7 +17,8 @@ add_library(ml_dialogue STATIC dialogue_service.cpp)
 target_include_directories(
     ml_dialogue
     PUBLIC "${PROJECT_SOURCE_DIR}/include"
-    PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts" "${CMAKE_CURRENT_SOURCE_DIR}")
+    PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts" "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${PROJECT_SOURCE_DIR}/src/ml")
 
 # core даёт include-путь EnTT, который тянет contracts/core.hpp (а через него —
 # contracts/sim.hpp с Mood); собственный код диалогов от core-символов не

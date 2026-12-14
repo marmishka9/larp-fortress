@@ -17,6 +17,8 @@
 
 #include <httplib.h>
 
+#include "ml_config.hpp"
+
 namespace nd {
 
 namespace {
@@ -32,6 +34,7 @@ constexpr const char* kSystemPrompt =
     "You are a simulation assistant. Return JSON only, matching the schema.";
 
 constexpr const char* kEmptyBaseUrlError = "ml: base_url is empty";
+constexpr const char* kInvalidConfigError = "ml: invalid config";
 
 MlResult error_result(std::string message) {
   MlResult result;
@@ -246,6 +249,12 @@ MlResult parse_response_body(const std::string& body) {
 }
 
 MlResult perform_request(const MlConfig& cfg, const MlRequest& req) {
+  // Защита от «битого» конфига: не создаём соединение и не пытаемся резолвить
+  // адрес, если конфиг не прошёл валидацию (src/ml/ml_config.hpp).
+  if (!ml_config_valid(cfg)) {
+    return error_result(kInvalidConfigError);
+  }
+
   std::string origin;
   std::string endpoint;
   if (!split_base_url(cfg.base_url, origin, endpoint)) {
@@ -298,7 +307,7 @@ std::string cache_key(MlTask task, const std::string& model, const std::string& 
 } // namespace
 
 struct HttpMlClient::Impl {
-  explicit Impl(const MlConfig& initial) : cfg(initial) {
+  explicit Impl(const MlConfig& initial) : cfg(ml_config_normalized(initial)) {
     worker = std::thread([this] { run(); });
   }
 
@@ -335,7 +344,9 @@ struct HttpMlClient::Impl {
 
   void configure(const MlConfig& next) {
     std::lock_guard<std::mutex> lock(mutex);
-    cfg = next;
+    // Нормализация до сохранения: «битый» адрес/модель переводят ML в off, и
+    // очередь не должна пережить такое переключение.
+    cfg = ml_config_normalized(next);
     if (!cfg.enabled) {
       // Выключение не должно оставлять сетевые запросы в очереди.
       requests.clear();
@@ -359,8 +370,10 @@ struct HttpMlClient::Impl {
       push_error(request.created_tick, "ml: task disabled");
       return;
     }
-    if (cfg.base_url.empty()) {
-      push_error(request.created_tick, kEmptyBaseUrlError);
+    if (!ml_config_valid(cfg)) {
+      // Сюда попадает только конфиг, который не прошёл нормализацию (например,
+      // подменённый в тесте): сеть не трогаем, ошибка отдаётся сразу.
+      push_error(request.created_tick, kInvalidConfigError);
       return;
     }
     if (cfg.cache) {

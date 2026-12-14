@@ -4,6 +4,8 @@
 #include <cstdlib>
 #include <utility>
 
+#include "ml_config.hpp"
+
 namespace nd {
 
 namespace {
@@ -309,7 +311,10 @@ DialogueService::DialogueService(MlClient& client, DialogueServiceConfig config)
 
 void DialogueService::configure(const MlConfig& config) {
   const bool was_active = ml_active();
-  ml_config_ = config;
+  // Нормализация: пустой base_url/model выключают ML, а timeout/max_tokens/
+  // temperature зажимаются в границы (src/ml/ml_config.hpp). Поэтому «битый»
+  // конфиг дальше никогда не дойдёт до enqueue().
+  ml_config_ = ml_config_normalized(config);
 
   // MlConfig.cache=false: LRU не используется и не пополняется.
   if (!ml_config_.cache) {
@@ -328,10 +333,9 @@ void DialogueService::configure(const MlConfig& config) {
 }
 
 bool DialogueService::ml_active() const noexcept {
-  if (!ml_config_.enabled || ml_config_.base_url.empty()) {
-    return false;
-  }
-  return ml_config_.tasks[ml_task_index(config_.task)];
+  // Один источник истины: пустой/битый конфиг или выключенная задача => ML off,
+  // speak() отдаёт детерминированный fallback и не трогает клиент/сеть.
+  return ml_config_active(ml_config_, config_.task);
 }
 
 std::string DialogueService::make_cache_key(const DialogueInput& input) const {

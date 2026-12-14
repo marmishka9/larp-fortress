@@ -8,12 +8,14 @@
 # Собирать: cmake --build build/tasks/M10-ML-04 --target ml_dialogue ml_dialogue_tests -j
 # Тест:     ctest --test-dir build/tasks/M10-ML-04 -R ml_dialogue --output-on-failure
 
-add_executable(ml_dialogue_tests test_dialogue_service.cpp)
+add_executable(ml_dialogue_tests test_dialogue_service.cpp test_ml_config.cpp)
 
-# dialogue_service.hpp — публичный заголовок зоны src/ml/dialogue/**.
+# dialogue_service.hpp — публичный заголовок зоны src/ml/dialogue/**;
+# ml_config.hpp — общие хелперы нормализации зоны src/ml/**.
 target_include_directories(
     ml_dialogue_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src/ml/dialogue")
+    PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src/ml/dialogue"
+            "${PROJECT_SOURCE_DIR}/src/ml")
 
 target_link_libraries(ml_dialogue_tests PRIVATE ml_dialogue)
 

@@ -8,15 +8,17 @@
 # Собирать: cmake --build build/tasks/M10-ML-01 --target ml_client ml_client_tests -j
 # Тест:     ctest --test-dir build/tasks/M10-ML-01 -R ml_client --output-on-failure
 
-add_executable(ml_client_tests test_http_ml_client.cpp)
+add_executable(ml_client_tests test_http_ml_client.cpp test_offline_fallback.cpp)
 
 # http_ml_client.hpp — приватный заголовок зоны (публичный API контракта —
-# только include/contracts/**), поэтому путь добавляется явно.
+# только include/contracts/**), поэтому путь добавляется явно. test_offline_fallback.cpp
+# дополнительно проверяет DialogueService против реального HttpMlClient.
 target_include_directories(
     ml_client_tests
-    PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src/ml/client")
+    PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src/ml/client"
+            "${PROJECT_SOURCE_DIR}/src/ml/dialogue" "${PROJECT_SOURCE_DIR}/src/ml")
 
-target_link_libraries(ml_client_tests PRIVATE ml_client)
+target_link_libraries(ml_client_tests PRIVATE ml_client ml_dialogue)
 
 if(NEON_TESTS_USE_CATCH2)
     target_link_libraries(ml_client_tests PRIVATE Catch2::Catch2WithMain)

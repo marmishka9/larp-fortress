@@ -152,9 +152,11 @@ public:
   DialogueService(const DialogueService&) = delete;
   DialogueService& operator=(const DialogueService&) = delete;
 
-  // Запоминает MlConfig для гейтинга и ключа кэша. MlClient конфигурируется
-  // владельцем отдельно; сервис его не перенастраивает. При выключении ML
-  // очередь ожидающих запросов сбрасывается.
+  // Запоминает MlConfig для гейтинга и ключа кэша. Конфиг нормализуется
+  // (src/ml/ml_config.hpp): пустой/пробельный base_url или пустая модель
+  // означают «ML off». MlClient конфигурируется владельцем отдельно; сервис его
+  // не перенастраивает. При выключении ML очередь ожидающих запросов
+  // сбрасывается.
   void configure(const MlConfig& config);
 
   const MlConfig& ml_config() const noexcept {
@@ -164,7 +166,8 @@ public:
     return config_;
   }
 
-  // Истинно, если ML включён, base_url задан и задача разрешена.
+  // Истинно, если ML включён, конфиг валиден (base_url/модель/границы) и задача
+  // разрешена.
   bool ml_active() const noexcept;
 
   // Немедленная реплика: попадание в LRU-кэш выше порога — Cache, иначе
