@@ -182,6 +182,25 @@
 //   * v1–v11 читаются прежними ветками: блока памяти в них нет, после load
 //     воспоминаний пусто, а рёбра/семьи/животные/дела восстанавливаются как
 //     раньше.
+//   * M37-SAVE-09: повтор (a, b) в v12-блоке — reject всего sidecar.
+//     record_memory обновил бы одну запись, и счётчик памяти разошёлся бы с
+//     файлом.
+//
+// M37-SAVE-09: sidecar v13 сохраняет кулдаун разведения.
+//   * Блок: u32 count + count × {u32 id, f32 breed_cooldown_days}. Записи идут
+//     ровно за животными v10-блока (тот же порядок возрастания сырого id),
+//     поэтому при load id заведомо есть среди loaded_animals_. Кулдаун —
+//     0..kDemoStateMaxBreedCooldownDays (10000), спад делает tick_day.
+//   * Потолок v10-блока поднят с 64 до 512 (kDemoStateMaxFauna): витрина
+//     разводит скот до AnimalParams::max_animals = 500, и при старом потолке
+//     приплод сверх 64-го зверя молча терялся при save/load.
+//   * При load count <= 512, id обязан быть среди loaded_animals_ (уникальных
+//     id v10-блока), повтор id — reject, кулдаун 0..10000 (NaN отсекается тем
+//     же сравнением). Кулдаун применяется через tamed_animals_.find(id) после
+//     apply_saved_fauna_culture(), до первого tick_day: иначе родители сразу
+//     после load развелись бы повторно.
+//   * v1–v12 читаются прежними ветками: блока кулдауна в них нет, животные
+//     восстанавливаются как раньше (breed_cooldown_days = 0).
 //
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
@@ -398,9 +417,11 @@ constexpr std::uint32_t kDemoStateVersionRelations = 9;
 // восстанавливают эти системы прежними ветками (setup_tamed_animals/
 // setup_culture), поэтому старый сейв читается как раньше.
 constexpr std::uint32_t kDemoStateVersionFaunaCulture = 10;
-// Потолки блоков: витрина держит 6 домашних зверей и 3 места культуры; 64 —
-// заведомо большой, но безопасный предел, чтобы битый count не съел память.
-constexpr std::uint32_t kDemoStateMaxFauna = 64;
+// Потолки блоков: витрина держит 6 домашних зверей и 3 места культуры. 512 —
+// предел стада для v10-блока (M37-SAVE-09): AnimalParams::max_animals = 500,
+// поэтому весь приплод влезает в файл с запасом, а битый count по-прежнему не
+// может съесть память (512 записей — это десятки КБ).
+constexpr std::uint32_t kDemoStateMaxFauna = 512;
 constexpr std::uint32_t kDemoStateMaxVenues = 64;
 // У AnimalRole нет члена Count (Livestock/Guard/Wild): граница ролей — Wild+1.
 constexpr std::uint8_t kAnimalRoleCount = static_cast<std::uint8_t>(AnimalRole::Wild) + 1u;
@@ -427,6 +448,13 @@ constexpr std::uint32_t kDemoStateVersionJustice = 11;
 // жителей, weight 1..100, tick, событие). Блок идёт после v11 и читается
 // только для v12: файлы v1–v11 восстанавливают граф без воспоминаний.
 constexpr std::uint32_t kDemoStateVersionMemories = 12;
+// M37-SAVE-09: v13 дописывает кулдаун разведения животных (id + f32
+// breed_cooldown_days). Блок идёт после v12 и читается только для v13: файлы
+// v1–v12 восстанавливают стадо как раньше (кулдаун 0).
+constexpr std::uint32_t kDemoStateVersionAnimalCare = 13;
+// Потолок кулдауна в файле: штатный breed_cooldown_days = 3 дня, 10000 —
+// заведомо завышенный, но безопасный предел, отсекающий мусор и NaN.
+constexpr float kDemoStateMaxBreedCooldownDays = 10000.0f;
 // Потолок памяти в файле: у жителя не больше kMaxMemoriesPerEntity (8)
 // записей, 100000 покрывает граф на 1000 жителей с запасом и не даёт битому
 // count съесть память.
@@ -619,6 +647,14 @@ struct SavedMemory {
   std::int16_t weight = 0;
   Tick tick = 0;
   std::uint8_t event = 0;
+};
+
+// M37-SAVE-09: кулдаун разведения животного из sidecar v13. id — тот же сырой
+// EntityId, что в v10-блоке: пишется только для животного, попавшего в v10, и
+// при load обязан найтись среди loaded_animals_.
+struct SavedAnimalCare {
+  std::uint32_t id = 0;
+  float breed_cooldown_days = 0.0f;
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -1572,6 +1608,10 @@ private:
   // false: воспоминаний в файле нет, после load граф содержит только рёбра v9.
   bool loaded_memories_valid_ = false;
   std::vector<SavedMemory> loaded_memories_;
+  // M37-SAVE-09: кулдаун разведения из v13. Для v1–v12 valid остаётся false:
+  // блока нет, у восстановленных животных кулдаун 0, как раньше.
+  bool loaded_animal_care_valid_ = false;
+  std::vector<SavedAnimalCare> loaded_animal_cooldowns_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -5976,6 +6016,17 @@ bool NeonDepths::load(godot::String path) {
   if (loaded_state_version_ >= kDemoStateVersionFaunaCulture && loaded_fauna_valid_) {
     apply_saved_fauna_culture();
   }
+  // M37-SAVE-09: кулдаун разведения из v13 применяется после восстановления
+  // стада и до первого tick_day (иначе родители развелись бы повторно).
+  // Id взят из v10-блока, поэтому find() находит животное; для v1–v12 блок
+  // отсутствует (valid=false), кулдаун остаётся нулевым.
+  if (loaded_state_version_ >= kDemoStateVersionAnimalCare && loaded_animal_care_valid_) {
+    for (const SavedAnimalCare& care : loaded_animal_cooldowns_) {
+      if (Animal* animal = tamed_animals_.find(static_cast<EntityId>(care.id))) {
+        animal->breed_cooldown_days = care.breed_cooldown_days;
+      }
+    }
+  }
   // M16-INT-01: склад из v4 восстанавливаем точно; для v1–v3 — стартовые 300/100.
   if (loaded_stock_valid_) {
     stockpile_.clear();
@@ -6157,10 +6208,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 12: блоки v2–v11 остаются на своих местах байт-в-байт, v12 дописан в
-  // конец файла (память социальных событий). Поэтому старый загрузчик тоже
-  // читается нами (см. load_demo_state), а новый разбирает v1..v12 ветками.
-  std::uint32_t version = kDemoStateVersionMemories;
+  // Версия 13: блоки v2–v12 остаются на своих местах байт-в-байт, v13 дописан в
+  // конец файла (кулдаун разведения животных). Поэтому старый загрузчик тоже
+  // читается нами (см. load_demo_state), а новый разбирает v1..v13 ветками.
+  std::uint32_t version = kDemoStateVersionAnimalCare;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -6701,6 +6752,20 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&memory.tick, sizeof(memory.tick));
     put(&memory.event, sizeof(memory.event));
   }
+
+  // --- v13: кулдаун разведения ---------------------------------------------
+  // Блок повторяет состав v10-блока (те же животные в том же порядке
+  // возрастания сырого id), поэтому при load id заведомо есть среди
+  // loaded_animals_, а count совпадает с animal_rows_count. Формат:
+  // u32 count + count × {u32 id, f32 breed_cooldown_days}.
+  const std::uint32_t care_count = animal_rows_count;
+  put(&care_count, sizeof(care_count));
+  for (std::uint32_t i = 0; i < care_count; ++i) {
+    const Animal& animal = *animal_rows[i];
+    const std::uint32_t raw_id = animal_raw_id(animal.id);
+    put(&raw_id, sizeof(raw_id));
+    put(&animal.breed_cooldown_days, sizeof(animal.breed_cooldown_days));
+  }
   return out.good();
 }
 
@@ -6760,12 +6825,16 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // (для v1–v11 он остаётся пустым).
   loaded_memories_valid_ = false;
   loaded_memories_.clear();
+  // M37-SAVE-09: кулдаун разведения v13 по умолчанию пуст; ниже его
+  // перезапишет блок v13 (для v1–v12 он остаётся пустым).
+  loaded_animal_care_valid_ = false;
+  loaded_animal_cooldowns_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
       version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice &&
-      version != kDemoStateVersionMemories) {
+      version != kDemoStateVersionMemories && version != kDemoStateVersionAnimalCare) {
     return false;
   }
   loaded_state_version_ = version;
@@ -7279,10 +7348,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     return in.good();
   }
   // --- v10: домашние животные и места культуры -----------------------------
-  // Животные: count <= 64, kind < AnimalKind::Count, role < 3 (Wild+1), доли
-  // 0..1 (NaN тоже отсекается: сравнение с NaN ложно), flags <= 3, позиция в
-  // границах мира. id — сырой u32, дубликат — битый файл (add() молча отверг
-  // бы второго зверя, и счётчик разошёлся бы с файлом).
+  // Животные: count <= 512 (M37-SAVE-09; AnimalParams::max_animals = 500),
+  // kind < AnimalKind::Count, role < 3 (Wild+1), доли 0..1 (NaN тоже
+  // отсекается: сравнение с NaN ложно), flags <= 3, позиция в границах мира.
+  // id — сырой u32, дубликат — битый файл (add() молча отверг бы второго
+  // зверя, и счётчик разошёлся бы с файлом).
   constexpr std::uint8_t kVenueKindCount = static_cast<std::uint8_t>(VenueKind::Count);
   std::uint32_t animal_count = 0;
   get(&animal_count, sizeof(animal_count));
@@ -7452,9 +7522,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // --- v12: память социальных событий --------------------------------------
   // Формат: u32 count + count × {u32 a, u32 b, i16 weight, Tick tick, u8 event}.
   // Проверки: count <= 100000, индексы < residents_count, a != b, weight 1..100,
-  // event < SocialEvent::Count. Любой мусор — reject всего sidecar, как у
-  // v7–v11: после load память применяется через record_memory, и невалидная
-  // запись молча потерялась бы.
+  // event < SocialEvent::Count, повтор (a, b) — reject (M37-SAVE-09): одна
+  // запись на пару, иначе record_memory обновил бы её и счётчик разошёлся бы с
+  // файлом. Любой мусор — reject всего sidecar, как у v7–v11: после load
+  // память применяется через record_memory, и невалидная запись молча
+  // потерялась бы.
   std::uint32_t memory_count = 0;
   get(&memory_count, sizeof(memory_count));
   if (memory_count > kDemoStateMaxRelationMemories) {
@@ -7462,6 +7534,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_memories_.clear();
   loaded_memories_.reserve(memory_count);
+  std::unordered_set<std::uint64_t> memory_keys;
+  memory_keys.reserve(memory_count);
   for (std::uint32_t i = 0; i < memory_count; ++i) {
     SavedMemory memory;
     get(&memory.a, sizeof(memory.a));
@@ -7472,6 +7546,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     if (memory.a >= residents_count || memory.b >= residents_count || memory.a == memory.b) {
       return false; // индекс вне жителей или память о себе
     }
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(memory.a) << 32u) | static_cast<std::uint64_t>(memory.b);
+    if (!memory_keys.insert(key).second) {
+      return false; // повтор (a, b) в v12-блоке
+    }
     if (memory.weight < 1 || memory.weight > kMaxMemoryWeight) {
       return false; // вес вне 1..100
     }
@@ -7481,6 +7560,45 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_memories_.push_back(memory);
   }
   loaded_memories_valid_ = true;
+
+  // v12 и старше: блока кулдауна в файле нет — животные восстанавливаются как
+  // раньше (breed_cooldown_days = 0).
+  if (loaded_state_version_ < kDemoStateVersionAnimalCare) {
+    loaded_animal_care_valid_ = false;
+    return in.good();
+  }
+  // --- v13: кулдаун разведения ---------------------------------------------
+  // Формат: u32 count + count × {u32 id, f32 breed_cooldown_days}. Проверки:
+  // count <= 512, id есть среди загруженных животных (v10-блок пишет тот же
+  // набор в том же порядке), повтор id — reject, кулдаун 0..10000 (NaN
+  // отсекается тем же сравнением). Иначе reject всего sidecar: find() молча
+  // не применил бы запись, и кулдаун разошёлся бы с файлом.
+  std::uint32_t care_count = 0;
+  get(&care_count, sizeof(care_count));
+  if (care_count > kDemoStateMaxFauna) {
+    return false; // битый файл: записей больше, чем животных в v10-блоке
+  }
+  loaded_animal_cooldowns_.clear();
+  loaded_animal_cooldowns_.reserve(care_count);
+  std::unordered_set<std::uint32_t> care_ids;
+  care_ids.reserve(care_count);
+  for (std::uint32_t i = 0; i < care_count; ++i) {
+    SavedAnimalCare care;
+    get(&care.id, sizeof(care.id));
+    get(&care.breed_cooldown_days, sizeof(care.breed_cooldown_days));
+    if (animal_ids.count(care.id) == 0) {
+      return false; // кулдаун для животного, которого нет в v10-блоке
+    }
+    if (!care_ids.insert(care.id).second) {
+      return false; // повтор id в v13-блоке
+    }
+    if (!(care.breed_cooldown_days >= 0.0f &&
+          care.breed_cooldown_days <= kDemoStateMaxBreedCooldownDays)) {
+      return false; // кулдаун вне 0..10000 (включая NaN)
+    }
+    loaded_animal_cooldowns_.push_back(care);
+  }
+  loaded_animal_care_valid_ = true;
   return in.good();
 }
 
