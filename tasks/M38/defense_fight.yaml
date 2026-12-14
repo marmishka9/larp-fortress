@@ -1,0 +1,21 @@
+id: M38-COMBAT-01
+owner: integrator
+milestone: M38
+title: "Бой: жители дают сдачи рейдерам"
+goal: "main: у рейдеров здоровье, соседние живые жители наносят урон, рейдеры гибнут и дают добычу; sc_raiders_killed."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M37-FIX-01", "M38-TRADE-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "raider_health_ параллелен raiders_, инициализируется при toggle_raid"
+  - "рейдер в контакте (dist<=1) с живым жителем получает урон 0.15/тик от одного защитника"
+  - "при health<=0 рейдер удаляется, ++sc_raiders_killed_, +5 камня/+5 еды в журнал"
+  - "sc_raiders_killed в статусе; save v13 не ломается; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
