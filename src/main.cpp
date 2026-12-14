@@ -360,6 +360,15 @@ constexpr int kRaidReachTiles = 6;
 constexpr float kRaidStrikeEnergyJ = 30.0f;
 constexpr float kRaidStrikePenetration = 0.35f;
 constexpr Tick kMedicIntervalTicks = 120; // 6 с при 20 Гц
+// M38-COMBAT-01: жители дают сдачи. У рейдера 1.0 здоровья; живой житель на
+// соседнем тайле (dist <= 1 по Чебышёву) бьёт рейдера на 0.15 за тик, и на
+// каждого рейдера приходится не больше одного защитника за тик. Рейдер с
+// health <= 0 выпадает из набега и оставляет 5 камня и 5 еды колонии.
+constexpr float kRaiderMaxHealth = 1.0f;
+constexpr float kRaiderRetaliateDamage = 0.15f;
+constexpr int kRaiderRetaliateRangeTiles = 1;
+constexpr std::uint32_t kRaiderLootStone = 5;
+constexpr std::int64_t kRaiderLootFood = 5;
 
 // M11-INT-03: витрина энергосети, добычи и конвейеров.
 //   * сеть: генератор на 5 кВт, батарея 2 МДж (заряд/разряд до 2 кВт, старт
@@ -1439,6 +1448,10 @@ private:
   entt::registry worker_registry_;
   std::vector<EntityId> worker_ids_;
   std::vector<Resident> raiders_;
+  // M38-COMBAT-01: здоровье рейдеров, параллелен raiders_ (1.0 при появлении).
+  // В sidecar v13 не входит: load() восстанавливает рейдеров с полным
+  // здоровьем, как и остальные сессионные поля боя.
+  std::vector<float> raider_health_;
   std::vector<DemoProp> props_;
   AsciiRenderer renderer_;
   RenderSnapshot snapshot_{};
@@ -1572,6 +1585,8 @@ private:
   std::int64_t sc_milestones_done_ = 0;
   bool raid_happened_ = false; // рейд включали хотя бы раз
   Tick raid_start_tick_ = 0;   // тик включения текущего рейда
+  // M38-COMBAT-01: убитых рейдеров за сессию (в sidecar v13 не входит).
+  std::int64_t sc_raiders_killed_ = 0;
 
   // --- M11-INT-07: еда/вода и легенды --------------------------------------
   std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
@@ -2244,6 +2259,8 @@ void NeonDepths::stockpile_add(DefId def, std::uint32_t count) {
 
 void NeonDepths::place_raiders() {
   raiders_.clear();
+  // M38-COMBAT-01: здоровье живёт строго параллельно raiders_.
+  raider_health_.clear();
   if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
     return;
   }
@@ -2258,6 +2275,7 @@ void NeonDepths::place_raiders() {
                        static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
                        static_cast<std::int16_t>(floor_z)}});
   }
+  raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
 }
 
 // --- M11-INT-01: жители, история, торговля ---------------------------------
@@ -2824,71 +2842,119 @@ void NeonDepths::step_health() {
 // часть выбираются детерминированно, поэтому демо воспроизводится по тику.
 // M37-FIX-01: удар не проходит через стену (raid_line_blocked); стена, дверь и
 // пр. не мешают движению — только kTileTypeWall блокирует линию.
+// M38-COMBAT-01: после удара рейдера живой житель вплотную (dist <= 1) бьёт
+// его сам — не больше одного защитника на рейдера за тик. Рейдер с health <= 0
+// удаляется из raiders_ вместе со своим здоровьем и даёт колонии добычу.
 void NeonDepths::step_raid_damage() {
-  if (!raid_active_ || raiders_.empty() || resident_vitals_.size() != residents_.size()) {
+  if (!raid_active_ || raiders_.empty() || resident_vitals_.size() != residents_.size() ||
+      raider_health_.size() != raiders_.size()) {
     return;
   }
   // Только конечности: голова/торс/органы не выбираются, чтобы витрина
   // показывала раны и лечение, а не мгновенную гибель от повреждения органов.
   const BodyPartId strike_parts[6] = {3, 4, 5, 6, 7, 8};
   for (std::size_t i = 0; i < raiders_.size(); ++i) {
-    if ((clock_.tick + static_cast<Tick>(i) * 7u) % kRaidStrikeCooldownTicks != 0u) {
-      continue;
+    // --- удар рейдера по ближайшему живому жителю --------------------------
+    if ((clock_.tick + static_cast<Tick>(i) * 7u) % kRaidStrikeCooldownTicks == 0u) {
+      const Vec3i& from = raiders_[i].pos;
+      std::size_t target = resident_vitals_.size();
+      int best_distance = kRaidReachTiles + 1;
+      for (std::size_t j = 0; j < residents_.size(); ++j) {
+        if (resident_vitals_[j].dead) {
+          continue;
+        }
+        const Vec3i& pos = residents_[j].pos;
+        int dx = static_cast<int>(pos.x) - static_cast<int>(from.x);
+        int dy = static_cast<int>(pos.y) - static_cast<int>(from.y);
+        dx = dx < 0 ? -dx : dx;
+        dy = dy < 0 ? -dy : dy;
+        const int distance = dx > dy ? dx : dy;
+        if (distance < best_distance) {
+          best_distance = distance;
+          target = j;
+        }
+      }
+      // M37-FIX-01: удар не проходит через стену. Линия рейдер→житель строится
+      // по тайлам (raid_line_blocked): стена на промежуточном тайле отменяет
+      // удар, пол/двери/пустота — нет. Проверяем именно после выбора цели,
+      // чтобы рейдер не «перепрыгивал» на дальнего жителя через стену.
+      if (target != resident_vitals_.size() && best_distance <= kRaidReachTiles &&
+          !raid_line_blocked(from, residents_[target].pos)) {
+        ResidentVitals& vitals = resident_vitals_[target];
+        DamageEvent event;
+        event.target = kNoEntity;
+        event.part =
+            strike_parts[(static_cast<std::size_t>(clock_.tick / kRaidStrikeCooldownTicks) + i) %
+                         6u];
+        event.type = ((clock_.tick / kRaidStrikeCooldownTicks) + i) % 3u == 0u ? WoundType::Blunt
+                                                                               : WoundType::Cut;
+        event.energy_j = kRaidStrikeEnergyJ;
+        event.penetration = kRaidStrikePenetration;
+        event.from = from;
+        event.tissue_layer = kNoTissueLayer; // слой выводит сама health-система
+        const body::DamageOutcome outcome =
+            health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+        if (outcome.applied) {
+          // M32-INT-02: удар рейдера — тоже дело об нападении (урон 0.5).
+          const EntityId attacker =
+              static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i));
+          // M34-INT-01: жертва запоминает нападавшего — смерть в пределах
+          // kMurderWindowTicks превратит удар в дело Murder.
+          if (target < last_attacker_.size() && target < last_attack_tick_.size()) {
+            last_attacker_[target] = attacker;
+            last_attack_tick_[target] = clock_.tick;
+          }
+          report_assault(attacker, target, 0.5f, kJusticeAssaultCooldownTicks);
+        }
+      }
     }
-    const Vec3i& from = raiders_[i].pos;
-    std::size_t target = resident_vitals_.size();
-    int best_distance = kRaidReachTiles + 1;
+
+    // --- M38-COMBAT-01: ответный удар жителей -----------------------------
+    // Один защитник за тик: ближайший живой житель вплотную к рейдеру.
+    // Мертвец рядом не защищает (тело остаётся на тайле, но не дерётся).
+    std::size_t defender = residents_.size();
+    int best_defender_distance = kRaiderRetaliateRangeTiles + 1;
     for (std::size_t j = 0; j < residents_.size(); ++j) {
       if (resident_vitals_[j].dead) {
         continue;
       }
       const Vec3i& pos = residents_[j].pos;
-      int dx = static_cast<int>(pos.x) - static_cast<int>(from.x);
-      int dy = static_cast<int>(pos.y) - static_cast<int>(from.y);
+      int dx = static_cast<int>(pos.x) - static_cast<int>(raiders_[i].pos.x);
+      int dy = static_cast<int>(pos.y) - static_cast<int>(raiders_[i].pos.y);
       dx = dx < 0 ? -dx : dx;
       dy = dy < 0 ? -dy : dy;
       const int distance = dx > dy ? dx : dy;
-      if (distance < best_distance) {
-        best_distance = distance;
-        target = j;
+      if (distance < best_defender_distance) {
+        best_defender_distance = distance;
+        defender = j;
       }
     }
-    if (target == resident_vitals_.size() || best_distance > kRaidReachTiles) {
-      continue;
-    }
-    // M37-FIX-01: удар не проходит через стену. Линия рейдер→житель строится
-    // по тайлам (raid_line_blocked): стена на промежуточном тайле отменяет
-    // удар, пол/двери/пустота — нет. Проверяем именно после выбора цели, чтобы
-    // рейдер не «перепрыгивал» на дальнего жителя через стену.
-    if (raid_line_blocked(from, residents_[target].pos)) {
-      continue;
-    }
-
-    ResidentVitals& vitals = resident_vitals_[target];
-    DamageEvent event;
-    event.target = kNoEntity;
-    event.part =
-        strike_parts[(static_cast<std::size_t>(clock_.tick / kRaidStrikeCooldownTicks) + i) % 6u];
-    event.type = ((clock_.tick / kRaidStrikeCooldownTicks) + i) % 3u == 0u ? WoundType::Blunt
-                                                                           : WoundType::Cut;
-    event.energy_j = kRaidStrikeEnergyJ;
-    event.penetration = kRaidStrikePenetration;
-    event.from = from;
-    event.tissue_layer = kNoTissueLayer; // слой выводит сама health-система
-    const body::DamageOutcome outcome =
-        health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
-    if (outcome.applied) {
-      // M32-INT-02: удар рейдера — тоже дело об нападении (урон 0.5).
-      const EntityId attacker = static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i));
-      // M34-INT-01: жертва запоминает нападавшего — смерть в пределах
-      // kMurderWindowTicks превратит удар в дело Murder.
-      if (target < last_attacker_.size() && target < last_attack_tick_.size()) {
-        last_attacker_[target] = attacker;
-        last_attack_tick_[target] = clock_.tick;
-      }
-      report_assault(attacker, target, 0.5f, kJusticeAssaultCooldownTicks);
+    if (defender != residents_.size() && best_defender_distance <= kRaiderRetaliateRangeTiles) {
+      raider_health_[i] -= kRaiderRetaliateDamage;
     }
   }
+
+  // --- M38-COMBAT-01: убитые рейдеры выпадают из набега --------------------
+  // Проход «чтение → запись» держит raiders_ и raider_health_ синхронными:
+  // выжившие сдвигаются к началу, мёртвые считаются в sc_raiders_killed_ и
+  // оставляют добычу (5 камня на склад, 5 еды в запас, clamp kFoodCap).
+  std::size_t kept = 0;
+  for (std::size_t read = 0; read < raiders_.size(); ++read) {
+    if (raider_health_[read] > 0.0f) {
+      if (kept != read) {
+        raiders_[kept] = raiders_[read];
+        raider_health_[kept] = raider_health_[read];
+      }
+      ++kept;
+      continue;
+    }
+    ++sc_raiders_killed_;
+    stockpile_add(kStoneDefId, kRaiderLootStone);
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kRaiderLootFood);
+    push_log_line("рейдер убит: +5 камня, +5 еды");
+  }
+  raiders_.resize(kept);
+  raider_health_.resize(kept);
 }
 
 // Смерть фиксируется один раз: тело и медицина считают её от Body+Health, а
@@ -3132,6 +3198,10 @@ void NeonDepths::reset_extra_systems() {
   sc_caravans_ = 0;
   sc_trade_food_ = 0;
   sc_trade_stone_ = 0;
+  // M38-COMBAT-01: бой рейда — статистика сессии (в v13 не входит); здоровье
+  // рейдеров пересоздаётся параллельно raiders_ (пусто — после clear в load).
+  sc_raiders_killed_ = 0;
+  raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   init_vitals();
@@ -5406,6 +5476,9 @@ void NeonDepths::toggle_raid() {
     // M25-INT-01: цель «Пережить рейд» считается от начала текущего рейда.
     raid_happened_ = true;
     raid_start_tick_ = clock_.tick;
+    // M38-COMBAT-01: новый налёт — все рейдеры целые. assign держит здоровье
+    // параллельным raiders_ и после паузы/отмены (рейдеров могло не остаться).
+    raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
   }
   set_io_message(raid_active_ ? "raid started" : "raid cancelled");
 }
@@ -5628,6 +5701,8 @@ godot::Dictionary NeonDepths::get_status() const {
   // остальные — один раз при rebuild_world.
   status["sc_residents"] = static_cast<std::int64_t>(residents_.size());
   status["sc_raiders"] = static_cast<std::int64_t>(raiders_.size());
+  // M38-COMBAT-01: убитых рейдеров за сессию (жители дают сдачи).
+  status["sc_raiders_killed"] = sc_raiders_killed_;
   status["sc_raid"] = raid_active_;
   status["sc_props"] = static_cast<std::int64_t>(props_.size());
   status["sc_ore"] = static_cast<std::int64_t>(sc_ore_);
@@ -6068,6 +6143,9 @@ bool NeonDepths::load(godot::String path) {
   sc_caravans_ = 0;
   sc_trade_food_ = 0;
   sc_trade_stone_ = 0;
+  // M38-COMBAT-01: sc_raiders_killed_ тоже сессионный (в v13 нет). Здоровье
+  // рейдеров load_demo_state() уже поставило параллельно загруженным raiders_.
+  sc_raiders_killed_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
@@ -6975,6 +7053,10 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   if (!get_residents(residents_) || !get_residents(raiders_)) {
     return false;
   }
+  // M38-COMBAT-01: здоровье рейдеров в sidecar v13 не входит — после загрузки
+  // все рейдеры снова целые, вектор параллелен raiders_ (load() при битом
+  // sidecar очистит raiders_ и выровняет здоровье через reset_extra_systems).
+  raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
 
   props_.clear();
   std::uint32_t prop_count = 0;
