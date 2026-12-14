@@ -16,6 +16,9 @@
 //   * лимит Machine::output: продукция ждёт в staging, ничего не теряется;
 //   * поломка и износ: wear растёт на рабочих тиках, ломает станок и
 //     замораживает партию; ремонт обнуляет износ;
+//   * обслуживание (M43-MACHINES-02): maintain снимает износ по навыку (с
+//     клампом), не чинит сломанный станок, даёт временный бонус качества на
+//     следующие партии и не трогает прогресс/очередь; 1000 вызовов < 5 мс;
 //   * 1000 станков × 100 тиков: p95 тика < 2 мс Debug (M6-MACHINES-02);
 //   * 500 партий с непрерывной доставкой и вывозом: ни потерь, ни дублей.
 //
@@ -26,6 +29,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -543,6 +547,210 @@ TEST_CASE("industry_machines: wear freezes the batch, breaks the machine and rep
   REQUIRE(f.system->stats().crafts == 1u);
   REQUIRE(machines::count_units(machine.output, kSteel) == 1u);
   REQUIRE(machine.state != machines::kStateBroken);
+}
+
+// --- Обслуживание (M43-MACHINES-02) ---------------------------------------
+
+TEST_CASE("industry_machines: maintenance lowers wear by skill and never below zero",
+          "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  REQUIRE(f.system->set_wear(entity, 0.6f));
+
+  // Половина навыка — половина от kMaintenanceWearReduction.
+  REQUIRE(f.system->maintain(entity, 0.5f));
+  REQUIRE(f.system->wear(entity) > 0.34f);
+  REQUIRE(f.system->wear(entity) < 0.36f);
+  REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+
+  // Износ не уходит ниже нуля даже при полном навыке и малом износе.
+  REQUIRE(f.system->maintain(entity, 1.0f));
+  REQUIRE(f.system->wear(entity) == 0.0f);
+
+  // Навык клампится в 1: 2.0 даёт то же, что 1.0 (0.5 износа с 1.0).
+  REQUIRE(f.system->set_wear(entity, 1.0f));
+  REQUIRE(f.system->maintain(entity, 2.0f));
+  REQUIRE(f.system->wear(entity) == machines::kMaintenanceWearReduction);
+
+  // Нулевой/отрицательный/NaN навык — обслуживание не выполняется.
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  REQUIRE_FALSE(f.system->maintain(entity, 0.0f));
+  REQUIRE_FALSE(f.system->maintain(entity, -0.25f));
+  REQUIRE_FALSE(f.system->maintain(entity, nan));
+  REQUIRE(f.system->wear(entity) == machines::kMaintenanceWearReduction); // не изменилось
+  // 0.75 навыка: снимается 0.375, остаётся 0.125.
+  REQUIRE(f.system->maintain(entity, 0.75f));
+  REQUIRE(f.system->wear(entity) > 0.12f);
+  REQUIRE(f.system->wear(entity) < 0.13f);
+
+  // Незарегистрированный станок и отсутствующий EntityId.
+  REQUIRE_FALSE(f.system->maintain(nd::kNoEntity, 1.0f));
+  REQUIRE(f.system->maintenance_crafts_left(nd::kNoEntity) == 0u);
+  REQUIRE(f.system->stats().maintenances == 4u);
+}
+
+TEST_CASE("industry_machines: maintenance due tracks the wear threshold", "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  REQUIRE_FALSE(f.system->maintenance_due(entity)); // новый станок
+
+  REQUIRE(f.system->set_wear(entity, machines::kMaintenanceDueWear - 0.01f));
+  REQUIRE_FALSE(f.system->maintenance_due(entity));
+
+  REQUIRE(f.system->set_wear(entity, machines::kMaintenanceDueWear));
+  REQUIRE(f.system->maintenance_due(entity));
+
+  // Обслуживание возвращает износ под порог.
+  REQUIRE(f.system->maintain(entity, 1.0f));
+  REQUIRE_FALSE(f.system->maintenance_due(entity));
+}
+
+TEST_CASE("industry_machines: maintenance gives a temporary quality bonus without touching orders",
+          "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  REQUIRE(f.system->enqueue(entity, order(kRecipeAlloy, machines::OrderMode::Repeat, 0)));
+  nd::Machine& machine = f.component(entity);
+  machine.input.push_back(stack(kIron, 10));
+  REQUIRE(f.system->set_wear(entity, 0.8f));
+
+  f.run(10); // первая партия уже идёт: 0.5 прогресса
+  REQUIRE(machine.state == machines::kStateWorking);
+  const float progress_before = machine.progress;
+  REQUIRE(progress_before > 0.49f);
+  REQUIRE(progress_before < 0.51f);
+
+  // Обслуживание в середине партии: прогресс и очередь не меняются, партия не
+  // сбрасывается.
+  REQUIRE(f.system->maintain(entity, 1.0f));
+  REQUIRE(machine.progress == progress_before);
+  REQUIRE(machine.state == machines::kStateWorking);
+  REQUIRE(f.system->order_count(entity) == 1u);
+  REQUIRE(machine.recipe == kRecipeAlloy);
+  REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+
+  // Партия, начатая до обслуживания, доходит без бонуса (качество 0) и не
+  // тратит окно.
+  f.run(10);
+  REQUIRE(f.system->stats().crafts == 1u);
+  REQUIRE(machine.output.size() == 2u); // сталь + шлак
+  for (const nd::ItemStack& out : machine.output) {
+    REQUIRE(out.quality == 0u);
+  }
+  REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+  machine.output.clear();
+
+  // Следующие kMaintenanceBonusCrafts партий получают +1 к качеству.
+  for (std::uint32_t craft = 0; craft < machines::kMaintenanceBonusCrafts; ++craft) {
+    f.run(20);
+    REQUIRE(f.system->stats().crafts == 2u + craft);
+    REQUIRE(machine.output.size() == 2u);
+    for (const nd::ItemStack& out : machine.output) {
+      REQUIRE(out.quality == 1u);
+    }
+    REQUIRE(f.system->maintenance_crafts_left(entity) ==
+            machines::kMaintenanceBonusCrafts - 1u - craft);
+    machine.output.clear();
+  }
+
+  // Окно кончилось — качество снова базовое, Repeat-заказ на месте.
+  f.run(20);
+  REQUIRE(f.system->stats().crafts == 2u + machines::kMaintenanceBonusCrafts);
+  for (const nd::ItemStack& out : machine.output) {
+    REQUIRE(out.quality == 0u);
+  }
+  REQUIRE(f.system->maintenance_crafts_left(entity) == 0u);
+  REQUIRE(f.system->order_count(entity) == 1u);
+
+  // Повторное обслуживание не складывается, а продлевает окно.
+  REQUIRE(f.system->maintain(entity, 1.0f));
+  REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+}
+
+TEST_CASE("industry_machines: broken machine must be repaired, not maintained",
+          "[industry_machines]") {
+  Fixture f;
+  const nd::EntityId entity = f.make_machine(kMachineSmelter);
+  REQUIRE(f.system->enqueue(entity, order(kRecipeAlloy, machines::OrderMode::Repeat, 0)));
+  nd::Machine& machine = f.component(entity);
+  machine.input.push_back(stack(kIron, 5));
+  REQUIRE(f.system->set_wear(entity, machines::kMaxWear));
+  f.system->tick();
+  REQUIRE(machine.state == machines::kStateBroken);
+
+  // Обслуживание сломанный станок не оживляет: нужен ремонт.
+  REQUIRE_FALSE(f.system->maintain(entity, 1.0f));
+  REQUIRE(f.system->wear(entity) == machines::kMaxWear);
+  REQUIRE(f.system->maintenance_crafts_left(entity) == 0u);
+  REQUIRE_FALSE(f.system->maintenance_due(entity));
+
+  // Ремонт обнуляет износ; после него обслуживание снова доступно.
+  REQUIRE(f.system->set_broken(entity, false));
+  REQUIRE(f.system->wear(entity) == 0.0f);
+  REQUIRE(f.system->maintain(entity, 1.0f));
+  REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+
+  // Партия, начатая до поломки, доходит без бонуса (качество уже посчитано).
+  f.run(20);
+  REQUIRE(f.system->stats().crafts == 1u);
+  REQUIRE(machine.output.size() == 2u);
+  for (const nd::ItemStack& out : machine.output) {
+    REQUIRE(out.quality == 0u);
+  }
+  machine.output.clear();
+
+  // Следующая партия начинается уже с бонусом обслуживания.
+  f.run(20);
+  REQUIRE(f.system->stats().crafts == 2u);
+  REQUIRE(machine.output.size() == 2u);
+  for (const nd::ItemStack& out : machine.output) {
+    REQUIRE(out.quality == 1u);
+  }
+}
+
+TEST_CASE("industry_machines: 1000 machines are maintained inside the budget",
+          "[industry_machines]") {
+  constexpr int kMachines = 1000;
+  constexpr int kPasses = 5;
+
+  Fixture f;
+  std::vector<nd::EntityId> entities;
+  entities.reserve(kMachines);
+  for (int i = 0; i < kMachines; ++i) {
+    const nd::EntityId entity = f.make_machine(kMachineSmelter, tile(i % 40, i / 40));
+    REQUIRE(f.system->set_wear(entity, 0.9f));
+    entities.push_back(entity);
+  }
+
+  std::vector<double> passes;
+  passes.reserve(kPasses);
+  for (int pass = 0; pass < kPasses; ++pass) {
+    bool all_maintained = true;
+    const Clock::time_point start = Clock::now();
+    for (const nd::EntityId entity : entities) {
+      all_maintained = f.system->maintain(entity, 1.0f) && all_maintained;
+    }
+    passes.push_back(millis(Clock::now() - start));
+    REQUIRE(all_maintained);
+  }
+
+  std::sort(passes.begin(), passes.end());
+  const double best_ms = passes.front();
+  std::printf("industry_machines: %d maintenance calls, best = %.3f ms\n", kMachines, best_ms);
+
+  // M43-MACHINES-02: обслуживание 1000 станков укладывается в 5 мс.
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kBudgetMs = 50.0;
+#else
+  constexpr double kBudgetMs = 5.0;
+#endif
+  REQUIRE(best_ms < kBudgetMs);
+  REQUIRE(f.system->stats().maintenances ==
+          static_cast<std::uint64_t>(kMachines) * static_cast<std::uint64_t>(kPasses));
+  for (const nd::EntityId entity : entities) {
+    REQUIRE(f.system->wear(entity) == 0.0f); // каждый проход снимает по 0.5
+    REQUIRE(f.system->maintenance_crafts_left(entity) == machines::kMaintenanceBonusCrafts);
+  }
 }
 
 TEST_CASE("industry_machines: product probability is respected", "[industry_machines]") {

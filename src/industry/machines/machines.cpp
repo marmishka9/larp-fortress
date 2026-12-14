@@ -22,7 +22,9 @@
 //   * заказ с меньшим priority (1 — высокий) выбирается раньше; при равенстве
 //     сохраняется порядок постановки в очередь;
 //   * износ растёт только на рабочих тиках; при достижении kMaxWear станок
-//     ломается и замораживает партию, ремонт обнуляет износ.
+//     ломается и замораживает партию, ремонт обнуляет износ;
+//   * обслуживание (maintain) снимает износ по навыку и выдаёт временный бонус
+//     к качеству на несколько следующих партий; очередь/прогресс не трогаются.
 
 #include "machines.hpp"
 
@@ -428,6 +430,36 @@ bool MachineSystem::set_wear(EntityId entity, float wear) {
   return true;
 }
 
+bool MachineSystem::maintain(EntityId entity, float skill01) {
+  Runtime* runtime = find(entity);
+  // `!(skill01 > 0)` отсекает и ноль, и отрицательные, и NaN.
+  if (runtime == nullptr || !(skill01 > 0.0f)) {
+    return false;
+  }
+  if (runtime->broken) {
+    // Обслуживание не заменяет ремонт: у сломанного станка износ == kMaxWear, и
+    // снятие половины вернуло бы его в строй, обойдя `set_broken(false)`.
+    return false;
+  }
+  const float skill = skill01 < 1.0f ? skill01 : 1.0f;
+  const float reduction = skill * kMaintenanceWearReduction;
+  runtime->wear = runtime->wear > reduction ? runtime->wear - reduction : 0.0f;
+  // Не складывается: повторное обслуживание лишь продлевает окно бонуса.
+  runtime->maintenance_crafts = kMaintenanceBonusCrafts;
+  ++stats_.maintenances;
+  return true;
+}
+
+std::uint32_t MachineSystem::maintenance_crafts_left(EntityId entity) const noexcept {
+  const Runtime* runtime = find(entity);
+  return runtime != nullptr ? runtime->maintenance_crafts : 0u;
+}
+
+bool MachineSystem::maintenance_due(EntityId entity) const noexcept {
+  const Runtime* runtime = find(entity);
+  return runtime != nullptr && !runtime->broken && runtime->wear >= kMaintenanceDueWear;
+}
+
 bool MachineSystem::enqueue(EntityId entity, MachineOrder order) {
   Runtime* runtime = find(entity);
   if (runtime == nullptr || order.recipe == kInvalidDef) {
@@ -658,7 +690,15 @@ void MachineSystem::step_machine(Runtime& rt, Machine& machine, float dt_seconds
     }
     rt.crafting = true;
     machine.progress = 0.0f;
-    rt.craft_quality = craft_quality(rt.worker_skill, *recipe, rt.quality_bonus);
+    // Бонус обслуживания входит в бонус станка; craft_quality сам насыщает
+    // результат на kMaxQuality. Партия «запоминает», начата ли она с бонусом:
+    // списывается он только на её завершении (обслуживание в середине партии не
+    // тратит окно на уже идущую партию).
+    const std::uint32_t bonus = static_cast<std::uint32_t>(rt.quality_bonus) +
+                                (rt.maintenance_crafts > 0 ? kMaintenanceQualityBonus : 0u);
+    rt.craft_quality = craft_quality(
+        rt.worker_skill, *recipe, static_cast<std::uint8_t>(std::min<std::uint32_t>(bonus, 0xFFu)));
+    rt.craft_maintenance = rt.maintenance_crafts > 0;
   }
 
   machine.state = kStateWorking;
@@ -714,6 +754,13 @@ void MachineSystem::complete_craft(Runtime& rt, Machine& machine, const RecipeDe
   ++stats_.crafts;
   stats_.produced_units += produced;
   stats_.byproduct_units += byproduct;
+  // Окно бонуса тратится только партиями, которые с ним начались.
+  if (rt.craft_maintenance) {
+    if (rt.maintenance_crafts > 0) {
+      --rt.maintenance_crafts;
+    }
+    rt.craft_maintenance = false;
+  }
   advance_order(rt, machine, recipe);
 }
 

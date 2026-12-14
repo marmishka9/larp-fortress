@@ -37,6 +37,11 @@
 //     (`wear_per_second`, по умолчанию ~30 минут непрерывной работы на полный
 //     износ). При wear >= 1 станок ломается (`Machine::state == broken`),
 //     партия замораживается, входы не возвращаются; ремонт обнуляет износ;
+//   * обслуживание (`maintain`, M43-MACHINES-02) — плановое снижение износа и
+//     временный бонус к качеству. Оно не трогает прогресс, очередь и заказы:
+//     станок продолжает ту же партию, следующая начнётся с бонусом. Сломанный
+//     станок обслуживать нельзя — сначала `set_broken(entity, false)` (ремонт);
+//     бонус не складывается: повторное обслуживание лишь продлевает окно;
 //   * гибридная логистика: станок только объявляет потребность
 //     (`pending_inputs`/`collect_demands`), Job создаёт sim. Доставка — запись
 //     в `Machine::input` (так делает sim/work); изъятие входов при старте
@@ -105,6 +110,18 @@ inline constexpr float kMaxWear = 1.0f;
 // ~30 минут непрерывной работы до полного износа. Низкий темп специально:
 // станок не должен разваливаться за несколько партий, а ремонт — быть рутиной.
 inline constexpr float kDefaultWearPerSecond = 1.0f / 1800.0f;
+
+// --- Обслуживание (M43-MACHINES-02) ---------------------------------------
+// `maintain(entity, skill01)` снимает `skill01 * kMaintenanceWearReduction`
+// износа: при полном навыке — половину ресурса, износ не уходит ниже нуля.
+inline constexpr float kMaintenanceWearReduction = 0.5f;
+// Бонус к качеству на время после обслуживания: +1 к бонусу станка на
+// kMaintenanceBonusCrafts следующих (ещё не начатых) партий. Не складывается:
+// повторное обслуживание продлевает окно, а не повышает бонус.
+inline constexpr std::uint8_t kMaintenanceQualityBonus = 1;
+inline constexpr std::uint32_t kMaintenanceBonusCrafts = 3;
+// Порог «пора на обслуживание» для UI и `maintenance_due`: половина ресурса.
+inline constexpr float kMaintenanceDueWear = 0.5f;
 
 // --- Дефы ------------------------------------------------------------------
 
@@ -241,6 +258,7 @@ public:
     std::uint64_t produced_units = 0;
     std::uint64_t byproduct_units = 0;
     std::uint64_t wear_failures = 0; // станков сломано исчерпанием износа
+    std::uint64_t maintenances = 0;  // успешных обслуживаний (maintain)
     std::uint64_t ticks = 0;
   };
 
@@ -293,6 +311,22 @@ public:
   // произойдёт на ближайшем рабочем тике.
   bool set_wear(EntityId entity, float wear);
 
+  // --- обслуживание (M43-MACHINES-02) ------------------------------------
+  // Плановое обслуживание: снимает `skill01 * kMaintenanceWearReduction` износа
+  // (skill01 клампится в 0..1) и продлевает временный бонус к качеству до
+  // kMaintenanceBonusCrafts ещё не начатых партий. Прогресс, очередь заказов и
+  // идущая партия не меняются: бонус получают только партии, начатые после
+  // вызова (как и навык работника).
+  // false — станка нет, `skill01 <= 0`/NaN, или станок сломан: broken требует
+  // ремонта (`set_broken(entity, false)`), обслуживанием он не оживает.
+  bool maintain(EntityId entity, float skill01);
+  // Сколько ещё (не начатых) партий получат бонус качества после
+  // обслуживания; 0 — бонуса нет.
+  std::uint32_t maintenance_crafts_left(EntityId entity) const noexcept;
+  // Пора ли станку на обслуживание: wear >= kMaintenanceDueWear и он не сломан
+  // (сломанному нужен ремонт, а не обслуживание).
+  bool maintenance_due(EntityId entity) const noexcept;
+
   // --- очередь заказов ---------------------------------------------------
   // false — станка/рецепта нет, рецепт несовместим с тегами станка или
   // очередь заполнена (`MachineDef::queue`).
@@ -335,6 +369,11 @@ private:
     float wear = 0.0f;                             // 0..kMaxWear
     float wear_per_second = kDefaultWearPerSecond; // темп износа
     bool broken = false;
+    // Остаток партий с бонусом качества после обслуживания и признак того, что
+    // текущая партия начата уже с этим бонусом (тогда он списывается на её
+    // завершении).
+    std::uint32_t maintenance_crafts = 0;
+    bool craft_maintenance = false;
     bool crafting = false; // входы списаны, партия идёт
     std::uint32_t crafts = 0;
     std::vector<MachineOrder> orders;
