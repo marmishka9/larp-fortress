@@ -195,6 +195,9 @@ constexpr std::uint32_t kDemoStateVersionStockpile = 4;
 constexpr std::uint32_t kDemoStateVersionEvents = 5;
 // M26-SAVE-03: v6 дописывает браки и детей (индексы жителей).
 constexpr std::uint32_t kDemoStateVersionFamily = 6;
+// M28-INT-01: v7 дописывает ключи грядок ферм.
+constexpr std::uint32_t kDemoStateVersionFarms = 7;
+constexpr std::uint32_t kDemoStateMaxFarms = 4096;
 constexpr std::uint32_t kDemoStateMaxMarriages = 1024;
 constexpr std::uint16_t kDemoStateMaxString = 512;  // имя/строка лога/ключ причины
 constexpr std::uint32_t kDemoStateMaxLogLines = 5;  // event_log_ держит 5
@@ -1017,6 +1020,8 @@ private:
   bool event_pending_ = false;
   // M21-SAVE-02: v5-поля читаются в load_demo_state, но применяются в load()
   // после setup_weather(), которая сбрасывает петицию и журнал.
+  bool loaded_farms_valid_ = false;
+  std::vector<std::uint32_t> loaded_farms_;
   bool loaded_family_valid_ = false;
   std::vector<SavedMarriage> loaded_marriages_;
   std::vector<SavedChild> loaded_children_;
@@ -3875,6 +3880,18 @@ bool NeonDepths::load(godot::String path) {
     }
     sc_graves_ = static_cast<std::int64_t>(memorial_.size());
   }
+  // M28-INT-01: грядки из v7 (ключи x|y<<8|z<<16); для v1–v6 список пуст.
+  farms_.clear();
+  if (loaded_state_version_ >= kDemoStateVersionFarms && loaded_farms_valid_) {
+    for (const std::uint32_t key : loaded_farms_) {
+      const int fx = static_cast<int>(key & 0xFFu);
+      const int fy = static_cast<int>((key >> 8u) & 0xFFu);
+      const int fz = static_cast<int>((key >> 16u) & 0xFFu);
+      if (fx < world_.size.x && fy < world_.size.y && fz < world_.size.z) {
+        farms_.insert(key);
+      }
+    }
+  }
   // M26-SAVE-03: браки и дети из v6 — индексы в worker_ids_ == residents_.
   // Беременность не сохраняется (add_marriage создаёт «холостую» пару).
   if (loaded_state_version_ >= kDemoStateVersionFamily && loaded_family_valid_) {
@@ -3917,7 +3934,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionFamily;
+  std::uint32_t version = kDemoStateVersionFarms;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -4110,6 +4127,22 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&child.father, sizeof(child.father));
     put(&child.age_days, sizeof(child.age_days));
   }
+
+  // --- v7: ключи грядок ----------------------------------------------------
+  // Порядок unordered_set не определён, но для загрузки он не важен: это
+  // множество тайлов. Пишем не больше kDemoStateMaxFarms ключей (излишек при
+  // следующем save обрежется — витрина держит грядки в разумных пределах).
+  const std::uint32_t farm_total = static_cast<std::uint32_t>(farms_.size());
+  const std::uint32_t farm_count = std::min(farm_total, kDemoStateMaxFarms);
+  put(&farm_count, sizeof(farm_count));
+  std::uint32_t written = 0;
+  for (const std::uint32_t key : farms_) {
+    if (written >= farm_count) {
+      break;
+    }
+    put(&key, sizeof(key));
+    ++written;
+  }
   return out.good();
 }
 
@@ -4144,12 +4177,14 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_pending_key_.clear();
   loaded_event_log_.clear();
   loaded_graves_.clear();
+  loaded_farms_valid_ = false;
+  loaded_farms_.clear();
   loaded_family_valid_ = false;
   loaded_marriages_.clear();
   loaded_children_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
-      version != kDemoStateVersionFamily) {
+      version != kDemoStateVersionFamily && version != kDemoStateVersionFarms) {
     return false;
   }
   loaded_state_version_ = version;
@@ -4402,6 +4437,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     return false; // могильник витрины вмещает 1024 записи
   }
   loaded_graves_.clear();
+  loaded_farms_valid_ = false;
+  loaded_farms_.clear();
   loaded_family_valid_ = false;
   loaded_marriages_.clear();
   loaded_children_.clear();
@@ -4471,6 +4508,34 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_children_.push_back(child);
   }
   loaded_family_valid_ = true;
+
+  // v6 и старше: грядок в файле нет — farms_ останется пустым.
+  if (loaded_state_version_ < kDemoStateVersionFarms) {
+    loaded_farms_valid_ = false;
+    return in.good() || in.eof();
+  }
+  // --- v7: ключи грядок ----------------------------------------------------
+  std::uint32_t farm_count = 0;
+  get(&farm_count, sizeof(farm_count));
+  if (farm_count > kDemoStateMaxFarms) {
+    return false; // битый файл: грядок больше, чем витрина сохраняет
+  }
+  loaded_farms_.clear();
+  loaded_farms_.reserve(farm_count);
+  for (std::uint32_t i = 0; i < farm_count; ++i) {
+    std::uint32_t key = 0;
+    get(&key, sizeof(key));
+    const int fx = static_cast<int>(key & 0xFFu);
+    const int fy = static_cast<int>((key >> 8u) & 0xFFu);
+    const int fz = static_cast<int>((key >> 16u) & 0xFFu);
+    // Ключ вне текущего мира — битый файл (мир мог измениться, но не порядок
+    // осей); заодно отсекаем мусор в старших битах.
+    if (fx >= world_.size.x || fy >= world_.size.y || fz >= world_.size.z) {
+      return false;
+    }
+    loaded_farms_.push_back(key);
+  }
+  loaded_farms_valid_ = true;
   return in.good() || in.eof();
 }
 
