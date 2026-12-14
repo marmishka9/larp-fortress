@@ -1023,6 +1023,7 @@ private:
   void reset_justice_systems();
   void process_justice_verdicts();
   void step_disputes();
+  void remove_resident_at(std::size_t index);
   void report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
   void enqueue_wounded(std::size_t index);
   std::size_t resident_index_of(EntityId id) const;
@@ -1942,7 +1943,8 @@ void NeonDepths::step_disputes() {
     if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
       continue;
     }
-    if (worker_ids_[i] == kNoEntity || (i < exiled_.size() && exiled_[i])) {
+    if (worker_ids_[i] == kNoEntity || (i < exiled_.size() && exiled_[i]) ||
+        (i < prison_until_.size() && prison_until_[i] > clock_.tick)) {
       continue;
     }
     const int stress = static_cast<int>(residents_[i].mood.stress);
@@ -1963,6 +1965,10 @@ void NeonDepths::step_disputes() {
     if (j < resident_vitals_.size() && resident_vitals_[j].dead) {
       continue;
     }
+    if ((j < exiled_.size() && exiled_[j]) ||
+        (j < prison_until_.size() && prison_until_[j] > clock_.tick)) {
+      continue;
+    }
     const int distance = chebyshev_distance(residents_[actor].pos, residents_[j].pos);
     if (distance < best_distance) {
       best_distance = distance;
@@ -1976,6 +1982,37 @@ void NeonDepths::step_disputes() {
   // обычный — драка с поркой.
   const float damage = worst_stress >= 85 ? 0.6f : 0.25f;
   report_assault(worker_ids_[actor], victim, damage, 3u * kTicksPerDay);
+}
+
+// Удаляет жителя из всех параллельных массивов витрины. Используется
+// изгнанием: изгнанный больше не живёт в колонии, не ест, не работает и не
+// попадает в население. Очередь лечения сбрасывается целиком, потому что она
+// держит raw Body*/Health* внутрь resident_vitals_ и после erase они сдвинутся.
+void NeonDepths::remove_resident_at(std::size_t index) {
+  if (index >= residents_.size()) {
+    return;
+  }
+  const EntityId id = index < worker_ids_.size() ? worker_ids_[index] : kNoEntity;
+  if (id != kNoEntity) {
+    treatment_queue_.cancel(id);
+    if (work_) {
+      (void)work_->remove_worker(id);
+    }
+    (void)family_.on_death(id);
+  }
+  const auto erase_at = [index](auto& list) {
+    if (index < list.size()) {
+      list.erase(list.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+  };
+  erase_at(residents_);
+  erase_at(resident_vitals_);
+  erase_at(resident_effects_);
+  erase_at(worker_ids_);
+  erase_at(meal_until_);
+  erase_at(prison_until_);
+  erase_at(exiled_);
+  treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
 }
 
 // Применяет новые приговоры трибунала (все дела с last_judged_ до case_count).
@@ -1997,6 +2034,7 @@ void NeonDepths::process_justice_verdicts() {
     std::size_t target = resident_index_of(crime->accused);
     const bool accused_is_resident = target < residents_.size();
     std::string line = "[neon-depths] суд: ";
+    bool exile_target = false;
     switch (result->verdict) {
     case Verdict::Acquit:
       line += "оправдан";
@@ -2029,9 +2067,10 @@ void NeonDepths::process_justice_verdicts() {
       break;
     }
     case Verdict::Exile:
-      if (target < exiled_.size() && !exiled_[target]) {
+      if (accused_is_resident && target < exiled_.size() && !exiled_[target]) {
         exiled_[target] = true;
         ++sc_exiled_;
+        exile_target = true;
       }
       line += "изгнание";
       break;
@@ -2062,6 +2101,15 @@ void NeonDepths::process_justice_verdicts() {
       line += " [нападавший вне колонии]";
     }
     push_log_line(std::move(line));
+    if (exile_target) {
+      remove_resident_at(target);
+      // remove_resident_at сдвигает residents_, поэтому индексы следующих дел
+      // уже не совпадают с позициями — приговор применяем к id, а не к
+      // сохранённому target; цель изгнания удалена, дальнейшие дела разберём
+      // в следующий тик.
+      last_judged_ = case_id + 1;
+      return;
+    }
   }
   last_judged_ = count;
 }
@@ -3646,12 +3694,11 @@ bool NeonDepths::spawn_resident() {
   resident_vitals_.push_back(std::move(vitals));
   resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
   meal_until_.push_back(0);                   // M19-INT-01: ещё не ест
-  // M32-INT-02: новый житель не заключён и не изгнан; push_back мог
-  // переаллоцировать resident_vitals_, поэтому очередь сбрасывается —
-  // заимствованные указатели Body/Health больше не валидны.
+  // M32-INT-02: новый житель не заключён и не изгнан. resident_vitals_
+  // зарезервирован до kPopulationCap в init_vitals(), поэтому push_back не
+  // переаллоцирует и указатели очереди лечения остаются валидными.
   prison_until_.push_back(0);
   exiled_.push_back(false);
-  treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
 
   if (work_) {
     const EntityId worker = worker_registry_.create();
@@ -4750,6 +4797,13 @@ bool NeonDepths::save(godot::String path) {
 }
 
 bool NeonDepths::load(godot::String path) {
+  // Снимок полей, которые load_demo_state пишет до первой проверки: при
+  // битом sidecar сцена пересобирается из сохранённых clock/seed, а не из
+  // частично прочитанных «мусорных» значений.
+  const Clock saved_clock = clock_;
+  const std::uint64_t saved_seed = seed_;
+  const std::int64_t saved_dig_count = dig_count_;
+  const bool saved_raid_active = raid_active_;
   const std::string path_utf8 = to_std_string(path);
   std::string error;
   if (!load_world_file(std::filesystem::path(path_utf8), world_, &error)) {
@@ -4799,6 +4853,13 @@ bool NeonDepths::load(godot::String path) {
     setup_tamed_animals();
     setup_culture();
     if (state_present) {
+      // Битый sidecar не должен оставлять часы/seed от частично прочитанных
+      // полей: возвращаем снимок до разбора.
+      clock_ = saved_clock;
+      seed_ = saved_seed;
+      dig_count_ = saved_dig_count;
+      raid_active_ = saved_raid_active;
+      params_.seed = seed_;
       set_io_message("load failed: corrupt state sidecar");
       return false;
     }
@@ -5679,6 +5740,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_marriages_.clear();
   loaded_marriages_.reserve(marriage_count);
+  std::unordered_set<std::uint32_t> married_ids;
+  married_ids.reserve(static_cast<std::size_t>(marriage_count) * 2u);
   for (std::uint32_t i = 0; i < marriage_count; ++i) {
     SavedMarriage marriage;
     get(&marriage.a, sizeof(marriage.a));
@@ -5687,6 +5750,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
         marriage.a == marriage.b) {
       return false;
     }
+    if (married_ids.count(marriage.a) != 0 || married_ids.count(marriage.b) != 0) {
+      return false; // один житель в двух браках: битый v6-блок
+    }
+    married_ids.insert(marriage.a);
+    married_ids.insert(marriage.b);
     loaded_marriages_.push_back(marriage);
   }
 
@@ -5697,6 +5765,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_children_.clear();
   loaded_children_.reserve(child_count);
+  std::unordered_set<std::uint32_t> child_ids;
+  child_ids.reserve(child_count);
   for (std::uint32_t i = 0; i < child_count; ++i) {
     SavedChild child;
     get(&child.child, sizeof(child.child));
@@ -5711,6 +5781,12 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     }
     if (child.father != 0xFFFFFFFFu && child.father >= residents_count) {
       return false;
+    }
+    if (child.mother == child.child || child.father == child.child) {
+      return false; // ребёнок не может быть своим родителем
+    }
+    if (!child_ids.insert(child.child).second) {
+      return false; // повтор ребёнка в v6-блоке
     }
     loaded_children_.push_back(child);
   }
@@ -5806,6 +5882,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_relations_.clear();
   loaded_relations_.reserve(relation_count);
+  std::unordered_set<std::uint64_t> relation_keys;
+  relation_keys.reserve(relation_count);
   for (std::uint32_t i = 0; i < relation_count; ++i) {
     SavedRelation edge;
     get(&edge.a, sizeof(edge.a));
@@ -5818,6 +5896,10 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     if (edge.opinion < RelationshipGraph::kMinOpinion ||
         edge.opinion > RelationshipGraph::kMaxOpinion) {
       return false; // мнение вне -100..100
+    }
+    const std::uint64_t edge_key = (static_cast<std::uint64_t>(edge.a) << 32u) | edge.b;
+    if (!relation_keys.insert(edge_key).second) {
+      return false; // повтор ребра (a,b): битый v9-блок
     }
     loaded_relations_.push_back(edge);
   }
@@ -5841,6 +5923,9 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     }
     if (marriage.expectant == 0xFFFFFFFFu && marriage.pregnancy_days != 0) {
       return false; // беременность без носителя
+    }
+    if (marriage.days_married > 10'000'000u || marriage.pregnancy_days > 100'000u) {
+      return false; // мусорные дни брака/беременности
     }
   }
 
@@ -5866,6 +5951,9 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
       if (child.xp[i] > kDemoStateMaxChildSkillXp) {
         return false; // мусор в треке навыка
       }
+    }
+    if (child.age_days > 10'000'000u) {
+      return false; // мусорный возраст ребёнка
     }
   }
   return in.good();
