@@ -8,7 +8,7 @@
 # Тест линкует только цель save: её PUBLIC include-каталоги отдают "save.hpp"
 # и "contracts/save.hpp", PUBLIC-зависимости — core, EnTT и Threads.
 
-add_executable(save_tests test_save.cpp)
+add_executable(save_tests test_save.cpp test_archive_helpers.cpp)
 
 find_package(Threads REQUIRED)
 
