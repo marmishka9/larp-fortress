@@ -1,4 +1,4 @@
-// tests/sim/schedule/test_perf.cpp — бюджет M5-SCHEDULE-01.
+// tests/sim/schedule/test_perf.cpp — бюджеты M5-SCHEDULE-01 и M43-SCHEDULE-02.
 //
 // Сценарий: 1000 жителей × 1440 минут суток. Пакетный путь fill_day — это
 // штатный способ AI-планирования: расписание строится один раз, затем на
@@ -6,10 +6,13 @@
 // activity_at остаётся для точечных запросов, но 1.44 млн вызовов в Debug
 // съедают бюджет на накладных расходах вызова, а не на логике.
 //
-// Бюджет задачи — 2 мс Debug на полные сутки 1000 жителей. Меряем CPU-время
-// (std::clock), а не wall clock: параллельный ctest иначе приписывает модулю
-// ожидание планировщика ОС. Берём лучший из трёх прогонов: min устойчив к
-// чужой нагрузке, но ловит регрессии модуля.
+// Второй сценарий — тот же батч с сезонной поправкой и разрешением
+// пересечений по приоритету: M43-SCHEDULE-02 не должен удорожать суточный
+// путь. Оба сценария укладываются в 2 мс Debug.
+//
+// Меряем CPU-время (std::clock), а не wall clock: параллельный ctest иначе
+// приписывает модулю ожидание планировщика ОС. Берём лучший из трёх прогонов:
+// min устойчив к чужой нагрузке, но ловит регрессии модуля.
 
 #include <algorithm>
 #include <array>
@@ -32,9 +35,13 @@ namespace {
 
 using nd::SeasonFlag;
 using nd::SeasonMask;
+using nd::schedule::ActivityPriorities;
+using nd::schedule::ActivityQuery;
+using nd::schedule::OverlapPolicy;
 using nd::schedule::Schedule;
 using nd::schedule::ScheduleActivity;
 using nd::schedule::Shift;
+using nd::schedule::shift_profile;
 
 constexpr std::size_t kResidents = 1000;
 constexpr int kRuns = 3;
@@ -100,5 +107,55 @@ TEST_CASE("schedule: 1000 residents x 1440 minutes within Debug budget", "[sched
   constexpr double kBudgetMs = 2.0;
 #endif
   std::printf("sim_schedule perf: budget = %.1f ms\n", kBudgetMs);
+  REQUIRE(best_ms < kBudgetMs);
+}
+
+TEST_CASE("schedule: 1000 residents seasonal priority fill within Debug budget",
+          "[schedule][perf]") {
+  std::vector<Schedule> schedules = make_schedules();
+  const ActivityPriorities priorities = shift_profile(Shift::Day).priorities;
+
+  ActivityQuery query;
+  query.season = kSummer;
+  query.overlap = OverlapPolicy::HigherPriority;
+  query.priorities = &priorities;
+
+  std::array<ScheduleActivity, nd::schedule::kMinutesPerDay> day{};
+
+  // Прогрев вне замера.
+  std::uint64_t warmup = 0;
+  for (const Schedule& schedule : schedules) {
+    schedule.fill_day(day.data(), query);
+    warmup += static_cast<std::uint8_t>(day[static_cast<std::size_t>(kResidents % 1440)]);
+  }
+  REQUIRE(warmup > 0);
+
+  double best_ms = 0.0;
+  for (int run = 0; run < kRuns; ++run) {
+    const std::clock_t cpu_start = std::clock();
+    std::uint64_t checksum = 0;
+    for (std::size_t i = 0; i < schedules.size(); ++i) {
+      schedules[i].fill_day(day.data(), query);
+      checksum += static_cast<std::uint8_t>(day[(i * 37) % 1440]);
+    }
+    const std::clock_t cpu_finish = std::clock();
+    const double elapsed_ms =
+        1000.0 * static_cast<double>(cpu_finish - cpu_start) / static_cast<double>(CLOCKS_PER_SEC);
+
+    REQUIRE(checksum > 0);
+    if (run == 0 || elapsed_ms < best_ms) {
+      best_ms = elapsed_ms;
+    }
+  }
+
+  std::printf("sim_schedule perf: %zu residents seasonal+priority, best = %.3f ms (fill_day)\n",
+              kResidents, best_ms);
+
+#if defined(ASAN_ENABLED)
+  constexpr double kBudgetMs = 20.0;
+#else
+  constexpr double kBudgetMs = 2.0;
+#endif
+  std::printf("sim_schedule perf: budget = %.1f ms (seasonal+priority)\n", kBudgetMs);
   REQUIRE(best_ms < kBudgetMs);
 }

@@ -9,6 +9,7 @@
 add_executable(sim_schedule_tests
     test_blocks.cpp
     test_shifts.cpp
+    test_assign.cpp
     test_perf.cpp)
 
 # Заголовок зоны (schedule_types.hpp) уже PUBLIC у sim_schedule, но перечислим

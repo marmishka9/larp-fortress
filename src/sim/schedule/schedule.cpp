@@ -76,6 +76,96 @@ void set_night_priorities(ActivityPriorities& priorities) noexcept {
   priorities.set_priority(ScheduleActivity::Idle, 5);
 }
 
+constexpr int kSleepHours = 8;
+
+// Час внутри полуинтервала [start, end); окно может идти через полночь.
+bool hour_in_window(int hour, int start, int end) noexcept {
+  if (start == end) {
+    return false;
+  }
+  if (start < end) {
+    return hour >= start && hour < end;
+  }
+  return hour >= start || hour < end;
+}
+
+// Час внутри прогона длины length, начинающегося в start (с переходом через
+// полночь). length < 24, поэтому start + length не совпадает с start.
+bool hour_in_run(int hour, int start, int length) noexcept {
+  const int offset = (hour - start + kHoursPerDay) % kHoursPerDay;
+  return offset < length;
+}
+
+// Активность часа h для профиля смены. Часы распределяются по одному, поэтому
+// раскладка — это разбиение суток: приоритет Work > Eat > Sleep > Leisure.
+ScheduleActivity profile_hour_activity(const ShiftProfile& profile, int hour) noexcept {
+  if (hour_in_window(hour, static_cast<int>(profile.work_start_hour),
+                     static_cast<int>(profile.work_end_hour))) {
+    return ScheduleActivity::Work;
+  }
+  const int before_meal = wrap_hour(static_cast<int>(profile.work_start_hour) - 1);
+  const int after_meal = wrap_hour(static_cast<int>(profile.work_end_hour));
+  if (hour == before_meal || hour == after_meal) {
+    return ScheduleActivity::Eat;
+  }
+  // Ночная смена спит сразу после работы, дневная и вечерняя — перед утренней
+  // едой (сон «в ночь», как в standard_day).
+  const int sleep_start = profile.shift == Shift::Night
+                              ? wrap_hour(static_cast<int>(profile.work_end_hour) + 1)
+                              : wrap_hour(static_cast<int>(profile.work_start_hour) - 9);
+  if (hour_in_run(hour, sleep_start, kSleepHours)) {
+    return ScheduleActivity::Sleep;
+  }
+  return ScheduleActivity::Leisure;
+}
+
+// Программа профиля по 24 часам с сезонным сдвигом offset_hours: фактический
+// час hour берёт активность базового часа hour - offset_hours.
+std::array<ScheduleActivity, kHoursPerDay> profile_hours(const ShiftProfile& profile,
+                                                         int offset_hours) noexcept {
+  std::array<ScheduleActivity, kHoursPerDay> hours{};
+  for (int hour = 0; hour < kHoursPerDay; ++hour) {
+    hours[static_cast<std::size_t>(hour)] =
+        profile_hour_activity(profile, wrap_hour(hour - offset_hours));
+  }
+  return hours;
+}
+
+// Записывает почасовую программу в target, склеивая соседние одинаковые часы.
+// Ночной хвост и утреннее начало одной активности сливаются в блок через
+// полночь, поэтому полный дневной распорядок — это 5 блоков, а не 6.
+void write_hours(Schedule& target,
+                 const std::array<ScheduleActivity, kHoursPerDay>& hours) noexcept {
+  struct Run {
+    std::uint8_t start;
+    std::uint8_t end;
+    ScheduleActivity activity;
+  };
+
+  std::array<Run, kMaxBlocks> runs{};
+  std::size_t run_count = 0;
+  for (int hour = 0; hour < kHoursPerDay;) {
+    const ScheduleActivity activity = hours[static_cast<std::size_t>(hour)];
+    int end = hour + 1;
+    while (end < kHoursPerDay && hours[static_cast<std::size_t>(end)] == activity) {
+      ++end;
+    }
+    runs[run_count++] =
+        Run{static_cast<std::uint8_t>(hour), static_cast<std::uint8_t>(end), activity};
+    hour = end;
+  }
+
+  if (run_count > 1 && runs[0].activity == runs[run_count - 1].activity) {
+    runs[0].start = runs[run_count - 1].start; // блок 23..7 вместо 0..7 и 23..24
+    --run_count;
+  }
+
+  target.clear();
+  for (std::size_t slot = 0; slot < run_count; ++slot) {
+    target.set_block(slot, ScheduleBlock{runs[slot].start, runs[slot].end, runs[slot].activity});
+  }
+}
+
 } // namespace
 
 ShiftProfile shift_profile(Shift shift) noexcept {
@@ -201,6 +291,54 @@ ScheduleActivity Schedule::activity_at_hour(int hour) const noexcept {
   return hour_activity_[static_cast<std::size_t>(wrap_hour(hour))];
 }
 
+ScheduleActivity Schedule::activity_at(int day_minute, const ActivityQuery& query) const noexcept {
+  // Сезон сдвигает программу вперёд на offset часов, значит фактическая минута
+  // m соответствует базовой m - offset * 60. Часовые блоки остаются часовыми.
+  const int shift_minutes = season_work_offset_hours(query.season) * kMinutesPerHour;
+  const int minute = wrap_minute(day_minute - shift_minutes);
+
+  // Без таблицы приоритетов HigherPriority вырождается в правило слота: все
+  // активности равны, кэш уже хранит победителя с большим индексом.
+  if (query.overlap != OverlapPolicy::HigherPriority || query.priorities == nullptr) {
+    return hour_activity_[static_cast<std::size_t>(minute / kMinutesPerHour)];
+  }
+
+  const ActivityPriorities& priorities = *query.priorities;
+  ScheduleActivity winner = ScheduleActivity::Idle;
+  std::uint8_t winner_priority = kPriorityLowest;
+  bool found = false;
+  for (const ScheduleBlock& block : blocks_) {
+    if (block.empty() || !block.contains_minute(minute)) {
+      continue;
+    }
+    const std::uint8_t priority = priorities.priority(block.activity);
+    // «<=» оставляет при равных приоритетах блок с большим индексом слота.
+    if (!found || priority <= winner_priority) {
+      winner = block.activity;
+      winner_priority = priority;
+      found = true;
+    }
+  }
+  return found ? winner : ScheduleActivity::Idle;
+}
+
+ScheduleActivity Schedule::activity_at(int day_minute, SeasonMask season) const noexcept {
+  ActivityQuery query;
+  query.season = season;
+  return activity_at(day_minute, query);
+}
+
+ScheduleActivity Schedule::activity_at_hour(int hour, const ActivityQuery& query) const noexcept {
+  // wrap_hour до умножения: час может быть произвольным int, hour * 60 — нет.
+  return activity_at(wrap_hour(hour) * kMinutesPerHour, query);
+}
+
+ScheduleActivity Schedule::activity_at_hour(int hour, SeasonMask season) const noexcept {
+  ActivityQuery query;
+  query.season = season;
+  return activity_at_hour(hour, query);
+}
+
 int Schedule::covered_minutes() const noexcept {
   int covered_hours = 0;
   for (int hour = 0; hour < kHoursPerDay; ++hour) {
@@ -237,6 +375,51 @@ void Schedule::fill_day(ScheduleActivity* out) const noexcept {
   }
 }
 
+void Schedule::fill_day(ScheduleActivity* out, const ActivityQuery& query) const noexcept {
+  const int shift_hours = season_work_offset_hours(query.season);
+
+  if (query.overlap != OverlapPolicy::HigherPriority || query.priorities == nullptr) {
+    // Правило слота: кэш уже содержит победителя, сезон — это поворот на offset.
+    for (int hour = 0; hour < kHoursPerDay; ++hour) {
+      const ScheduleActivity activity =
+          hour_activity_[static_cast<std::size_t>(wrap_hour(hour - shift_hours))];
+      std::memset(out + static_cast<std::size_t>(hour) * kMinutesPerHour,
+                  static_cast<int>(activity), static_cast<std::size_t>(kMinutesPerHour));
+    }
+    return;
+  }
+
+  // Приоритетный путь: заполняем 24 часа, обновляя победителя по блокам. Это
+  // blocks × 24 проверок на расписание, а не 24 × blocks на каждый час.
+  const ActivityPriorities& priorities = *query.priorities;
+  std::array<ScheduleActivity, kHoursPerDay> activities = idle_hours();
+  std::array<std::uint8_t, kHoursPerDay> best_priority{};
+  best_priority.fill(static_cast<std::uint8_t>(kPriorityLowest + 1)); // «не покрыто»
+  for (const ScheduleBlock& block : blocks_) {
+    if (block.empty()) {
+      continue;
+    }
+    const std::uint8_t priority = priorities.priority(block.activity);
+    for (int base_hour = 0; base_hour < kHoursPerDay; ++base_hour) {
+      if (!block.contains_minute(base_hour * kMinutesPerHour)) {
+        continue;
+      }
+      const int hour = wrap_hour(base_hour + shift_hours);
+      // Блоки перебираются по возрастанию слота, «<=» оставляет при равных
+      // приоритетах более поздний слот.
+      if (priority <= best_priority[static_cast<std::size_t>(hour)]) {
+        best_priority[static_cast<std::size_t>(hour)] = priority;
+        activities[static_cast<std::size_t>(hour)] = block.activity;
+      }
+    }
+  }
+  for (int hour = 0; hour < kHoursPerDay; ++hour) {
+    std::memset(out + static_cast<std::size_t>(hour) * kMinutesPerHour,
+                static_cast<int>(activities[static_cast<std::size_t>(hour)]),
+                static_cast<std::size_t>(kMinutesPerHour));
+  }
+}
+
 Schedule Schedule::from_shift(Shift shift, SeasonMask season) noexcept {
   Schedule schedule;
   const ShiftWindow window = shift_window(shift, season);
@@ -259,6 +442,14 @@ Schedule Schedule::standard_day() noexcept {
   schedule.set_block(3, ScheduleBlock{17, 18, ScheduleActivity::Eat});
   schedule.set_block(4, ScheduleBlock{18, 23, ScheduleActivity::Leisure});
   return schedule;
+}
+
+void assign_shift(Schedule& target, const ShiftProfile& profile) noexcept {
+  write_hours(target, profile_hours(profile, 0));
+}
+
+void assign_shift(Schedule& target, const ShiftProfile& profile, SeasonMask season) noexcept {
+  write_hours(target, profile_hours(profile, season_work_offset_hours(season)));
 }
 
 } // namespace schedule

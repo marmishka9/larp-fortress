@@ -203,6 +203,33 @@ struct ActivityPriorities {
   }
 };
 
+// Как разрешаются пересечения блоков при запросе активности.
+//   LaterSlot      — правило Schedule::activity_at без параметров: побеждает
+//                    блок с большим индексом слота (поведение M5-SCHEDULE-01);
+//   HigherPriority — побеждает активность с меньшим номером priority (1 выше
+//                    5); при равных приоритетах — снова больший индекс слота.
+enum class OverlapPolicy : std::uint8_t {
+  LaterSlot = 0,
+  HigherPriority = 1,
+};
+
+// Параметры запроса активности (M43-SCHEDULE-02).
+//
+// season — сезонная поправка: вся программа сдвигается на
+// season_work_offset_hours(season) часов (лето -1, зима +1). Поэтому
+// activity_at(m, {.season = Summer}) на несезонном расписании совпадает с
+// activity_at(m) на том же расписании, собранном для лета.
+//
+// overlap/priorities применяются только при пересечении блоков. Если
+// priorities == nullptr, HigherPriority вырождается в LaterSlot: все
+// активности равны, побеждает слот. Указатель priorities заимствован на время
+// запроса, ActivityQuery им не владеет и его не копирует.
+struct ActivityQuery {
+  SeasonMask season = 0;
+  OverlapPolicy overlap = OverlapPolicy::LaterSlot;
+  const ActivityPriorities* priorities = nullptr;
+};
+
 // Профиль смены: окно работы и приоритеты активностей.
 //
 // Рабочее окно может пересекать полночь (ночная смена). Приоритеты одинаковы
@@ -268,6 +295,17 @@ public:
   // Активность в час; час нормализуется по модулю 24.
   ScheduleActivity activity_at_hour(int hour) const noexcept;
 
+  // Запрос активности с сезонной поправкой и правилом пересечений. Минута
+  // нормализуется по модулю 1440; дыра → Idle. Сезон сдвигает программу
+  // целиком, поэтому блоки остаются часовыми и запрос не ломает кэш.
+  ScheduleActivity activity_at(int day_minute, const ActivityQuery& query) const noexcept;
+
+  // Удобная форма сезонного запроса: activity_at(day_minute, {.season = season}).
+  ScheduleActivity activity_at(int day_minute, SeasonMask season) const noexcept;
+
+  ScheduleActivity activity_at_hour(int hour, const ActivityQuery& query) const noexcept;
+  ScheduleActivity activity_at_hour(int hour, SeasonMask season) const noexcept;
+
   // Сколько минут суток покрыто хотя бы одним блоком (0..1440). Активность
   // блока не важна: явный Idle-блок тоже покрывает время.
   int covered_minutes() const noexcept;
@@ -293,6 +331,11 @@ public:
   // размер — вызывающий обязан дать ровно kMinutesPerDay элементов.
   void fill_day(ScheduleActivity* out) const noexcept;
 
+  // То же с сезонной поправкой и правилом пересечений. Для LaterSlot это
+  // поворот 24-часового кэша, для HigherPriority — выбор победителя по
+  // приоритету на каждый час.
+  void fill_day(ScheduleActivity* out, const ActivityQuery& query) const noexcept;
+
   // Программа по смене: рабочее окно + сон в остальное время. Полные сутки,
   // без пересечений и дыр.
   static Schedule from_shift(Shift shift, SeasonMask season = 0) noexcept;
@@ -316,6 +359,25 @@ private:
     return hours;
   }
 };
+
+// Раскладывает программу смены по 24 часам и записывает её в target.
+//
+// Каждый час получает ровно одну активность, поэтому дыр и пересечений нет по
+// построению, а одинаковые соседние часы склеиваются в один блок:
+//   * Work   — часы рабочего окна профиля (окно может идти через полночь);
+//   * Eat    — час перед сменой и час сразу после неё;
+//   * Sleep  — 8 часов: у ночной смены сразу после работы, у дневной и
+//              вечерней — перед утренней едой (сон «в ночь»);
+//   * Leisure — всё остальное.
+// Приоритет раскладки Work > Eat > Sleep > Leisure: короткое или частично
+// перекрытое окно не оставляет дыр. Прежнее содержимое target очищается.
+void assign_shift(Schedule& target, const ShiftProfile& profile) noexcept;
+
+// То же, но программа сразу собирается со сдвигом на
+// season_work_offset_hours(season) часов (лето -1, зима +1). Результат равен
+// assign_shift(target, profile) с последующим activity_at(m, season), то есть
+// сезонная поправка применяется целиком к суточному распорядку.
+void assign_shift(Schedule& target, const ShiftProfile& profile, SeasonMask season) noexcept;
 
 } // namespace schedule
 } // namespace nd
