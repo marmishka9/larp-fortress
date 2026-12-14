@@ -267,3 +267,48 @@ WIP: один агент — одна задача. Батч — не больш
 |---|---|---|---|---|
 | M27-INT-01 | Фермы: грядки и урожай | done | m27 | `src/main.cpp` |
 | M27-UI-01 | Режим 8 и sc_farms | done | m27 | `godot/ui/**` |
+
+## M28 — save v7, культуры, 1000 жителей
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M28-INT-01 | Save v7: фермы | done | m28 | `src/main.cpp` |
+| M28-FOOD-02 | Модель роста культур | done | m28 | `src/sim/food/**` |
+| M28-PERF-01 | 1000 жителей p95 0.67 мс | done | m28 | `tests/perf/**` |
+| M28-CONTENT-01 | Пшеница/овощи/семена/рецепты | done | m28 | `data/**`, `locales/**` |
+| M28-WORK-02 | Метка «построено игроком» | done | m28 | `src/sim/work/**` |
+
+## M29 — звук, панели, моды, погода, рендер, право, save
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M29-AUDIO-02 | ObjectDB leak, громкость/mute | done | m29 | `godot/audio/**`, `godot/ui/main.gd` |
+| M29-UI-02 | Панель хозяйства J | done | m29 | `godot/ui/**` |
+| M29-MOD-02 | Пример мода crops | in_progress | m29 | `src/modding/**`, `mods/**` |
+| M29-WEATHER-02 | Влажность и множитель роста | done | m29 | `src/world/weather/**` |
+| M29-RENDER-03 | Фоны воды, CP437-глифы | done | m29 | `src/render/glyph/**` |
+| M29-JUSTICE-02 | Нападения и приговоры | done | m29 | `src/sim/justice/**` |
+| M29-SAVE-04 | Archive-хелперы | done | m29 | `src/save/**` |
+
+## M30 — работы, отношения, могилы, медицина, склад, события
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M30-JOBS-02 | Захват/освобождение работ | done | m30 | `src/sim/jobs/**` |
+| M30-REL-02 | Соцсобытия и забывание | in_progress | m30 | `src/sim/relations/**` |
+| M30-MEM-02 | Сводки и хронология могил | done | m30 | `src/sim/memorial/**` |
+| M30-MED-02 | Очередь лечения | in_progress | m30 | `src/entities/medical/**` |
+| M30-ZONES-02 | Резервы складских зон | in_progress | m30 | `src/world/zones/**` |
+| M30-EVENTS-02 | Болезнь и порча урожая | done | m30 | `src/sim/colony_events/**` |
+| M30-SKILLS-02 | Обучение и ржавчина | in_progress | m30 | `src/sim/skills/**` |
+| M30-MOOD-02 | Затухание мыслей | in_progress | m30 | `src/sim/mood/**` |
+| M30-MARKET-02 | История цен и объёмов | in_progress | m30 | `src/economy/market/**` |
+
+## M31 — животные, культура, фермы в витрине
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M31-ANIMALS-01 | Приручение и охрана животных | in_progress | m31 | `src/sim/animals/**` |
+| M31-CULTURE-01 | Храмы, таверны, праздники | in_progress | m31 | `src/sim/culture/**` |
+| M31-INT-01 | Культуры в витрине, save v8 | in_progress | m31 | `src/main.cpp`, `CMakeLists.txt` |
+| M31-CONTENT-02 | Локализация болезней/порчи | in_progress | m31 | `locales/**` |
