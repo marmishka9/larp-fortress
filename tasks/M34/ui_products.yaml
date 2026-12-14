@@ -1,0 +1,19 @@
+id: M34-UI-07
+owner: coder
+milestone: M34
+title: "UI: молоко/яйца и убийства в панелях"
+goal: "Панель P показывает sc_milk/sc_eggs; панель L — sc_murders; безопасные прочерки."
+zone:
+  - "godot/ui/panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M32-UI-05", "M33-UI-06"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "P: sc_animals, sc_tamed, sc_milk, sc_eggs, sc_animal_attacks"
+  - "L: sc_justice_cases, sc_verdicts, sc_murders, sc_prisoners, sc_exiled"
+  - "17 панелей smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"

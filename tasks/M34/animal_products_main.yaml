@@ -1,0 +1,22 @@
+id: M34-INT-01
+owner: integrator
+milestone: M34
+title: "Витрина: молоко/яйца и дела об убийстве"
+goal: "main: продукция животных идёт в еду (sc_milk/sc_eggs), смерть от волка/рейдера в пределах 200 тиков создаёт дело Murder и трибунал."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M33-SAVE-06", "M33-ANIMALS-04", "M33-JUSTICE-03"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "tick_tamed_animals использует AnimalDayResult: milk+eggs добавляются в sc_food_stock_ (cap), sc_milk/sc_eggs в статусе"
+  - "голодные животные продукции не дают, продукты видны в журнале/статусе"
+  - "при смерти жителя от волка/рейдера в пределах 200 тиков создаётся Murder-дело (report_murder) и судится"
+  - "sc_murders в статусе; save v10 не ломается"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
