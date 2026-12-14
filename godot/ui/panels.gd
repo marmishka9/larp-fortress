@@ -17,10 +17,19 @@ extends Control
 ## как раньше; загрузка демо переехала на Shift+L (см. ascii_view.gd), потому
 ## что L теперь открывает правосудие.
 ## Overlay имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
+##
+## M46-UI-01: у панели появился заголовок (название + подсказка), а тело
+## прокручивается окном по PgUp/PgDn/Home/End и колесом (ascii_view зовёт
+## scroll_panel). Tab/Shift+Tab листают панели, не заставляя помнить 18
+## хоткеев. Полный текст строится в _body_lines, на экран попадает только
+## окно — длинная справка и списки больше не обрезаются молча.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
 const FONT_SIZE := 16
+## Заголовок панели крупнее тела, подсказка справа — мельче и приглушённее.
+const TITLE_FONT_SIZE := 18
+const HINT_FONT_SIZE := 12
 const DASH := "—"
 const RULE := "------------------------------"
 const MAX_RESIDENTS_LINES := 14
@@ -60,6 +69,33 @@ const DIALOGUE_TONES := {
 	"grim": "мрачный",
 	"stressed": "напряжённый",
 }
+## Порядок Tab-листания: тот же, что в правом меню (M46-UI-01).
+const PANEL_ORDER := [
+	"residents", "jobs", "power", "health", "chronicle", "production",
+	"colony", "legends", "minimap", "journal", "trade", "milestones",
+	"household", "justice", "animals", "culture", "dialogue", "help",
+]
+## Короткие подписи для строки «открыта: …» в правом меню.
+const PANEL_TITLES := {
+	"residents": "ЖИТЕЛИ [U]",
+	"jobs": "РАБОТЫ [K]",
+	"power": "ЭНЕРГИЯ [E]",
+	"health": "ЗДОРОВЬЕ [V]",
+	"chronicle": "ХРОНИКА [C]",
+	"production": "ПРОИЗВОДСТВО [F]",
+	"colony": "КОЛОНИЯ [G]",
+	"legends": "ЛЕГЕНДЫ [Y]",
+	"minimap": "МИНИ-КАРТА [M]",
+	"journal": "ЖУРНАЛ [N]",
+	"trade": "ТОРГОВЛЯ [T]",
+	"milestones": "ЦЕЛИ [O]",
+	"household": "ХОЗЯЙСТВО [J]",
+	"justice": "ПРАВОСУДИЕ [L]",
+	"animals": "ЖИВОТНЫЕ [P]",
+	"culture": "КУЛЬТУРА [I]",
+	"dialogue": "РАЗГОВОР [Q]",
+	"help": "СПРАВКА [H]",
+}
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
 ## "chronicle", "production", "colony", "legends", "minimap", "journal",
@@ -73,10 +109,17 @@ var _sim: Object = null
 var _host: Node = null
 var _font: Font = null
 var _panel: PanelContainer = null
+var _title_label: Label = null
+var _hint_label: Label = null
 var _label: Label = null
 var _minimap_panel: PanelContainer = null
 var _minimap_label: Label = null
 var _last_text: String = ""
+## Тело открытой панели без заголовка и линии-разделителя; на экран попадает
+## только окно [_scroll, _scroll + _visible_lines()).
+var _body_lines: PackedStringArray = PackedStringArray()
+## Первая видимая строка тела. Сбрасывается при смене панели.
+var _scroll: int = 0
 ## Последняя реплика панели Q: {name, text, tone, index}. Хранится, чтобы
 ## update_status не дёргал get_dialogue каждый кадр.
 var _dialogue: Dictionary = {}
@@ -87,6 +130,15 @@ var _slice_z: int = 0
 ## Клик по строке жителя в панели U: номер строки Label → индекс residents.
 var _resident_rows: Dictionary = {}
 var _resident_positions: Array = []
+## Кэш мини-карты: одинаковый срез/камера/позиции не перестраивают сетку 60×24
+## каждый кадр (M46-UI-01). Сравнение PackedVector3Array — memcmp, без хешей.
+var _minimap_slice: int = -2147483647
+var _minimap_cam_x: int = 0
+var _minimap_cam_y: int = 0
+var _minimap_camera_shown: bool = false
+var _minimap_residents: PackedVector3Array = PackedVector3Array()
+var _minimap_raiders: PackedVector3Array = PackedVector3Array()
+var _minimap_cache: String = ""
 
 
 func _ready() -> void:
@@ -96,6 +148,7 @@ func _ready() -> void:
 	(_font as SystemFont).font_names = PackedStringArray(FONT_NAMES)
 	_build()
 	_build_minimap()
+	resized.connect(_on_resized)
 
 
 ## Связывается из AsciiView.setup(): sim нужен только для чтения статуса при
@@ -106,6 +159,10 @@ func setup(sim: Object, font: Font = null) -> void:
 		_font = font
 		if _label != null:
 			_label.add_theme_font_override("font", _font)
+		if _title_label != null:
+			_title_label.add_theme_font_override("font", _font)
+		if _hint_label != null:
+			_hint_label.add_theme_font_override("font", _font)
 		if _minimap_label != null:
 			_minimap_label.add_theme_font_override("font", _font)
 
@@ -137,6 +194,24 @@ func handle_key(key: InputEventKey) -> bool:
 			return false
 		close()
 		return true
+	# Прокрутка и листание работают только при открытой панели; PgUp/PgDn,
+	# Home/End и Tab в карте свободны, поэтому конфликта с зумом/панорамой нет.
+	if active != "":
+		if code == KEY_TAB:
+			_cycle_panel(-1 if key.shift_pressed else 1)
+			return true
+		if code == KEY_PAGEUP:
+			_scroll_page(-1)
+			return true
+		if code == KEY_PAGEDOWN:
+			_scroll_page(1)
+			return true
+		if code == KEY_HOME:
+			_scroll_to(0)
+			return true
+		if code == KEY_END:
+			_scroll_to(-1)
+			return true
 	if code == KEY_H or code == KEY_QUESTION or key.unicode == 63:
 		toggle("help")
 		return true
@@ -209,7 +284,9 @@ func handle_click(global_pos: Vector2) -> bool:
 	if line_h <= 0.0:
 		return true
 	var local := global_pos - label_rect.position
-	var line := int(floor(local.y / line_h))
+	var line: int = _scroll + int(floor(local.y / line_h))
+	if line < 0 or line >= _body_lines.size():
+		return true
 	if _resident_rows.has(line):
 		var index: int = int(_resident_rows[line])
 		if index >= 0 and index < _resident_positions.size():
@@ -246,12 +323,14 @@ func toggle(panel: String) -> void:
 		if panel == "dialogue":
 			_fetch_dialogue()
 			_last_text = ""
+			_scroll = 0
 			_render({})
 			return
 		close()
 		return
 	active = panel
 	_last_text = ""
+	_scroll = 0
 	if panel == "dialogue":
 		_fetch_dialogue()
 	_sync_visibility()
@@ -261,7 +340,65 @@ func toggle(panel: String) -> void:
 func close() -> void:
 	active = ""
 	_last_text = ""
+	_scroll = 0
 	_sync_visibility()
+
+
+## Короткое название открытой панели для правого меню; "" — панель закрыта.
+func active_title() -> String:
+	if active == "":
+		return ""
+	return str(PANEL_TITLES.get(active, active))
+
+
+## Прокрутка тела открытой панели (колесо/скрипт). true — панель забрала ввод.
+## Мини-карта не прокручивается: её сетка фиксированного размера.
+func scroll_panel(delta: int) -> bool:
+	if active == "" or active == "minimap":
+		return false
+	if delta != 0:
+		_scroll_to(_scroll + delta)
+	return true
+
+
+func _scroll_page(direction: int) -> void:
+	_scroll_to(_scroll + direction * maxi(1, _visible_lines() - 1))
+
+
+## target < 0 — в конец тела.
+func _scroll_to(target: int) -> void:
+	var limit := _max_scroll()
+	var next: int = limit if target < 0 else clampi(target, 0, limit)
+	if next == _scroll:
+		return
+	_scroll = next
+	_apply_window()
+
+
+## Tab/Shift+Tab: следующая/предыдущая панель по PANEL_ORDER, по кругу.
+func _cycle_panel(direction: int) -> void:
+	var count := PANEL_ORDER.size()
+	if count == 0:
+		return
+	var index := PANEL_ORDER.find(active)
+	if index < 0:
+		index = 0
+	var next: int = (index + direction + count) % count
+	active = str(PANEL_ORDER[next])
+	_last_text = ""
+	_scroll = 0
+	if active == "dialogue":
+		_fetch_dialogue()
+	_sync_visibility()
+	_render({})
+
+
+## Окно тела зависит от высоты панели: при ресайзе пересчитываем только срез,
+## полный текст (_body_lines) не перестраивается.
+func _on_resized() -> void:
+	if active == "" or active == "minimap":
+		return
+	_apply_window()
 
 
 ## У мини-карты своя плашка (другая ширина/шрифт), поэтому видимость панелей
@@ -300,17 +437,66 @@ func _build() -> void:
 	# ASCII-стиль: тёмная плашка с тонкой бирюзовой рамкой, без ассетов.
 	_panel.add_theme_stylebox_override("panel", _make_style())
 
+	# Заголовок-строка (название + подсказка), линия-разделитель и тело.
+	# Разделитель рисуется, а не печатается дефисами: тело начинается сразу
+	# с полезной строки, поэтому в окно влезает на две строки больше.
+	var box := VBoxContainer.new()
+	box.name = "Box"
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	_panel.add_child(box)
+
+	var header := HBoxContainer.new()
+	header.name = "Header"
+	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	header.add_theme_constant_override("separation", 6)
+	box.add_child(header)
+
+	_title_label = Label.new()
+	_title_label.name = "Title"
+	_title_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_title_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_title_label.clip_text = true
+	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_title_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_title_label.add_theme_font_size_override("font_size", TITLE_FONT_SIZE)
+	_title_label.add_theme_color_override("font_color", Color(0.333, 1.0, 1.0))
+	if _font != null:
+		_title_label.add_theme_font_override("font", _font)
+	header.add_child(_title_label)
+
+	_hint_label = Label.new()
+	_hint_label.name = "Hint"
+	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_hint_label.clip_text = true
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hint_label.add_theme_font_size_override("font_size", HINT_FONT_SIZE)
+	_hint_label.add_theme_color_override("font_color", Color(0.55, 0.75, 0.55))
+	if _font != null:
+		_hint_label.add_theme_font_override("font", _font)
+	header.add_child(_hint_label)
+
+	var rule := ColorRect.new()
+	rule.name = "Rule"
+	rule.color = Color(0.24, 0.42, 0.24)
+	rule.custom_minimum_size = Vector2(0.0, 1.0)
+	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(rule)
+
 	_label = Label.new()
 	_label.name = "Text"
 	_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_label.autowrap_mode = TextServer.AUTOWRAP_OFF
 	_label.clip_text = true
 	_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_label.add_theme_font_size_override("font_size", FONT_SIZE)
 	_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
 	if _font != null:
 		_label.add_theme_font_override("font", _font)
-	_panel.add_child(_label)
+	box.add_child(_label)
 
 
 ## Мини-карта — отдельная плашка по центру: сетка 60×24 не влезает в узкую
@@ -361,59 +547,142 @@ func _make_style() -> StyleBoxFlat:
 func _render(status: Dictionary) -> void:
 	if active == "":
 		return
-	var target: Label = _minimap_label if active == "minimap" else _label
-	if target == null:
-		return
 	var data: Dictionary = status
 	if data.is_empty() and _sim != null and _sim.has_method("get_status"):
 		var fetched: Variant = _sim.get_status()
 		if fetched is Dictionary:
 			data = fetched
-	# Срез z живёт в виде, а не в статусе симуляции: подставляем, если ключа нет.
-	if active == "minimap" and (not data.has("slice_z") or data["slice_z"] == null):
-		data = data.duplicate()
-		data["slice_z"] = _slice_z
-	var text := ""
-	if active == "residents":
-		text = _text_residents(data)
-	elif active == "jobs":
-		text = _text_jobs(data)
-	elif active == "power":
-		text = _text_power(data)
-	elif active == "health":
-		text = _text_health(data)
-	elif active == "chronicle":
-		text = _text_chronicle(data)
-	elif active == "production":
-		text = _text_production(data)
-	elif active == "colony":
-		text = _text_colony(data)
-	elif active == "legends":
-		text = _text_legends(data)
-	elif active == "minimap":
-		text = _text_minimap(data)
-	elif active == "journal":
-		text = _text_journal(data)
-	elif active == "trade":
-		text = _text_trade(data)
-	elif active == "milestones":
-		text = _text_milestones(data)
-	elif active == "household":
-		text = _text_household(data)
-	elif active == "justice":
-		text = _text_justice(data)
-	elif active == "animals":
-		text = _text_animals(data)
-	elif active == "culture":
-		text = _text_culture(data)
-	elif active == "dialogue":
-		text = _text_dialogue()
-	elif active == "help":
-		text = _text_help()
+	if active == "minimap":
+		# Срез z живёт в виде, а не в статусе симуляции: подставляем, если нет.
+		if not data.has("slice_z") or data["slice_z"] == null:
+			data = data.duplicate()
+			data["slice_z"] = _slice_z
+		var map_text := _text_minimap(data)
+		if map_text == _last_text:
+			return
+		_last_text = map_text
+		if _minimap_label != null:
+			_minimap_label.text = map_text
+		return
+	var text := _compose(data)
 	if text == _last_text:
 		return
 	_last_text = text
-	target.text = text
+	_set_panel_text(text)
+
+
+## Полный текст активной панели (заголовок + RULE + тело), как раньше; разбором
+## на заголовок/тело и окном прокрутки занимается _set_panel_text.
+func _compose(data: Dictionary) -> String:
+	if active == "residents":
+		return _text_residents(data)
+	if active == "jobs":
+		return _text_jobs(data)
+	if active == "power":
+		return _text_power(data)
+	if active == "health":
+		return _text_health(data)
+	if active == "chronicle":
+		return _text_chronicle(data)
+	if active == "production":
+		return _text_production(data)
+	if active == "colony":
+		return _text_colony(data)
+	if active == "legends":
+		return _text_legends(data)
+	if active == "journal":
+		return _text_journal(data)
+	if active == "trade":
+		return _text_trade(data)
+	if active == "milestones":
+		return _text_milestones(data)
+	if active == "household":
+		return _text_household(data)
+	if active == "justice":
+		return _text_justice(data)
+	if active == "animals":
+		return _text_animals(data)
+	if active == "culture":
+		return _text_culture(data)
+	if active == "dialogue":
+		return _text_dialogue()
+	if active == "help":
+		return _text_help()
+	return ""
+
+
+## Разбирает полный текст: строка 0 — заголовок, строка 1 — RULE (её заменяет
+## нарисованная линия), остальное — тело. Тело хранится целиком, на экран
+## попадает окно _scroll.._scroll+page, поэтому текст больше не обрезается молча.
+func _set_panel_text(raw: String) -> void:
+	var lines := raw.split("\n", true)
+	var title := ""
+	if not lines.is_empty():
+		title = lines[0]
+	var body := PackedStringArray()
+	var index := 2
+	while index < lines.size():
+		body.append(lines[index])
+		index += 1
+	_body_lines = body
+	_scroll = clampi(_scroll, 0, _max_scroll())
+	if _title_label != null:
+		_title_label.text = _clean_title(title)
+	_apply_window()
+
+
+## Заголовок без хвоста «· Esc закрыть»: подсказку рисует _hint_label справа.
+func _clean_title(raw: String) -> String:
+	var cut := raw.find(" · Esc")
+	if cut < 0:
+		return raw
+	return raw.substr(0, cut)
+
+
+func _apply_window() -> void:
+	if _label == null:
+		return
+	var page := _visible_lines()
+	var limit := maxi(0, _body_lines.size() - page)
+	_scroll = clampi(_scroll, 0, limit)
+	var visible := PackedStringArray()
+	var stop := mini(_body_lines.size(), _scroll + page)
+	for index in range(_scroll, stop):
+		visible.append(_body_lines[index])
+	_label.text = "\n".join(visible)
+	_update_hint(page, limit)
+
+
+## Правая подсказка заголовка: «Esc» или «1–24/40 · Esc», если есть прокрутка.
+func _update_hint(page: int, limit: int) -> void:
+	if _hint_label == null:
+		return
+	if limit <= 0:
+		_hint_label.text = "Esc"
+		return
+	var stop := mini(_body_lines.size(), _scroll + page)
+	_hint_label.text = "%d–%d/%d · Esc" % [_scroll + 1, stop, _body_lines.size()]
+
+
+## Сколько строк тела влезает в панель. Считаем по явным отступам стиля/бокса,
+## а не по размеру Label: layout может быть ещё не пересчитан в кадре toggle.
+func _visible_lines() -> int:
+	var line_h := _line_height()
+	if line_h <= 0.0 or _panel == null:
+		return 1
+	var panel_h := _panel.size.y
+	if panel_h <= 1.0:
+		panel_h = get_viewport_rect().size.y - 48.0
+	var header_h := 0.0
+	if _font != null:
+		header_h = maxf(_font.get_height(TITLE_FONT_SIZE), _font.get_height(HINT_FONT_SIZE))
+	# content margin 10×2 + два отступа VBox 4×2 + линия 1 + запас 4 px.
+	var body_h := panel_h - 20.0 - header_h - 13.0
+	return maxi(1, int(floor(body_h / line_h)))
+
+
+func _max_scroll() -> int:
+	return maxi(0, _body_lines.size() - _visible_lines())
 
 
 ## --- текст панелей ---------------------------------------------------------
@@ -449,7 +718,8 @@ func _text_residents(status: Dictionary) -> String:
 	_resident_positions = residents.duplicate()
 	var shown: int = mini(residents.size(), MAX_RESIDENTS_LINES)
 	for index in shown:
-		_resident_rows[lines.size()] = index
+		# _set_panel_text срезает заголовок и RULE, поэтому строка тела = -2.
+		_resident_rows[lines.size() - 2] = index
 		lines.append("  %2d  %s" % [index + 1, _vec_text(residents[index])])
 	if residents.size() > shown:
 		lines.append("  … ещё %d" % (residents.size() - shown))
@@ -894,6 +1164,15 @@ func _text_minimap(status: Dictionary) -> String:
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
 	var cam_x: int = _int_of(status.get("camera_x", 0))
 	var cam_y: int = _int_of(status.get("camera_y", 0))
+	# Сетка 60×24 и склейка строк — самая дорогая часть оверлея. Пока срез,
+	# камера и позиции точек не изменились, отдаём прошлый текст (M46-UI-01).
+	var residents_snapshot := _position_snapshot(status, "residents")
+	var raiders_snapshot := _position_snapshot(status, "raiders")
+	if (_minimap_cache != "" and slice == _minimap_slice and cam_x == _minimap_cam_x
+			and cam_y == _minimap_cam_y and camera_shown == _minimap_camera_shown
+			and residents_snapshot == _minimap_residents
+			and raiders_snapshot == _minimap_raiders):
+		return _minimap_cache
 	var cells: Array = _empty_grid()
 	var residents: int = _place_points(cells, status, "residents", MINIMAP_RESIDENT, slice, cam_x, cam_y, camera_shown)
 	var raiders: int = _place_points(cells, status, "raiders", MINIMAP_RAIDER, slice, cam_x, cam_y, camera_shown)
@@ -908,12 +1187,39 @@ func _text_minimap(status: Dictionary) -> String:
 		for cell in (row as Array):
 			glyphs.append(str(cell))
 		lines.append("".join(glyphs))
+	if camera_shown:
+		lines.append("%s центр x=%d y=%d" % [MINIMAP_CAMERA, cam_x, cam_y])
 	lines.append("%s центр · %s жители (%d) · %s рейдеры (%d)" % [
 		MINIMAP_CAMERA, MINIMAP_RESIDENT, residents, MINIMAP_RAIDER, raiders,
 	])
 	if not camera_shown:
 		lines.append("%s камера не отдана — сетка пустая" % DASH)
-	return "\n".join(lines)
+	var text := "\n".join(lines)
+	_minimap_slice = slice
+	_minimap_cam_x = cam_x
+	_minimap_cam_y = cam_y
+	_minimap_camera_shown = camera_shown
+	_minimap_residents = residents_snapshot
+	_minimap_raiders = raiders_snapshot
+	_minimap_cache = text
+	return text
+
+
+## Позиции status[key] как PackedVector3Array: exact-сравнение кэша мини-карты
+## без строк и хешей. Не-Vector3i элементы превращаются в точку-маркер.
+func _position_snapshot(status: Dictionary, key: String) -> PackedVector3Array:
+	var snapshot := PackedVector3Array()
+	var value: Variant = status.get(key, null)
+	if not (value is Array):
+		return snapshot
+	for entry in (value as Array):
+		var parsed: Variant = _pos_of(entry)
+		if parsed == null:
+			snapshot.append(Vector3(-1.0, -1.0, -1.0))
+			continue
+		var pos: Vector3i = parsed
+		snapshot.append(Vector3(float(pos.x), float(pos.y), float(pos.z)))
+	return snapshot
 
 
 ## Сетка 60×24 из фоновых глифов; ячейки меняются точками юнитов.
@@ -1007,46 +1313,62 @@ func _text_help() -> String:
 	var lines := PackedStringArray()
 	lines.append("СПРАВКА [H / ?] · Esc закрыть")
 	lines.append(RULE)
-	lines.append("ЛКМ / D    копать")
-	lines.append("стрелки    панорама")
-	lines.append("колесо+Ctrl/Shift  размер карты")
-	lines.append("ср/прав. кнопка    панорама")
-	lines.append("Space      пауза")
-	lines.append("+ / -      скорость")
-	lines.append("S          сохранить")
-	lines.append("Shift+L    загрузить")
-	lines.append("[ / ]      срез по z")
-	lines.append("R          рейд")
-	lines.append("1 / 2      копать / рубить")
-	lines.append("3 / 4      стена / снести")
-	lines.append("5 / 6      дверь / пол")
-	lines.append("7          лестница")
-	lines.append("8          ферма")
-	lines.append("0 / Esc    отменить режим")
-	lines.append("драг ЛКМ   прямоугольник")
-	lines.append("F1         принять событие")
-	lines.append("F2         отказать")
+	lines.append("[КАМЕРА И КУРСОР]")
+	lines.append(_help_line("стрелки", "панорама"))
+	lines.append(_help_line("MMB / RMB", "панорама мышью"))
+	lines.append(_help_line("Ctrl/Shift+колесо", "размер карты"))
+	lines.append(_help_line("наведение", "тайл под курсором"))
 	lines.append("")
-	lines.append("U          жители")
-	lines.append("K          работы")
-	lines.append("E          энергия / добыча")
-	lines.append("V          здоровье")
-	lines.append("C          хроника")
-	lines.append("F          производство")
-	lines.append("G          колония")
-	lines.append("Y          легенды")
-	lines.append("M          мини-карта")
-	lines.append("N          журнал")
-	lines.append("T          торговля")
-	lines.append("O          цели")
-	lines.append("J          хозяйство")
-	lines.append("L          правосудие")
-	lines.append("P          животные")
-	lines.append("I          культура")
-	lines.append("Q          разговор")
-	lines.append("H / ?      справка")
-	lines.append("Esc        закрыть панель")
+	lines.append("[ПРИКАЗЫ]")
+	lines.append(_help_line("ЛКМ / D", "копать"))
+	lines.append(_help_line("1 / 2", "копать / рубить"))
+	lines.append(_help_line("3 / 4", "стена / снести"))
+	lines.append(_help_line("5 / 6", "дверь / пол"))
+	lines.append(_help_line("7 / 8", "лестница / ферма"))
+	lines.append(_help_line("0 / Esc", "отменить режим"))
+	lines.append(_help_line("драг ЛКМ", "прямоугольник"))
+	lines.append("")
+	lines.append("[ВРЕМЯ, СЕЙВ, СОБЫТИЯ]")
+	lines.append(_help_line("Space", "пауза"))
+	lines.append(_help_line("+ / -", "скорость"))
+	lines.append(_help_line("S / Shift+L", "сохранить / загрузить"))
+	lines.append(_help_line("[ / ]", "срез по z"))
+	lines.append(_help_line("R", "рейд"))
+	lines.append(_help_line("F1 / F2", "принять / отказать"))
+	lines.append(_help_line("F10", "звук вкл/выкл"))
+	lines.append("")
+	lines.append("[ПАНЕЛИ]")
+	lines.append(_help_panel_row("U", "жители", "K", "работы"))
+	lines.append(_help_panel_row("E", "энергия", "V", "здоровье"))
+	lines.append(_help_panel_row("C", "хроника", "F", "производство"))
+	lines.append(_help_panel_row("G", "колония", "Y", "легенды"))
+	lines.append(_help_panel_row("M", "карта", "N", "журнал"))
+	lines.append(_help_panel_row("T", "торговля", "O", "цели"))
+	lines.append(_help_panel_row("J", "хозяйство", "L", "правосудие"))
+	lines.append(_help_panel_row("P", "животные", "I", "культура"))
+	lines.append(_help_panel_row("Q", "разговор", "H", "справка"))
+	lines.append("")
+	lines.append("Tab/Shift+Tab  панель вперёд/назад")
+	lines.append("PgUp/PgDn      прокрутка · Home/End")
 	return "\n".join(lines)
+
+
+## Дополнение строки пробелами до ширины (моноширинный столбец справки).
+func _pad_text(text: String, width: int) -> String:
+	if text.length() >= width:
+		return text
+	return text + " ".repeat(width - text.length())
+
+
+## Строка справки с выровненным столбцом клавиш (моноширинный шрифт).
+func _help_line(key: String, label: String) -> String:
+	return "  %s %s" % [_pad_text(key, 16), label]
+
+
+## Две панели в одной строке справки: 18 хоткеев влезают в 9 строк.
+func _help_panel_row(key1: String, label1: String, key2: String, label2: String) -> String:
+	var left := _pad_text("%s %s" % [key1, label1], 17)
+	return "  %s%s %s" % [left, key2, label2]
 
 
 ## --- чтение статуса --------------------------------------------------------

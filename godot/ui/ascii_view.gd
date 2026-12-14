@@ -74,6 +74,8 @@ const MENU_NARROW_COL_WIDTH := 13
 const BOTTOM_MAX_CHARS := 120
 ## Текст события в правом меню: длинное описание обрезаем под 360px.
 const EVENT_TEXT_MAX_CHARS := 34
+## Колесо без Ctrl/Shift при открытой панели прокручивает её тело (M46-UI-01).
+const PANEL_WHEEL_LINES := 3
 
 ## DF-палитра (BBCode hex). Заголовки — cyan/yellow, hotkeys — light green,
 ## опасность — light red, подписи — white/gray.
@@ -746,12 +748,20 @@ func _gui_input(event: InputEvent) -> void:
 		var mouse := event as InputEventMouseButton
 		match mouse.button_index:
 			MOUSE_BUTTON_WHEEL_UP:
-				if mouse.pressed and (mouse.ctrl_pressed or mouse.shift_pressed):
-					_set_map_font_size(font_size + 1)
+				if mouse.pressed:
+					if mouse.ctrl_pressed or mouse.shift_pressed:
+						_set_map_font_size(font_size + 1)
+					elif panels != null and panels.scroll_panel(-PANEL_WHEEL_LINES):
+						if _host != null:
+							_host.request_frame()
 				return
 			MOUSE_BUTTON_WHEEL_DOWN:
-				if mouse.pressed and (mouse.ctrl_pressed or mouse.shift_pressed):
-					_set_map_font_size(font_size - 1)
+				if mouse.pressed:
+					if mouse.ctrl_pressed or mouse.shift_pressed:
+						_set_map_font_size(font_size - 1)
+					elif panels != null and panels.scroll_panel(PANEL_WHEEL_LINES):
+						if _host != null:
+							_host.request_frame()
 				return
 			MOUSE_BUTTON_MIDDLE, MOUSE_BUTTON_RIGHT:
 				if mouse.pressed:
