@@ -1,0 +1,21 @@
+id: M28-WORK-02
+owner: coder
+milestone: M28
+title: "Стройка: метка построенного и честный снос"
+goal: "Помечать тайлы, поставленные игроком, и возвращать материалы только за них; природные стены при сносе не дают камень."
+zone:
+  - "src/sim/work/**"
+  - "tests/sim/work/**"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M4-WORK-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M28-WORK-02 && cmake --build build/tasks/M28-WORK-02 --target sim_work -j 2"
+  test: "ctest --test-dir build/tasks/M28-WORK-02 -R work --output-on-failure"
+acceptance:
+  - "place_tile ставит флаг player-built в Tile::flags"
+  - "clear/remove снимает флаг и возвращает материалы только для построенного"
+  - "природная стена удаляется, но камень не возвращается"
+  - "старые тесты зелёные"
+report: "AGENTS.md §10"
