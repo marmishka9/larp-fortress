@@ -1,0 +1,22 @@
+id: M32-SAVE-05
+owner: integrator
+milestone: M32
+title: "Save v9: отношения, беременность и навыки детей"
+goal: "Sidecar v9 сохраняет рёбра отношений, дни брака/беременность и фокус/опыт детей; v1–v8 читаются, после load граф и семьи восстанавливаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M31-INT-01", "M31-FAM-03", "M30-REL-02"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v9 пишет рёбра отношений (индексы жителей, opinion, flags) и читает их обратно"
+  - "браки сохраняют days_married/married_tick/expectant/pregnancy_days"
+  - "дети сохраняют focus, опыт фокуса и флаги смерти родителей"
+  - "v1–v8 читаются: отношения пустые, браки/дети как раньше"
+  - "sc_relationship_edges и sc_pregnancies в get_status; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
