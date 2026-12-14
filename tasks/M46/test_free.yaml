@@ -1,0 +1,25 @@
+id: M46-TEST-01
+owner: tester
+milestone: M46
+title: "Тесты/перф: свободное улучшение"
+goal: "Улучши тестовый контур на свой вкус: 1000 жителей, soak, golden, регрессии, бюджеты. Зоны tests/perf, tests/golden, tests/integration."
+zone:
+  - "tests/perf/**"
+  - "tests/golden/**"
+  - "tests/integration/**"
+  - "tools/scenarios/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target tests -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+acceptance:
+  - "3–5 улучшений тестов/сценариев"
+  - "новые тесты ловят реальные инварианты"
+  - "нет flaky/фиктивных бюджетов"
+critic:
+  required: true
+  verdict: pending
+report: "AGENTS.md §10"

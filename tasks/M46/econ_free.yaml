@@ -1,0 +1,23 @@
+id: M46-ECON-01
+owner: coder
+milestone: M46
+title: "Экономика: свободное улучшение"
+goal: "Улучши market/trade/factions на свой вкус: цены, караваны, контракты, репутация, тесты. Зона src/economy/**."
+zone:
+  - "src/economy/**"
+  - "tests/economy/**"
+contracts:
+  - "include/contracts/economy.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M46-ECON-01 && cmake --build build/tasks/M46-ECON-01 --target economy economy_tests -j 2"
+  test: "ctest --test-dir build/tasks/M46-ECON-01 -R economy --output-on-failure"
+acceptance:
+  - "3–5 улучшений, обоснованы"
+  - "старые тесты + новые"
+  - "бюджет не хуже"
+critic:
+  required: true
+  verdict: pending
+report: "AGENTS.md §10"

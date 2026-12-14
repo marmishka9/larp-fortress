@@ -1,0 +1,22 @@
+id: M46-UI-01
+owner: coder
+milestone: M46
+title: "UI: свободное улучшение"
+goal: "Улучши DF-интерфейс на свой вкус: читаемость, панели, подсказки, навигация, производительность. Зона godot/ui/**."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "3–5 улучшений UI, обоснованы"
+  - "18 панелей smoke, назначения/зум целы"
+  - "headless 0 SCRIPT ERROR"
+critic:
+  required: true
+  verdict: pending
+report: "AGENTS.md §10"

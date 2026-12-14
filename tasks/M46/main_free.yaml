@@ -1,0 +1,23 @@
+id: M46-MAIN-01
+owner: integrator
+milestone: M46
+title: "Витрина: свободное улучшение"
+goal: "Выбери 3–5 улучшений витрины на свой вкус: играбельность, цикл, UI-данные, надёжность. Зона src/main.cpp."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "каждое улучшение обосновано и проверено"
+  - "save v13 и существующие панели не ломаются"
+  - "CTest 81/81, headless 0 ERROR"
+critic:
+  required: true
+  verdict: pending
+report: "AGENTS.md §10"

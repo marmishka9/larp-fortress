@@ -1,0 +1,23 @@
+id: M46-MED-01
+owner: coder
+milestone: M46
+title: "Медицина: свободное улучшение"
+goal: "Улучши medical на свой вкус: очередь, операции, инфекция, лекарства, интеграция шрамов. Зона src/entities/medical/**."
+zone:
+  - "src/entities/medical/**"
+  - "tests/entities/medical/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M46-MED-01 && cmake --build build/tasks/M46-MED-01 --target entities_medical entities_medical_tests -j 2"
+  test: "ctest --test-dir build/tasks/M46-MED-01 -R medical --output-on-failure"
+acceptance:
+  - "3–5 улучшений, обоснованы"
+  - "старые тесты + новые"
+  - "перф не хуже бюджета"
+critic:
+  required: true
+  verdict: pending
+report: "AGENTS.md §10"
