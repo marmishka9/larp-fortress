@@ -345,3 +345,10 @@ WIP: один агент — одна задача. Батч — не больш
 | M34-INT-02 | Разведение животных в витрине | done | m34 | `src/main.cpp` |
 | M34-JUSTICE-05 | Восстановление дел для сейва | done | m34 | `src/sim/justice/**` |
 | M34-SAVE-07 | Save v11: дела и сроки тюрьмы | done | m34 | `src/main.cpp` |
+
+## M35 — диалоги NPC
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M35-INT-01 | Локальный fallback get_dialogue | done | m35 | `src/main.cpp`, `CMakeLists.txt` |
+| M35-UI-01 | Панель разговора Q | done | m35 | `godot/ui/**` |
