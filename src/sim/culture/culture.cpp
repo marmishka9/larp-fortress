@@ -94,6 +94,28 @@ float cap_bonus(float value, float max_bonus) noexcept {
   return value > max_bonus ? max_bonus : value;
 }
 
+// Сырой (без дневного бюджета) бонус посещаемости места. quality01 и
+// min(visitors, capacity)/capacity лежат в 0..1, поэтому результат уже не
+// больше max_mood_bonus. Использует кеш quality_per_capacity, чтобы не делить
+// в горячем цикле.
+float raw_attendance(const CultureTuning& tuning, const Venue& venue,
+                     std::uint32_t visitors) noexcept {
+  if (!(venue.quality_per_capacity > 0.0f) || visitors == 0) {
+    return 0.0f;
+  }
+  const std::uint32_t seated = visitors < venue.capacity ? visitors : venue.capacity;
+  return venue.quality_per_capacity * static_cast<float>(seated) * tuning.max_mood_bonus;
+}
+
+// Пересчитывает кеш quality01 / capacity после смены качества, вместимости или
+// активности. Неактивное место и нулевая вместимость дают 0, поэтому горячий
+// цикл посещаемости проверяет только этот кеш.
+void refresh_attendance_rate(Venue& venue) noexcept {
+  venue.quality_per_capacity = (!venue.active || venue.capacity == 0)
+                                   ? 0.0f
+                                   : venue.quality01 / static_cast<float>(venue.capacity);
+}
+
 } // namespace
 
 CultureSystem::CultureSystem(CultureTuning tuning) noexcept : tuning_(sanitize(tuning)) {}
@@ -116,6 +138,7 @@ VenueId CultureSystem::add_venue(VenueKind kind, float quality01, Vec3i pos, flo
   venue.quality01 = clamp_quality(quality01);
   venue.upkeep = clamp_non_negative(upkeep);
   venue.active = true;
+  refresh_attendance_rate(venue);
 
   venues_.push_back(venue);
   ++next_id_;
@@ -132,6 +155,7 @@ VenueId CultureSystem::add_venue(VenueKind kind, float quality01, Vec3i pos, flo
   Venue* venue = find_venue(id);
   if (venue != nullptr) {
     venue->capacity = capacity;
+    refresh_attendance_rate(*venue);
   }
   return id;
 }
@@ -160,6 +184,7 @@ bool CultureSystem::set_active(VenueId id, bool active) noexcept {
   }
   apply_active_contribution(*venue, active);
   venue->active = active;
+  refresh_attendance_rate(*venue);
   return true;
 }
 
@@ -175,6 +200,7 @@ bool CultureSystem::set_quality(VenueId id, float quality01) noexcept {
     social_quality_sum_ += delta * social_weight(venue->kind);
   }
   venue->quality01 = next;
+  refresh_attendance_rate(*venue);
   return true;
 }
 
@@ -184,6 +210,22 @@ bool CultureSystem::set_capacity(VenueId id, std::uint32_t capacity) noexcept {
     return false;
   }
   venue->capacity = capacity;
+  refresh_attendance_rate(*venue);
+  return true;
+}
+
+bool CultureSystem::set_upkeep(VenueId id, float upkeep) noexcept {
+  Venue* venue = find_venue(id);
+  if (venue == nullptr) {
+    return false;
+  }
+  const float next = clamp_non_negative(upkeep);
+  if (venue->active) {
+    // Кеш держит только активные места: корректируем его дельтой, не пересчётом
+    // всех мест, чтобы set_upkeep оставался O(1).
+    active_upkeep_ += next - venue->upkeep;
+  }
+  venue->upkeep = next;
   return true;
 }
 
@@ -229,6 +271,98 @@ CultureBonus CultureSystem::daily_bonus(std::uint32_t pop) const noexcept {
   bonus.social_delta =
       cap_bonus(tuning_.social_bonus * social_quality_sum_, tuning_.max_mood_bonus);
   return bonus;
+}
+
+// --- посещаемость и дневной бюджет ---------------------------------------
+
+void CultureSystem::begin_day(std::uint32_t day) noexcept {
+  if (attendance_day_started_ && day == attendance_day_) {
+    return;
+  }
+  attendance_day_ = day;
+  attendance_day_started_ = true;
+  attendance_used_ = 0.0f;
+}
+
+float CultureSystem::attendance_remaining() const noexcept {
+  if (!(tuning_.max_mood_bonus > attendance_used_)) {
+    return 0.0f;
+  }
+  return tuning_.max_mood_bonus - attendance_used_;
+}
+
+float CultureSystem::grant_attendance(float raw) noexcept {
+  if (!(raw > 0.0f)) {
+    return 0.0f;
+  }
+  const float remaining = attendance_remaining();
+  const float granted = raw < remaining ? raw : remaining;
+  if (!(granted > 0.0f)) {
+    return 0.0f;
+  }
+  attendance_used_ += granted;
+  return granted;
+}
+
+float CultureSystem::attendance_preview(VenueId id, std::uint32_t visitors) const noexcept {
+  const Venue* venue = find_venue(id);
+  if (venue == nullptr) {
+    return 0.0f;
+  }
+  return raw_attendance(tuning_, *venue, visitors);
+}
+
+float CultureSystem::attendance_bonus(VenueId id, std::uint32_t visitors) noexcept {
+  if (!attendance_day_started_) {
+    begin_day(0);
+  }
+  const Venue* venue = find_venue(id);
+  if (venue == nullptr) {
+    return 0.0f;
+  }
+  return grant_attendance(raw_attendance(tuning_, *venue, visitors));
+}
+
+float CultureSystem::attendance_for_day(std::span<const std::uint32_t> visitors) noexcept {
+  if (!attendance_day_started_) {
+    begin_day(0);
+  }
+  const float remaining = attendance_remaining();
+  if (!(remaining > 0.0f)) {
+    // Бюджет дня уже исчерпан — сканировать места незачем.
+    return 0.0f;
+  }
+
+  // Жадное списание по местам даёт в сумме ровно min(sum(raw), remaining),
+  // поэтому весь проход можно свести к одной сумме и одному клампу. Формула
+  // повторяет raw_attendance: sum(quality01 * seated / capacity) * max_bonus,
+  // без делений и вызовов на каждое место. Это горячий цикл перф-сцены
+  // (1000 мест x 1000 дней), поэтому данные и границы вынесены из цикла.
+  const Venue* venues = venues_.data();
+  const std::size_t venue_count = venues_.size();
+  const std::uint32_t* counts = visitors.data();
+  const std::size_t visitor_count = visitors.size() < venue_count ? visitors.size() : venue_count;
+
+  float unit_sum = 0.0f; // sum(quality01 * seated / capacity)
+  for (std::size_t i = 0; i < visitor_count; ++i) {
+    const Venue& venue = venues[i];
+    if (!venue.active || venue.capacity == 0) {
+      continue;
+    }
+    const std::uint32_t count = counts[i];
+    if (count == 0) {
+      continue;
+    }
+    const std::uint32_t seated = count < venue.capacity ? count : venue.capacity;
+    unit_sum += venue.quality_per_capacity * static_cast<float>(seated);
+  }
+
+  const float raw_total = unit_sum * tuning_.max_mood_bonus;
+  const float granted = raw_total < remaining ? raw_total : remaining;
+  if (granted > 0.0f) {
+    attendance_used_ += granted;
+  }
+  return granted;
 }
 
 // --- праздники ------------------------------------------------------------
@@ -304,26 +438,15 @@ void CultureSystem::clear() noexcept {
   last_festival_bonus_ = 0.0f;
   festival_held_ = false;
   active_upkeep_ = 0.0f;
+  attendance_day_ = 0;
+  attendance_used_ = 0.0f;
+  attendance_day_started_ = false;
 }
 
-// --- содержание и посещаемость --------------------------------------------
+// --- содержание -----------------------------------------------------------
 
 float daily_upkeep(const CultureSystem& culture) noexcept {
   return culture.active_upkeep();
-}
-
-float attendance_bonus(const CultureSystem& culture, VenueId id, std::uint32_t visitors) noexcept {
-  if (visitors == 0) {
-    return 0.0f;
-  }
-  const Venue* venue = culture.venue(id);
-  if (venue == nullptr || !venue->active || venue->capacity == 0) {
-    return 0.0f;
-  }
-  const std::uint32_t seated = visitors < venue->capacity ? visitors : venue->capacity;
-  const float ratio = static_cast<float>(seated) / static_cast<float>(venue->capacity);
-  const float value = venue->quality01 * ratio * culture.tuning().max_mood_bonus;
-  return cap_bonus(value, culture.tuning().max_mood_bonus);
 }
 
 } // namespace nd
