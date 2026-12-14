@@ -1,0 +1,22 @@
+id: M37-FIX-01
+owner: integrator
+milestone: M37
+title: "Колония: живое население, вода и стены"
+goal: "Считать живое население без мёртвых; вода от насосов; рейдеры не ходят/бьют сквозь стены; цели 50/100 достижимы."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M37-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "living_count() = число resident_vitals_ без dead; используется в sc_population, evaluate_milestones, step_migration"
+  - "вода в сутки = kWaterPerDayBase + kWaterPerPumpPerDay * sc_water_; миграция не упирается в 30"
+  - "step_raiders не заходит на Tile::type==Wall/Door без прохода и не бьёт через стену (LOS по линии)"
+  - "100000 тиков с 20x20 ферм: pop > 50, starving=0, fam/births > 0; цели 50 достижимы"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
