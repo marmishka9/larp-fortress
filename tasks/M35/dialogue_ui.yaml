@@ -1,0 +1,20 @@
+id: M35-UI-01
+owner: coder
+milestone: M35
+title: "UI: панель разговора Q"
+goal: "Панель Q показывает реплику get_dialogue(): имя, тон, текст; Q листает жителей, Esc закрывает."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/ascii_view.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M32-UI-05"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "Q открывает панель разговора и вызывает get_dialogue()"
+  - "видны имя, тон и текст; повторный Q — следующий житель"
+  - "Esc закрывает; 18 панелей smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"

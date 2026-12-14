@@ -1,0 +1,22 @@
+id: M35-INT-01
+owner: integrator
+milestone: M35
+title: "Диалоги NPC: локальный fallback в витрине"
+goal: "main: get_dialogue() выбирает живого жителя и возвращает реплику dialogue_fallback (тон по настроению); без сети и ML-клиента."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/ml.hpp"
+depends_on: ["M10-ML-01", "M34-SAVE-07"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "CMake линкует ml_dialogue в neon_depths"
+  - "get_dialogue() возвращает Dictionary {name,text,tone,index}; каждый вызов переходит к следующему живому жителю"
+  - "текст из dialogue_fallback(ru) зависит от Mood (тон) и контекста (голод/рейд/мир), детерминирован при том же состоянии"
+  - "без ML/сети игра работает; headless 0 ERROR, CTest 81/81"
+report: "AGENTS.md §10"
