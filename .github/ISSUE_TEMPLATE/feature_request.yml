@@ -1,0 +1,21 @@
+name: Feature request
+description: Идея для игры или кода
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую проблему решает
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Предлагаемое решение
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Зона/модуль
+      description: "Например: src/sim/work, godot/ui, data/items"

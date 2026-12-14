@@ -1,0 +1,26 @@
+name: Bug report
+description: Что-то работает не так
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Что произошло
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Коммит/версия
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи/ошибки
+      render: text
