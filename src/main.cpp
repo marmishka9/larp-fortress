@@ -130,6 +130,20 @@
 //     load() сбрасывает счётчики, а животные/культура восстанавливаются как
 //     раньше, поэтому формат v10 не меняется.
 //
+// M34-INT-02: разведение домашних животных.
+//   * раз в kAnimalBreedDayInterval игровых суток tick_tamed_animals() (после
+//     голода и кормления) пробует по одной паре на вид: Goat и Chicken — скот,
+//     Dog не разводится (охрана), Wolf не домашний. Оба родителя должны быть
+//     приручены, сыты (hunger01 < 0.5) и здоровы (health01 > 0.5).
+//   * потомок создаётся AnimalSystem::breed (это он проверяет кулдаун
+//     breed_cooldown_days и потолок AnimalParams::max_animals); id —
+//     0x71000000 + sc_animal_births_, tameness01 = 0.2, роль Livestock, позиция
+//     родителя a. Счётчик sc_animal_births_ входит в статус и дневной журнал.
+//   * потомки — обычные Animal в tamed_animals_, поэтому sidecar v10 сохраняет
+//     их без изменения формата, а apply_saved_fauna_culture() восстанавливает
+//     (id/вид/роль/доли/флаги/позиция). После load счётчик родов поднимается по
+//     старшему id приплода, чтобы новые дети не столкнулись с сохранёнными.
+//
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
 //     фиксированный base (вода): kFoodPerDayBase/kWaterPerDayBase больше не
@@ -382,6 +396,17 @@ constexpr std::uint32_t kTamedAnimalIdBase = 0x70000000u;
 constexpr float kTamedStartTameness01 = 0.1f;
 constexpr float kAnimalFeedHunger01 = 0.5f;
 constexpr float kAnimalFeedAmount = 1.0f;
+// M34-INT-02: приплод живёт в отдельном диапазоне id (0x71000000 + число уже
+// полученных потомков), чтобы не пересекаться с посевом setup_tamed_animals
+// (0x70000000), волками (0x40000000) и рейдерами (0x50000000).
+constexpr std::uint32_t kAnimalChildIdBase = 0x71000000u;
+// Раз в сколько игровых суток tick_tamed_animals пробует развести пары.
+constexpr std::uint32_t kAnimalBreedDayInterval = 3;
+// Условия пары сверх проверок AnimalSystem::breed (кулдаун, потолок стада):
+// оба родителя сыты и здоровы. Порог тот же, что у задачи: hunger01 < 0.5 и
+// health01 > 0.5, то есть строгие неравенства (ровно 0.5 — уже не пара).
+constexpr float kAnimalBreedHunger01 = 0.5f;
+constexpr float kAnimalBreedHealth01 = 0.5f;
 constexpr Tick kGuardAlertTicks = 100;
 constexpr int kGuardComfortTiles = 6;
 constexpr float kGuardSafetyPoints = 10.0f;
@@ -1160,6 +1185,7 @@ private:
   // M32-INT-03: домашние животные, охрана и культура.
   void setup_tamed_animals();
   void tick_tamed_animals();
+  void tick_animal_breeding();
   void step_tamed_guards();
   void setup_culture();
   void tick_culture();
@@ -1287,8 +1313,12 @@ private:
   std::int64_t sc_animals_ = 0;   // домашних животных сейчас
   std::int64_t sc_tamed_ = 0;     // из них приручено (tame)
   // M34-INT-01: продукция коз/кур за сессию (единицы; в sidecar не входят).
-  std::int64_t sc_milk_ = 0;      // надоено молока (козы)
-  std::int64_t sc_eggs_ = 0;      // собрано яиц (куры)
+  std::int64_t sc_milk_ = 0; // надоено молока (козы)
+  std::int64_t sc_eggs_ = 0; // собрано яиц (куры)
+  // M34-INT-02: потомков получено (id = kAnimalChildIdBase + это число). Живёт
+  // дольше сессии: после load восстанавливается по сохранённым id приплода,
+  // чтобы номера детей не выдавались повторно.
+  std::int64_t sc_animal_births_ = 0;
   double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
   std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
 
@@ -1502,6 +1532,8 @@ void NeonDepths::start_demo(std::int64_t seed) {
   fauna_line += ", domestic=" + std::to_string(sc_animals_);
   fauna_line += ", tamed=" + std::to_string(sc_tamed_);
   fauna_line += ", attacks=" + std::to_string(sc_animal_attacks_);
+  // M34-INT-02: приплод домашних животных виден в headless-логе без UI.
+  fauna_line += ", births=" + std::to_string(sc_animal_births_);
   godot::UtilityFunctions::print(to_godot_string(fauna_line));
 
   // M32-INT-03: места культуры и ожидаемый дневной бонус настроения — видно в
@@ -2590,6 +2622,7 @@ void NeonDepths::reset_extra_systems() {
   // reset_justice_systems() ниже).
   sc_milk_ = 0;
   sc_eggs_ = 0;
+  sc_animal_births_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   init_vitals();
@@ -3624,7 +3657,7 @@ void NeonDepths::setup_tamed_animals() {
 // запаса еды и пересчёт sc_tamed_. Вызов ровно один раз за сутки, поэтому одно
 // животное получает не больше одной порции в день. Сытые (hunger01 <= 0.5) не
 // едят. M34-INT-01: молоко коз и яйца кур из AnimalDayResult попадают в
-// sc_food_stock_ (clamp kFoodCap) и в sc_milk_/sc_eggs_.
+// sc_food_stock_ (clamp kFoodCap) и в sc_milk_/sc_eggs_/sc_animal_births_.
 void NeonDepths::tick_tamed_animals() {
   if (tamed_animals_.empty()) {
     return;
@@ -3659,6 +3692,9 @@ void NeonDepths::tick_tamed_animals() {
       ++sc_food_eaten_;
     }
   }
+  // M34-INT-02: после голода и кормления пары уже сыты, поэтому разведение
+  // идёт следом за кормлением, а не перед ним.
+  tick_animal_breeding();
   sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
   std::int64_t tamed = 0;
   for (const Animal& animal : tamed_animals_.animals()) {
@@ -3667,6 +3703,71 @@ void NeonDepths::tick_tamed_animals() {
     }
   }
   sc_tamed_ = tamed;
+}
+
+// M34-INT-02: разведение домашних животных. Вызывается из дневной ветки,
+// поэтому clock_.tick кратен kTicksPerDay; проверка (день % 3 == 0) даёт одну
+// попытку на каждые kAnimalBreedDayInterval суток. За попытку каждый вид
+// (Goat, Chicken) получает не больше одного потомка: Dog — охрана двора и не
+// разводится, Wolf — не домашний. Пара обязана быть приручённой, сытой
+// (hunger01 < 0.5) и здоровой (health01 > 0.5); кулдаун breed_cooldown_days и
+// потолок AnimalParams::max_animals проверяет AnimalSystem::breed, поэтому
+// лимит стада живёт в модуле animals, а не здесь.
+void NeonDepths::tick_animal_breeding() {
+  const AnimalParams& params = tamed_animals_.params();
+  if (tamed_animals_.empty() || tamed_animals_.size() >= params.max_animals) {
+    return;
+  }
+  if (((clock_.tick / kTicksPerDay) % kAnimalBreedDayInterval) != 0u) {
+    return;
+  }
+  const AnimalKind bred_kinds[2] = {AnimalKind::Goat, AnimalKind::Chicken};
+  for (const AnimalKind kind : bred_kinds) {
+    EntityId parent_a = kNoEntity;
+    EntityId parent_b = kNoEntity;
+    for (const Animal& animal : tamed_animals_.animals()) {
+      if (animal.kind != kind || !animal.tame || animal.breed_cooldown_days > 0.0f) {
+        continue;
+      }
+      if (!(animal.hunger01 < kAnimalBreedHunger01) || !(animal.health01 > kAnimalBreedHealth01)) {
+        continue;
+      }
+      if (parent_a == kNoEntity) {
+        parent_a = animal.id;
+        continue;
+      }
+      parent_b = animal.id;
+      break; // ссылки на animals() дальше не держим: breed() мутирует вектор
+    }
+    if (parent_a == kNoEntity || parent_b == kNoEntity) {
+      continue;
+    }
+    // id потомка: 0x71000000 + sc_animal_births_. После load счётчик поднят по
+    // старшему сохранённому id (apply_saved_fauna_culture), а проход по занятым
+    // id остаётся страховкой для обрезанного файла: до лимита стада.
+    std::uint32_t offset = static_cast<std::uint32_t>(sc_animal_births_);
+    EntityId child_id = static_cast<EntityId>(kAnimalChildIdBase + offset);
+    while (tamed_animals_.find(child_id) != nullptr) {
+      ++offset;
+      if (offset >= params.max_animals) {
+        child_id = kNoEntity;
+        break;
+      }
+      child_id = static_cast<EntityId>(kAnimalChildIdBase + offset);
+    }
+    if (child_id == kNoEntity || !tamed_animals_.breed(parent_a, parent_b, child_id)) {
+      continue;
+    }
+    sc_animal_births_ = static_cast<std::int64_t>(offset) + 1;
+    std::string note = "[neon-depths] animals: приплод ";
+    note += kind == AnimalKind::Goat ? "коза" : "курица";
+    note += " herd=" + std::to_string(tamed_animals_.size());
+    note += " births=" + std::to_string(sc_animal_births_);
+    push_log_line(std::move(note));
+    if (tamed_animals_.size() >= params.max_animals) {
+      return; // стадо упёрлось в потолок: второй вид в этот день уже не плодим
+    }
+  }
 }
 
 // Охрана двора: раз в kGuardAlertTicks тиков приручённая собака с флагом
@@ -3806,6 +3907,17 @@ void NeonDepths::apply_saved_fauna_culture() {
     }
   }
   sc_tamed_ = tamed;
+  // M34-INT-02: счётчик родов поднимается по старшему сохранённому id приплода
+  // (0x71000000 + n), чтобы новые дети после load не получили занятый номер и
+  // нумерация осталась плотной. Для v1–v9 приплода нет — остаётся нулём.
+  std::uint32_t child_count = 0;
+  for (const Animal& animal : tamed_animals_.animals()) {
+    const std::uint32_t raw = animal_raw_id(animal.id);
+    if (raw >= kAnimalChildIdBase) {
+      child_count = std::max(child_count, raw - kAnimalChildIdBase + 1u);
+    }
+  }
+  sc_animal_births_ = static_cast<std::int64_t>(child_count);
 
   culture_.clear();
   std::vector<VenueId> venue_ids;
@@ -4957,6 +5069,7 @@ godot::Dictionary NeonDepths::get_status() const {
   // M34-INT-01: продукция коз/кур за сессию (единицы, не запас).
   status["sc_milk"] = sc_milk_;
   status["sc_eggs"] = sc_eggs_;
+  status["sc_animal_births"] = sc_animal_births_;
   status["sc_culture_bonus"] = sc_culture_bonus_;
   status["sc_festivals"] = sc_festivals_;
 
@@ -5212,9 +5325,11 @@ bool NeonDepths::load(godot::String path) {
   sc_water_drunk_ = 0;
   // M34-INT-01: продукция животных и дела Murder тоже сессионные: в v10 их нет,
   // после load счётчики начинаются с нуля (sc_murders_ дополнительно сбрасывает
-  // reset_justice_systems() ниже).
+  // reset_justice_systems() ниже). M34-INT-02: sc_animal_births_ пересчитает
+  // apply_saved_fauna_culture() по id сохранённого приплода.
   sc_milk_ = 0;
   sc_eggs_ = 0;
+  sc_animal_births_ = 0;
   sc_murders_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
