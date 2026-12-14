@@ -1,14 +1,14 @@
-# tests/entities/body — тесты задачи M5-BODY-01 (тело и раны).
+# tests/entities/body — тесты задач M5-BODY-01 и M43-BODY-01 (тело, раны, шрамы).
 #
 # Зона: tests/entities/body/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
 # трогается. Фреймворк выбирается так же, как в tests/CMakeLists.txt:
 # системный/скачанный Catch2, иначе встроенный mini-раннер.
 #
-# Собирать: cmake --build build/tasks/M5-BODY-01 --target entities_body_tests
-# Тест:     ctest --test-dir build/tasks/M5-BODY-01 -R entities_body
+# Собирать: cmake --build build/tasks/M43-BODY-01 --target entities_body_tests
+# Тест:     ctest --test-dir build/tasks/M43-BODY-01 -R body
 
-add_executable(entities_body_tests test_body.cpp)
+add_executable(entities_body_tests test_body.cpp test_scars.cpp)
 
 target_include_directories(
     entities_body_tests

@@ -34,10 +34,20 @@
 //
 // Проверка «какие функции у тела остались» живёт здесь же: severed-рана
 // отключает функции части и всех её потомков, а не только самой части.
+//
+// Шрамы (M43-BODY-01). Зажившая глубокая рана или перелом оставляет
+// постоянный шрам: Scar живёт рядом с Body/Health (BodyState::scars), потому
+// что контрактный Condition не привязан к части, а Wound обязан оставаться
+// неизменным (save-format). Шрам не лечится: HealthSystem::heal его не удаляет
+// и не уменьшает. Эффект шрама — доля потерянной функции части: 1 - сумма
+// severity, поэтому шрам снижает эффективность функций, но сам по себе не
+// убивает (death_cause считает только ткани и кровь).
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 #include "contracts/data.hpp"
 #include "contracts/entities.hpp"
@@ -58,6 +68,38 @@ inline constexpr float kRelativeTissueScaleM = 1.0f;
 // Слой считается разрушенным при integrity не выше этого порога. Порог нужен
 // и фабрике (функции), и health-системе (смерть жизненно важной части).
 inline constexpr float kLayerDestroyedIntegrity = 0.15f;
+
+// Постоянный шрам на части тела (M43-BODY-01): последствие зажившей глубокой
+// раны или перелома. Один шрам на часть: повторная глубокая рана усиливает
+// severity существующего, а не плодит записи.
+//
+// `severity` — 0..1, доля потерянной функции части (эффективность части =
+// 1 - сумма severity, см. part_efficiency). `tissue_layer` — самый глубокий
+// задетый слой на момент закрытия раны, `source` — тип раны. `permanent`
+// документирует, что шрам не лечится; heal() его не трогает.
+struct Scar {
+  BodyPartId part = 0;
+  float severity = 0.0f;                      // 0..1
+  std::uint8_t tissue_layer = kNoTissueLayer; // index into BodyPart::tissues
+  WoundType source = WoundType::Blunt;
+  bool permanent = true;
+};
+
+// Пороги «зажившая рана оставляет шрам». Доли — от BodyPart::size (depth/size
+// раны уже в метрах, см. контракт Wound). Рана, дошедшая до структурного
+// (последнего) слоя части, считается переломом и оставляет шрам независимо от
+// долей. `severity_floor` — минимальная тяжесть шрама, `min_severity` — ниже
+// этого порога шрам не создаётся (царапина).
+struct ScarRules {
+  float depth_fraction = 0.5f;
+  float size_fraction = 0.25f;
+  float severity_floor = 0.35f;
+  float min_severity = 0.05f;
+};
+
+// Ниже этой эффективности функция части считается потерянной для
+// effective_functions()/function_count() со шрамами.
+inline constexpr float kScarFunctionLostEfficiency = 0.2f;
 
 // Диагностика сборки. `ok = false` означает, что план противоречив; тело при
 // этом всё равно собрано по возможности.
@@ -104,6 +146,56 @@ std::uint32_t effective_functions(const Body& body, const Health& health) noexce
 // Сколько частей с данной функцией ещё работают. Позволяет проверить
 // «хват -1» после отделения пальца (две руки -> одна и т.п.).
 int function_count(const Body& body, const Health& health, BodyFunction function) noexcept;
+
+// --- Шрамы (M43-BODY-01) ---------------------------------------------------
+// Все функции ниже читают список шрамов явно (BodyState::scars), поэтому
+// старые вызовы без шрамов сохраняют прежний смысл.
+
+// Шрам на части или nullptr.
+const Scar* find_scar(std::span<const Scar> scars, BodyPartId part) noexcept;
+
+// Суммарная потеря функции части от шрамов: 0..1 (кап 1).
+float scar_penalty(std::span<const Scar> scars, BodyPartId part) noexcept;
+
+// true, если зажившая рана оставляет шрам: глубина/ширина не ниже порогов или
+// рана дошла до структурного слоя. Отделённая часть шрама не оставляет.
+bool leaves_scar(const Body& body, const Wound& wound, const ScarRules& rules) noexcept;
+
+// Тяжесть шрама 0..1 от долей depth/size раны (0 для неизвестной части).
+float scar_severity(const Body& body, const Wound& wound, const ScarRules& rules) noexcept;
+
+// Добавляет шрам или усиливает существующий на той же части. Возвращает true,
+// если шрам создан впервые (false — усилен существующий).
+bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundType source,
+              std::uint8_t tissue_layer);
+
+// Эффективность функций части: 1 - scar_penalty; 0 у отделённой или
+// разрушенной части. Шрам не может сделать часть «разрушенной» сам по себе.
+float part_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
+                      BodyPartId id) noexcept;
+
+// Эффективность лучшей работающей части с данной функцией (0 — функции нет).
+// Шрам на одной из двух рук не мешает второй: считаем максимум, а не сумму.
+float function_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
+                          BodyFunction function) noexcept;
+
+// Как effective_functions, но часть с эффективностью ниже min_efficiency
+// считается потерявшей функции.
+std::uint32_t effective_functions(const Body& body, const Health& health,
+                                  std::span<const Scar> scars,
+                                  float min_efficiency = kScarFunctionLostEfficiency) noexcept;
+
+// Как function_count, но со шрамами.
+int function_count(const Body& body, const Health& health, std::span<const Scar> scars,
+                   BodyFunction function,
+                   float min_efficiency = kScarFunctionLostEfficiency) noexcept;
+
+// Как part_destroyed, но часть с полностью потерянной функцией (эффективность
+// не выше lost_efficiency) тоже считается нерабочей. Смерть использует
+// версию без шрамов: сам шрам не убивает.
+bool part_destroyed(const Body& body, const Health& health, std::span<const Scar> scars,
+                    BodyPartId id, float destroyed_integrity = kLayerDestroyedIntegrity,
+                    float lost_efficiency = 0.0f) noexcept;
 
 // Перелом v0.2: тупая/раздавливающая рана дошла до внутреннего (структурного)
 // слоя части, т.е. до кости в порядке v0.1. Отдельного ConditionDef

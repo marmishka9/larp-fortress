@@ -29,10 +29,25 @@
 // В тике нет аллокаций: wounds уже принадлежат Health, а при переполнении
 // kMaxWounds новая рана вливается в самую слабую (merge), а не вытесняет
 // вектор в реаллокацию.
+//
+// Шрамы (M43-BODY-01). heal() — явное закрытие заживших (ушитых) ран, не тик:
+//   * рана закрывается, только если кровотечение остановлено (bleeding == 0)
+//     и инфекция ниже heal_max_infection; иначе рана остаётся и попадает в
+//     HealOutcome::deferred;
+//   * severed-рана не закрывается никогда: она и есть признак отделённой
+//     части (part_severed/part_detached), а не открытая рана;
+//   * глубокая рана или перелом (см. ScarRules) оставляет постоянный Scar в
+//     BodyState::scars: один шрам на часть, повторная рана усиливает severity;
+//   * шрам не лечится: heal его не удаляет и не уменьшает, а эффективность
+//     функций части считает body_factory (part_efficiency/effective_functions);
+//   * шрам не убивает: death_cause() считает только кровь, шок и ткани.
+// Закрытие раны не восстанавливает integrity слоёв — рубец и есть остаточный
+// ущерб, который виден через шрам.
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 #include "body_factory.hpp"
 #include "contracts/combat.hpp"
@@ -86,18 +101,32 @@ struct HealthParams {
   float vital_destroyed_integrity = kLayerDestroyedIntegrity;
   bool speech_marks_brain = true;
 
+  // Заживление и шрамы (M43-BODY-01).
+  float heal_max_infection = 0.5f; // рана с infection не ниже порога не закрывается
+  ScarRules scar_rules{};          // пороги «закрытая рана оставляет шрам»
+
   std::uint32_t max_wounds = 64;
 };
 
 // Тело + здоровье + признак смерти. Контракты остаются чистыми: BodyState —
-// удобная обёртка модуля для систем и тестов.
+// удобная обёртка модуля для систем и тестов. `scars` — постоянные шрамы
+// (Scar из body_factory.hpp): heal() их только добавляет/усиливает.
 struct BodyState {
   Body body;
   Health health;
+  std::vector<Scar> scars;
   Tick tick = 0;
   bool dead = false;
   DeathCause cause = DeathCause::None;
   Tick death_tick = 0;
+};
+
+// Что сделал heal(): закрытие заживших ран и шрамы.
+struct HealOutcome {
+  std::uint32_t closed = 0;         // ран закрыто
+  std::uint32_t deferred = 0;       // раны в зоне, но закрывать ещё нельзя
+  std::uint32_t new_scars = 0;      // шрамов создано
+  std::uint32_t worsened_scars = 0; // существующих шрамов усилено
 };
 
 struct DamageOutcome {
@@ -133,6 +162,13 @@ public:
   // теле. Возвращает число обработанных ран; боль не убирает.
   std::uint32_t stop_bleeding(Health& health, BodyPartId part = kAllBodyParts) const;
   std::uint32_t stop_bleeding(BodyState& state, BodyPartId part = kAllBodyParts) const;
+
+  // Закрывает зажившие раны и оставляет шрамы от глубоких (M43-BODY-01).
+  // Закрываются только неотделённые раны с остановленным кровотечением и
+  // инфекцией ниже heal_max_infection; шрамы не удаляются никогда.
+  HealOutcome heal(Body& body, Health& health, std::vector<Scar>& scars,
+                   BodyPartId part = kAllBodyParts) const;
+  HealOutcome heal(BodyState& state, BodyPartId part = kAllBodyParts) const;
 
 private:
   void advance(Health& health, float dt) const;

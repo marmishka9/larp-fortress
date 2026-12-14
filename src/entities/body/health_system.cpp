@@ -392,6 +392,58 @@ std::uint32_t HealthSystem::stop_bleeding(BodyState& state, BodyPartId part) con
   return stop_bleeding(state.health, part);
 }
 
+HealOutcome HealthSystem::heal(Body& body, Health& health, std::vector<Scar>& scars,
+                               BodyPartId part) const {
+  HealOutcome out;
+  // Компактизация на месте: закрытые раны выпадают, порядок остальных
+  // сохраняется. Аллокаций нет — wounds уже принадлежат Health.
+  std::size_t keep = 0;
+  const std::size_t count = health.wounds.size();
+  for (std::size_t i = 0; i < count; ++i) {
+    const Wound wound = health.wounds[i];
+    const bool in_scope = part == kAllBodyParts || wound.part == part;
+    // Отделённая часть не заживает: severed-рана — это отсутствие части, а не
+    // открытая рана. Убирать её нельзя, иначе part_severed «пришьёт» часть.
+    const bool closable = in_scope && !wound.severed && wound.bleeding <= 0.0f &&
+                          wound.infection < params_.heal_max_infection;
+    if (!closable) {
+      if (in_scope && !wound.severed) {
+        ++out.deferred;
+      }
+      health.wounds[keep++] = wound;
+      continue;
+    }
+
+    ++out.closed;
+    if (!leaves_scar(body, wound, params_.scar_rules)) {
+      continue;
+    }
+    const float severity = scar_severity(body, wound, params_.scar_rules);
+    if (severity < params_.scar_rules.min_severity) {
+      continue;
+    }
+    if (add_scar(scars, wound.part, severity, wound.type, wound.tissue_layer)) {
+      ++out.new_scars;
+    } else {
+      ++out.worsened_scars;
+    }
+  }
+  health.wounds.resize(keep);
+  if (out.closed > 0) {
+    // dt = 0: закрытие раны снимает её боль, shock/consciousness доработает
+    // ближайший тик.
+    refresh_vitals(health, 0.0f);
+  }
+  return out;
+}
+
+HealOutcome HealthSystem::heal(BodyState& state, BodyPartId part) const {
+  if (state.dead) {
+    return {};
+  }
+  return heal(state.body, state.health, state.scars, part);
+}
+
 void HealthSystem::advance(Health& health, float dt) const {
   if (!(dt > 0.0f)) {
     return;

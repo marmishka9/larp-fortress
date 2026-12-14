@@ -12,7 +12,8 @@
 //   * лечение: stop_bleeding стабилизирует blood;
 //   * OOB tissue_layer и неизвестная часть — no-op без изменения Health;
 //   * 1000 тел × 100 тиков: 0 аллокаций в тике, < 3 мс на тик (минимум из
-//     трёх прогонов, чтобы не флейкать на загруженной машине).
+//     трёх прогонов, чтобы не флейкать на загруженной машине); половина тел
+//     несёт постоянный шрам (M43-BODY-01).
 
 #include <algorithm>
 #include <array>
@@ -435,6 +436,19 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
     states.push_back(std::move(state));
   }
 
+  // M43-BODY-01: у половины тел — постоянный шрам от закрытой глубокой раны.
+  // Тик не должен ни лечить шрам, ни аллоцировать под него.
+  for (std::size_t i = 0; i < states.size(); i += 2) {
+    REQUIRE(
+        system.apply_damage(states[i], make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2)).applied);
+    REQUIRE(system.stop_bleeding(states[i]) >= 1);
+    const nd::body::HealOutcome healed = system.heal(states[i]);
+    REQUIRE(healed.closed == 1);
+    REQUIRE(healed.new_scars == 1);
+    REQUIRE(states[i].scars.size() == 1);
+    REQUIRE(states[i].health.wounds.empty());
+  }
+
   std::array<double, kRuns * kTicks> samples{};
   std::size_t sample_count = 0;
   bool allocations_ok = true;
@@ -470,10 +484,19 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
 #endif
   CHECK(p95_ms < kBodyBudgetMs);
 
-  // Тик не портит тела и не плодит раны.
-  for (const nd::body::BodyState& state : states) {
+  // Тик не портит тела и не плодит раны; шрамы переживают 100 тиков.
+  for (std::size_t i = 0; i < states.size(); ++i) {
+    const nd::body::BodyState& state = states[i];
     REQUIRE(state.body.parts.size() == 24);
     REQUIRE(state.health.wounds.empty());
     REQUIRE_FALSE(state.dead);
+    if (i % 2 == 0) {
+      REQUIRE(state.scars.size() == 1);
+      CHECK(state.scars[0].part == 1);
+      CHECK(state.scars[0].permanent);
+      CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, 1) < 1.0f);
+    } else {
+      REQUIRE(state.scars.empty());
+    }
   }
 }

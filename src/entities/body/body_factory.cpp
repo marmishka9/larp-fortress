@@ -29,6 +29,27 @@ float sanitized_thickness(float metres) noexcept {
   return metres > 0.0f ? metres : 0.0f;
 }
 
+float clamp01(float value) noexcept {
+  if (!(value > 0.0f)) { // отсекает и NaN
+    return 0.0f;
+  }
+  return value > 1.0f ? 1.0f : value;
+}
+
+// Доля `metres` от размера части (0..1). Без части или размера — 0.
+float fraction_of_part(const BodyPart* part, float metres) noexcept {
+  if (part == nullptr || !(part->size > 0.0f) || !(metres > 0.0f)) {
+    return 0.0f;
+  }
+  return clamp01(metres / part->size);
+}
+
+// true, если слой структурный (последний живой слой части: кость в v0.1).
+bool structural_layer(const BodyPart* part, std::uint8_t layer) noexcept {
+  return part != nullptr && part->tissue_count > 0 && layer != kNoTissueLayer &&
+         layer + 1 >= part->tissue_count;
+}
+
 void fill_fast_tissues(const BodyPartDef& def, BodyPart& part) noexcept {
   part.tissue_count = kDefaultTissueLayerCount;
   for (std::size_t i = 0; i < kDefaultTissueLayerCount; ++i) {
@@ -191,33 +212,149 @@ bool part_destroyed(const Body& body, const Health& health, BodyPartId id,
   return true;
 }
 
-std::uint32_t effective_functions(const Body& body, const Health& health) noexcept {
+// --- Шрамы (M43-BODY-01) ---------------------------------------------------
+
+const Scar* find_scar(std::span<const Scar> scars, BodyPartId part) noexcept {
+  for (const Scar& scar : scars) {
+    if (scar.part == part) {
+      return &scar;
+    }
+  }
+  return nullptr;
+}
+
+float scar_penalty(std::span<const Scar> scars, BodyPartId part) noexcept {
+  float penalty = 0.0f;
+  for (const Scar& scar : scars) {
+    if (scar.part == part) {
+      penalty += clamp01(scar.severity);
+    }
+  }
+  return clamp01(penalty);
+}
+
+bool leaves_scar(const Body& body, const Wound& wound, const ScarRules& rules) noexcept {
+  if (wound.severed) {
+    return false; // отделённой части шрам не нужен: её уже нет
+  }
+  const BodyPart* part = find_part(body, wound.part);
+  if (part == nullptr) {
+    return false;
+  }
+  if (structural_layer(part, wound.tissue_layer)) {
+    return true; // перелом: рана дошла до кости/структурного слоя
+  }
+  return fraction_of_part(part, wound.depth) >= rules.depth_fraction ||
+         fraction_of_part(part, wound.size) >= rules.size_fraction;
+}
+
+float scar_severity(const Body& body, const Wound& wound, const ScarRules& rules) noexcept {
+  const BodyPart* part = find_part(body, wound.part);
+  if (part == nullptr) {
+    return 0.0f;
+  }
+  const float depth = fraction_of_part(part, wound.depth);
+  const float size = fraction_of_part(part, wound.size);
+  const float floor = clamp01(rules.severity_floor);
+  return clamp01(floor + (1.0f - floor) * 0.5f * (depth + size));
+}
+
+bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundType source,
+              std::uint8_t tissue_layer) {
+  const float add = clamp01(severity);
+  for (Scar& scar : scars) {
+    if (scar.part != part) {
+      continue;
+    }
+    scar.severity = clamp01(scar.severity + add);
+    if (tissue_layer != kNoTissueLayer &&
+        (scar.tissue_layer == kNoTissueLayer || tissue_layer > scar.tissue_layer)) {
+      scar.tissue_layer = tissue_layer;
+    }
+    return false;
+  }
+  Scar scar;
+  scar.part = part;
+  scar.severity = add;
+  scar.source = source;
+  scar.tissue_layer = tissue_layer;
+  scar.permanent = true;
+  scars.push_back(scar);
+  return true;
+}
+
+float part_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
+                      BodyPartId id) noexcept {
+  if (find_part(body, id) == nullptr) {
+    return 0.0f;
+  }
+  if (part_detached(body, health, id) || part_destroyed(body, health, id)) {
+    return 0.0f;
+  }
+  return 1.0f - scar_penalty(scars, id);
+}
+
+float function_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
+                          BodyFunction function) noexcept {
+  const std::uint32_t bit = function_bit(function);
+  float best = 0.0f;
+  for (const BodyPart& part : body.parts) {
+    if ((part.functions & bit) == 0) {
+      continue;
+    }
+    const float efficiency = part_efficiency(body, health, scars, part.id);
+    if (efficiency > best) {
+      best = efficiency;
+    }
+  }
+  return best;
+}
+
+std::uint32_t effective_functions(const Body& body, const Health& health,
+                                  std::span<const Scar> scars, float min_efficiency) noexcept {
   std::uint32_t mask = 0;
   for (const BodyPart& part : body.parts) {
-    if (part_detached(body, health, part.id)) {
-      continue;
+    if (part_efficiency(body, health, scars, part.id) >= min_efficiency) {
+      mask |= part.functions;
     }
-    if (part_destroyed(body, health, part.id)) {
-      continue;
-    }
-    mask |= part.functions;
   }
   return mask;
 }
 
-int function_count(const Body& body, const Health& health, BodyFunction function) noexcept {
+int function_count(const Body& body, const Health& health, std::span<const Scar> scars,
+                   BodyFunction function, float min_efficiency) noexcept {
   const std::uint32_t bit = function_bit(function);
   int count = 0;
   for (const BodyPart& part : body.parts) {
     if ((part.functions & bit) == 0) {
       continue;
     }
-    if (part_detached(body, health, part.id) || part_destroyed(body, health, part.id)) {
-      continue;
+    if (part_efficiency(body, health, scars, part.id) >= min_efficiency) {
+      ++count;
     }
-    ++count;
   }
   return count;
+}
+
+bool part_destroyed(const Body& body, const Health& health, std::span<const Scar> scars,
+                    BodyPartId id, float destroyed_integrity, float lost_efficiency) noexcept {
+  if (find_part(body, id) == nullptr) {
+    return false;
+  }
+  if (part_destroyed(body, health, id, destroyed_integrity)) {
+    return true;
+  }
+  return part_efficiency(body, health, scars, id) <= lost_efficiency;
+}
+
+// Версии без шрамов: пустой список даёт эффективность 1 у целой части и 0 у
+// отделённой/разрушенной, поэтому поведение совпадает с v0.1.
+std::uint32_t effective_functions(const Body& body, const Health& health) noexcept {
+  return effective_functions(body, health, {}, kScarFunctionLostEfficiency);
+}
+
+int function_count(const Body& body, const Health& health, BodyFunction function) noexcept {
+  return function_count(body, health, {}, function, kScarFunctionLostEfficiency);
 }
 
 bool has_fracture(const Body& body, const Health& health, BodyPartId id) noexcept {
