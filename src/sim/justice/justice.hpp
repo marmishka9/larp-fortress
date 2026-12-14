@@ -31,12 +31,14 @@
 //
 // Детерминизм: никакого RNG, скрытых таймеров и адресно-зависимых обходов.
 // Одинаковые входы дают побайтово одинаковый CaseResult. Собственная память
-// модуля — только список дел; следствие и приговор аллоцируют 0 байт, поэтому
-// 1000 дел укладываются в бюджет 2 мс Debug (acceptance задачи).
+// модуля — список дел и индекс дедупликации restore_case() (M34-JUSTICE-05);
+// следствие и приговор аллоцируют 0 байт, поэтому 1000 дел укладываются в
+// бюджет 2 мс Debug (acceptance задачи).
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include "contracts/core.hpp"
@@ -286,9 +288,10 @@ CaseResult evaluate_case(const CrimeRecord& crime, Verdict verdict) noexcept;
 // Система правосудия поселения: хранит дела и их приговоры.
 //
 // Владение: JusticeSystem владеет записями и результатами. Указатели из
-// crime()/result() заимствованные и живут до следующего record_crime()/clear().
-// apply_verdict() перезаписывает результат дела; повторный приговор
-// разрешён (апелляция) и детерминирован — он не зависит от истории.
+// crime()/result() заимствованные и живут до следующего record_crime()/
+// restore_case()/clear(). apply_verdict() перезаписывает результат дела;
+// повторный приговор разрешён (апелляция) и детерминирован — он не зависит от
+// истории.
 class JusticeSystem {
 public:
   static constexpr std::uint32_t kNoCase = 0xFFFFFFFFu;
@@ -337,8 +340,26 @@ public:
   // апелляции) не пересматривает. Детерминирован.
   std::size_t tribunal();
 
+  // Восстанавливает дело из сохранения вместе с уже вынесенным приговором
+  // (M34-JUSTICE-05). Валидирует запись (is_valid_crime) и приговор
+  // (is_valid_verdict); невалидный вход возвращает kNoCase и ничего не меняет.
+  // Для валидного входа сохраняет crime как есть (без санитизации damage: сейв
+  // обязан пережить round-trip) и result = evaluate_case(crime, verdict) с
+  // judged = true.
+  //
+  // Не дублирует дела: если точно такое же дело (все поля CrimeRecord) уже
+  // сохранено, новый номер не создаётся.
+  //   * уже разобрано тем же приговором — возвращается существующий CaseId;
+  //   * уже разобрано другим приговором — kNoCase (конфликт сейва, запись не
+  //     перезаписывается);
+  //   * ещё не разобрано — ему выносится verdict, возвращается его CaseId.
+  // Перечисление для сейва: case_count() и crime(id)/result(id) по номерам
+  // 0..case_count()-1; result(id) == nullptr означает «ещё не разобрано».
+  CaseId restore_case(const CrimeRecord& crime, Verdict verdict);
+
   void clear() noexcept {
     cases_.clear();
+    duplicate_index_.clear();
   }
 
 private:
@@ -350,7 +371,14 @@ private:
   Case* find_case(std::uint32_t case_id) noexcept;
   const Case* find_case(std::uint32_t case_id) const noexcept;
 
+  // Индекс дедупликации restore_case(): хеш CrimeRecord -> номера дел с таким
+  // хешем. Точное совпадение проверяется по самим полям, коллизии безопасны.
+  // Нужен, чтобы 1000 восстановленных дел укладывались в бюджет 2 мс Debug без
+  // квадратичного перебора уже сохранённых дел.
+  void index_case(CaseId case_id);
+
   std::vector<Case> cases_;
+  std::unordered_map<std::uint64_t, std::vector<CaseId>> duplicate_index_;
 };
 
 } // namespace nd

@@ -12,6 +12,7 @@
 
 #include "justice.hpp"
 
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -24,6 +25,57 @@ using RawEntity = std::uint32_t;
 
 RawEntity raw_entity(EntityId entity) noexcept {
   return static_cast<RawEntity>(entity);
+}
+
+// FNV-1a по полям CrimeRecord. Хеш используется только как ключ индекса
+// дедупликации: точное совпадение всё равно проверяется по полям, поэтому
+// коллизии не влияют на результат.
+std::uint64_t mix_hash(std::uint64_t hash, std::uint64_t value) noexcept {
+  hash ^= value;
+  hash *= 1099511628211ull; // FNV-1a prime
+  return hash;
+}
+
+std::uint64_t crime_hash(const CrimeRecord& crime) noexcept {
+  std::uint64_t hash = 1469598103934665603ull; // FNV-1a offset basis
+  hash = mix_hash(hash, static_cast<std::uint64_t>(crime.type));
+  hash = mix_hash(hash, raw_entity(crime.accused));
+  hash = mix_hash(hash, raw_entity(crime.victim));
+  hash = mix_hash(hash, std::bit_cast<std::uint32_t>(crime.damage));
+  hash = mix_hash(hash, crime.tick);
+  hash = mix_hash(hash, crime.witnesses.size());
+  for (const EntityId witness : crime.witnesses) {
+    hash = mix_hash(hash, raw_entity(witness));
+  }
+  hash = mix_hash(hash, crime.evidence.size());
+  for (const DefId evidence : crime.evidence) {
+    hash = mix_hash(hash, evidence);
+  }
+  return hash;
+}
+
+// Побайтово-эквивалентное сравнение дел для дедупликации restore_case().
+// EntityId сравнивается по сырому значению, чтобы не зависеть от перегрузок
+// entt; порядок свидетелей и улик значим, как и в CrimeRecord.
+bool same_crime(const CrimeRecord& a, const CrimeRecord& b) noexcept {
+  if (a.type != b.type || a.accused != b.accused || a.victim != b.victim || a.tick != b.tick ||
+      a.damage != b.damage) {
+    return false;
+  }
+  if (a.witnesses.size() != b.witnesses.size() || a.evidence.size() != b.evidence.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.witnesses.size(); ++i) {
+    if (raw_entity(a.witnesses[i]) != raw_entity(b.witnesses[i])) {
+      return false;
+    }
+  }
+  for (std::size_t i = 0; i < a.evidence.size(); ++i) {
+    if (a.evidence[i] != b.evidence[i]) {
+      return false;
+    }
+  }
+  return true;
 }
 
 int clamp_opinion(int value) noexcept {
@@ -310,6 +362,45 @@ std::uint32_t JusticeSystem::record_crime(CrimeRecord crime) {
   }
   const std::uint32_t case_id = static_cast<std::uint32_t>(cases_.size());
   cases_.push_back(Case{std::move(crime), CaseResult{}});
+  index_case(case_id);
+  return case_id;
+}
+
+void JusticeSystem::index_case(CaseId case_id) {
+  duplicate_index_[crime_hash(cases_[case_id].crime)].push_back(case_id);
+}
+
+CaseId JusticeSystem::restore_case(const CrimeRecord& crime, Verdict verdict) {
+  if (!is_valid_crime(crime) || !is_valid_verdict(verdict)) {
+    return kNoCase;
+  }
+
+  // Дедупликация: точное совпадение CrimeRecord ищем только в ведре его хеша.
+  const auto found = duplicate_index_.find(crime_hash(crime));
+  if (found != duplicate_index_.end()) {
+    for (const CaseId candidate : found->second) {
+      Case& stored = cases_[candidate];
+      if (!same_crime(stored.crime, crime)) {
+        continue;
+      }
+      if (stored.result.judged) {
+        // Идемпотентный повтор: то же дело и тот же приговор. Другой приговор —
+        // конфликт сейва; восстановление не перезаписывает историю.
+        return stored.result.verdict == verdict ? candidate : kNoCase;
+      }
+      // Дело уже есть, но не разобрано: восстановление выносит сохранённый
+      // приговор, новой записи не появляется.
+      stored.result = evaluate_case(stored.crime, verdict);
+      return candidate;
+    }
+  }
+
+  if (cases_.size() >= kNoCase) {
+    return kNoCase;
+  }
+  const CaseId case_id = static_cast<CaseId>(cases_.size());
+  cases_.push_back(Case{crime, evaluate_case(crime, verdict)});
+  index_case(case_id);
   return case_id;
 }
 
