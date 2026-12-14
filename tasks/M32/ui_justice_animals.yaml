@@ -1,0 +1,22 @@
+id: M32-UI-05
+owner: coder
+milestone: M32
+title: "UI: панели правосудия, животных и культуры"
+goal: "Панели L (правосудие), P (животные), I (культура) с безопасным чтением sc_* ключей; клавиши, справка, правое меню."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/ascii_view.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M29-UI-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "L открывает панель правосудия: sc_justice_cases, sc_verdicts, sc_prisoners, sc_exiled; Esc закрывает"
+  - "P открывает животных: sc_animals, sc_tamed, sc_animal_attacks"
+  - "I открывает культуру: sc_culture_bonus, sc_festivals"
+  - "отсутствующие ключи показываются как —, остальные панели/назначения/зум не сломаны"
+  - "17 панелей проходят smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"
