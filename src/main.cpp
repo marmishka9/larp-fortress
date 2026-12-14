@@ -50,6 +50,16 @@
 // погибшая от засухи/мороза пересаживается на следующий день. Состояние грядок
 // входит в sidecar v8, файлы v1–v7 читаются (грядки досаживаются при load).
 //
+// M32-SAVE-05: sidecar v9 расширяет семьи. Рёбра графа отношений пишутся
+// индексами жителей (opinion и flags, пустые рёбра не сохраняются), браки —
+// днями супружества, тиком заключения и беременностью (носитель + дни), дети —
+// фокусным навыком, всеми 38 треками опыта и флагами смерти родителей. При
+// load v9 записи восстанавливаются через restore_marriage()/restore_child(),
+// а не через add_*; файлы v1–v8 читаются прежними ветками, и после них
+// отношения пустые (seed_relations() из setup_family() отбрасывается: в файле
+// их нет). sc_relationship_edges/sc_pregnancies отдают размер графа и число
+// беременных пар в get_status.
+//
 // M11-INT-05: в витрине появилась дикая фауна — 4 оленя, 2 кабана и 3 волка
 // на проходимых тайлах поверхности (детерминированно от seed). Травоядные
 // блуждают и убегают от волка/жителя в радиусе 5, волки идут к ближайшему
@@ -64,6 +74,7 @@
 #include <gdextension_interface.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
@@ -208,6 +219,16 @@ constexpr std::uint32_t kDemoStateVersionFamily = 6;
 constexpr std::uint32_t kDemoStateVersionFarms = 7;
 // M31-INT-01: v8 дописывает состояние грядок (ключ, флаги, тик посева, рост).
 constexpr std::uint32_t kDemoStateVersionCrops = 8;
+// M32-SAVE-05: v9 дописывает рёбра отношений (индексы жителей, opinion,
+// flags), состояние браков (дни, тик, беременность) и навыки детей (фокус,
+// опыт фокуса, флаги смерти родителей). Блоки идут после v8 и читаются только
+// для v9: файлы v1–v8 восстанавливаются прежними ветками (отношения пустые).
+constexpr std::uint32_t kDemoStateVersionRelations = 9;
+constexpr std::uint32_t kDemoStateMaxRelations = 200000;
+// M32-SAVE-05: защита от мусора в треках навыков ребёнка. Реальный опыт
+// насыщается на пороге 20 уровня (100 * 20 * 21 / 2 = 21000), так что 10M —
+// заведомо завышенный, но безопасный потолок.
+constexpr std::uint32_t kDemoStateMaxChildSkillXp = 10000000;
 constexpr std::uint32_t kDemoStateMaxFarms = 4096;
 constexpr std::uint32_t kDemoStateMaxMarriages = 1024;
 constexpr std::uint16_t kDemoStateMaxString = 512;  // имя/строка лога/ключ причины
@@ -253,9 +274,15 @@ struct Milestone {
 };
 
 // M26-SAVE-03: брак/ребёнок из sidecar v6 в виде индексов жителей.
+// M32-SAVE-05: v9 дописывает состояние брака (дни/тик/беременность) в том же
+// порядке записей, поэтому поля живут в той же структуре.
 struct SavedMarriage {
   std::uint32_t a = 0;
   std::uint32_t b = 0;
+  std::uint32_t days_married = 0;
+  Tick married_tick = 0;
+  std::uint32_t expectant = 0xFFFFFFFFu; // 0xFFFFFFFF = беременности нет
+  std::uint32_t pregnancy_days = 0;
 };
 
 struct SavedChild {
@@ -263,6 +290,21 @@ struct SavedChild {
   std::uint32_t mother = 0xFFFFFFFFu; // 0xFFFFFFFF = родителя нет
   std::uint32_t father = 0xFFFFFFFFu;
   std::uint32_t age_days = 0;
+  // M32-SAVE-05: v9 — фокусный навык (id 1..38), флаги смерти родителей
+  // (1 mother_dead, 2 father_dead) и все 38 треков навыков в порядке
+  // skill_index (не только фокус: наставники/моды дают опыт другим навыкам).
+  std::uint8_t focus = 0;
+  std::uint8_t flags = 0;
+  std::array<std::uint32_t, kSkillCount> xp{};
+};
+
+// M32-SAVE-05: ребро графа отношений из sidecar v9. Индексы — позиции в
+// residents_/worker_ids_ (как у браков): после load сущности создаются заново.
+struct SavedRelation {
+  std::uint32_t a = 0;
+  std::uint32_t b = 0;
+  std::int16_t opinion = 0;
+  std::uint8_t flags = 0;
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -1068,6 +1110,10 @@ private:
   bool loaded_family_valid_ = false;
   std::vector<SavedMarriage> loaded_marriages_;
   std::vector<SavedChild> loaded_children_;
+  // M32-SAVE-05: рёбра отношений из v9 (для v1–v8 блок отсутствует — граф
+  // после load остаётся пустым, а не засевается симпатиями setup_family()).
+  bool loaded_relations_valid_ = false;
+  std::vector<SavedRelation> loaded_relations_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -3631,6 +3677,15 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_families"] = static_cast<std::int64_t>(family_.married_count());
   status["sc_children"] = static_cast<std::int64_t>(family_.child_count());
   status["sc_births"] = sc_births_;
+  // M32-SAVE-05: размер графа отношений и число беременных пар (sidecar v9).
+  status["sc_relationship_edges"] = static_cast<std::int64_t>(relations_.edge_count());
+  std::int64_t pregnancies = 0;
+  for (const Marriage& marriage : family_.marriages()) {
+    if (marriage.pregnant()) {
+      ++pregnancies;
+    }
+  }
+  status["sc_pregnancies"] = pregnancies;
 
   // --- M25-INT-01: цели колонии -------------------------------------------
   godot::Array milestone_text;
@@ -3935,8 +3990,14 @@ bool NeonDepths::load(godot::String path) {
   belts_.reset();
   std::filesystem::path state_path(path_utf8);
   state_path += ".state";
+  // M32-SAVE-05: sidecar, который есть, но не разобрался, — это битый или
+  // обрезанный файл, а не старый сейв без состояния. Такой load должен
+  // вернуть false (а не «загрузить мир как раньше»); сцену при этом всё равно
+  // собираем заново, чтобы не оставить полу-состояние.
+  const bool state_present = std::filesystem::exists(state_path);
   if (!load_demo_state(state_path)) {
-    // Старый сейв без sidecar: восстанавливаем демо-сцену как раньше.
+    // Sidecar отсутствует (старый сейв) или битый: восстанавливаем демо-сцену
+    // как раньше, но результат загрузки сообщаем честно.
     props_.clear();
     raiders_.clear();
     reset_scene_counters();
@@ -3948,6 +4009,10 @@ bool NeonDepths::load(godot::String path) {
     setup_industry();
     // M11-INT-05: животные в sidecar не входят — ставим их заново от seed.
     place_animals();
+    if (state_present) {
+      set_io_message("load failed: corrupt state sidecar");
+      return false;
+    }
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
@@ -4056,14 +4121,32 @@ bool NeonDepths::load(godot::String path) {
     }
   }
   // M26-SAVE-03: браки и дети из v6 — индексы в worker_ids_ == residents_.
-  // Беременность не сохраняется (add_marriage создаёт «холостую» пару).
-  if (loaded_state_version_ >= kDemoStateVersionFamily && loaded_family_valid_) {
+  // M32-SAVE-05: v9 восстанавливает состояние пары (дни/тик/беременность) и
+  // фокус/опыт/флаги детей через restore_marriage()/restore_child(); v6-only
+  // файлы идут прежними add_marriage()/add_child(), как и раньше.
+  const bool restore_family =
+      loaded_state_version_ >= kDemoStateVersionFamily && loaded_family_valid_;
+  const bool full_family_state = loaded_state_version_ >= kDemoStateVersionRelations;
+  if (restore_family) {
     family_.clear();
     for (const SavedMarriage& marriage : loaded_marriages_) {
       if (marriage.a >= worker_ids_.size() || marriage.b >= worker_ids_.size()) {
         continue;
       }
-      (void)family_.add_marriage(worker_ids_[marriage.a], worker_ids_[marriage.b], clock_.tick);
+      if (!full_family_state) {
+        (void)family_.add_marriage(worker_ids_[marriage.a], worker_ids_[marriage.b], clock_.tick);
+        continue;
+      }
+      Marriage restored;
+      restored.a = worker_ids_[marriage.a];
+      restored.b = worker_ids_[marriage.b];
+      restored.married_tick = marriage.married_tick;
+      restored.days_married = marriage.days_married;
+      const bool expectant_valid =
+          marriage.expectant != 0xFFFFFFFFu && marriage.expectant < worker_ids_.size();
+      restored.expectant = expectant_valid ? worker_ids_[marriage.expectant] : kNoEntity;
+      restored.pregnancy_days = expectant_valid ? marriage.pregnancy_days : 0u;
+      (void)family_.restore_marriage(restored);
     }
     for (const SavedChild& child : loaded_children_) {
       if (child.child >= worker_ids_.size()) {
@@ -4075,10 +4158,42 @@ bool NeonDepths::load(godot::String path) {
       const EntityId father = child.father == 0xFFFFFFFFu || child.father >= worker_ids_.size()
                                   ? kNoEntity
                                   : worker_ids_[child.father];
-      (void)family_.add_child(worker_ids_[child.child], mother, father, child.age_days);
+      if (!full_family_state) {
+        (void)family_.add_child(worker_ids_[child.child], mother, father, child.age_days);
+        continue;
+      }
+      Child restored;
+      restored.id = worker_ids_[child.child];
+      restored.mother = mother;
+      restored.father = father;
+      restored.age_days = child.age_days;
+      restored.mother_dead = (child.flags & 1u) != 0u;
+      restored.father_dead = (child.flags & 2u) != 0u;
+      restored.focus = static_cast<Skill>(child.focus);
+      // restore_child() не пересчитывает навыки: начисляем все 38 треков до
+      // регистрации (порядок = skill_index). gain_xp насыщает опыт на пороге
+      // уровня, поэтому восстановленное значение совпадает с сохранённым.
+      for (std::size_t i = 0; i < kSkillCount; ++i) {
+        if (child.xp[i] != 0) {
+          (void)restored.skills.gain_xp(static_cast<Skill>(i + 1), child.xp[i]);
+        }
+      }
+      (void)family_.restore_child(restored);
     }
     // Счётчик родов не сериализуется: после load считаем известных детей.
     sc_births_ = static_cast<std::int64_t>(family_.child_count());
+  }
+  // M32-SAVE-05: отношения восстанавливаются после setup_family() (она засевает
+  // стартовые симпатии): для v9 — рёбра из файла, для v1–v8 граф пуст, потому
+  // что в файле связей нет. Порядок рёбер не важен: граф — множество.
+  relations_.clear();
+  if (loaded_state_version_ >= kDemoStateVersionRelations && loaded_relations_valid_) {
+    for (const SavedRelation& edge : loaded_relations_) {
+      if (edge.a >= worker_ids_.size() || edge.b >= worker_ids_.size()) {
+        continue;
+      }
+      (void)relations_.add(worker_ids_[edge.a], worker_ids_[edge.b], edge.opinion, edge.flags);
+    }
   }
   set_io_message("loaded " + path_utf8);
   return true;
@@ -4094,10 +4209,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
-  // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
-  // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionCrops;
+  // Версия 9: блоки v2–v8 остаются на своих местах байт-в-байт, v9 дописан в
+  // конец файла. Поэтому старый загрузчик тоже читается нами (см.
+  // load_demo_state), а новый разбирает v1..v9 последовательными ветками.
+  std::uint32_t version = kDemoStateVersionRelations;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -4259,7 +4374,19 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     if (a == 0xFFFFFFFFu || b == 0xFFFFFFFFu) {
       continue;
     }
-    marriages.push_back(SavedMarriage{a, b});
+    SavedMarriage saved;
+    saved.a = a;
+    saved.b = b;
+    // M32-SAVE-05: состояние брака пишется отдельным блоком v9 в этом же
+    // порядке; носитель беременности, которого нет среди жителей, не пишем,
+    // иначе блок v9 стал бы несогласованным (беременность без носителя).
+    saved.days_married = marriage.days_married;
+    saved.married_tick = marriage.married_tick;
+    const std::uint32_t expectant =
+        marriage.expectant == kNoEntity ? 0xFFFFFFFFu : index_of(marriage.expectant);
+    saved.expectant = expectant;
+    saved.pregnancy_days = expectant == 0xFFFFFFFFu ? 0u : marriage.pregnancy_days;
+    marriages.push_back(saved);
   }
   const auto marriage_count = static_cast<std::uint32_t>(marriages.size());
   put(&marriage_count, sizeof(marriage_count));
@@ -4280,6 +4407,15 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     saved.mother = child.mother == kNoEntity ? 0xFFFFFFFFu : index_of(child.mother);
     saved.father = child.father == kNoEntity ? 0xFFFFFFFFu : index_of(child.father);
     saved.age_days = child.age_days;
+    // M32-SAVE-05: фокусный навык (id 1..38), флаги смерти родителей (1
+    // mother_dead, 2 father_dead) и все 38 треков опыта в порядке skill_index —
+    // отдельным блоком v9. Опыт фокуса не отдельно: он часть массива.
+    saved.focus = static_cast<std::uint8_t>(child.focus);
+    saved.flags =
+        static_cast<std::uint8_t>((child.mother_dead ? 1u : 0u) | (child.father_dead ? 2u : 0u));
+    for (std::size_t i = 0; i < kSkillCount; ++i) {
+      saved.xp[i] = child.skills.xp(static_cast<Skill>(i + 1));
+    }
     children.push_back(saved);
   }
   const auto child_count = static_cast<std::uint32_t>(children.size());
@@ -4292,42 +4428,123 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   }
 
   // --- v7: ключи грядок ----------------------------------------------------
-  // Порядок unordered_set не определён, но для загрузки он не важен: это
-  // множество тайлов. Пишем не больше kDemoStateMaxFarms ключей (излишек при
-  // следующем save обрежется — витрина держит грядки в разумных пределах).
-  const std::uint32_t farm_total = static_cast<std::uint32_t>(farms_.size());
-  const std::uint32_t farm_count = std::min(farm_total, kDemoStateMaxFarms);
+  // Порядок unordered_set не определён, поэтому ключи сортируются: save должен
+  // быть байт-детерминированным для одинакового состояния. Пишем не больше
+  // kDemoStateMaxFarms ключей (излишек при следующем save обрежется — витрина
+  // держит грядки в разумных пределах).
+  std::vector<std::uint32_t> farm_keys(farms_.begin(), farms_.end());
+  std::sort(farm_keys.begin(), farm_keys.end());
+  const std::uint32_t farm_count =
+      std::min<std::uint32_t>(static_cast<std::uint32_t>(farm_keys.size()), kDemoStateMaxFarms);
   put(&farm_count, sizeof(farm_count));
-  std::uint32_t written = 0;
-  for (const std::uint32_t key : farms_) {
-    if (written >= farm_count) {
-      break;
-    }
-    put(&key, sizeof(key));
-    ++written;
+  for (std::uint32_t i = 0; i < farm_count; ++i) {
+    put(&farm_keys[i], sizeof(farm_keys[i]));
   }
 
   // --- v8: состояние грядок ------------------------------------------------
-  // Порядок записи зафиксирован: u32 key, u8 flags (1 mature, 2 dead),
-  // u32 planted_tick, float growth. Ключи те же, что в v7 (блок v7 остаётся,
-  // чтобы старые загрузчики видели набор грядок), поэтому при load v8 набор
-  // сверяется с farms_, а недостающие грядки досаживаются.
-  const std::uint32_t crop_total = static_cast<std::uint32_t>(crops_.size());
-  const std::uint32_t crop_count = std::min(crop_total, kDemoStateMaxFarms);
-  put(&crop_count, sizeof(crop_count));
-  std::uint32_t crops_written = 0;
+  // Порядок unordered_map не определён: записи сортируются по ключу тайла,
+  // поэтому файл байт-детерминирован. Порядок полей зафиксирован: u32 key,
+  // u8 flags (1 mature, 2 dead), u32 planted_tick, float growth. Ключи те же,
+  // что в v7 (блок v7 остаётся, чтобы старые загрузчики видели набор грядок),
+  // поэтому при load v8 набор сверяется с farms_, а недостающие грядки
+  // досаживаются.
+  std::vector<std::pair<std::uint32_t, const CropState*>> crop_rows;
+  crop_rows.reserve(crops_.size());
   for (const auto& entry : crops_) {
-    if (crops_written >= crop_count) {
-      break;
-    }
-    const CropState& crop = entry.second;
-    put(&entry.first, sizeof(entry.first));
+    crop_rows.emplace_back(entry.first, &entry.second);
+  }
+  std::sort(crop_rows.begin(), crop_rows.end(),
+            [](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+  const std::uint32_t crop_count =
+      std::min<std::uint32_t>(static_cast<std::uint32_t>(crop_rows.size()), kDemoStateMaxFarms);
+  put(&crop_count, sizeof(crop_count));
+  for (std::uint32_t i = 0; i < crop_count; ++i) {
+    const std::uint32_t key = crop_rows[i].first;
+    const CropState& crop = *crop_rows[i].second;
+    put(&key, sizeof(key));
     const std::uint8_t flags =
         static_cast<std::uint8_t>((crop.mature ? 1u : 0u) | (crop.dead ? 2u : 0u));
     put(&flags, sizeof(flags));
     put(&crop.planted_tick, sizeof(crop.planted_tick));
     put(&crop.growth, sizeof(crop.growth));
-    ++crops_written;
+  }
+
+  // --- v9: отношения, состояние браков и навыки детей ----------------------
+  // Рёбра идут в порядке residents_: для каждого жителя — top() по убыванию
+  // |opinion| (порядок детерминирован и не зависит от хеш-таблицы графа).
+  // Пишем только связи с opinion != 0 или flags != 0: пустое ребро — не
+  // информация. Индексы — позиции в residents_/worker_ids_ (как у браков);
+  // излишек сверх kDemoStateMaxRelations обрезается на следующем save.
+  std::vector<Relationship> edges;
+  edges.reserve(RelationshipGraph::kMaxEdgesPerEntity);
+  std::vector<SavedRelation> relation_edges;
+  relation_edges.reserve(std::min<std::size_t>(relations_.edge_count(), kDemoStateMaxRelations));
+  for (std::size_t i = 0; i < worker_ids_.size() && relation_edges.size() < kDemoStateMaxRelations;
+       ++i) {
+    const EntityId from = worker_ids_[i];
+    if (from == kNoEntity) {
+      continue;
+    }
+    relations_.top(from, RelationshipGraph::kMaxEdgesPerEntity, edges);
+    for (const Relationship& edge : edges) {
+      if (edge.opinion == 0 && edge.flags == 0) {
+        continue;
+      }
+      const std::uint32_t to = index_of(edge.other);
+      if (to == 0xFFFFFFFFu) {
+        continue; // связь на сущность вне residents_ (витрина таких не держит)
+      }
+      SavedRelation saved;
+      saved.a = static_cast<std::uint32_t>(i);
+      saved.b = to;
+      saved.opinion = edge.opinion;
+      saved.flags = edge.flags;
+      relation_edges.push_back(saved);
+      if (relation_edges.size() >= kDemoStateMaxRelations) {
+        break;
+      }
+    }
+  }
+  // Перебор residents_ уже упорядочен, но top() сортирует рёбра по opinion —
+  // фиксируем порядок записи явно: (a_index, b_index). Только порядок, формат
+  // не меняется.
+  std::sort(relation_edges.begin(), relation_edges.end(),
+            [](const SavedRelation& lhs, const SavedRelation& rhs) {
+              if (lhs.a != rhs.a) {
+                return lhs.a < rhs.a;
+              }
+              return lhs.b < rhs.b;
+            });
+  const auto relation_count = static_cast<std::uint32_t>(relation_edges.size());
+  put(&relation_count, sizeof(relation_count));
+  for (const SavedRelation& edge : relation_edges) {
+    put(&edge.a, sizeof(edge.a));
+    put(&edge.b, sizeof(edge.b));
+    put(&edge.opinion, sizeof(edge.opinion));
+    put(&edge.flags, sizeof(edge.flags));
+  }
+
+  // Браки: те же записи и тот же порядок, что в v6-блоке (a,b), плюс состояние
+  // пары: дни супружества, тик заключения, носитель беременности (индекс или
+  // 0xFFFFFFFF) и её дни.
+  put(&marriage_count, sizeof(marriage_count));
+  for (const SavedMarriage& marriage : marriages) {
+    put(&marriage.days_married, sizeof(marriage.days_married));
+    put(&marriage.married_tick, sizeof(marriage.married_tick));
+    put(&marriage.expectant, sizeof(marriage.expectant));
+    put(&marriage.pregnancy_days, sizeof(marriage.pregnancy_days));
+  }
+
+  // Дети: те же записи, что в v6-блоке, плюс фокус (id 1..38), флаги смерти
+  // родителей (1 mother_dead, 2 father_dead) и все 38 треков опыта в порядке
+  // skill_index.
+  put(&child_count, sizeof(child_count));
+  for (const SavedChild& child : children) {
+    put(&child.focus, sizeof(child.focus));
+    put(&child.flags, sizeof(child.flags));
+    for (std::size_t i = 0; i < kSkillCount; ++i) {
+      put(&child.xp[i], sizeof(child.xp[i]));
+    }
   }
   return out.good();
 }
@@ -4370,10 +4587,13 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_family_valid_ = false;
   loaded_marriages_.clear();
   loaded_children_.clear();
+  // M32-SAVE-05: рёбра v9 по умолчанию пусты; ниже их перезапишет блок v9.
+  loaded_relations_valid_ = false;
+  loaded_relations_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
-      version != kDemoStateVersionCrops) {
+      version != kDemoStateVersionCrops && version != kDemoStateVersionRelations) {
     return false;
   }
   loaded_state_version_ = version;
@@ -4444,7 +4664,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // v1: новый блок отсутствует — новые поля сбрасывает load() через
   // reset_extra_systems(), здесь только фиксируем версию.
   if (loaded_state_version_ < kDemoStateVersionVitals) {
-    return in.good() || in.eof();
+    return in.good();
   }
 
   // --- v2: здоровье/раны жителей ------------------------------------------
@@ -4531,7 +4751,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     sc_water_stock_ = kWaterStart;
     sc_fed_ = 0;
     sc_watered_ = 0;
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v3: запасы еды/воды и счётчики кормления ----------------------------
   get(&sc_food_stock_, sizeof(sc_food_stock_));
@@ -4544,7 +4764,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // v3 и старше: склада в файле нет — load() выставит стартовые 300/100.
   if (loaded_state_version_ < kDemoStateVersionStockpile) {
     loaded_stock_valid_ = false;
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v4: содержимое склада ----------------------------------------------
   std::uint32_t stone = 0;
@@ -4557,7 +4777,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
 
   // v4 и старше: петиции/журнала/могил в файле нет — они уже сброшены выше.
   if (loaded_state_version_ < kDemoStateVersionEvents) {
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v5: петиция, журнал событий и могилы --------------------------------
   const auto get_string = [&get](std::string& out) {
@@ -4652,7 +4872,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // v5 и старше: браков/детей в файле нет — семьи пересоздаются пустыми.
   if (loaded_state_version_ < kDemoStateVersionFamily) {
     loaded_family_valid_ = false;
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v6: браки и дети ----------------------------------------------------
   const auto residents_count = static_cast<std::uint32_t>(residents_.size());
@@ -4703,7 +4923,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // v6 и старше: грядок в файле нет — farms_ останется пустым.
   if (loaded_state_version_ < kDemoStateVersionFarms) {
     loaded_farms_valid_ = false;
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v7: ключи грядок ----------------------------------------------------
   std::uint32_t farm_count = 0;
@@ -4731,7 +4951,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // v7 и старше: состояний культур в файле нет — грядки досадит load().
   if (loaded_state_version_ < kDemoStateVersionCrops) {
     loaded_crops_valid_ = false;
-    return in.good() || in.eof();
+    return in.good();
   }
   // --- v8: состояние грядок ------------------------------------------------
   std::uint32_t crop_count = 0;
@@ -4741,6 +4961,10 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_crops_.clear();
   loaded_crops_.reserve(crop_count);
+  // M32-SAVE-05: save пишет каждую грядку один раз; повтор ключа — битый файл,
+  // а не повод молча перезаписать запись (порядок/состояние стали бы чужими).
+  std::unordered_set<std::uint32_t> crop_keys;
+  crop_keys.reserve(crop_count);
   for (std::uint32_t i = 0; i < crop_count; ++i) {
     SavedCrop crop;
     get(&crop.key, sizeof(crop.key));
@@ -4763,10 +4987,92 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     if (crop.planted_tick == 0) {
       return false; // 0 — «не посеяно», в файле таких записей быть не должно
     }
+    if (!crop_keys.insert(crop.key).second) {
+      return false; // ключ уже встречался: дубликат в v8-блоке
+    }
     loaded_crops_.push_back(crop);
   }
   loaded_crops_valid_ = true;
-  return in.good() || in.eof();
+
+  // v8 и старше: блока отношений/беременности/навыков детей в файле нет —
+  // отношения останутся пустыми, семьи восстанавливаются веткой v6.
+  if (loaded_state_version_ < kDemoStateVersionRelations) {
+    loaded_relations_valid_ = false;
+    return in.good();
+  }
+  // --- v9: отношения, состояние браков и навыки детей ----------------------
+  // Рёбра: индексы в residents_, opinion -100..100, flags — любая маска u8.
+  // Битые индексы/мнение/self-edge — reject всего sidecar, как у v7/v8.
+  std::uint32_t relation_count = 0;
+  get(&relation_count, sizeof(relation_count));
+  if (relation_count > kDemoStateMaxRelations) {
+    return false; // битый файл: рёбер больше, чем витрина сохраняет
+  }
+  loaded_relations_.clear();
+  loaded_relations_.reserve(relation_count);
+  for (std::uint32_t i = 0; i < relation_count; ++i) {
+    SavedRelation edge;
+    get(&edge.a, sizeof(edge.a));
+    get(&edge.b, sizeof(edge.b));
+    get(&edge.opinion, sizeof(edge.opinion));
+    get(&edge.flags, sizeof(edge.flags));
+    if (edge.a >= residents_count || edge.b >= residents_count || edge.a == edge.b) {
+      return false; // индекс вне жителей или ребро-петля
+    }
+    if (edge.opinion < RelationshipGraph::kMinOpinion ||
+        edge.opinion > RelationshipGraph::kMaxOpinion) {
+      return false; // мнение вне -100..100
+    }
+    loaded_relations_.push_back(edge);
+  }
+  loaded_relations_valid_ = true;
+
+  // Браки: те же записи в том же порядке, что в v6-блоке. Носитель
+  // беременности — индекс одного из партнёров или 0xFFFFFFFF.
+  std::uint32_t marriage_state_count = 0;
+  get(&marriage_state_count, sizeof(marriage_state_count));
+  if (marriage_state_count != loaded_marriages_.size()) {
+    return false; // блоки v6 и v9 разошлись: порядок записей потерян
+  }
+  for (SavedMarriage& marriage : loaded_marriages_) {
+    get(&marriage.days_married, sizeof(marriage.days_married));
+    get(&marriage.married_tick, sizeof(marriage.married_tick));
+    get(&marriage.expectant, sizeof(marriage.expectant));
+    get(&marriage.pregnancy_days, sizeof(marriage.pregnancy_days));
+    if (marriage.expectant != 0xFFFFFFFFu && marriage.expectant != marriage.a &&
+        marriage.expectant != marriage.b) {
+      return false; // носитель беременности вне пары
+    }
+    if (marriage.expectant == 0xFFFFFFFFu && marriage.pregnancy_days != 0) {
+      return false; // беременность без носителя
+    }
+  }
+
+  // Дети: те же записи, что в v6-блоке, плюс фокус (id 1..38), флаги смерти
+  // родителей (1 mother_dead, 2 father_dead) и 38 треков опыта. Мусорный опыт
+  // (> kDemoStateMaxChildSkillXp) — reject, как битые индексы/флаги.
+  std::uint32_t child_state_count = 0;
+  get(&child_state_count, sizeof(child_state_count));
+  if (child_state_count != loaded_children_.size()) {
+    return false; // блоки v6 и v9 разошлись
+  }
+  for (SavedChild& child : loaded_children_) {
+    get(&child.focus, sizeof(child.focus));
+    get(&child.flags, sizeof(child.flags));
+    if (child.focus < 1u || child.focus > static_cast<std::uint8_t>(kSkillCount)) {
+      return false; // неизвестный фокусный навык
+    }
+    if (child.flags > 3u) {
+      return false; // неизвестные флаги (1 mother_dead | 2 father_dead)
+    }
+    for (std::size_t i = 0; i < kSkillCount; ++i) {
+      get(&child.xp[i], sizeof(child.xp[i]));
+      if (child.xp[i] > kDemoStateMaxChildSkillXp) {
+        return false; // мусор в треке навыка
+      }
+    }
+  }
+  return in.good();
 }
 
 void NeonDepths::set_io_message(std::string message) {
