@@ -117,14 +117,22 @@ TEST_CASE("sim_justice: crime record keeps participants and validates", "[sim_ju
   add_witnesses(bad, nd::kMaxWitnesses + 1, 20);
   REQUIRE_FALSE(nd::is_valid_crime(bad));
 
-  // Нулевая (kInvalidDef) и повторная улика.
+  // Нулевая улика (kInvalidDef) недопустима для любого типа.
   bad = make_crime(nd::CrimeType::Theft, 10);
   bad.evidence.push_back(nd::kInvalidDef);
   REQUIRE_FALSE(nd::is_valid_crime(bad));
+
+  // Для Theft повтор улики допустим (M44-JUSTICE-07): каждое вхождение
+  // считается отдельной уликой. Для остальных типов повтор по-прежнему
+  // невалиден.
   bad = make_crime(nd::CrimeType::Theft, 10);
   bad.evidence.push_back(5);
   bad.evidence.push_back(5);
-  REQUIRE_FALSE(nd::is_valid_crime(bad));
+  REQUIRE(nd::is_valid_crime(bad));
+  nd::CrimeRecord duplicate_assault = make_crime(nd::CrimeType::Assault, 10);
+  duplicate_assault.evidence.push_back(5);
+  duplicate_assault.evidence.push_back(5);
+  REQUIRE_FALSE(nd::is_valid_crime(duplicate_assault));
 
   // Неизвестный тип преступления.
   bad = make_crime(nd::CrimeType::Count, 10);

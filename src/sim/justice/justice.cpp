@@ -118,11 +118,16 @@ bool witness_is_countable(const CrimeRecord& crime, std::size_t index) noexcept 
   return true;
 }
 
-// Улика — DefId ItemDef'а. 0 (kInvalidDef) не улика; повтор не считается дважды.
+// Улика — DefId ItemDef'а. 0 (kInvalidDef) не улика. Для Theft каждое
+// вхождение считается отдельно (в краже повторы — это разные эпизоды/предметы
+// одного DefId); для прочих типов повтор не считается дважды.
 bool evidence_is_countable(const CrimeRecord& crime, std::size_t index) noexcept {
   const DefId evidence = crime.evidence[index];
   if (evidence == kInvalidDef) {
     return false;
+  }
+  if (crime.type == CrimeType::Theft) {
+    return true;
   }
   for (std::size_t i = 0; i < index; ++i) {
     if (crime.evidence[i] == evidence) {
@@ -130,6 +135,12 @@ bool evidence_is_countable(const CrimeRecord& crime, std::size_t index) noexcept
     }
   }
   return true;
+}
+
+// Вес одного свидетеля зависит от типа: у кражи показание очевидца — прямое
+// доказательство, у остальных типов действует общий kWitnessWeight.
+int witness_weight(CrimeType type) noexcept {
+  return type == CrimeType::Theft ? kTheftWitnessWeight : kWitnessWeight;
 }
 
 int base_suspicion(CrimeType type) noexcept {
@@ -193,7 +204,12 @@ bool is_valid_crime(const CrimeRecord& crime) noexcept {
   if (crime.accused == kNoEntity || crime.victim == kNoEntity || crime.accused == crime.victim) {
     return false;
   }
-  if (crime.witnesses.size() > kMaxWitnesses || crime.evidence.size() > kMaxEvidence) {
+  if (crime.witnesses.size() > kMaxWitnesses) {
+    return false;
+  }
+  // Для Theft список улик может превышать kMaxEvidence: следствие зажимает
+  // количество, а сама запись сохраняется как есть (round-trip сейва).
+  if (crime.type != CrimeType::Theft && crime.evidence.size() > kMaxEvidence) {
     return false;
   }
   for (std::size_t i = 0; i < crime.witnesses.size(); ++i) {
@@ -234,8 +250,8 @@ Investigation investigate_crime(const CrimeRecord& crime) noexcept {
     }
   }
 
-  int suspicion =
-      base_suspicion(crime.type) + witnesses * kWitnessWeight + evidence * kEvidenceWeight;
+  int suspicion = base_suspicion(crime.type) + witnesses * witness_weight(crime.type) +
+                  evidence * kEvidenceWeight;
   if (suspicion > kMaxSuspicion) {
     suspicion = kMaxSuspicion;
   }
@@ -463,12 +479,13 @@ CaseId JusticeSystem::report_murder(EntityId attacker, EntityId victim,
   return record_crime(std::move(crime));
 }
 
-CaseId JusticeSystem::report_theft(EntityId thief, EntityId victim, std::vector<DefId> evidence,
-                                   Tick tick) {
+CaseId JusticeSystem::report_theft(EntityId thief, EntityId victim, std::vector<EntityId> witnesses,
+                                   std::vector<DefId> evidence, Tick tick) {
   CrimeRecord crime;
   crime.type = CrimeType::Theft;
   crime.accused = thief;
   crime.victim = victim;
+  crime.witnesses = std::move(witnesses);
   crime.evidence = std::move(evidence);
   // Кража не наносит телесного урона: damage фиксирован нулём.
   crime.damage = 0.0f;
