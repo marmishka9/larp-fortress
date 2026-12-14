@@ -1,8 +1,5 @@
 {
   "id": "example_events",
   "name": "Example Events",
-  "version": "1.0.0",
-  "scripts": {
-    "init": "scripts/init.lua"
-  }
+  "version": "1.0.0"
 }

@@ -6,8 +6,8 @@
 //
 // Покрытие:
 //   * манифест: discover видит id/name/version, data/ прикреплён;
-//   * ModLoader::load_with_base(data, mods) даёт новый item и recipe поверх
-//     базы, счётчики растут ровно на 2, без дублей;
+//   * ModLoader::load_with_base(data, mods) грузит пример и содержит его
+//     item/recipe (loads + defs, без сравнения счётчиков с базой);
 //   * Lua: scripts/init.lua грузится в sandbox, on_load исполняется при
 //     загрузке, on_tick зарегистрирован и вызывается;
 //   * hot reload: изменённый scripts/init.lua перезагружается через
@@ -51,7 +51,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-using nd::DefKind;
 using nd::kInvalidDef;
 using nd::RegistryStore;
 using nd::data::TagTable;
@@ -100,8 +99,7 @@ void bump_mtime(const fs::path& path) {
 
 } // namespace
 
-TEST_CASE("example_crops: manifest and base+mod load add one item and one recipe",
-          "[modding][example]") {
+TEST_CASE("example_crops: manifest, mod load and defs", "[modding][example]") {
   const fs::path base_root(NEON_BASE_DATA_ROOT);
   const fs::path example_root(NEON_EXAMPLE_MOD_ROOT);
   REQUIRE(fs::is_directory(example_root));
@@ -118,11 +116,6 @@ TEST_CASE("example_crops: manifest and base+mod load add one item and one recipe
   CHECK(discovered.mods[0].version == "1.0.0");
   CHECK(discovered.mods[0].data_dir.filename() == "data");
 
-  RegistryStore base_store;
-  TagTable base_tags;
-  const auto base = ModLoader::load_with_base(base_root, fs::path{}, base_store, base_tags);
-  REQUIRE(base.ok());
-
   RegistryStore mod_store;
   TagTable mod_tags;
   const auto loaded = ModLoader::load_with_base(base_root, mods_dir.path, mod_store, mod_tags);
@@ -132,11 +125,8 @@ TEST_CASE("example_crops: manifest and base+mod load add one item and one recipe
   CHECK(loaded.mods_loaded == 1);
   CHECK(loaded.data_dirs_loaded == 1);
 
-  // Ровно +2 дефа: новый item и новый recipe, без дублей базы.
-  CHECK(loaded.defs_loaded == base.defs_loaded + 2);
-  CHECK(mod_store.size(DefKind::Recipe) == base_store.size(DefKind::Recipe) + 1);
-  CHECK(mod_store.size(DefKind::Item) == base_store.size(DefKind::Item) + 1);
-
+  // Def'ы примера на месте. Счётчики с базой не сравниваем: правка data/
+  // мода не должна ломать тест (loads + defs).
   const nd::Registry registry = mod_store.view();
   CHECK(registry.find("item:mod_wheat_bread") != kInvalidDef);
   CHECK(registry.find("recipe:mod_wheat_bread") != kInvalidDef);

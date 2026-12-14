@@ -7,16 +7,18 @@
 
 ```text
 mods/example_crops/
-  mod.json                        # манифест: id, name, version, scripts.init
+  mod.json                        # манифест: id, name, version
   scripts/init.lua                # on_load + on_tick, без сети и доступа к ФС
   data/items/mod_wheat_bread.json # новый предмет
   data/recipes/mod_wheat_bread.json
   README.md
 ```
 
-`mod.json` содержит обязательные поля манифеста (`id`, `name`, `version`) и
-объявляет Lua-вход в `scripts.init`. `data/` повторяет структуру базовой
-`data/`: `items/`, `recipes/` и остальные 17 известных каталогов DefLoader'а.
+`mod.json` содержит только обязательные поля манифеста (`id`, `name`,
+`version`). Lua-вход не дублируется в манифесте: соглашение — файл
+`scripts/init.lua` в каталоге мода, хост загружает его явно. `data/` повторяет
+структуру базовой `data/`: `items/`, `recipes/` и остальные 17 известных
+каталогов DefLoader'а.
 
 ## Установка
 
@@ -44,7 +46,8 @@ mods/example_crops/
    грузит их `data/` поверх базы. Дубликаты id и битый JSON дают ошибку, а
    `store`/`tags` при ошибке остаются прежними.
 
-3. Подключите read-only view дефов и загрузите Lua-вход мода:
+3. Подключите read-only view дефов и загрузите Lua-вход по соглашению
+   `scripts/init.lua`:
 
    ```cpp
    nd::LuaModHost host;
@@ -52,6 +55,8 @@ mods/example_crops/
    host.load_mod("mods/example_crops/scripts/init.lua");
    host.call_hook("on_tick", {nd::LuaValue{0.016}});
    ```
+
+   Путь к Lua-входу задаёт вызывающий код, а не `mod.json`.
 
 ## Хуки
 

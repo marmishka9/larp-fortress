@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:probe_event",
+  "name_key": "event.probe_event",
+  "desc_key": "event.probe_event.desc",
+  "category": "local",
+  "weight": 1,
+  "cooldown_days": 0,
+  "tags": ["tag:probe"]
+}

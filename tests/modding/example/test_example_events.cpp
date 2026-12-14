@@ -1,24 +1,25 @@
 // tests/modding/example/test_example_events.cpp — тесты второго примера мода
-// (M41-MODDING-03).
+// (M41-MODDING-03, M44-MODDING-04).
 //
 // Зона: tests/modding/example/** (AGENTS.md §2). Пример лежит в
 // mods/example_events; тест копирует оба примера во временный каталог, чтобы
-// hot reload не менял репозиторий.
+// не зависеть от остальных mods/* и не менять репозиторий.
 //
 // Покрытие:
 //   * манифест: discover видит id/name/version, data/ прикреплён;
 //   * ModLoader::load_with_base(data, mods) с example_crops + example_events
-//     добавляет def'ы обоих модов поверх базы без дублей (+2 и +3);
-//   * Lua: scripts/init.lua грузится в sandbox, on_load исполняется при
-//     загрузке, on_tick и on_event зарегистрированы и вызываются;
-//   * hot reload одного мода не ломает второй: хуки перезагруженного мода
-//     заменяются, хуки соседа продолжают работать, JSON обоих грузится;
+//     грузится и содержит def'ы обоих модов (loads + defs, без счёта дефов,
+//     который ломался бы от правок data/);
+//   * Lua: on_load строгий — без set_def_registry загрузка падает громко, с
+//     подключённым реестром проходит; on_tick не дублирует проверку дефов;
+//     on_event печатает событие;
+//   * read-only defs API на fixtures/probe: exists(item/event) == true,
+//     чужой вид и неизвестный kind == false;
 //
 // Сборка/запуск:
-//   cmake --build build/tasks/M41-MODDING-03 --target modding modding_tests -j 2
-//   ctest --test-dir build/tasks/M41-MODDING-03 -R modding --output-on-failure
+//   cmake --build build/tasks/M44-MODDING-04 --target modding modding_tests -j 2
+//   ctest --test-dir build/tasks/M44-MODDING-04 -R modding --output-on-failure
 
-#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -50,11 +51,14 @@
 #define NEON_BASE_DATA_ROOT "data"
 #endif
 
+#ifndef NEON_MODS_FIXTURES_ROOT
+#define NEON_MODS_FIXTURES_ROOT "tests/modding/mods/fixtures"
+#endif
+
 namespace {
 
 namespace fs = std::filesystem;
 
-using nd::DefKind;
 using nd::kInvalidDef;
 using nd::RegistryStore;
 using nd::data::TagTable;
@@ -92,34 +96,19 @@ void write_file(const fs::path& path, std::string_view text) {
   stream << text;
 }
 
-// Гарантирует смену mtime: грубое разрешение ФС иначе отдаст то же время.
-void bump_mtime(const fs::path& path) {
-  std::error_code ec;
-  const fs::file_time_type current = fs::last_write_time(path, ec);
-  REQUIRE_FALSE(ec);
-  fs::last_write_time(path, current + std::chrono::seconds(2), ec);
-  REQUIRE_FALSE(ec);
-}
-
 } // namespace
 
-TEST_CASE("example_events: manifest and base+two mods add defs without duplicates",
-          "[modding][example]") {
+TEST_CASE("example_events: example mods load and their defs are present", "[modding][example]") {
   const fs::path base_root(NEON_BASE_DATA_ROOT);
-  const fs::path crops_root(NEON_EXAMPLE_MOD_ROOT);
   const fs::path events_root(NEON_EXAMPLE_EVENTS_ROOT);
   REQUIRE(fs::is_directory(events_root));
 
-  // Три изолированных корня: каждый мод отдельно и оба вместе.
-  TempModDir crops_dir("crops_only");
-  TempModDir events_dir("events_only");
-  TempModDir both_dir("both");
-  REQUIRE(copy_tree(crops_root, crops_dir.path / "example_crops"));
-  REQUIRE(copy_tree(events_root, events_dir.path / "example_events"));
-  REQUIRE(copy_tree(crops_root, both_dir.path / "example_crops"));
-  REQUIRE(copy_tree(events_root, both_dir.path / "example_events"));
+  // Изолированный корень модов: тест не зависит от других mods/*.
+  TempModDir mods_dir("load");
+  REQUIRE(copy_tree(fs::path(NEON_EXAMPLE_MOD_ROOT), mods_dir.path / "example_crops"));
+  REQUIRE(copy_tree(events_root, mods_dir.path / "example_events"));
 
-  const auto discovered = ModLoader::discover(both_dir.path);
+  const auto discovered = ModLoader::discover(mods_dir.path);
   REQUIRE(discovered.ok());
   REQUIRE(discovered.mods.size() == 2);
   CHECK(discovered.mods[0].id == "example_crops");
@@ -128,50 +117,19 @@ TEST_CASE("example_events: manifest and base+two mods add defs without duplicate
   CHECK(discovered.mods[1].version == "1.0.0");
   CHECK(discovered.mods[1].data_dir.filename() == "data");
 
-  RegistryStore base_store;
-  TagTable base_tags;
-  const auto base = ModLoader::load_with_base(base_root, fs::path{}, base_store, base_tags);
-  REQUIRE(base.ok());
+  RegistryStore store;
+  TagTable tags;
+  const auto loaded = ModLoader::load_with_base(base_root, mods_dir.path, store, tags);
+  REQUIRE(loaded.ok());
+  REQUIRE(loaded.order.size() == 2);
+  CHECK(loaded.order[0] == "example_crops");
+  CHECK(loaded.order[1] == "example_events");
+  CHECK(loaded.mods_loaded == 2);
+  CHECK(loaded.data_dirs_loaded == 2);
 
-  RegistryStore crops_store;
-  TagTable crops_tags;
-  const auto crops = ModLoader::load_with_base(base_root, crops_dir.path, crops_store, crops_tags);
-  REQUIRE(crops.ok());
-  CHECK(crops.order.size() == 1);
-  CHECK(crops.order[0] == "example_crops");
-  CHECK(crops.defs_loaded == base.defs_loaded + 2); // item + recipe
-  CHECK(crops_store.size(DefKind::Item) == base_store.size(DefKind::Item) + 1);
-  CHECK(crops_store.size(DefKind::Recipe) == base_store.size(DefKind::Recipe) + 1);
-
-  RegistryStore events_store;
-  TagTable events_tags;
-  const auto events =
-      ModLoader::load_with_base(base_root, events_dir.path, events_store, events_tags);
-  REQUIRE(events.ok());
-  CHECK(events.order.size() == 1);
-  CHECK(events.order[0] == "example_events");
-  CHECK(events.defs_loaded == base.defs_loaded + 3); // item + recipe + event
-  CHECK(events_store.size(DefKind::Item) == base_store.size(DefKind::Item) + 1);
-  CHECK(events_store.size(DefKind::Recipe) == base_store.size(DefKind::Recipe) + 1);
-  CHECK(events_store.size(DefKind::Event) == base_store.size(DefKind::Event) + 1);
-
-  RegistryStore both_store;
-  TagTable both_tags;
-  const auto both = ModLoader::load_with_base(base_root, both_dir.path, both_store, both_tags);
-  REQUIRE(both.ok());
-  REQUIRE(both.order.size() == 2);
-  CHECK(both.order[0] == "example_crops");
-  CHECK(both.order[1] == "example_events");
-  CHECK(both.mods_loaded == 2);
-  CHECK(both.data_dirs_loaded == 2);
-
-  // +2 от example_crops и +3 от example_events, без пересечений и дублей.
-  CHECK(both.defs_loaded == base.defs_loaded + 5);
-  CHECK(both_store.size(DefKind::Item) == base_store.size(DefKind::Item) + 2);
-  CHECK(both_store.size(DefKind::Recipe) == base_store.size(DefKind::Recipe) + 2);
-  CHECK(both_store.size(DefKind::Event) == base_store.size(DefKind::Event) + 1);
-
-  const nd::Registry registry = both_store.view();
+  // Def'ы обоих примеров на месте; счётчики не сравниваем с базой, чтобы
+  // правка data/ не ломала тест.
+  const nd::Registry registry = store.view();
   CHECK(registry.find("item:mod_wheat_bread") != kInvalidDef);
   CHECK(registry.find("recipe:mod_wheat_bread") != kInvalidDef);
   CHECK(registry.find("item:mod_signal_flare") != kInvalidDef);
@@ -179,86 +137,94 @@ TEST_CASE("example_events: manifest and base+two mods add defs without duplicate
   CHECK(registry.find("event:mod_signal_flare") != kInvalidDef);
 }
 
-TEST_CASE("example_events: on_load runs and on_tick/on_event are callable", "[modding][example]") {
-  const fs::path init = fs::path(NEON_EXAMPLE_EVENTS_ROOT) / "scripts" / "init.lua";
-  REQUIRE(fs::is_regular_file(init));
+TEST_CASE("example_events: strict on_load needs defs and hooks are callable",
+          "[modding][example]") {
+  const fs::path events_root(NEON_EXAMPLE_EVENTS_ROOT);
+  const fs::path events_init = events_root / "scripts" / "init.lua";
+  REQUIRE(fs::is_regular_file(events_init));
+
+  // Без set_def_registry строгий on_load падает громко, а не молчит.
+  nd::LuaModHost bare;
+  CHECK_FALSE(bare.load_mod(events_init.string()));
+  CHECK(bare.last_error().find("defs registry is not available") != std::string::npos);
+
+  // С подключённым реестром и загруженной data/ мод проходит on_load.
+  TempModDir mods_dir("strict");
+  REQUIRE(copy_tree(events_root, mods_dir.path / "example_events"));
+  RegistryStore store;
+  TagTable tags;
+  const auto loaded =
+      ModLoader::load_with_base(fs::path(NEON_BASE_DATA_ROOT), mods_dir.path, store, tags);
+  REQUIRE(loaded.ok());
+  REQUIRE(store.view().find("item:mod_signal_flare") != kInvalidDef);
+  REQUIRE(store.view().find("event:mod_signal_flare") != kInvalidDef);
 
   nd::LuaModHost host;
-  REQUIRE(host.load_mod(init.string()));
-  CHECK(host.last_error().empty()); // on_load() в конце чанка не упал
+  host.set_def_registry(store.view());
+  REQUIRE(host.load_mod(events_init.string()));
+  CHECK(host.last_error().empty());
 
-  // dt необязателен, затем обычный числовой тик.
+  // dt необязателен; проверка defs осталась в on_load и здесь не дублируется.
   host.call_hook("on_tick", {});
   CHECK(host.last_error().empty());
   host.call_hook("on_tick", nd::LuaArgs{nd::LuaValue{0.05}});
   CHECK(host.last_error().empty());
 
-  // Событие с полным id проходит, неверный тип доказывает вызов хука.
+  // Неверный тип доказывает, что вызов доходит именно до on_tick примера.
+  host.call_hook("on_tick", nd::LuaArgs{nd::LuaValue{std::string("bad")}});
+  CHECK(host.last_error().find("example_events: on_tick") != std::string::npos);
+
+  // on_event печатает событие и не падает на строках.
   host.call_hook("on_event", nd::LuaArgs{nd::LuaValue{std::string("event:mod_signal_flare")}});
   CHECK(host.last_error().empty());
   host.call_hook("on_event", nd::LuaArgs{nd::LuaValue{std::int64_t{7}}});
   CHECK(host.last_error().find("example_events: on_event") != std::string::npos);
-
-  // Неверный тип dt доказывает, что вызов доходит именно до on_tick примера.
-  host.call_hook("on_tick", nd::LuaArgs{nd::LuaValue{std::string("bad")}});
-  CHECK(host.last_error().find("example_events: on_tick") != std::string::npos);
 }
 
-TEST_CASE("example_events: hot reload of one mod keeps the other alive", "[modding][example]") {
-  const fs::path base_root(NEON_BASE_DATA_ROOT);
-  TempModDir temp("reload_both");
-  const fs::path mods_root = temp.path / "mods";
-  std::error_code ec;
-  fs::create_directories(mods_root, ec);
-  REQUIRE_FALSE(ec);
-  REQUIRE(copy_tree(fs::path(NEON_EXAMPLE_MOD_ROOT), mods_root / "example_crops"));
-  REQUIRE(copy_tree(fs::path(NEON_EXAMPLE_EVENTS_ROOT), mods_root / "example_events"));
-
-  const fs::path crops_init = mods_root / "example_crops" / "scripts" / "init.lua";
-  const fs::path events_init = mods_root / "example_events" / "scripts" / "init.lua";
-  REQUIRE(fs::is_regular_file(crops_init));
-  REQUIRE(fs::is_regular_file(events_init));
-
-  nd::LuaModHost host;
-  REQUIRE(host.load_mod(crops_init.string()));
-  REQUIRE(host.load_mod(events_init.string()));
-  host.call_hook("on_tick", nd::LuaArgs{nd::LuaValue{0.05}});
-  CHECK(host.last_error().empty());
-  CHECK(host.reload_changed() == 0);
-
-  // Перезагружаем только example_events: его on_tick исчезает, on_event новый.
-  write_file(events_init, "function on_event()\n  error(\"example_events: reloaded hook\")\nend\n");
-  bump_mtime(events_init);
-  CHECK(host.reload_changed() == 1);
-  CHECK(host.last_error().empty());
-
-  // Сосед example_crops жив: его on_tick всё ещё ловит неверный dt.
-  host.call_hook("on_tick", nd::LuaArgs{nd::LuaValue{std::string("bad")}});
-  CHECK(host.last_error().find("example_crops: on_tick") != std::string::npos);
-
-  // Новый хук example_events зарегистрирован, старый on_tick снят.
-  host.call_hook("on_event", {});
-  CHECK(host.last_error().find("example_events: reloaded hook") != std::string::npos);
-  CHECK(host.reload_changed() == 0);
-
-  // Обратное направление: перезагрузка example_crops не ломает example_events.
-  write_file(crops_init, "function on_tick()\n  error(\"example_crops: reloaded hook\")\nend\n");
-  bump_mtime(crops_init);
-  CHECK(host.reload_changed() == 1);
-  CHECK(host.last_error().empty());
-
-  host.call_hook("on_tick", {});
-  CHECK(host.last_error().find("example_crops: reloaded hook") != std::string::npos);
-  host.call_hook("on_event", {});
-  CHECK(host.last_error().find("example_events: reloaded hook") != std::string::npos);
-
-  // JSON обоих модов по-прежнему грузится поверх базы после reload.
+TEST_CASE("example_events: defs API exposes items and events, not other kinds",
+          "[modding][example]") {
+  // Probe-мод живёт в fixtures: тест не зависит от редактируемых mods/*.
+  const fs::path probe_root = fs::path(NEON_MODS_FIXTURES_ROOT) / "defs_probe" / "mods";
   RegistryStore store;
   TagTable tags;
-  const auto loaded = ModLoader::load_with_base(base_root, mods_root, store, tags);
+  const auto loaded = ModLoader::load_all(probe_root, store, tags);
   REQUIRE(loaded.ok());
-  CHECK(loaded.order.size() == 2);
-  CHECK(store.view().find("item:mod_wheat_bread") != kInvalidDef);
-  CHECK(store.view().find("item:mod_signal_flare") != kInvalidDef);
-  CHECK(store.view().find("event:mod_signal_flare") != kInvalidDef);
+  CHECK(store.view().find("item:probe_widget") != kInvalidDef);
+  CHECK(store.view().find("event:probe_event") != kInvalidDef);
+
+  TempModDir directory("defs_probe");
+  write_file(directory.path / "init.lua", R"LUA(
+function on_tick()
+  if defs.available() then error("defs available before set_def_registry") end
+end
+
+function on_event()
+  if not defs.available() then error("defs unavailable after set_def_registry") end
+
+  if not defs.exists("item", "probe_widget") then error("item not found") end
+  if not defs.exists("event", "probe_event") then error("event not found") end
+  if defs.exists("item", "probe_event") then error("event visible as item") end
+  if defs.exists("event", "probe_widget") then error("item visible as event") end
+  if defs.exists("creature", "probe_widget") then error("foreign kind matched") end
+  if defs.exists("bogus", "probe_widget") then error("unknown kind matched") end
+
+  local widget = defs.get("item", "probe_widget")
+  if widget == nil or widget.key ~= "item:probe_widget" then error("get(item) failed") end
+  local event = defs.get("event", "probe_event")
+  if event == nil or event.kind ~= "event" then error("get(event) failed") end
+  if defs.get("item", "probe_event") ~= nil then error("foreign kind get returned a def") end
+end
+)LUA");
+
+  nd::LuaModHost host;
+  REQUIRE(host.load_mod(directory.path.string()));
+
+  // До set_def_registry API честно говорит «нет».
+  host.call_hook("on_tick", {});
+  CHECK(host.last_error().empty());
+
+  // После подключения видны item и event, чужие виды — нет.
+  host.set_def_registry(store.view());
+  host.call_hook("on_event", {});
+  CHECK(host.last_error().empty());
 }

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:probe_widget",
+  "name_key": "item.probe_widget",
+  "desc_key": "item.probe_widget.desc",
+  "category": "component",
+  "mass_kg": 0.5,
+  "volume_l": 0.2,
+  "stack_max": 30,
+  "tags": ["tag:probe"]
+}

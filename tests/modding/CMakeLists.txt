@@ -28,10 +28,13 @@ target_link_libraries(modding_tests PRIVATE modding_lua modding_mods)
 
 # NEON_EXAMPLE_MOD_ROOT/NEON_EXAMPLE_EVENTS_ROOT/NEON_BASE_DATA_ROOT — примеры
 # модов и база data/ для M29-MOD-02/M41-MODDING-03: тесты копируют примеры во
-# временный каталог, репозиторий не меняя.
+# временный каталог, репозиторий не меняя. NEON_MODS_FIXTURES_ROOT — fixture-
+# моды (probe) для тестов example_*: проверки дефов не зависят от
+# редактируемых mods/*.
 target_compile_definitions(
     modding_tests
     PRIVATE NEON_MODS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/hot_reload/fixtures"
+            NEON_MODS_FIXTURES_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/mods/fixtures"
             NEON_EXAMPLE_MOD_ROOT="${PROJECT_SOURCE_DIR}/mods/example_crops"
             NEON_EXAMPLE_EVENTS_ROOT="${PROJECT_SOURCE_DIR}/mods/example_events"
             NEON_BASE_DATA_ROOT="${PROJECT_SOURCE_DIR}/data")
