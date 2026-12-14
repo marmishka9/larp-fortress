@@ -1,13 +1,15 @@
-// tests/sim/mood/test_perf.cpp — грубый бюджет M5-MOOD-02 (зона tests/sim/mood/**).
+// tests/sim/mood/test_perf.cpp — грубые бюджеты зоны tests/sim/mood/**
+// (M5-MOOD-02, M30-MOOD-02).
 //
-// Сценарий: 1000 жителей, один проход «может начаться срыв + тик срыва» на
-// каждого. Длительности в сценарии заведомо длинные, поэтому все жители
+// Сценарий срывов: 1000 жителей, один проход «может начаться срыв + тик срыва»
+// на каждого. Длительности в сценарии заведомо длинные, поэтому все жители
 // остаются в активном срыве и горячий путь восстановления (чтение мыслей и
 // множители) выполняется на каждом проходе, а не вырождается в early-out.
 //
-// Порог 1 мс на проход 1000 жителей в Debug — требование задачи и более
-// строгий, чем бюджет эмоций docs/PERFORMANCE.md §2. p95, а не среднее:
-// разовые промахи планировщика не должны маскировать хвост.
+// Сценарий мыслей: 1000 буферов × 1000 шагов затухания с доминантой и сводкой;
+// порог 5 мс на шаг в Debug — требование задачи, строже бюджета эмоций
+// docs/PERFORMANCE.md §2. p95, а не среднее: разовые промахи планировщика не
+// должны маскировать хвост.
 
 #include <algorithm>
 #include <chrono>
@@ -17,6 +19,7 @@
 #include <vector>
 
 #include "breaks.hpp"
+#include "mood.hpp"
 
 #if defined(NEON_TESTS_USE_CATCH2)
 #include <catch2/catch_test_macros.hpp>
@@ -91,4 +94,57 @@ TEST_CASE("sim_mood_breaks: 1000 residents x 1000 passes within 1 ms", "[sim_moo
   std::printf("sim_mood_breaks perf: p95=%.3f ms/pass, median=%.3f ms/pass (%zu residents)\n", p95,
               samples[kPasses / 2], kResidents);
   REQUIRE(p95 < kBudgetMsPerPass);
+}
+
+// Затухание/доминанта/сводка (M30-MOOD-02): 1000 буферов по 32 мысли, шаг —
+// decay + dominant + summarize на каждый буфер. Порог 5 мс на шаг в Debug.
+// Буферы пополняются, когда мысль истлела, поэтому горячий путь не вырождается
+// в обход пустых буферов.
+TEST_CASE("sim_mood_thoughts: 1000 buffers x 1000 decay steps within 5 ms", "[sim_mood][perf]") {
+  constexpr std::size_t kBuffers = 1000;
+  constexpr std::size_t kSteps = 1000;
+  constexpr double kBudgetMsPerStep = 5.0;
+  constexpr std::int16_t kWeight = 7;
+  constexpr std::uint32_t kFill = nd::kMaxThoughtsPerResident;
+
+  std::vector<nd::ThoughtBuffer> buffers(kBuffers);
+  for (std::size_t b = 0; b < kBuffers; ++b) {
+    for (std::uint32_t t = 0; t < kFill; ++t) {
+      const bool negative = ((t + b) % 2) != 0;
+      buffers[b].push(make_thought(static_cast<std::int16_t>(negative ? -kWeight : kWeight)));
+    }
+  }
+
+  std::vector<double> samples(kSteps);
+  std::uint64_t checksum = 0;
+
+  for (std::size_t step = 0; step < kSteps; ++step) {
+    const auto start = std::chrono::steady_clock::now();
+    for (std::size_t b = 0; b < kBuffers; ++b) {
+      nd::ThoughtBuffer& buffer = buffers[b];
+      nd::decay_thoughts(buffer, 1);
+      if (buffer.empty()) {
+        for (std::uint32_t t = 0; t < kFill; ++t) {
+          const bool negative = ((t + b + step) % 2) != 0;
+          buffer.push(make_thought(static_cast<std::int16_t>(negative ? -kWeight : kWeight)));
+        }
+      }
+      const nd::Thought* dominant = nd::dominant_thought(buffer);
+      const nd::ThoughtSummary summary = nd::summarize(buffer);
+      checksum += summary.positive + summary.negative + summary.neutral;
+      const int weight = dominant != nullptr ? static_cast<int>(dominant->weight) : 0;
+      checksum += static_cast<std::uint64_t>(weight < 0 ? -weight : weight);
+    }
+    const auto end = std::chrono::steady_clock::now();
+    samples[step] = std::chrono::duration<double, std::milli>(end - start).count();
+  }
+
+  REQUIRE(checksum > 0);
+
+  std::sort(samples.begin(), samples.end());
+  const std::size_t p95_index = (kSteps * 95u) / 100u;
+  const double p95 = samples[p95_index];
+  std::printf("sim_mood_thoughts perf: p95=%.3f ms/step, median=%.3f ms/step (%zu buffers)\n", p95,
+              samples[kSteps / 2], kBuffers);
+  REQUIRE(p95 < kBudgetMsPerStep);
 }

@@ -6,9 +6,10 @@
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 #
 # sim_needs линкуется ради ThoughtBuffer::push/tick_mood (реализация mood.cpp
-# живёт в цели M5-NEEDS-01), сам sim_mood — ради функций срывов.
+# живёт в цели M5-NEEDS-01), сам sim_mood — ради функций срывов и операций над
+# мыслями (M30-MOOD-02: decay_thoughts/dominant_thought/summarize).
 
-add_executable(sim_mood_tests test_breaks.cpp test_perf.cpp)
+add_executable(sim_mood_tests test_breaks.cpp test_perf.cpp test_thoughts.cpp)
 
 target_include_directories(
     sim_mood_tests

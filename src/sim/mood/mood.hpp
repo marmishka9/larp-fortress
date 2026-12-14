@@ -17,8 +17,10 @@
 //
 // Память мыслей фиксированной ёмкости: в горячем пути (1000 жителей,
 // 1000 тиков) нет аллокаций, а утечек нет по построению (std::array внутри
-// ThoughtBuffer). Глобального состояния нет: Mood/ThoughtBuffer/Needs/
-// Personality приходят параметрами.
+// ThoughtBuffer). Мысли слабеют со временем (decay_thoughts) и забываются при
+// нулевом весе; dominant_thought/summarize читают буфер без копирования.
+// Глобального состояния нет: Mood/ThoughtBuffer/Needs/Personality приходят
+// параметрами.
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -91,6 +93,27 @@ struct ThoughtBuffer {
   // оставшиеся в начале массива (compaction без аллокаций).
   void remove_expired(Tick now) noexcept;
 };
+
+// Сводка мыслей по знаку weight (M30-MOOD-02). Мысль с weight == 0 считается
+// нейтральной, поэтому positive + negative + neutral == size().
+struct ThoughtSummary {
+  std::uint32_t positive = 0;
+  std::uint32_t negative = 0;
+  std::uint32_t neutral = 0;
+};
+
+// Затухание мыслей: |weight| каждой мысли уменьшается на amount к нулю, знак
+// сохраняется, мысли с нулевым весом удаляются. Порядок оставшихся мыслей не
+// меняется, count и ёмкость буфера не растут. amount <= 0 — no-op.
+// Компакция на месте, без аллокаций.
+void decay_thoughts(ThoughtBuffer& thoughts, std::int16_t amount) noexcept;
+
+// Самая сильная мысль: максимальный |weight|, при равенстве — первая в
+// буфере. nullptr на пустом буфере. Указатель валиден до мутации буфера.
+const Thought* dominant_thought(const ThoughtBuffer& thoughts) noexcept;
+
+// Счётчики мыслей по знаку weight. Нулевой вес — neutral.
+ThoughtSummary summarize(const ThoughtBuffer& thoughts) noexcept;
 
 // Параметры настроения. Значения — проценты сближения с целью за игровой
 // день: 25 означает «за сутки пройти четверть пути».

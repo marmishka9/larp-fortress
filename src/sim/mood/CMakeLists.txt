@@ -10,14 +10,15 @@
 #
 # mood.cpp (мысли/стресс, M5-NEEDS-01) уже собирается в sim_needs из
 # src/sim/needs/CMakeLists.txt. Здесь он НЕ перекомпилируется: иначе при
-# линковке модуля sim получились бы дубли символов. sim_mood добавляет только
-# breaks.cpp и не требует реализаций mood.cpp — ThoughtBuffer читается через
-# публичные поля, а Mood/Needs/Thought приходят из замороженного контракта
+# линковке модуля sim получились бы дубли символов. sim_mood добавляет
+# breaks.cpp и thoughts.cpp (M30-MOOD-02, затухание/доминанта/сводка) и не
+# требует реализаций mood.cpp: ThoughtBuffer читается через публичные поля,
+# а Mood/Needs/Thought приходят из замороженного контракта
 # include/contracts/sim.hpp.
 #
 # Тесты зоны — tests/sim/mood/** (цель sim_mood_tests).
 
-add_library(sim_mood STATIC breaks.cpp)
+add_library(sim_mood STATIC breaks.cpp thoughts.cpp)
 
 target_include_directories(
     sim_mood
