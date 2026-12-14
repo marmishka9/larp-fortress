@@ -1,0 +1,22 @@
+id: M30-MARKET-02
+owner: coder
+milestone: M30
+title: "Рынок: история цен и объёмов"
+goal: "MarketSystem: кольцевая история цен/объёма за 30 дней, тренд, суммарный объём; без аллокаций в update_daily."
+zone:
+  - "src/economy/market/**"
+  - "tests/economy/market/**"
+contracts:
+  - "include/contracts/economy.hpp"
+depends_on: ["M8-MARKET-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-MARKET-02 && cmake --build build/tasks/M30-MARKET-02 --target economy_market economy_market_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-MARKET-02 -R market --output-on-failure"
+acceptance:
+  - "history(good, days) отдаёт до 30 последних цен, свежие первыми"
+  - "update_daily пишет точку один раз за день, кольцо не растёт"
+  - "trend(good, days) положительный при росте, отрицательный при падении, 0 при плоскости"
+  - "volume(good) накапливает buy+sell"
+  - "10k update_daily <2 мс Debug"
+report: "AGENTS.md §10"

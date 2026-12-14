@@ -1,0 +1,22 @@
+id: M30-SKILLS-02
+owner: coder
+milestone: M30
+title: "Навыки: обучение и ржавчина"
+goal: "SkillSystem: наставничество (учитель ускоряет ученика), деградация без практики, границы уровней; детерминированно."
+zone:
+  - "src/sim/skills/**"
+  - "tests/sim/skills/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-SKILLS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-SKILLS-02 && cmake --build build/tasks/M30-SKILLS-02 --target sim_skills sim_skills_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-SKILLS-02 -R skills --output-on-failure"
+acceptance:
+  - "teach: ученик получает xp, учитель не теряет уровень; бонус от уровня учителя"
+  - "нулевое время/нулевой навык — no-op"
+  - "rust применяется только без практики, не ниже 0 уровня"
+  - "уровни не выходят за max"
+  - "1000 пар × 100 часов <5 мс Debug"
+report: "AGENTS.md §10"

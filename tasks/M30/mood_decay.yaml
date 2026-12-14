@@ -1,0 +1,22 @@
+id: M30-MOOD-02
+owner: coder
+milestone: M30
+title: "Настроение: затухание мыслей и доминанта"
+goal: "ThoughtBuffer: затухание/истечение мыслей, поиск доминирующей мысли и сводка по знаку; без аллокаций."
+zone:
+  - "src/sim/mood/**"
+  - "tests/sim/mood/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-MOOD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-MOOD-02 && cmake --build build/tasks/M30-MOOD-02 --target sim_needs sim_mood_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-MOOD-02 -R mood --output-on-failure"
+acceptance:
+  - "decay_thoughts уменьшает вес, удаляет нулевые, ёмкость не растёт"
+  - "dominant_thought возвращает самую сильную по |weight|, nullptr на пустом"
+  - "summary считает positive/negative/neutral"
+  - "tick_mood не ломается, старые тесты зелёные"
+  - "1000 буферов × 1000 шагов <5 мс Debug"
+report: "AGENTS.md §10"
