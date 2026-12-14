@@ -1,4 +1,5 @@
-# Цель entities_medical (M7-MED-01): медицина поверх Body/Health/Wound.
+# Цель entities_medical (M7-MED-01, M30-MED-02): медицина поверх
+# Body/Health/Wound и очередь лечения.
 #
 # Зона файла: src/entities/medical/** (AGENTS.md §2). Подключается
 # автоматически из src/entities/CMakeLists.txt через neon_add_module_subdirs
@@ -15,7 +16,8 @@
 # medical_detail.hpp. Межмодульные включения src/<module>/** запрещены
 # (AGENTS.md §2), поэтому src/entities/body/** не подключается.
 
-add_library(entities_medical STATIC medical_system.cpp medical_healing.cpp)
+add_library(entities_medical STATIC medical_system.cpp medical_healing.cpp
+                                      treatment_queue.cpp)
 
 target_include_directories(
     entities_medical

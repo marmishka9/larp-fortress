@@ -1,4 +1,5 @@
-# tests/entities/medical — тесты задачи M7-MED-01 (медицина).
+# tests/entities/medical — тесты задач M7-MED-01 (медицина) и M30-MED-02
+# (очередь лечения).
 #
 # Зона: tests/entities/medical/** (AGENTS.md §2). Подключается автоматически из
 # tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt), общий каркас не
@@ -13,7 +14,7 @@
 # которую тянет сборка entities_medical_tests (add_dependencies), иначе после
 # указанной в задаче команды сборки ctest не нашёл бы его.
 
-add_executable(entities_medical_tests test_medical.cpp)
+add_executable(entities_medical_tests test_medical.cpp test_treatment_queue.cpp)
 
 target_include_directories(
     entities_medical_tests

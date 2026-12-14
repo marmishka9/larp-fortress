@@ -1,0 +1,254 @@
+#include "treatment_queue.hpp"
+
+#include "medical_detail.hpp"
+
+namespace nd::medical {
+namespace {
+
+// Базовое время ухода при skill01 == 1, секунды. Значения выбраны так, чтобы
+// жгут был самым быстрым, а давящая повязка — самым долгим из «кровяных».
+constexpr float kBandageBaseSeconds = 4.0f;
+constexpr float kPressureBaseSeconds = 7.0f;
+constexpr float kTourniquetBaseSeconds = 2.0f;
+constexpr float kAntisepticBaseSeconds = 5.0f;
+
+// Кровотечение 0.02 (2 % объёма крови в секунду) считаем «тяжёлым»: фактор
+// раны упирается в верхнюю границу. Меньшие раны лечатся быстрее.
+constexpr float kBleedingReference = 0.02f;
+
+using detail::clamp01;
+
+float bleeding_factor(const Wound& wound) noexcept {
+  return 0.5f + 2.0f * clamp01(wound.bleeding / kBleedingReference);
+}
+
+float infection_factor(const Wound& wound) noexcept {
+  return 0.5f + 1.5f * clamp01(wound.infection);
+}
+
+} // namespace
+
+TreatmentQueue::TreatmentQueue(MedicalParams params) noexcept : system_(params) {}
+
+int TreatmentQueue::priority_rank(TriagePriority priority) noexcept {
+  switch (priority) {
+  case TriagePriority::Immediate:
+    return 3;
+  case TriagePriority::Delayed:
+    return 2;
+  case TriagePriority::Minimal:
+    return 1;
+  case TriagePriority::Expectant:
+    return 0;
+  }
+  return 0;
+}
+
+float TreatmentQueue::skill_multiplier(float skill01) noexcept {
+  return 2.0f - clamp01(skill01);
+}
+
+float TreatmentQueue::base_duration(CareKind care, const Wound& wound) noexcept {
+  switch (care) {
+  case CareKind::Bandage:
+    return kBandageBaseSeconds * bleeding_factor(wound);
+  case CareKind::PressureDressing:
+    return kPressureBaseSeconds * bleeding_factor(wound);
+  case CareKind::Tourniquet:
+    return kTourniquetBaseSeconds * bleeding_factor(wound);
+  case CareKind::Antiseptic:
+    return kAntisepticBaseSeconds * infection_factor(wound);
+  }
+  return kBandageBaseSeconds;
+}
+
+float TreatmentQueue::duration_for(CareKind care, const Wound& wound, float skill01) noexcept {
+  return base_duration(care, wound) * skill_multiplier(skill01);
+}
+
+bool TreatmentQueue::enqueue(EntityId patient, Body* body, Health* health, TriagePriority priority,
+                             CareKind care, std::size_t wound, Tick queued) {
+  if (patient == kNoEntity || body == nullptr || health == nullptr) {
+    return false;
+  }
+  if (active(patient)) {
+    return false;
+  }
+  if (wound >= health->wounds.size()) {
+    return false;
+  }
+
+  TreatmentTask task;
+  task.patient = patient;
+  task.body = body;
+  task.health = health;
+  task.priority = priority;
+  task.care = care;
+  task.wound = wound;
+  task.duration = base_duration(care, health->wounds[wound]);
+  task.progress = task.duration;
+  task.queued = queued;
+
+  const std::size_t bucket = static_cast<std::size_t>(priority_rank(priority));
+  buckets_[bucket].push_back(task);
+  return true;
+}
+
+bool TreatmentQueue::cancel(EntityId patient) {
+  for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
+    std::vector<TreatmentTask>& bucket = buckets_[b];
+    for (std::size_t i = heads_[b]; i < bucket.size(); ++i) {
+      if (bucket[i].patient != patient) {
+        continue;
+      }
+      bucket.erase(bucket.begin() + static_cast<std::ptrdiff_t>(i));
+      normalize(bucket, heads_[b]);
+      return true;
+    }
+  }
+  return false;
+}
+
+bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01) {
+  if (!(dt_seconds > 0.0f)) {
+    return false;
+  }
+
+  // duration пересчитывается под навык с сохранением доли прогресса, поэтому
+  // skill 0 удваивает и duration, и оставшееся время, skill 1 оставляет базу.
+  const float multiplier = skill_multiplier(doctor_skill01);
+  float remaining = dt_seconds;
+  bool completed = false;
+
+  while (remaining > 0.0f) {
+    const std::size_t b = front_bucket();
+    if (b >= kPriorityBuckets) {
+      break;
+    }
+    std::vector<TreatmentTask>& bucket = buckets_[b];
+    std::size_t& head = heads_[b];
+    TreatmentTask& task = bucket[head];
+
+    // Пациент исчез (владелец обнулил указатели) — слот освобождается без
+    // применения ухода.
+    if (task.patient == kNoEntity || task.body == nullptr || task.health == nullptr) {
+      ++head;
+      normalize(bucket, head);
+      continue;
+    }
+
+    // Защита от задачи с нулевым/отрицательным прогрессом: завершаем сразу.
+    if (!(task.progress > 0.0f)) {
+      apply(task);
+      ++head;
+      normalize(bucket, head);
+      completed = true;
+      continue;
+    }
+
+    // Текущий навык мог смениться: сохраняем пройденную долю, меняя шкалу.
+    if (task.wound < task.health->wounds.size()) {
+      const float scaled = base_duration(task.care, task.health->wounds[task.wound]) * multiplier;
+      if (scaled != task.duration && task.duration > 0.0f) {
+        const float remaining_fraction = task.progress / task.duration;
+        task.duration = scaled;
+        task.progress = scaled * remaining_fraction;
+      }
+    }
+
+    if (remaining < task.progress) {
+      task.progress -= remaining;
+      remaining = 0.0f;
+      break;
+    }
+
+    remaining -= task.progress;
+    task.progress = 0.0f;
+    apply(task);
+    ++head;
+    normalize(bucket, head);
+    completed = true;
+  }
+
+  return completed;
+}
+
+std::size_t TreatmentQueue::size() const noexcept {
+  std::size_t total = 0;
+  for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
+    total += buckets_[b].size() - heads_[b];
+  }
+  return total;
+}
+
+bool TreatmentQueue::active(EntityId patient) const noexcept {
+  for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
+    const std::vector<TreatmentTask>& bucket = buckets_[b];
+    for (std::size_t i = heads_[b]; i < bucket.size(); ++i) {
+      if (bucket[i].patient == patient) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+const TreatmentTask* TreatmentQueue::peek() const noexcept {
+  const std::size_t b = front_bucket();
+  if (b >= kPriorityBuckets) {
+    return nullptr;
+  }
+  return &buckets_[b][heads_[b]];
+}
+
+std::size_t TreatmentQueue::front_bucket() const noexcept {
+  for (std::size_t i = kPriorityBuckets; i > 0; --i) {
+    const std::size_t b = i - 1;
+    if (heads_[b] < buckets_[b].size()) {
+      return b;
+    }
+  }
+  return kPriorityBuckets;
+}
+
+void TreatmentQueue::apply(const TreatmentTask& task) {
+  if (task.health == nullptr) {
+    return;
+  }
+  Health& health = *task.health;
+  if (task.wound >= health.wounds.size()) {
+    return; // рана исчезла, пока лечили: задачу просто выбрасываем
+  }
+
+  switch (task.care) {
+  case CareKind::Bandage:
+    system_.bandage(health, task.wound);
+    break;
+  case CareKind::PressureDressing:
+    system_.pressure_dressing(health, task.wound);
+    break;
+  case CareKind::Tourniquet:
+    // Жгут ставится на часть раны, как и в MedicalSystem.
+    system_.tourniquet(health, health.wounds[task.wound].part);
+    break;
+  case CareKind::Antiseptic:
+    system_.antiseptic(health, task.wound);
+    break;
+  }
+}
+
+void TreatmentQueue::normalize(std::vector<TreatmentTask>& bucket, std::size_t& head) {
+  if (head >= bucket.size()) {
+    bucket.clear();
+    head = 0;
+    return;
+  }
+  // Завершённые задачи копятся в префиксе. Уплотняем редко, чтобы tick()
+  // оставался O(1) на задачу, а память не росла бесконечно.
+  if (head > 64 && head * 2 >= bucket.size()) {
+    bucket.erase(bucket.begin(), bucket.begin() + static_cast<std::ptrdiff_t>(head));
+    head = 0;
+  }
+}
+
+} // namespace nd::medical

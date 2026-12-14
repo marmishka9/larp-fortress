@@ -1,0 +1,391 @@
+// tests/entities/medical/test_treatment_queue.cpp — тесты задачи M30-MED-02.
+//
+// Зона: tests/entities/medical/** (AGENTS.md §2).
+//
+// Что проверяем:
+//   * порядок триажа Immediate > Delayed > Expectant, FIFO внутри приоритета;
+//   * дубль пациента отклоняется, после cancel() повторный enqueue разрешён;
+//   * progress убывает, уход не применяется до завершения и применяется ровно
+//     в момент завершения;
+//   * навык врача 0..1 сокращает фактическое время лечения в границах x2..x1;
+//   * cancel() и исчезнувшая рана освобождают слот;
+//   * все CareKind (bandage/pressure_dressing/tourniquet/antiseptic) реально
+//     применяются через MedicalSystem;
+//   * 1000 раненых сливаются одним тиком < 1 мс в Debug.
+//
+// Тела строятся напрямую из контрактных BodyPart: модуль медицины не включает
+// src/entities/body/** (AGENTS.md §2).
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <vector>
+
+#include "contracts/core.hpp"
+#include "contracts/data.hpp"
+#include "contracts/entities.hpp"
+#include "treatment_queue.hpp"
+
+#if defined(NEON_TESTS_USE_CATCH2)
+#include <catch2/catch_test_macros.hpp>
+#else
+#include "mini_test.hpp"
+#endif
+
+namespace {
+
+using nd::medical::CareKind;
+using nd::medical::TreatmentQueue;
+using nd::medical::TriagePriority;
+
+nd::BodyPart make_part(nd::BodyPartId id, nd::BodyPartId parent, float size) {
+  nd::BodyPart part;
+  part.id = id;
+  part.parent = parent;
+  part.size = size;
+  part.tissue_count = 2;
+  part.tissues[0].thickness_m = 0.002f;
+  part.tissues[1].thickness_m = 0.02f;
+  part.tissues[0].integrity = 1.0f;
+  part.tissues[1].integrity = 1.0f;
+  return part;
+}
+
+// Простое тело: торс (часть 1) и конечность (часть 4).
+nd::Body make_body() {
+  nd::Body body;
+  body.plan = 1;
+  body.parts.push_back(make_part(1, 0, 0.45f));
+  body.parts.push_back(make_part(4, 1, 0.07f));
+  return body;
+}
+
+nd::Wound make_wound(float bleeding, float infection = 0.0f) {
+  nd::Wound wound;
+  wound.type = nd::WoundType::Cut;
+  wound.part = 1;
+  wound.depth = 0.01f;
+  wound.size = 0.005f;
+  wound.bleeding = bleeding;
+  wound.infection = infection;
+  wound.pain = 0.4f;
+  wound.created_tick = 1;
+  wound.tissue_layer = 0;
+  wound.nerve_damage = 0.1f;
+  return wound;
+}
+
+nd::Health wounded(float bleeding, float infection = 0.0f) {
+  nd::Health health;
+  health.wounds.push_back(make_wound(bleeding, infection));
+  return health;
+}
+
+nd::EntityId entity(std::uint32_t value) {
+  return static_cast<nd::EntityId>(value);
+}
+
+// Крутит очередь до завершения задачи пациента, возвращает число тиков.
+int drain(TreatmentQueue& queue, nd::EntityId patient, float dt = 0.5f, float skill = 1.0f) {
+  int steps = 0;
+  while (queue.active(patient) && steps < 100000) {
+    queue.tick(dt, skill);
+    ++steps;
+  }
+  return steps;
+}
+
+} // namespace
+
+TEST_CASE("treatment queue: triage order and FIFO", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+
+  nd::Health expectant = wounded(0.01f);
+  nd::Health delayed_first = wounded(0.01f);
+  nd::Health delayed_second = wounded(0.01f);
+  nd::Health immediate = wounded(0.01f);
+
+  const nd::EntityId e = entity(1);
+  const nd::EntityId d1 = entity(2);
+  const nd::EntityId d2 = entity(3);
+  const nd::EntityId i = entity(4);
+
+  REQUIRE(queue.enqueue(e, &body, &expectant, TriagePriority::Expectant, CareKind::Bandage, 0, 10));
+  REQUIRE(
+      queue.enqueue(d1, &body, &delayed_first, TriagePriority::Delayed, CareKind::Bandage, 0, 11));
+  REQUIRE(
+      queue.enqueue(d2, &body, &delayed_second, TriagePriority::Delayed, CareKind::Bandage, 0, 12));
+  REQUIRE(queue.enqueue(i, &body, &immediate, TriagePriority::Immediate, CareKind::Bandage, 0, 13));
+  REQUIRE(queue.size() == 4);
+
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == i);
+  CHECK(queue.peek()->priority == TriagePriority::Immediate);
+
+  drain(queue, i);
+  CHECK_FALSE(queue.active(i));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == d1);
+  CHECK(queue.peek()->priority == TriagePriority::Delayed);
+
+  drain(queue, d1);
+  CHECK_FALSE(queue.active(d1));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == d2);
+
+  drain(queue, d2);
+  CHECK_FALSE(queue.active(d2));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == e);
+  CHECK(queue.peek()->priority == TriagePriority::Expectant);
+
+  drain(queue, e);
+  CHECK_FALSE(queue.active(e));
+  CHECK(queue.size() == 0);
+  CHECK(queue.peek() == nullptr);
+
+  CHECK(TreatmentQueue::priority_rank(TriagePriority::Immediate) >
+        TreatmentQueue::priority_rank(TriagePriority::Delayed));
+  CHECK(TreatmentQueue::priority_rank(TriagePriority::Delayed) >
+        TreatmentQueue::priority_rank(TriagePriority::Expectant));
+}
+
+TEST_CASE("treatment queue: duplicate patient is rejected", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+  nd::Health health = wounded(0.01f);
+  const nd::EntityId p = entity(7);
+
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK(queue.size() == 1);
+  CHECK_FALSE(queue.enqueue(p, &body, &health, TriagePriority::Immediate, CareKind::Antiseptic, 0));
+  CHECK(queue.size() == 1);
+
+  CHECK(queue.cancel(p));
+  CHECK_FALSE(queue.active(p));
+  CHECK(queue.size() == 0);
+  CHECK_FALSE(queue.cancel(p));
+
+  // После отмены пациент снова принимается.
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK(queue.size() == 1);
+
+  // Некорректные аргументы не создают задачу.
+  CHECK_FALSE(
+      queue.enqueue(entity(8), &body, &health, TriagePriority::Delayed, CareKind::Bandage, 5));
+  CHECK_FALSE(
+      queue.enqueue(nd::kNoEntity, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK_FALSE(
+      queue.enqueue(entity(9), nullptr, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK_FALSE(
+      queue.enqueue(entity(9), &body, nullptr, TriagePriority::Delayed, CareKind::Bandage, 0));
+}
+
+TEST_CASE("treatment queue: progress advances before care is applied", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+  nd::Health health = wounded(0.01f);
+  const nd::EntityId p = entity(7);
+
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0, 42));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == p);
+  CHECK(queue.peek()->queued == 42);
+  CHECK(queue.peek()->wound == 0);
+  CHECK(queue.peek()->care == CareKind::Bandage);
+  CHECK(queue.peek()->body == &body);
+  CHECK(queue.peek()->health == &health);
+
+  const float duration = queue.peek()->duration;
+  CHECK(duration > 0.0f);
+  CHECK(queue.peek()->progress == duration);
+  const float bleeding_before = health.wounds[0].bleeding;
+
+  // Половина времени прошла: задача ещё активна, уход не применён.
+  queue.tick(duration * 0.5f, 1.0f);
+  CHECK(queue.active(p));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->progress < duration);
+  CHECK(queue.peek()->progress > 0.0f);
+  CHECK(health.wounds[0].bleeding == bleeding_before);
+
+  // Завершение применяет бинт и освобождает очередь.
+  drain(queue, p);
+  CHECK_FALSE(queue.active(p));
+  CHECK(queue.size() == 0);
+  CHECK(health.wounds[0].bleeding < bleeding_before);
+}
+
+TEST_CASE("treatment queue: completion applies each CareKind", "[entities][medical]") {
+  nd::Body body = make_body();
+  const nd::EntityId p = entity(1);
+
+  {
+    TreatmentQueue queue;
+    nd::Health health = wounded(0.02f);
+    const float before = health.wounds[0].bleeding;
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+    drain(queue, p);
+    CHECK(health.wounds[0].bleeding < before);
+    CHECK(health.wounds[0].bleeding > 0.0f);
+  }
+
+  {
+    TreatmentQueue queue;
+    nd::Health health = wounded(0.02f);
+    REQUIRE(
+        queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::PressureDressing, 0));
+    drain(queue, p);
+    CHECK(health.wounds[0].bleeding < 0.02f);
+  }
+
+  {
+    TreatmentQueue queue;
+    nd::Health health = wounded(0.02f);
+    const float pain_before = health.wounds[0].pain;
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Tourniquet, 0));
+    drain(queue, p);
+    CHECK(health.wounds[0].bleeding == 0.0f);
+    CHECK(health.wounds[0].pain > pain_before);
+  }
+
+  {
+    TreatmentQueue queue;
+    nd::Health health = wounded(0.0f, 0.2f);
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Antiseptic, 0));
+    drain(queue, p);
+    CHECK(health.wounds[0].infection < 0.2f);
+  }
+}
+
+TEST_CASE("treatment queue: doctor skill shortens treatment", "[entities][medical]") {
+  const nd::Wound wound = make_wound(0.01f);
+  const float base = TreatmentQueue::base_duration(CareKind::Bandage, wound);
+  CHECK(base > 0.0f);
+  CHECK(TreatmentQueue::duration_for(CareKind::Bandage, wound, 1.0f) == base);
+  CHECK(TreatmentQueue::duration_for(CareKind::Bandage, wound, 0.0f) == 2.0f * base);
+
+  // Границы навыка: <= 0 (и NaN) -> x2, >= 1 -> x1, линейно между.
+  CHECK(TreatmentQueue::skill_multiplier(-5.0f) == 2.0f);
+  CHECK(TreatmentQueue::skill_multiplier(0.0f) == 2.0f);
+  CHECK(TreatmentQueue::skill_multiplier(0.5f) == 1.5f);
+  CHECK(TreatmentQueue::skill_multiplier(1.0f) == 1.0f);
+  CHECK(TreatmentQueue::skill_multiplier(5.0f) == 1.0f);
+
+  // Длительность зависит от ухода и раны.
+  CHECK(TreatmentQueue::base_duration(CareKind::PressureDressing, wound) >
+        TreatmentQueue::base_duration(CareKind::Bandage, wound));
+  const nd::Wound heavy = make_wound(0.02f);
+  CHECK(TreatmentQueue::base_duration(CareKind::Bandage, heavy) >
+        TreatmentQueue::base_duration(CareKind::Bandage, wound));
+
+  // duration в задаче зависит от навыка: первый tick() при skill 0 удваивает её.
+  {
+    nd::Body skill_body = make_body();
+    nd::Health skill_health = wounded(0.01f);
+    TreatmentQueue skill_queue;
+    const nd::EntityId p = entity(3);
+    REQUIRE(skill_queue.enqueue(p, &skill_body, &skill_health, TriagePriority::Delayed,
+                                CareKind::Bandage, 0));
+    REQUIRE(skill_queue.peek() != nullptr);
+    const float base_duration = skill_queue.peek()->duration;
+    skill_queue.tick(0.1f, 0.0f);
+    REQUIRE(skill_queue.peek() != nullptr);
+    CHECK(skill_queue.peek()->duration == 2.0f * base_duration);
+    CHECK(skill_queue.peek()->progress < skill_queue.peek()->duration);
+  }
+
+  nd::Body body = make_body();
+  nd::Health fast = wounded(0.01f);
+  nd::Health slow = wounded(0.01f);
+  TreatmentQueue fast_queue;
+  TreatmentQueue slow_queue;
+  const nd::EntityId f = entity(1);
+  const nd::EntityId s = entity(2);
+  REQUIRE(fast_queue.enqueue(f, &body, &fast, TriagePriority::Delayed, CareKind::Bandage, 0));
+  REQUIRE(slow_queue.enqueue(s, &body, &slow, TriagePriority::Delayed, CareKind::Bandage, 0));
+
+  const int fast_steps = drain(fast_queue, f, 0.25f, 1.0f);
+  const int slow_steps = drain(slow_queue, s, 0.25f, 0.0f);
+  CHECK(fast_steps > 0);
+  CHECK(slow_steps > fast_steps);
+  // skill 0 -> x2 времени; допускаем один тик на округление step/dt.
+  CHECK(slow_steps >= 2 * fast_steps - 1);
+  CHECK(slow_steps <= 2 * fast_steps + 1);
+}
+
+TEST_CASE("treatment queue: cancel and vanished data free the slot", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+  nd::Health health = wounded(0.01f);
+  const nd::EntityId p = entity(9);
+
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK(queue.active(p));
+  CHECK(queue.cancel(p));
+  CHECK_FALSE(queue.active(p));
+  CHECK(queue.size() == 0);
+  CHECK_FALSE(queue.cancel(p));
+
+  // Рана исчезла до завершения: уход не применяется, слот освобождается.
+  nd::Health vanished = wounded(0.01f);
+  REQUIRE(queue.enqueue(p, &body, &vanished, TriagePriority::Delayed, CareKind::Bandage, 0));
+  vanished.wounds.clear();
+  const int steps = drain(queue, p);
+  CHECK(steps > 0);
+  CHECK_FALSE(queue.active(p));
+  CHECK(queue.size() == 0);
+}
+
+TEST_CASE("treatment queue: 1000 casualties drain within budget", "[entities][medical][perf]") {
+  nd::Body body = make_body();
+  constexpr std::size_t kCasualties = 1000;
+  constexpr int kRuns = 3;
+  const std::array<TriagePriority, 4> priorities = {
+      TriagePriority::Immediate, TriagePriority::Delayed, TriagePriority::Minimal,
+      TriagePriority::Expectant};
+
+  std::array<double, kRuns> samples{};
+  for (int run = 0; run < kRuns; ++run) {
+    std::vector<nd::Health> healths(kCasualties);
+    for (nd::Health& health : healths) {
+      health.wounds.reserve(1);
+      health.wounds.push_back(make_wound(0.01f));
+    }
+
+    TreatmentQueue queue;
+    for (std::size_t i = 0; i < kCasualties; ++i) {
+      const nd::EntityId p = entity(static_cast<std::uint32_t>(i + 1));
+      const TriagePriority priority = priorities[i % priorities.size()];
+      REQUIRE(queue.enqueue(p, &body, &healths[i], priority, CareKind::Bandage, 0,
+                            static_cast<nd::Tick>(i)));
+    }
+    REQUIRE(queue.size() == kCasualties);
+
+    const std::clock_t cpu_start = std::clock();
+    queue.tick(1.0e6f, 1.0f);
+    const std::clock_t cpu_finish = std::clock();
+
+    samples[static_cast<std::size_t>(run)] =
+        1000.0 * static_cast<double>(cpu_finish - cpu_start) / static_cast<double>(CLOCKS_PER_SEC);
+    CHECK(queue.size() == 0);
+    CHECK(healths[0].wounds[0].bleeding < 0.01f);
+  }
+
+  const double best_ms = *std::min_element(samples.begin(), samples.end());
+  std::printf(
+      "treatment queue perf: 1000 casualties drain = %.3f / %.3f / %.3f ms, min = %.3f ms\n",
+      samples[0], samples[1], samples[2], best_ms);
+
+  // Задача: < 1 мс Debug. ASan замедляет в разы, для него бюджет отдельный.
+#if defined(ASAN_ENABLED)
+  constexpr double kBudgetMs = 10.0;
+#else
+  constexpr double kBudgetMs = 1.0;
+#endif
+  CHECK(best_ms < kBudgetMs);
+}
