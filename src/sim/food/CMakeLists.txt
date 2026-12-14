@@ -1,4 +1,5 @@
-# Цель sim_food (M5-FOOD-01): склад еды, блюда, столовая и приём пищи.
+# Цель sim_food (M5-FOOD-01, M28-FOOD-02): склад еды, блюда, столовая, приём
+# пищи и модель грядки (crop.cpp).
 #
 # Зона файлов: src/sim/food/** (AGENTS.md §2). src/sim/CMakeLists.txt подключает
 # этот файл автоматически (neon_add_module_subdirs) и линкует sim_food в модуль
@@ -12,7 +13,7 @@
 # линкуется: пересчёт Hunger 0..100 <-> байт 0..255 сделан локально, чтобы зона
 # не зависела от кода другой подзоны.
 
-add_library(sim_food STATIC food.cpp)
+add_library(sim_food STATIC food.cpp crop.cpp)
 
 target_include_directories(
     sim_food

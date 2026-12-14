@@ -1,14 +1,15 @@
-# tests/sim/food — тесты задачи M5-FOOD-01 (зона tests/sim/food/**).
+# tests/sim/food — тесты задач M5-FOOD-01 и M28-FOOD-02 (зона
+# tests/sim/food/**).
 #
 # Цель sim_food_tests собирается отдельно и регистрируется в CTest как `food`,
 # чтобы `ctest -R food` запускал именно эту зону.
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(sim_food_tests test_food.cpp test_food_perf.cpp)
+add_executable(sim_food_tests test_food.cpp test_food_perf.cpp test_crop.cpp)
 
-# Заголовок зоны food.hpp — публичный у sim_food; путь перечислен явно, чтобы
-# тест не зависел от транзитивных include-путей.
+# Заголовки зоны (food.hpp, crop.hpp) — публичный у sim_food; путь перечислен
+# явно, чтобы тест не зависел от транзитивных include-путей.
 target_include_directories(
     sim_food_tests
     PRIVATE "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/src/sim/food")
