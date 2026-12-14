@@ -1,7 +1,7 @@
-// src/world/zones/stockpile_zone.cpp — складские зоны (M4-ZONES-01).
+// src/world/zones/stockpile_zone.cpp — складские зоны (M4-ZONES-01, M30-ZONES-02).
 //
-// Зона: src/world/zones/** (AGENTS.md §2). Реализация фильтров, ранжирования и
-// ленивого AABB-индекса по приоритетам; см. stockpile_zone.hpp.
+// Зона: src/world/zones/** (AGENTS.md §2). Реализация фильтров, резервов,
+// ранжирования и ленивого AABB-индекса по приоритетам; см. stockpile_zone.hpp.
 
 #include "stockpile_zone.hpp"
 
@@ -92,7 +92,12 @@ std::uint32_t StockpileZone::free_capacity() const noexcept {
   if (capacity == kUnlimitedCapacity) {
     return std::numeric_limits<std::uint32_t>::max();
   }
-  return capacity > stored ? capacity - stored : 0;
+  const std::uint64_t used =
+      static_cast<std::uint64_t>(stored) + static_cast<std::uint64_t>(reserved);
+  if (used >= static_cast<std::uint64_t>(capacity)) {
+    return 0;
+  }
+  return static_cast<std::uint32_t>(static_cast<std::uint64_t>(capacity) - used);
 }
 
 bool StockpileZone::accepts(const ZoneItem& item, std::uint32_t quantity) const noexcept {
@@ -205,6 +210,58 @@ bool StockpileRegistry::store(ZoneId id, std::uint32_t units) noexcept {
   }
   found->stored = static_cast<std::uint32_t>(total);
   return true;
+}
+
+// --- резервы (M30-ZONES-02) ------------------------------------------------
+
+bool StockpileRegistry::reserve(ZoneId id, std::uint32_t units) noexcept {
+  StockpileZone* found = zone(id);
+  if (found == nullptr || !found->enabled || !found->valid() || !found->has_room(units)) {
+    return false;
+  }
+  const std::uint64_t total = static_cast<std::uint64_t>(found->reserved) + units;
+  if (total > std::numeric_limits<std::uint32_t>::max()) {
+    return false;
+  }
+  found->reserved = static_cast<std::uint32_t>(total);
+  return true;
+}
+
+bool StockpileRegistry::release(ZoneId id, std::uint32_t units) noexcept {
+  StockpileZone* found = zone(id);
+  if (found == nullptr || units > found->reserved) {
+    return false;
+  }
+  found->reserved -= units;
+  return true;
+}
+
+bool StockpileRegistry::commit(ZoneId id, std::uint32_t units) noexcept {
+  StockpileZone* found = zone(id);
+  if (found == nullptr || units > found->reserved) {
+    return false;
+  }
+  const std::uint64_t total = static_cast<std::uint64_t>(found->stored) + units;
+  if (total > std::numeric_limits<std::uint32_t>::max()) {
+    return false;
+  }
+  if (found->capacity != kUnlimitedCapacity &&
+      total > static_cast<std::uint64_t>(found->capacity)) {
+    return false;
+  }
+  found->reserved -= units;
+  found->stored = static_cast<std::uint32_t>(total);
+  return true;
+}
+
+std::uint32_t StockpileRegistry::reserved(ZoneId id) const noexcept {
+  const StockpileZone* found = zone(id);
+  return found != nullptr ? found->reserved : 0;
+}
+
+std::uint32_t StockpileRegistry::free_capacity(ZoneId id) const noexcept {
+  const StockpileZone* found = zone(id);
+  return found != nullptr ? found->free_capacity() : 0;
 }
 
 // --- индекс ----------------------------------------------------------------
@@ -392,11 +449,15 @@ bool StockpileRegistry::query_bucket(const Bucket& bucket, const ZoneItem& item,
         }
 
         // Дешёвые проверки раньше фильтров: вместимость — два сравнения,
-        // фильтр — проход по спискам.
-        if (zone_value.capacity != kUnlimitedCapacity &&
-            static_cast<std::uint64_t>(zone_value.stored) + quantity >
-                static_cast<std::uint64_t>(zone_value.capacity)) {
-          continue;
+        // фильтр — проход по спискам. Резервы читаются на лету: индекс от них
+        // не устаревает (они не трогают bounds), но место занимают. Для
+        // безлимитной зоны сложение не делается — это частый случай.
+        if (zone_value.capacity != kUnlimitedCapacity) {
+          const std::uint64_t used =
+              static_cast<std::uint64_t>(zone_value.stored) + zone_value.reserved;
+          if (used + quantity > static_cast<std::uint64_t>(zone_value.capacity)) {
+            continue;
+          }
         }
         if (filtered[index] != 0 && !zone_value.filters.accepts(item)) {
           continue;

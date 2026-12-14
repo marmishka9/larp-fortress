@@ -38,8 +38,9 @@ set_target_properties(
 add_test(NAME zones COMMAND world_zones_tests)
 set_tests_properties(zones PROPERTIES TIMEOUT 120 LABELS "unit;world")
 
-# --- перф-тест M4-ZONES-01 ------------------------------------------------
-# 1000 зон / 10k запросов < 5 мс Debug. Отдельный main без Catch2, чтобы
+# --- перф-тест M4-ZONES-01 / M30-ZONES-02 ---------------------------------
+# 1000 зон / 10k запросов < 5 мс Debug и 10k reserve/release/commit
+# < 2 мс Debug. Отдельный main без Catch2, чтобы
 # бюджет проверялся и при fallback-раннере. Зависимость гарантирует, что сборка
 # world_zones_tests собирает и перф-бинарник (иначе `ctest -R zones` упал бы
 # без него).

@@ -5,6 +5,8 @@
 //     расстояние до параллелепипеда;
 //   * фильтры item/tag/category, их И/ИЛИ-семантика и kInvalidDef;
 //   * вместимость: без ограничения, частичное заполнение, store() через реестр;
+//   * резервы (M30-ZONES-02): reserve/release/commit, free_capacity и
+//     find_best с учётом stored+reserved, безлимит и переполнение счётчиков;
 //   * ранжирование: приоритет важнее расстояния, затем расстояние, затем id;
 //     пустой фильтр/полная/выключенная зона пропускаются; пустой реестр;
 //   * ленивая переиндексация после add/remove/update, remove/clear;
@@ -264,6 +266,144 @@ TEST_CASE("world_zones: capacity and store", "[world_zones]") {
   REQUIRE_FALSE(registry.store(id, 1));
   REQUIRE_FALSE(registry.store(nd::zones::kInvalidZoneId, 1));
   REQUIRE_FALSE(registry.store(static_cast<ZoneId>(id + 100), 1));
+}
+
+TEST_CASE("world_zones: reserve, release and commit keep capacity invariants", "[world_zones]") {
+  StockpileRegistry registry;
+  StockpileZone limited;
+  limited.bounds = box(v(0, 0, 0), v(1, 1, 1));
+  limited.capacity = 10;
+  const ZoneId id = registry.add(limited);
+  REQUIRE(id != nd::zones::kInvalidZoneId);
+
+  const ZoneItem item = nd::zones::make_item(5);
+  REQUIRE(registry.reserved(id) == 0u);
+  REQUIRE(registry.free_capacity(id) == 10u);
+  REQUIRE(registry.accepts(id, item, 10));
+  REQUIRE_FALSE(registry.accepts(id, item, 11));
+
+  REQUIRE(registry.reserve(id, 4));
+  REQUIRE(registry.reserved(id) == 4u);
+  REQUIRE(registry.free_capacity(id) == 6u);
+  REQUIRE(registry.zone(id)->stored == 0u);
+  REQUIRE(registry.accepts(id, item, 6));
+  REQUIRE_FALSE(registry.accepts(id, item, 7));
+
+  REQUIRE(registry.reserve(id, 6));
+  REQUIRE(registry.reserved(id) == 10u);
+  REQUIRE(registry.free_capacity(id) == 0u);
+  // Сверх свободного места резерв не создаётся и stored не меняется.
+  REQUIRE_FALSE(registry.reserve(id, 1));
+  REQUIRE(registry.reserved(id) == 10u);
+  REQUIRE(registry.zone(id)->stored == 0u);
+
+  REQUIRE(registry.release(id, 3));
+  REQUIRE(registry.reserved(id) == 7u);
+  REQUIRE(registry.free_capacity(id) == 3u);
+  // Снять больше, чем зарезервировано, нельзя: счётчик не уходит ниже нуля.
+  REQUIRE_FALSE(registry.release(id, 8));
+  REQUIRE(registry.reserved(id) == 7u);
+
+  REQUIRE(registry.commit(id, 2));
+  REQUIRE(registry.zone(id)->stored == 2u);
+  REQUIRE(registry.reserved(id) == 5u);
+  REQUIRE(registry.free_capacity(id) == 3u);
+  REQUIRE_FALSE(registry.commit(id, 6));
+  REQUIRE(registry.zone(id)->stored == 2u);
+  REQUIRE(registry.reserved(id) == 5u);
+
+  REQUIRE(registry.commit(id, 5));
+  REQUIRE(registry.zone(id)->stored == 7u);
+  REQUIRE(registry.reserved(id) == 0u);
+  REQUIRE(registry.free_capacity(id) == 3u);
+  REQUIRE_FALSE(registry.store(id, 4));
+  REQUIRE(registry.store(id, 3));
+  REQUIRE(registry.free_capacity(id) == 0u);
+
+  // Нулевые операции не меняют состояние и не считаются ошибкой.
+  REQUIRE(registry.reserve(id, 0));
+  REQUIRE(registry.release(id, 0));
+  REQUIRE(registry.commit(id, 0));
+
+  // Выключенная зона не принимает резерв.
+  StockpileZone disabled;
+  disabled.bounds = box(v(2, 0, 0), v(3, 1, 1));
+  disabled.enabled = false;
+  const ZoneId disabled_id = registry.add(disabled);
+  REQUIRE(disabled_id != nd::zones::kInvalidZoneId);
+  REQUIRE_FALSE(registry.reserve(disabled_id, 1));
+
+  // Неизвестная зона: false/0, состояние не меняется.
+  REQUIRE_FALSE(registry.reserve(nd::zones::kInvalidZoneId, 1));
+  REQUIRE_FALSE(registry.release(nd::zones::kInvalidZoneId, 1));
+  REQUIRE_FALSE(registry.commit(nd::zones::kInvalidZoneId, 1));
+  REQUIRE(registry.reserved(nd::zones::kInvalidZoneId) == 0u);
+  REQUIRE(registry.free_capacity(nd::zones::kInvalidZoneId) == 0u);
+  const ZoneId missing = static_cast<ZoneId>(id + 100);
+  REQUIRE_FALSE(registry.reserve(missing, 1));
+  REQUIRE_FALSE(registry.release(missing, 1));
+  REQUIRE_FALSE(registry.commit(missing, 1));
+  REQUIRE(registry.reserved(missing) == 0u);
+  REQUIRE(registry.free_capacity(missing) == 0u);
+}
+
+TEST_CASE("world_zones: unlimited capacity reserves without overflow", "[world_zones]") {
+  StockpileRegistry registry;
+  const ZoneId id = registry.add(zone_with(box(v(0, 0, 0), v(1, 1, 0)), 0));
+  REQUIRE(id != nd::zones::kInvalidZoneId);
+  REQUIRE(registry.free_capacity(id) == std::numeric_limits<std::uint32_t>::max());
+
+  REQUIRE(registry.reserve(id, 5));
+  REQUIRE(registry.reserved(id) == 5u);
+  // Безлимит остаётся безлимитом и с резервом.
+  REQUIRE(registry.free_capacity(id) == std::numeric_limits<std::uint32_t>::max());
+  REQUIRE(registry.commit(id, 2));
+  REQUIRE(registry.zone(id)->stored == 2u);
+  REQUIRE(registry.reserved(id) == 3u);
+  REQUIRE(registry.release(id, 3));
+  REQUIRE(registry.reserved(id) == 0u);
+
+  // Счётчик reserved не переполняется.
+  const std::uint32_t max = std::numeric_limits<std::uint32_t>::max();
+  REQUIRE(registry.reserve(id, max));
+  REQUIRE(registry.reserved(id) == max);
+  REQUIRE_FALSE(registry.reserve(id, 1));
+  REQUIRE(registry.reserved(id) == max);
+  // stored тоже не переполняется: 2 + max не влезает в uint32.
+  REQUIRE_FALSE(registry.commit(id, max));
+  REQUIRE(registry.zone(id)->stored == 2u);
+  REQUIRE(registry.reserved(id) == max);
+  REQUIRE(registry.release(id, max));
+  REQUIRE(registry.reserved(id) == 0u);
+}
+
+TEST_CASE("world_zones: find_best accounts for reservations without reindex", "[world_zones]") {
+  StockpileRegistry registry;
+  StockpileZone near_zone = zone_with(box(v(0, 0, 0), v(0, 0, 0)), 2);
+  near_zone.capacity = 2;
+  const ZoneId near = registry.add(near_zone);
+  StockpileZone far_zone = zone_with(box(v(10, 0, 0), v(10, 0, 0)), 1);
+  far_zone.capacity = 2;
+  const ZoneId far = registry.add(far_zone);
+  REQUIRE(near != nd::zones::kInvalidZoneId);
+  REQUIRE(far != nd::zones::kInvalidZoneId);
+
+  const ZoneItem item = nd::zones::make_item(5);
+  // Первый запрос строит индекс; дальше резервы не помечают его грязным.
+  REQUIRE(registry.find_best(item, 1, v(0, 0, 0)) == near);
+  REQUIRE(registry.reserve(near, 2));
+  REQUIRE(registry.find_best(item, 1, v(0, 0, 0)) == far);
+  REQUIRE(registry.find_best(item, 2, v(0, 0, 0)) == far);
+
+  REQUIRE(registry.release(near, 1));
+  REQUIRE(registry.find_best(item, 1, v(0, 0, 0)) == near);
+  REQUIRE(registry.find_best(item, 2, v(0, 0, 0)) == far);
+
+  REQUIRE(registry.reserve(near, 1));
+  REQUIRE(registry.commit(near, 2));
+  REQUIRE(registry.zone(near)->stored == 2u);
+  REQUIRE(registry.reserved(near) == 0u);
+  REQUIRE(registry.find_best(item, 1, v(0, 0, 0)) == far);
 }
 
 TEST_CASE("world_zones: find_best ranks by priority, distance and id", "[world_zones]") {

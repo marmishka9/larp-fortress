@@ -11,9 +11,11 @@
 // Модель (docs/SPEC.md §9):
 //   * зона — целочисленный параллелепипед в тайлах (min/max включительно),
 //     приоритет 0..255 (больше — важнее), вместимость в единицах предметов
-//     (0 = без ограничения), счётчик занятого `stored` и фильтры;
+//     (0 = без ограничения), счётчики занятого `stored` и зарезервированного
+//     `reserved` (под переноску), а также фильтры;
 //   * `volume()` — геометрический объём зоны в тайлах (для UI/валидации),
-//     `capacity`/`free_capacity()`/`has_room()` — вместимость в единицах;
+//     `capacity`/`free_capacity()`/`has_room()` — вместимость в единицах с
+//     учётом резервов;
 //   * фильтры: списки item (DefId), tag (TagId) и category (ItemCategory).
 //     Пустой список в измерении = «любой», значения внутри измерения
 //     объединяются по ИЛИ, разные измерения — по И. Пустой фильтр принимает
@@ -24,7 +26,11 @@
 //     лучше), затем расстояние от from_pos до границы зоны (квадрат евклидова
 //     расстояния в тайлах, 0 внутри), затем меньший ZoneId. Порядок полный и
 //     детерминированный: результат не зависит от порядка добавления зон, от
-//     перестроения индекса и от переполнения `stored`.
+//     перестроения индекса и от переполнения `stored`/`reserved`.
+//   * резервы (M30-ZONES-02): `reserve()` занимает единицы под переноску,
+//     `release()` возвращает их, `commit()` переносит резерв в `stored`.
+//     Инвариант `stored + reserved <= capacity` (для capacity != 0); резервы
+//     читаются выдачей на лету, поэтому не помечают BVH-индекс грязным.
 //
 // Индекс. Зоны раскладываются по 256 корзинам приоритета; в каждой непустой
 // корзине лежит статическое AABB-дерево (BVH) по границам зон. Перестроение
@@ -195,6 +201,7 @@ struct StockpileZone {
   std::uint8_t priority = 0;                   // больше — важнее
   std::uint32_t capacity = kUnlimitedCapacity; // единицы; 0 = без ограничения
   std::uint32_t stored = 0;                    // занято единиц
+  std::uint32_t reserved = 0;                  // зарезервировано под переноску
   ZoneFilter filters{};
   bool enabled = true;
 
@@ -211,15 +218,18 @@ struct StockpileZone {
     return bounds.contains(p);
   }
 
+  // Есть ли место под `quantity` единиц сверх stored и reserved.
   bool has_room(std::uint32_t quantity) const noexcept {
     if (capacity == kUnlimitedCapacity) {
       return true;
     }
-    return static_cast<std::uint64_t>(stored) + static_cast<std::uint64_t>(quantity) <=
-           static_cast<std::uint64_t>(capacity);
+    const std::uint64_t used =
+        static_cast<std::uint64_t>(stored) + static_cast<std::uint64_t>(reserved);
+    return used + static_cast<std::uint64_t>(quantity) <= static_cast<std::uint64_t>(capacity);
   }
 
-  // Свободно единиц; UINT32_MAX при неограниченной вместимости.
+  // Свободно единиц с учётом резервов; UINT32_MAX при неограниченной
+  // вместимости.
   std::uint32_t free_capacity() const noexcept;
 
   // Принимает ли зона `quantity` единиц предмета прямо сейчас.
@@ -263,9 +273,10 @@ public:
   }
 
   // Заимствованный указатель или nullptr. Валиден до следующего add/remove.
-  // `enabled`, `capacity`, `stored` читаются запросом на лету; `bounds`,
-  // `priority` и `filters` захватываются в индекс, поэтому меняются только
-  // через update() — иначе find_best увидит устаревший индекс.
+  // `enabled`, `capacity`, `stored` и `reserved` читаются запросом на лету;
+  // `bounds`, `priority` и `filters` захватываются в индекс, поэтому меняются
+  // только через update() — иначе find_best увидит устаревший индекс.
+  // Резервы не трогают bounds, поэтому индекс от них не устаревает.
   const StockpileZone* zone(ZoneId id) const noexcept;
   StockpileZone* zone(ZoneId id) noexcept;
 
@@ -283,6 +294,28 @@ public:
 
   // Положить `units` единиц в зону с учётом вместимости. false — нет зоны/места.
   bool store(ZoneId id, std::uint32_t units) noexcept;
+
+  // --- резервы (M30-ZONES-02) ----------------------------------------------
+  // Зарезервировать `units` единиц под переноску. Проверяет, что зона есть,
+  // включена и принимает ещё `units` сверх stored+reserved. false — нет зоны,
+  // зона выключена, нет места или счётчик переполнился; состояние не меняется.
+  bool reserve(ZoneId id, std::uint32_t units) noexcept;
+
+  // Снять `units` единиц резерва. false — нет зоны или units > reserved;
+  // состояние не меняется (reserved не уходит ниже нуля).
+  bool release(ZoneId id, std::uint32_t units) noexcept;
+
+  // Перенести `units` единиц из резерва в stored. false — нет зоны,
+  // units > reserved или результат не помещается в stored/capacity; состояние
+  // не меняется. Инвариант stored+reserved <= capacity при этом сохраняется.
+  bool commit(ZoneId id, std::uint32_t units) noexcept;
+
+  // Зарезервировано единиц; 0 для неизвестной зоны.
+  std::uint32_t reserved(ZoneId id) const noexcept;
+
+  // Свободно единиц с учётом stored и reserved; 0 для неизвестной зоны,
+  // UINT32_MAX для неограниченной вместимости.
+  std::uint32_t free_capacity(ZoneId id) const noexcept;
 
 private:
   struct BvhNode {

@@ -8,6 +8,10 @@
 // внутри базы — типичная работа переноски. Первые 200 запросов — прогрев:
 // первый find_best собирает ленивый AABB-индекс. Затем best-of-3 по 10k
 // запросов (acceptance: < 5 мс Debug).
+//
+// Вторая сцена (M30-ZONES-02): 64 зоны вместимостью 1000, 10k операций
+// reserve/commit/release (acceptance: < 2 мс Debug). Проверяется не только
+// время, но и то, что каждая операция успешна.
 
 #include <algorithm>
 #include <chrono>
@@ -145,5 +149,77 @@ int main() {
   const double best = *std::min_element(samples.begin(), samples.end());
   std::printf("zones_perf: %u queries over %u zones best %.3f ms (budget %.1f ms)\n", kQueries,
               kZones, best, kBudgetMs);
-  return best < kBudgetMs ? 0 : 1;
+  const bool lookup_ok = best < kBudgetMs;
+
+  // --- резервы: 10k операций < 2 мс Debug (M30-ZONES-02) -------------------
+  constexpr std::uint32_t kReserveZones = 64;
+  nd::zones::StockpileRegistry reserve_registry;
+  nd::zones::ZoneId reserve_ids[kReserveZones] = {};
+  for (std::uint32_t i = 0; i < kReserveZones; ++i) {
+    nd::zones::StockpileZone zone;
+    const int x = static_cast<int>(i) * 2;
+    zone.bounds = nd::zones::ZoneBounds::from_corners(tile(x, 0, 0), tile(x + 1, 1, 0));
+    zone.capacity = 1000;
+    reserve_ids[i] = reserve_registry.add(zone);
+    if (reserve_ids[i] == nd::zones::kInvalidZoneId) {
+      std::printf("zones_perf: не удалось добавить зону резервов %u\n", i);
+      return 1;
+    }
+  }
+
+  // Прогрев: первая операция тоже ищет зону по id в реестре.
+  for (std::uint32_t i = 0; i < kReserveZones; ++i) {
+    reserve_registry.reserve(reserve_ids[i], 2);
+    reserve_registry.commit(reserve_ids[i], 1);
+    reserve_registry.release(reserve_ids[i], 1);
+  }
+
+  constexpr std::uint32_t kReserveOps = 10'000;
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kReserveBudgetMs = 20.0;
+#elif defined(NDEBUG)
+  constexpr double kReserveBudgetMs = 1.0;
+#else
+  constexpr double kReserveBudgetMs = 2.0; // acceptance: < 2 мс Debug
+#endif
+
+  std::vector<double> reserve_samples;
+  reserve_samples.reserve(kRuns);
+  for (int run = 0; run < kRuns; ++run) {
+    std::uint64_t sink = 0;
+    std::uint32_t zone_index = 0;
+    std::uint32_t phase = 0; // 0 reserve, 1 commit, 2 release
+    const Clock::time_point start = Clock::now();
+    for (std::uint32_t op = 0; op < kReserveOps; ++op) {
+      // По три операции на зону: reserve 2 -> commit 1 -> release 1. Итог по
+      // резерву нулевой, stored растёт на единицу, поэтому вместимости хватает.
+      const nd::zones::ZoneId id = reserve_ids[zone_index];
+      bool ok = false;
+      if (phase == 0) {
+        ok = reserve_registry.reserve(id, 2);
+        phase = 1;
+      } else if (phase == 1) {
+        ok = reserve_registry.commit(id, 1);
+        phase = 2;
+      } else {
+        ok = reserve_registry.release(id, 1);
+        phase = 0;
+        if (++zone_index == kReserveZones) {
+          zone_index = 0;
+        }
+      }
+      sink += ok ? 1u : 0u;
+    }
+    reserve_samples.push_back(millis(Clock::now() - start));
+    if (sink != kReserveOps) {
+      std::printf("zones_perf: резервная операция не удалась (%llu/%u)\n",
+                  static_cast<unsigned long long>(sink), kReserveOps);
+      return 1;
+    }
+  }
+
+  const double reserve_best = *std::min_element(reserve_samples.begin(), reserve_samples.end());
+  std::printf("zones_perf: %u reserve ops best %.3f ms (budget %.1f ms)\n", kReserveOps,
+              reserve_best, kReserveBudgetMs);
+  return lookup_ok && reserve_best < kReserveBudgetMs ? 0 : 1;
 }
