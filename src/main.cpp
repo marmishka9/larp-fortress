@@ -68,6 +68,30 @@
 // укусы видны в sc_wounded/sc_animal_attacks и лечатся медиком. Животные не
 // входят в sidecar: после load они пересоздаются от seed (формат не менялся).
 //
+// M32-INT-03: к дикой фауне добавились домашние животные и культура.
+//   * setup_tamed_animals() ставит рядом с resident[0] 2 козы, 2 курицы и
+//     2 собаки (AnimalSystem, id из диапазона 0x70000000; tame = false,
+//     tameness01 = 0.1). Раз в игровые сутки tick_tamed_animals() двигает
+//     голод (tick_day) и кормит голодного зверя (hunger01 > 0.5) половиной
+//     порции из общего запаса еды — не больше одной единицы на животное в
+//     день; кормление растит tameness и в итоге ставит tame. sc_tamed_
+//     пересчитывается по флагу tame.
+//   * step_tamed_guards() раз в 100 тиков ищет собакам-охранникам
+//     (role Guard, tame, guarding) волка/рейдера через
+//     AnimalSystem::guard_alert. Найденный хищник пишется в event_log
+//     («собака облаяла волка»), а жители в 6 тайлах получают +10 к
+//     безопасности (satisfy_need Safety) — простой эффект охраны.
+//   * setup_culture() создаёт храм, таверну и искусство (quality 0.8–0.9) на
+//     проходимых тайлах у центра. Раз в сутки tick_culture() применяет
+//     daily_bonus к Mood::mood (clamp -100..100) и Needs::social всех живых
+//     и пробует maybe_festival (Rng culture_rng_); праздник пишется в
+//     event_log и считается в sc_festivals.
+//   * Ни AnimalSystem, ни CultureSystem в sidecar не входят: после load()
+//     оба состояния сбрасываются и пересоздаются детерминированно от мира и
+//     resident[0] (формат v9 не менялся, старые сейвы читаются как раньше).
+//     WildAnimal (дикая фауна) и домашние Animal — разные типы: витрина
+//     рисует и тех, и других, но системы у них независимые.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -115,7 +139,9 @@
 #include "industry/power/power_system.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
+#include "sim/animals/animals.hpp"
 #include "sim/colony_events/colony_events.hpp"
+#include "sim/culture/culture.hpp"
 #include "sim/family/family.hpp"
 #include "sim/food/crop.hpp"
 #include "sim/justice/justice.hpp"
@@ -273,8 +299,31 @@ constexpr std::size_t kJusticeMaxWitnesses = 3;
 constexpr Tick kPrisonTicksPerDay = kTicksPerDay;
 constexpr float kShowcaseDoctorSkill01 = 0.6f;
 
-// Один зверь витрины: позиция в тайлах, вид, флаг жизни и тик готовности укуса.
-struct Animal {
+// M32-INT-03: домашние животные и места культуры витрины.
+//   * id домашних зверей — отдельный диапазон 0x70000000, чтобы не пересечься
+//     с волками (0x40000000, дела правосудия) и рейдерами (0x50000000);
+//   * кормление — раз в игровые сутки: голодному зверю (hunger01 > 0.5)
+//     достаётся 0.5 корма из общего запаса еды (не больше 1 единицы в день);
+//   * собака-охранник проверяет хищника раз в kGuardAlertTicks тиков;
+//     жители в kGuardComfortTiles тайлах получают +10 к безопасности;
+//   * качество мест культуры — 0.6..0.9 из задачи (храм 0.9, таверна 0.7,
+//     искусство 0.8), позиции ищутся на проходимых тайлах у центра.
+constexpr std::uint32_t kTamedAnimalIdBase = 0x70000000u;
+constexpr float kTamedStartTameness01 = 0.1f;
+constexpr float kAnimalFeedHunger01 = 0.5f;
+constexpr float kAnimalFeedAmount = 1.0f;
+constexpr Tick kGuardAlertTicks = 100;
+constexpr int kGuardComfortTiles = 6;
+constexpr float kGuardSafetyPoints = 10.0f;
+constexpr float kShrineQuality01 = 0.9f;
+constexpr float kTavernQuality01 = 0.7f;
+constexpr float kArtQuality01 = 0.8f;
+constexpr int kShowcaseSpotRadius = 12;
+
+// Один дикий зверь витрины: позиция в тайлах, вид, флаг жизни и тик готовности
+// укуса. M32-INT-03: тип переименован в WildAnimal, чтобы не путаться с
+// домашним nd::Animal из src/sim/animals (у них разные системы и поля).
+struct WildAnimal {
   Vec3i pos{};
   std::uint8_t species = kSpeciesDeer;
   bool alive = true;
@@ -993,7 +1042,14 @@ private:
   // M11-INT-05: дикая фауна, охота и укусы.
   void place_animals();
   void step_animals();
-  void animal_bite(Animal& animal, std::size_t resident);
+  void animal_bite(WildAnimal& animal, std::size_t resident);
+  // M32-INT-03: домашние животные, охрана и культура.
+  void setup_tamed_animals();
+  void tick_tamed_animals();
+  void step_tamed_guards();
+  void setup_culture();
+  void tick_culture();
+  Vec3i find_showcase_spot(Vec3i near, int max_radius) const;
   // M11-INT-06: приток мигрантов и последствия потребностей.
   void step_migration();
   bool spawn_tile_free(Vec3i pos) const;
@@ -1094,8 +1150,21 @@ private:
   std::uint32_t loaded_trade_days_ = 0; // trade_days_ из v2 до setup_trade()
 
   // --- M11-INT-05: дикая фауна --------------------------------------------
-  std::vector<Animal> animals_;        // 4 оленя, 2 кабана, 3 волка
+  std::vector<WildAnimal> animals_;    // 4 оленя, 2 кабана, 3 волка
   std::int64_t sc_animal_attacks_ = 0; // успешные укусы за сессию
+
+  // --- M32-INT-03: домашние животные и культура ---------------------------
+  // Обе системы живут только в сессии: в sidecar v9 их нет. После load()
+  // setup_tamed_animals()/setup_culture() пересоздают их детерминированно от
+  // мира и resident[0], поэтому формат сейва не менялся.
+  AnimalSystem tamed_animals_{};  // 2 козы, 2 курицы, 2 собаки-охранника
+  CultureSystem culture_{};       // храм, таверна, искусство
+  Rng culture_rng_{kDefaultSeed}; // сид праздников из seed_ в setup_culture()
+  Tick next_culture_tick_ = 0;    // защита от повторного дневного бонуса
+  std::int64_t sc_animals_ = 0;   // домашних животных сейчас
+  std::int64_t sc_tamed_ = 0;     // из них приручено (tame)
+  double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
+  std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
 
   // --- M11-INT-06: население и потребности ---------------------------------
   std::vector<NeedEffects> resident_effects_; // параллелен residents_
@@ -1270,7 +1339,7 @@ void NeonDepths::start_demo(std::int64_t seed) {
   std::int64_t deer = 0;
   std::int64_t boar = 0;
   std::int64_t wolves = 0;
-  for (const Animal& animal : animals_) {
+  for (const WildAnimal& animal : animals_) {
     if (!animal.alive) {
       continue;
     }
@@ -1287,8 +1356,22 @@ void NeonDepths::start_demo(std::int64_t seed) {
   fauna_line += ", deer=" + std::to_string(deer);
   fauna_line += ", boar=" + std::to_string(boar);
   fauna_line += ", wolf=" + std::to_string(wolves);
+  // M32-INT-03: домашняя живность витрины (2 козы, 2 курицы, 2 собаки).
+  fauna_line += ", domestic=" + std::to_string(sc_animals_);
+  fauna_line += ", tamed=" + std::to_string(sc_tamed_);
   fauna_line += ", attacks=" + std::to_string(sc_animal_attacks_);
   godot::UtilityFunctions::print(to_godot_string(fauna_line));
+
+  // M32-INT-03: места культуры и ожидаемый дневной бонус настроения — видно в
+  // headless-логе без UI (праздники считаются только в дневной ветке).
+  const CultureBonus culture_preview =
+      culture_.daily_bonus(static_cast<std::uint32_t>(residents_.size()));
+  std::string culture_line = "[neon-depths] culture: venues=";
+  culture_line += std::to_string(culture_.venue_count());
+  culture_line += ", bonus=" + std::to_string(static_cast<int>(culture_preview.mood_delta));
+  culture_line += ", social=" + std::to_string(static_cast<int>(culture_preview.social_delta));
+  culture_line += ", festivals=" + std::to_string(sc_festivals_);
+  godot::UtilityFunctions::print(to_godot_string(culture_line));
 }
 
 void NeonDepths::rebuild_world(std::uint64_t seed) {
@@ -1352,6 +1435,10 @@ void NeonDepths::rebuild_world(std::uint64_t seed) {
   // M11-INT-05: фауна ставится последней — ей нужен готовый мир с тайлами
   // поверхности (проходимость проверяется по Tile::type/liquid).
   place_animals();
+  // M32-INT-03: домашние животные и культура — после мира и resident[0]
+  // (позиции ищутся на проходимых тайлах рядом с центром).
+  setup_tamed_animals();
+  setup_culture();
 
   const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
                            std::chrono::steady_clock::now() - started)
@@ -2738,6 +2825,10 @@ void NeonDepths::advance_clock() {
     poll_colony_event();
     // M25-INT-01: раз в сутки проверяем цели колонии.
     evaluate_milestones();
+    // M32-INT-03: домашние животные кормятся и приручаются, культура даёт
+    // дневной бонус настроения/общения и иногда проводит праздник.
+    tick_tamed_animals();
+    tick_culture();
     // M32-INT-02: бытовые конфликты, затем трибунал судит новые дела;
     // приговоры применяются сразу (тюрьма/порка/изгнание/штраф) и пишутся в журнал.
     step_disputes();
@@ -2868,6 +2959,8 @@ void NeonDepths::advance_clock() {
   // M11-INT-05: звери шагают/кусают до медицинского прохода, чтобы укус в этом
   // же тике был обработан медиком, а смерть посчитана update_deaths().
   step_animals();
+  // M32-INT-03: собаки-охранники проверяют хищников (раз в 100 тиков).
+  step_tamed_guards();
   // Рейд бьёт до медицинского прохода: рана успевает быть обработана в том же
   // тике, а смерти фиксируются после обоих проходов.
   step_raid_damage();
@@ -2965,7 +3058,7 @@ void NeonDepths::place_animals() {
       tile = Vec3i{static_cast<std::int16_t>(cx), static_cast<std::int16_t>(cy),
                    static_cast<std::int16_t>(surface)};
     }
-    Animal animal;
+    WildAnimal animal;
     animal.pos = tile;
     animal.species = species;
     animal.alive = true;
@@ -2988,7 +3081,7 @@ void NeonDepths::place_animals() {
 
 // Укус волка: тот же путь, что у рейда, — DamageEvent через body::HealthSystem.
 // Успех считается только при applied, кулдаун взводится на 100 тиков.
-void NeonDepths::animal_bite(Animal& animal, std::size_t resident) {
+void NeonDepths::animal_bite(WildAnimal& animal, std::size_t resident) {
   if (animal.cooldown > clock_.tick || resident >= resident_vitals_.size()) {
     return;
   }
@@ -3059,7 +3152,7 @@ void NeonDepths::step_animals() {
   };
 
   for (std::size_t i = 0; i < animals_.size(); ++i) {
-    Animal& animal = animals_[i];
+    WildAnimal& animal = animals_[i];
     if (!animal.alive || (clock_.tick + static_cast<Tick>(i)) % kAnimalStepTicks != 0u) {
       continue;
     }
@@ -3157,6 +3250,266 @@ void NeonDepths::step_animals() {
   }
 }
 
+// --- M32-INT-03: домашние животные и культура ------------------------------
+
+// Свободный проходимый тайл поверхности рядом с `near`: кольца до max_radius,
+// без жителей, диких и домашних животных. Нужен и животным, и местам
+// культуры, поэтому вынесен в общий helper. Культуру он не смотрит: порядок
+// «животные -> культура» и так ставит места после зверей.
+Vec3i NeonDepths::find_showcase_spot(Vec3i near, int max_radius) const {
+  const int surface = static_cast<int>(site_surface_z(params_));
+  const int world_x = static_cast<int>(world_.size.x);
+  const int world_y = static_cast<int>(world_.size.y);
+  if (world_x <= 0 || world_y <= 0 || surface < 0 || surface >= world_.size.z) {
+    return near;
+  }
+  const auto occupied = [this](Vec3i pos) {
+    for (const Resident& resident : residents_) {
+      if (resident.pos.x == pos.x && resident.pos.y == pos.y) {
+        return true;
+      }
+    }
+    for (const WildAnimal& animal : animals_) {
+      if (animal.alive && animal.pos.x == pos.x && animal.pos.y == pos.y) {
+        return true;
+      }
+    }
+    for (const Animal& animal : tamed_animals_.animals()) {
+      if (animal.pos.x == pos.x && animal.pos.y == pos.y) {
+        return true;
+      }
+    }
+    return false;
+  };
+  const int base_x = static_cast<int>(near.x);
+  const int base_y = static_cast<int>(near.y);
+  for (int radius = 0; radius <= max_radius; ++radius) {
+    for (int dy = -radius; dy <= radius; ++dy) {
+      for (int dx = -radius; dx <= radius; ++dx) {
+        if ((dx < 0 ? -dx : dx) != radius && (dy < 0 ? -dy : dy) != radius) {
+          continue; // только внешнее кольцо: ближние уже проверены
+        }
+        const Vec3i candidate{static_cast<std::int16_t>(std::clamp(base_x + dx, 0, world_x - 1)),
+                              static_cast<std::int16_t>(std::clamp(base_y + dy, 0, world_y - 1)),
+                              static_cast<std::int16_t>(surface)};
+        if (!animal_tile_walkable(world_, candidate) || occupied(candidate)) {
+          continue;
+        }
+        return candidate;
+      }
+    }
+  }
+  return Vec3i{static_cast<std::int16_t>(std::clamp(base_x, 0, world_x - 1)),
+               static_cast<std::int16_t>(std::clamp(base_y, 0, world_y - 1)),
+               static_cast<std::int16_t>(surface)};
+}
+
+// Шесть домашних зверей рядом с центром колонии (resident[0]): 2 козы и
+// 2 курицы — скот, 2 собаки — охрана (guarding = true). tame = false,
+// tameness01 = 0.1: приручение даёт только кормление в дневной ветке.
+// id — отдельный диапазон 0x70000000, чтобы не путать с волками/рейдерами в
+// делах правосудия. В sidecar не входят (пересоздаются после load).
+void NeonDepths::setup_tamed_animals() {
+  tamed_animals_.clear();
+  // Домашние звери едят раз в день: 0.25 голода/сутки и порция корма 1.0
+  // (feed снижает hunger01 на 0.5) держат их сытыми; порог приручения 0.6 —
+  // неделя кормления, а не бесконечность.
+  AnimalParams params;
+  params.hunger_per_day = 0.25f;
+  params.tame_threshold = 0.6f;
+  tamed_animals_.set_params(params);
+  sc_animals_ = 0;
+  sc_tamed_ = 0;
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0 || residents_.empty()) {
+    return;
+  }
+  const Vec3i anchor = residents_[0].pos;
+  const AnimalKind kinds[6] = {AnimalKind::Goat,    AnimalKind::Goat, AnimalKind::Chicken,
+                               AnimalKind::Chicken, AnimalKind::Dog,  AnimalKind::Dog};
+  const int offsets[6][2] = {{-3, -1}, {-4, 1}, {-1, -3}, {1, -3}, {3, -2}, {4, 0}};
+  for (int i = 0; i < 6; ++i) {
+    const int target_x = std::clamp(static_cast<int>(anchor.x) + offsets[i][0], 0,
+                                    static_cast<int>(world_.size.x) - 1);
+    const int target_y = std::clamp(static_cast<int>(anchor.y) + offsets[i][1], 0,
+                                    static_cast<int>(world_.size.y) - 1);
+    Animal animal;
+    animal.id = static_cast<EntityId>(kTamedAnimalIdBase + static_cast<std::uint32_t>(i));
+    animal.kind = kinds[i];
+    animal.role = kinds[i] == AnimalKind::Dog ? AnimalRole::Guard : AnimalRole::Livestock;
+    animal.health01 = 1.0f;
+    animal.hunger01 = 0.0f;
+    animal.tameness01 = kTamedStartTameness01;
+    animal.tame = false;
+    animal.guarding = animal.role == AnimalRole::Guard;
+    animal.pos = find_showcase_spot(
+        Vec3i{static_cast<std::int16_t>(target_x), static_cast<std::int16_t>(target_y), anchor.z},
+        kShowcaseSpotRadius);
+    (void)tamed_animals_.add(animal);
+  }
+  sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
+}
+
+// Игровые сутки домашних животных: голод, кормление из общего запаса еды и
+// пересчёт sc_tamed_. Вызов ровно один раз за сутки, поэтому одно животное
+// получает не больше одной порции в день. Сытые (hunger01 <= 0.5) не едят.
+void NeonDepths::tick_tamed_animals() {
+  if (tamed_animals_.empty()) {
+    return;
+  }
+  tamed_animals_.tick_day(1.0f);
+  for (const Animal& animal : tamed_animals_.animals()) {
+    if (sc_food_stock_ <= 0) {
+      break;
+    }
+    if (!(animal.hunger01 > kAnimalFeedHunger01)) {
+      continue;
+    }
+    // feed не меняет размер вектора, поэтому обход по ссылке безопасен.
+    if (tamed_animals_.feed(animal.id, kAnimalFeedAmount)) {
+      --sc_food_stock_;
+    }
+  }
+  sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
+  std::int64_t tamed = 0;
+  for (const Animal& animal : tamed_animals_.animals()) {
+    if (animal.tame) {
+      ++tamed;
+    }
+  }
+  sc_tamed_ = tamed;
+}
+
+// Охрана двора: раз в kGuardAlertTicks тиков приручённая собака с флагом
+// guarding ищет ближайшего волка (дикая фауна) или рейдера в guard_radius.
+// Найденный хищник — строка в event_log; жители в 6 тайлах получают +10 к
+// безопасности. Собака не приручена (tame = false) — guard_alert её
+// игнорирует, поэтому до первого кормления лай не срабатывает.
+void NeonDepths::step_tamed_guards() {
+  if (tamed_animals_.empty() || (clock_.tick % kGuardAlertTicks) != 0u) {
+    return;
+  }
+  // Хищники витрины в терминах AnimalSystem: живые волки (id 0x40000000,
+  // как в делах правосудия) и рейдеры (0x50000000). Тип Animal здесь —
+  // домашняя запись AnimalSystem, дикая WildAnimal только донор позиции.
+  std::vector<Animal> predators;
+  predators.reserve(animals_.size() + raiders_.size());
+  for (std::size_t i = 0; i < animals_.size(); ++i) {
+    const WildAnimal& wild = animals_[i];
+    if (!wild.alive || wild.species != kSpeciesWolf) {
+      continue;
+    }
+    Animal predator;
+    predator.id = static_cast<EntityId>(0x40000000u + static_cast<std::uint32_t>(i));
+    predator.kind = AnimalKind::Wolf;
+    predator.role = AnimalRole::Wild;
+    predator.pos = wild.pos;
+    predators.push_back(predator);
+  }
+  for (std::size_t i = 0; i < raiders_.size(); ++i) {
+    Animal predator;
+    predator.id = static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i));
+    predator.kind = AnimalKind::Wolf; // для guard_alert важен только хищник
+    predator.role = AnimalRole::Wild;
+    predator.pos = raiders_[i].pos;
+    predators.push_back(predator);
+  }
+  if (predators.empty()) {
+    return;
+  }
+  for (const Animal& dog : tamed_animals_.animals()) {
+    if (dog.kind != AnimalKind::Dog || !dog.tame || !dog.guarding) {
+      continue;
+    }
+    const EntityId threat = tamed_animals_.guard_alert(dog.id, predators);
+    if (threat == kNoEntity) {
+      continue;
+    }
+    // Рейдеры живут в своём диапазоне id: журнал различает волка и рейдера,
+    // а «собака облаяла волка» остаётся ровно для волка (acceptance M32-INT-03).
+    const bool raider_threat = static_cast<std::uint32_t>(threat) >= 0x50000000u;
+    push_log_line(raider_threat ? "[neon-depths] собака облаяла рейдера"
+                                : "[neon-depths] собака облаяла волка");
+    for (std::size_t i = 0; i < residents_.size(); ++i) {
+      if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+        continue;
+      }
+      if (chebyshev_distance(dog.pos, residents_[i].pos) > kGuardComfortTiles) {
+        continue;
+      }
+      satisfy_need(residents_[i].needs, NeedKind::Safety, kGuardSafetyPoints);
+    }
+    break; // одна строка и одна волна спокойствия за проверку
+  }
+}
+
+// Три места культуры у центра: храм, таверна и искусство на проходимых
+// тайлах. quality01 — 0.8..0.9 по задаче; бонус дня считается CultureSystem.
+// В sidecar не входят: после load пересоздаются заново.
+void NeonDepths::setup_culture() {
+  culture_.clear();
+  culture_rng_ = Rng{seed_ ^ 0xC0FFEE1234ull};
+  next_culture_tick_ = 0;
+  sc_culture_bonus_ = 0.0;
+  sc_festivals_ = 0;
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0 || residents_.empty()) {
+    return;
+  }
+  const Vec3i anchor = residents_[0].pos;
+  struct VenueSpec {
+    VenueKind kind;
+    float quality01;
+    int dx;
+    int dy;
+  };
+  const VenueSpec specs[3] = {{VenueKind::Shrine, kShrineQuality01, -7, 4},
+                              {VenueKind::Tavern, kTavernQuality01, 7, 4},
+                              {VenueKind::Art, kArtQuality01, 9, 0}};
+  for (const VenueSpec& spec : specs) {
+    const int target_x =
+        std::clamp(static_cast<int>(anchor.x) + spec.dx, 0, static_cast<int>(world_.size.x) - 1);
+    const int target_y =
+        std::clamp(static_cast<int>(anchor.y) + spec.dy, 0, static_cast<int>(world_.size.y) - 1);
+    const Vec3i pos = find_showcase_spot(
+        Vec3i{static_cast<std::int16_t>(target_x), static_cast<std::int16_t>(target_y), anchor.z},
+        kShowcaseSpotRadius);
+    (void)culture_.add_venue(spec.kind, spec.quality01, pos);
+  }
+}
+
+// Игровые сутки культуры: daily_bonus (настроение + общение) всем живым и
+// редкий праздник. next_culture_tick_ страхует от повторного применения
+// бонуса в один день (ветка и так вызывается на смене суток, но после load
+// часы могут прийти с середины дня). social_delta идёт через satisfy_need,
+// mood_delta — прямо в Mood::mood с клампом -100..100.
+void NeonDepths::tick_culture() {
+  if (culture_.empty() || residents_.empty()) {
+    return;
+  }
+  if (clock_.tick < next_culture_tick_) {
+    return;
+  }
+  next_culture_tick_ = clock_.tick + kTicksPerDay;
+  const auto pop = static_cast<std::uint32_t>(residents_.size());
+  const CultureBonus bonus = culture_.daily_bonus(pop);
+  sc_culture_bonus_ = static_cast<double>(bonus.mood_delta);
+  const int mood_delta = static_cast<int>(bonus.mood_delta + 0.5f);
+  for (std::size_t i = 0; i < residents_.size(); ++i) {
+    if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+      continue;
+    }
+    residents_[i].mood.mood = static_cast<std::int16_t>(
+        std::clamp<int>(static_cast<int>(residents_[i].mood.mood) + mood_delta, -100, 100));
+    if (bonus.social_delta > 0.0f) {
+      satisfy_need(residents_[i].needs, NeedKind::Social, bonus.social_delta);
+    }
+  }
+  const auto day = static_cast<std::uint32_t>(clock_.tick / kTicksPerDay);
+  if (culture_.maybe_festival(day, pop, culture_rng_)) {
+    ++sc_festivals_;
+    push_log_line("[neon-depths] праздник: культура собрала колонию");
+  }
+}
+
 // --- M11-INT-06: рост колонии ---------------------------------------------
 
 // Свободен ли тайл для нового жителя: проходимость (пол/пустота, без воды) и
@@ -3165,7 +3518,7 @@ bool NeonDepths::spawn_tile_free(Vec3i pos) const {
   if (!animal_tile_walkable(world_, pos)) {
     return false;
   }
-  for (const Animal& animal : animals_) {
+  for (const WildAnimal& animal : animals_) {
     if (animal.alive && animal.pos.x == pos.x && animal.pos.y == pos.y && animal.pos.z == pos.z) {
       return false;
     }
@@ -3599,7 +3952,54 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
       unit_desc = "рейдер";
     }
   }
-  for (const Animal& animal : animals_) {
+  for (const Animal& tamed : tamed_animals_.animals()) {
+    if (unit) {
+      break;
+    }
+    if (tamed.pos.x != pos.x || tamed.pos.y != pos.y || tamed.pos.z != pos.z) {
+      continue;
+    }
+    unit = true;
+    switch (tamed.kind) {
+    case AnimalKind::Goat:
+      unit_desc = "коза";
+      break;
+    case AnimalKind::Chicken:
+      unit_desc = "курица";
+      break;
+    case AnimalKind::Dog:
+      unit_desc = "собака";
+      break;
+    case AnimalKind::Wolf:
+    case AnimalKind::Count:
+      unit_desc = "животное";
+      break;
+    }
+  }
+  for (const Venue& venue : culture_.venues()) {
+    if (unit) {
+      break;
+    }
+    if (venue.pos.x != pos.x || venue.pos.y != pos.y || venue.pos.z != pos.z) {
+      continue;
+    }
+    unit = true;
+    switch (venue.kind) {
+    case VenueKind::Shrine:
+      unit_desc = "храм";
+      break;
+    case VenueKind::Tavern:
+      unit_desc = "таверна";
+      break;
+    case VenueKind::Art:
+      unit_desc = "искусство";
+      break;
+    case VenueKind::Count:
+      unit_desc = "культура";
+      break;
+    }
+  }
+  for (const WildAnimal& animal : animals_) {
     if (unit) {
       break;
     }
@@ -4162,7 +4562,7 @@ godot::Dictionary NeonDepths::get_status() const {
   // --- M11-INT-05: дикая фауна --------------------------------------------
   std::int64_t living_animals = 0;
   std::int64_t living_wolves = 0;
-  for (const Animal& animal : animals_) {
+  for (const WildAnimal& animal : animals_) {
     if (!animal.alive) {
       continue;
     }
@@ -4171,9 +4571,14 @@ godot::Dictionary NeonDepths::get_status() const {
       ++living_wolves;
     }
   }
-  status["sc_animals"] = living_animals;
+  status["sc_animals"] = living_animals + sc_animals_; // дикие + домашние
+  status["sc_wild"] = living_animals;
   status["sc_wolves"] = living_wolves;
   status["sc_animal_attacks"] = sc_animal_attacks_;
+  // M32-INT-03: домашние животные (приручение) и культура (бонус/праздники).
+  status["sc_tamed"] = sc_tamed_;
+  status["sc_culture_bonus"] = sc_culture_bonus_;
+  status["sc_festivals"] = sc_festivals_;
 
   // --- M11-INT-06: население и последствия потребностей -------------------
   std::int64_t starving = 0;
@@ -4316,6 +4721,7 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_legend"] = to_godot_string(
       "S smelter A assembler R refinery M mill G gen B batt T turret | P pipe O tank | "
       "L lamp C crate = belt & smelt sink | D drill W pump | a deer b boar w wolf | "
+      "g goat c chicken d/D dog | H shrine t tavern A art | "
       "? loot ! power X ai | V caravan r raider @ you | "
       "D dig Space pause +/- speed S/L save [ ] slice arrows pan");
   return status;
@@ -4389,6 +4795,9 @@ bool NeonDepths::load(godot::String path) {
     setup_industry();
     // M11-INT-05: животные в sidecar не входят — ставим их заново от seed.
     place_animals();
+    // M32-INT-03: домашние животные и культура тоже не в sidecar — заново.
+    setup_tamed_animals();
+    setup_culture();
     if (state_present) {
       set_io_message("load failed: corrupt state sidecar");
       return false;
@@ -4432,6 +4841,10 @@ bool NeonDepths::load(godot::String path) {
   // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
   // sidecar формат не расширяем — животные пересоздаются после load.
   place_animals();
+  // M32-INT-03: домашние животные и места культуры в sidecar не входят:
+  // пересоздаются от загруженного мира и resident[0], формат v9 не менялся.
+  setup_tamed_animals();
+  setup_culture();
   // M16-INT-01: склад из v4 восстанавливаем точно; для v1–v3 — стартовые 300/100.
   if (loaded_stock_valid_) {
     stockpile_.clear();
@@ -5598,7 +6011,7 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
 
   // 2b) Фауна (M11-INT-05): deer 'a', boar 'b', wolf 'w' — только живые, поверх
   //     props и ленты, но под жителями (ниже — ранний return на юните).
-  for (const Animal& animal : self->animals_) {
+  for (const WildAnimal& animal : self->animals_) {
     if (!animal.alive) {
       continue;
     }
@@ -5615,6 +6028,62 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     } else {
       glyph.glyph = 'a';
       glyph.fg = static_cast<std::uint8_t>(DfColor::LightGreen);
+    }
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+    break;
+  }
+
+  // 2c) Домашние животные и места культуры (M32-INT-03). Рисуются поверх
+  //     террейна/ленты, но под жителями и рейдерами.
+  for (const Animal& tamed : self->tamed_animals_.animals()) {
+    if (tamed.pos.x != tile.x || tamed.pos.y != tile.y || tamed.pos.z != tile.z) {
+      continue;
+    }
+    switch (tamed.kind) {
+    case AnimalKind::Goat:
+      glyph.glyph = 'g';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Gray);
+      break;
+    case AnimalKind::Chicken:
+      glyph.glyph = 'c';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Yellow);
+      break;
+    case AnimalKind::Dog:
+      glyph.glyph = tamed.tame ? 'D' : 'd';
+      glyph.fg = static_cast<std::uint8_t>(tamed.tame ? DfColor::White : DfColor::Brown);
+      break;
+    case AnimalKind::Wolf:
+    case AnimalKind::Count:
+      glyph.glyph = '?';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Gray);
+      break;
+    }
+    glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+    glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+    break;
+  }
+  for (const Venue& venue : self->culture_.venues()) {
+    if (venue.pos.x != tile.x || venue.pos.y != tile.y || venue.pos.z != tile.z) {
+      continue;
+    }
+    switch (venue.kind) {
+    case VenueKind::Shrine:
+      glyph.glyph = 'H';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::White);
+      break;
+    case VenueKind::Tavern:
+      glyph.glyph = 't';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Yellow);
+      break;
+    case VenueKind::Art:
+      glyph.glyph = 'A';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Magenta);
+      break;
+    case VenueKind::Count:
+      glyph.glyph = '?';
+      glyph.fg = static_cast<std::uint8_t>(DfColor::Gray);
+      break;
     }
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;

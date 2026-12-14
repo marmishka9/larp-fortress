@@ -182,11 +182,14 @@ endif()
 # модулей объявлены ниже (src/*/CMakeLists.txt): до этого момента CMake принял
 # бы их за имена внешних библиотек.
 if(NEON_BUILD_GODOT)
+    # M32-INT-03: sim_animals (домашние животные/приручение/охрана) и
+    # sim_culture (храм/таверна/искусство, праздники) подключены к витрине.
     target_link_libraries(neon_depths PRIVATE world worldgen_site worldgen_ruins render_glyph
                                   save_world sim_needs industry_power industry_mining industry_belts
                                   sim_work entities_body entities_medical worldgen_global
                                   worldgen_history economy_trade worldgen_legends
-                                  sim_colony_events sim_memorial sim_family sim_food sim_justice)
+                                  sim_colony_events sim_memorial sim_family sim_food sim_justice
+                                  sim_animals sim_culture)
 endif()
 
 # --- сводка ---------------------------------------------------------------
