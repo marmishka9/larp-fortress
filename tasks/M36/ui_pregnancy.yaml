@@ -1,0 +1,19 @@
+id: M36-UI-02
+owner: coder
+milestone: M36
+title: "UI: беременности и очередь лечения в хозяйстве"
+goal: "Панель J показывает sc_pregnancies и sc_treatment_queue; безопасные прочерки."
+zone:
+  - "godot/ui/panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M33-UI-06"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "J: sc_pregnancies, sc_treatment_queue рядом с семьями/детьми/едой"
+  - "отсутствующие ключи → —"
+  - "18 панелей smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"

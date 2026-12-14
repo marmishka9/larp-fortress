@@ -1,0 +1,21 @@
+id: M36-INT-01
+owner: integrator
+milestone: M36
+title: "Отношения: дневное старение и память ссор"
+goal: "main: ежедневно decay/tick_decay графа, ссоры пишут память Fight и снижают мнение, примирение/помощь возможны; sc_relationship_memories."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M30-REL-02", "M34-SAVE-07"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "раз в сутки relations_.decay(1) и tick_decay(relations_, clock_.tick, 7*1200) не ломают пары/семьи"
+  - "бытовой конфликт пишет Fight-память обоим и снижает мнение через apply_social_event"
+  - "sc_relationship_memories в статусе; память не растёт без событий"
+  - "save v11 не ломается; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
