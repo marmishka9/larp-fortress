@@ -312,3 +312,15 @@ WIP: один агент — одна задача. Батч — не больш
 | M31-CULTURE-01 | Храмы, таверны, праздники | done | m31 | `src/sim/culture/**` |
 | M31-INT-01 | Культуры в витрине, save v8 | done | m31 | `src/main.cpp`, `CMakeLists.txt` |
 | M31-CONTENT-02 | Локализация болезней/порчи | done | m31 | `locales/**` |
+
+## M32 — save v9, правосудие, животные, культура
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M32-SAVE-05 | Save v9: отношения, беременность, навыки детей | done | m32 | `src/main.cpp` |
+| M32-FAM-04 | Взрослые дети и лимит рождений | done | m32 | `src/sim/family/**` |
+| M32-ANIMALS-03 | Кормление снижает голод, безопасный порог | done | m32 | `src/sim/animals/**` |
+| M32-PERF-02 | 1000 тел + соцсвязи в перф-тесте | done | m32 | `tests/perf/**` |
+| M32-INT-02 | Правосудие и очередь лечения в витрине | done | m32 | `src/main.cpp`, `CMakeLists.txt` |
+| M32-UI-05 | Панели L/P/I | done | m32 | `godot/ui/**` |
+| M32-INT-03 | Животные и культура в витрине | in_progress | m32 | `src/main.cpp`, `CMakeLists.txt` |
