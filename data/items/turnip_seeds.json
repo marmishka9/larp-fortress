@@ -7,5 +7,10 @@
   "mass_kg": 0.005,
   "volume_l": 0.01,
   "stack_max": 255,
-  "tags": ["tag:seed", "tag:plant", "tag:farm"]
+  "tags": [
+    "tag:seed",
+    "tag:plant",
+    "tag:farm",
+    "tag:raw"
+  ]
 }

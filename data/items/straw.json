@@ -7,5 +7,10 @@
   "mass_kg": 0.08,
   "volume_l": 0.4,
   "stack_max": 80,
-  "tags": ["tag:plant", "tag:fiber", "tag:stock"]
+  "tags": [
+    "tag:plant",
+    "tag:fiber",
+    "tag:stock",
+    "tag:raw"
+  ]
 }
