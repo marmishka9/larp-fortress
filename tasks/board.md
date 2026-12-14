@@ -384,3 +384,17 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M39-RAID-01 | Рейдеры обходят валуны/стены | done | m39 | `src/main.cpp` |
+
+## M40–M41 — труд, модули, контент
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M40-LABOR-01 | Фермы/скот требуют рабочих | done | m40 | `src/main.cpp` |
+| M40-UI-04 | Фермеры/пастухи в J | done | m40 | `godot/ui/panels.gd` |
+| M41-WORK-02 | O(1) индексы работ | done | m41 | `src/sim/work/**` |
+| M41-JUSTICE-06 | Кражи и штрафы | done | m41 | `src/sim/justice/**` |
+| M41-CULTURE-02 | Содержание и посещаемость | done | m41 | `src/sim/culture/**` |
+| M41-ANIMALS-05 | Выпас и загон | done | m41 | `src/sim/animals/**` |
+| M41-MODDING-03 | Второй пример мода | done | m41 | `src/modding/**`, `mods/**` |
+| M41-ML-02 | MlConfig/offline fallback | done | m41 | `src/ml/**` |
+| M41-DATA-01 | Репа/рожь/серп, 321 деф | done | m41 | `data/**`, `locales/**` |
