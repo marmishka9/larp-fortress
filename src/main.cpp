@@ -64,6 +64,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -298,6 +299,9 @@ constexpr int kDesignationRemove = 3;
 constexpr int kDesignationDoor = 4;
 constexpr int kDesignationFloor = 5;
 constexpr int kDesignationRamp = 6;
+// M27-INT-01: kind 7 — ферма/грядки (не Job: урожай считается в дневной ветке).
+constexpr int kDesignationFarm = 7;
+constexpr std::int64_t kFarmFoodPerDay = 2; // еды за грядку в игровые сутки
 constexpr std::uint16_t kBuildVariantStoneCost = 1;
 
 // M15-INT-01: склад камня/дерева и стоимость стены.
@@ -560,6 +564,12 @@ const char* colony_reason_ru(std::string_view key) noexcept {
     return "чужаки";
   }
   return "причина неизвестна";
+}
+
+// Ключ тайла фермы: x | y<<8 | z<<16 (мир витрины <= 255 по x/y, <= 255 по z).
+std::uint32_t farm_key(int x, int y, int z) noexcept {
+  return (static_cast<std::uint32_t>(x) & 0xFFu) | ((static_cast<std::uint32_t>(y) & 0xFFu) << 8u) |
+         ((static_cast<std::uint32_t>(z) & 0xFFu) << 16u);
 }
 
 // UTF-8 из кодпоинта: ASCII пишется байтом, DF-символы (♠ ≈ ☺ ☻) — 2–3
@@ -984,6 +994,8 @@ private:
 
   // --- M25-INT-01: цели колонии -------------------------------------------
   std::vector<Milestone> milestones_;
+  // M27-INT-01: грядки (ключи тайлов). В sidecar не входят — после load пусто.
+  std::unordered_set<std::uint32_t> farms_;
   std::int64_t sc_milestones_done_ = 0;
   bool raid_happened_ = false; // рейд включали хотя бы раз
   Tick raid_start_tick_ = 0;   // тик включения текущего рейда
@@ -1835,6 +1847,8 @@ void NeonDepths::reset_extra_systems() {
   setup_family();
   // M25-INT-01: цели создаются заново и проверяются на стартовом состоянии.
   setup_milestones();
+  // M27-INT-01: грядки в sidecar не входят — после rebuild/load их нет.
+  farms_.clear();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2233,7 +2247,9 @@ void NeonDepths::advance_clock() {
     ++trade_days_;
     // M11-INT-07/M22: подвоз еды/воды масштабируется с населением.
     const std::int64_t fed_pop = static_cast<std::int64_t>(residents_.size());
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop);
+    // M27-INT-01: каждая грядка приносит kFarmFoodPerDay еды в сутки.
+    const std::int64_t harvest = static_cast<std::int64_t>(farms_.size()) * kFarmFoodPerDay;
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop + harvest);
     sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase + fed_pop);
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
@@ -3092,6 +3108,12 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
     return info;
   }
 
+  // M27-INT-01: размеченная грядка важнее типа тайла (но ниже юнитов/зданий).
+  if (farms_.count(farm_key(x, y, z)) != 0) {
+    info["kind"] = to_godot_string("farm");
+    info["desc"] = to_godot_string("ферма");
+    return info;
+  }
   if (tile.liquid != 0 && tile.liquid_level > 0) {
     info["kind"] = to_godot_string("water");
     info["desc"] = to_godot_string("жидкость");
@@ -3162,7 +3184,7 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
     set_io_message("designate: demo not started");
     return 0;
   }
-  if (kind < kDesignationDig || kind > kDesignationRamp) {
+  if (kind < kDesignationDig || kind > kDesignationFarm) {
     set_io_message("designate: bad kind " + std::to_string(kind));
     return 0;
   }
@@ -3183,6 +3205,39 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   const int max_x = std::clamp(raw_max_x, 0, static_cast<int>(world_.size.x) - 1);
   const int min_y = std::clamp(raw_min_y, 0, static_cast<int>(world_.size.y) - 1);
   const int max_y = std::clamp(raw_max_y, 0, static_cast<int>(world_.size.y) - 1);
+
+  // M27-INT-01: ферма — не Job, а разметка грядок: проходимый поверхностный
+  // тайл (floor/empty, без жидкости) попадает в farms_, и каждый игровой день
+  // приносит kFarmFoodPerDay еды. Лимит 512 тайлов за вызов — как у назначений.
+  if (kind == kDesignationFarm) {
+    int farms_added = 0;
+    std::size_t processed = 0;
+    for (int y = min_y; y <= max_y && processed < kDesignationRectLimit; ++y) {
+      for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
+        ++processed;
+        const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                        static_cast<std::int16_t>(z)};
+        const Tile& tile = world_.at(pos);
+        if (tile.type != kTileTypeFloor && tile.type != kTileTypeEmpty) {
+          continue; // грядка только на проходимом тайле
+        }
+        if (tile.liquid != 0 && tile.liquid_level > 0) {
+          continue; // и не в воде
+        }
+        if (farms_.insert(farm_key(x, y, z)).second) {
+          ++farms_added;
+        }
+      }
+    }
+    std::string message = "designate farm ";
+    message += std::to_string(max_x - min_x + 1) + "x" + std::to_string(max_y - min_y + 1) + ": " +
+               std::to_string(farms_added) + " farms (total " + std::to_string(farms_.size()) + ")";
+    if (processed >= kDesignationRectLimit) {
+      message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
+    }
+    set_io_message(message);
+    return farms_added;
+  }
 
   // M15-INT-01/M23-INT-01: стена — 2 камня, дверь/пол/лестница — 1 камень;
   // снос возвращает материалы по спецификации (2 камня, как и раньше).
@@ -3432,6 +3487,8 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   status["sc_eating"] = eating;
   status["sc_graves"] = sc_graves_;
+  // M27-INT-01: разметка грядок (после load пусто, пока игрок не разметит снова).
+  status["sc_farms"] = static_cast<std::int64_t>(farms_.size());
 
   // --- M22-INT-01: семьи и дети -------------------------------------------
   status["sc_families"] = static_cast<std::int64_t>(family_.married_count());
@@ -4431,6 +4488,8 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
   //    normalize потерян, поэтому решаем по Tile::type + material + liquid.
   if (self->world_.in_bounds(tile)) {
     const Tile& base = self->world_.at(tile);
+    // M27-INT-01: ферма рисуется '♣' поверх любого проходимого тайла.
+    const bool farm = self->farms_.count(farm_key(tile.x, tile.y, tile.z)) != 0;
     const bool water = base.liquid != 0 && base.liquid_level > 0;
     const bool grass = !water && tile.z == site_surface_z(self->params_) &&
                        base.type == kTileTypeFloor &&
@@ -4438,7 +4497,12 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Loam) ||
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Clay) ||
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Sand));
-    if (water) {
+    if (farm) {
+      glyph.glyph = 0x2663; // ♣ грядка
+      glyph.fg = static_cast<std::uint8_t>(DfColor::LightGreen);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = 0;
+    } else if (water) {
       glyph.glyph = 0x2248; // ≈
       glyph.fg = static_cast<std::uint8_t>(DfColor::LightBlue);
       // В палитре DF нет DarkBlue: глубокая вода отличается жирностью.

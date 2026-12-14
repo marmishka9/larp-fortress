@@ -466,6 +466,8 @@ func _designation_name(kind: String) -> String:
 			return "пол"
 		"stair":
 			return "лестница"
+		"farm":
+			return "ферма"
 	return "выкл"
 
 
@@ -485,6 +487,8 @@ func _designation_hex(kind: String) -> String:
 			return DF_BROWN
 		"stair":
 			return DF_LMAGENTA
+		"farm":
+			return DF_GREEN
 	return DF_DGRAY
 
 
@@ -504,6 +508,8 @@ func _designation_color(kind: String) -> Color:
 			return Color(0.667, 0.333, 0.0)
 		"stair":
 			return Color(1.0, 0.333, 1.0)
+		"farm":
+			return Color(0.0, 0.667, 0.0)
 	return Color(0.667, 0.667, 0.667)
 
 
@@ -677,6 +683,8 @@ func _input(event: InputEvent) -> void:
 			_set_designation("floor")
 		KEY_7:
 			_set_designation("stair")
+		KEY_8:
+			_set_designation("farm")
 		KEY_0:
 			_set_designation("")
 		KEY_ESCAPE:
@@ -963,7 +971,7 @@ func _designate_rect(x0: int, y0: int, x1: int, y1: int, kind: String) -> void:
 
 
 ## C++ DesignationKind: Dig=0, Chop=1, Build=2, Remove=3, Door=4, Floor=5,
-## Stair=6 (C++ kDesignationRamp; в UI подпись «лестница»).
+## Stair=6 (C++ kDesignationRamp; в UI подпись «лестница»), Farm=7.
 func _designation_index(kind: String) -> int:
 	match kind:
 		"dig":
@@ -980,6 +988,8 @@ func _designation_index(kind: String) -> int:
 			return 5
 		"stair":
 			return 6
+		"farm":
+			return 7
 	return 0
 
 
@@ -1222,8 +1232,10 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("3", "стена", "4", "снести"))
 	click_rows[lines.size()] = ["design:door", "design:floor"]
 	lines.append(_menu_line("5", "дверь", "6", "пол"))
-	click_rows[lines.size()] = ["design:stair", "design:off"]
-	lines.append(_menu_line("7", "лестница", "0/Esc", "отмена"))
+	click_rows[lines.size()] = ["design:stair", "design:farm"]
+	lines.append(_menu_line("7", "лестница", "8", "ферма"))
+	click_rows[lines.size()] = ["design:off"]
+	lines.append(_menu_line("0/Esc", "отмена", "", ""))
 	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color] [color=#%s]· стена: 2 камня[/color]" % [
 		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode), DF_DGRAY,
 	])
@@ -1242,8 +1254,11 @@ func _refresh_right_menu() -> void:
 	lines.append(_kv_line("дерево", _stat_count("sc_wood"), DF_WHITE))
 	lines.append(_kv_line("слитки", _stat_count("sc_stock_bars"), DF_WHITE))
 	lines.append(_kv_line("назначения", str(designations), DF_WHITE))
-	lines.append(_kv_line("едят", _stat_count("sc_eating"), DF_WHITE))
-	lines.append(_kv_line("могилы", _stat_count("sc_graves"), DF_WHITE))
+	lines.append("[color=#%s]едят[/color] [color=#%s]%s[/color] · [color=#%s]могилы[/color] [color=#%s]%s[/color] · [color=#%s]фермы[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, DF_WHITE, _stat_count("sc_eating"),
+		DF_GRAY, DF_WHITE, _stat_count("sc_graves"),
+		DF_GRAY, DF_WHITE, _stat_count("sc_farms"),
+	])
 	lines.append(_kv_line("сезон", season, DF_LCYAN))
 	if raiders > 0:
 		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))
