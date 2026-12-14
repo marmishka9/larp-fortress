@@ -126,7 +126,7 @@ nd::MlConfig enabled_config() {
   config.enabled = true;
   config.base_url = "http://127.0.0.1:9"; // фейк не делает сетевых вызовов
   config.model = "test-model";
-  config.api_key = "SECRET-API-KEY";
+  config.api_key = "unit-test-api-key-not-real";
   config.tasks.fill(false);
   config.tasks[nd::ml_task_index(nd::MlTask::DialogueText)] = true;
   return config;
@@ -213,7 +213,7 @@ TEST_CASE("ml_dialogue: prompt carries identity and never secrets", "[ml]") {
   REQUIRE(payload.find("dialogue_text/v1") != std::string::npos);
 
   // Секреты и адреса не должны попасть в промпт.
-  REQUIRE(payload.find("SECRET-API-KEY") == std::string::npos);
+  REQUIRE(payload.find("unit-test-api-key-not-real") == std::string::npos);
   REQUIRE(payload.find("127.0.0.1") == std::string::npos);
   REQUIRE(payload.find("test-model") == std::string::npos);
 
