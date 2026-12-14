@@ -757,6 +757,14 @@ constexpr std::uint32_t kStoneStart = 300;
 constexpr std::uint32_t kWoodStart = 100;
 constexpr std::uint16_t kBuildWallStoneCost = 2;
 
+// M38-TRADE-01: что привозит и что теряет караван. Прибытие (Arrived) и начало
+// торговли (Trading) дают еду в запас колонии (clamp kFoodCap) и камень на
+// склад; ограбление (Robbed) отнимает запас еды и камень (clamp по остатку).
+constexpr std::int64_t kTradeFoodPerCaravan = 40;
+constexpr std::uint32_t kTradeStonePerCaravan = 20;
+constexpr std::int64_t kTradeRobbedFood = 30;
+constexpr std::uint16_t kTradeRobbedStone = 15;
+
 // M19-INT-01: приём пищи по времени. Житель берёт порцию еды (Hunger < 60),
 // 40 тиков ест и не двигается, затем получает +35 к Hunger. Пока ест — вторую
 // порцию не берёт и не кормится повторно.
@@ -1358,6 +1366,8 @@ private:
   void update_deaths();
   void generate_history();
   void setup_trade();
+  // M38-TRADE-01: разбирает новые события TradeSystem с прошлого дня.
+  void process_trade_events();
   void reset_extra_systems();
   // M11-INT-03: энергосеть, добыча и конвейеры витрины.
   void setup_industry();
@@ -1489,6 +1499,15 @@ private:
   std::uint32_t history_years_ = 0;
   trade::TradeSystem trade_system_{};
   std::uint32_t trade_days_ = 0; // сколько раз вызывался advance_day
+  // M38-TRADE-01: индекс первого неразобранного события TradeSystem. События
+  // только дописываются, поэтому каждое начисляется ровно один раз; в load
+  // курсор ставится на текущий размер (setup_trade), чтобы старые события не
+  // выплачивались повторно.
+  std::size_t trade_event_cursor_ = 0;
+  // M38-TRADE-01: статистика сессии (в sidecar v13 не входит).
+  std::int64_t sc_caravans_ = 0;    // прибытий/торговых дней караванов обработано
+  std::int64_t sc_trade_food_ = 0;  // еды привезено караванами
+  std::int64_t sc_trade_stone_ = 0; // камня привезено караванами
 
   // --- M11-INT-04: приёмник ленты, плавка и sidecar v2 ---------------------
   Vec3i smelter_pos_{}; // конец ленты: туда рисуется '&' и уходит руда
@@ -3028,6 +3047,58 @@ void NeonDepths::setup_trade() {
   contract.reward.material = 1;
   contract.reward.count = 2;
   trade_system_.add_contract(contract);
+  // M38-TRADE-01: стартовые Departed не являются новостью для колонии — их
+  // выплат нет, а курсор сразу за ними. Так и load(), который пересоздаёт
+  // систему через setup_trade(), не начислит старые события повторно.
+  trade_event_cursor_ = trade_system_.events().size();
+}
+
+// M38-TRADE-01: разбор новых событий торговли в дневной ветке. Курсор
+// гарантирует, что событие начисляется один раз (повторная обработка
+// невозможна). Arrived/Trading привозят еду и камень, Robbed отнимает запас;
+// остальные виды (Departed/Leaving/Gone/Delayed/Rerouted/Contract*) не меняют
+// ресурсы и не пишутся в журнал, иначе пять строк event_log_ вытеснялись бы
+// рутиной караванов.
+void NeonDepths::process_trade_events() {
+  const std::vector<trade::TradeEvent>& events = trade_system_.events();
+  if (trade_event_cursor_ > events.size()) {
+    // События очистили (clear_events) — начинаем с начала, чтобы не выйти за
+    // границу вектора.
+    trade_event_cursor_ = events.size();
+  }
+  for (std::size_t i = trade_event_cursor_; i < events.size(); ++i) {
+    const trade::TradeEvent& event = events[i];
+    switch (event.kind) {
+    case trade::TradeEventKind::Arrived:
+    case trade::TradeEventKind::Trading:
+      sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kTradeFoodPerCaravan);
+      stockpile_add(kStoneDefId, kTradeStonePerCaravan);
+      ++sc_caravans_;
+      sc_trade_food_ += kTradeFoodPerCaravan;
+      sc_trade_stone_ += static_cast<std::int64_t>(kTradeStonePerCaravan);
+      push_log_line("караван: +40 еды, +20 камня");
+      break;
+    case trade::TradeEventKind::Robbed: {
+      sc_food_stock_ = std::max<std::int64_t>(0, sc_food_stock_ - kTradeRobbedFood);
+      // take атомарен и требует полной суммы: списываем столько, сколько есть
+      // на складе (clamp по остатку), чтобы ограбление не теряло событие.
+      const std::uint32_t available = stockpile_.count_of(kStoneDefId);
+      const std::uint16_t stones =
+          static_cast<std::uint16_t>(std::min<std::uint32_t>(kTradeRobbedStone, available));
+      if (stones > 0) {
+        ItemStack taken;
+        (void)stockpile_.take(kStoneDefId, stones, taken);
+      }
+      push_log_line("караван ограблен");
+      break;
+    }
+    default:
+      // Departed/Leaving/Gone/Delayed/Rerouted/Contract*: ресурсы не меняются,
+      // статистика и журнал — только у значимых событий выше.
+      break;
+    }
+  }
+  trade_event_cursor_ = events.size();
 }
 
 // Единая точка сброса полей M11-INT-01. Формат sidecar не менялся: тела,
@@ -3056,6 +3127,11 @@ void NeonDepths::reset_extra_systems() {
   sc_milk_ = 0;
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
+  // M38-TRADE-01: торговые счётчики — статистика сессии; курсор событий
+  // переставит setup_trade() на конец стартовых событий.
+  sc_caravans_ = 0;
+  sc_trade_food_ = 0;
+  sc_trade_stone_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   init_vitals();
@@ -3667,6 +3743,12 @@ void NeonDepths::advance_clock() {
         }
       }
     }
+    // M38-TRADE-01: караваны привозят еду/камень, ограбления отнимают запас.
+    // Разбор идёт в конце суток, а не сразу за advance_day: журнал держит всего
+    // пять строк, и суд/семья этого же дня вытеснили бы «караван: …» ещё до
+    // того, как строка попадёт в статус/UI. Начисления от порядка внутри дня не
+    // зависят, а событие всё равно обрабатывается ровно один раз (курсор).
+    process_trade_events();
   }
   // M13-INT-01: погода детерминирована от seed и тика (ленивый догон отрезков).
   weather_system_.tick(clock_.tick);
@@ -5623,6 +5705,10 @@ godot::Dictionary NeonDepths::get_status() const {
   status["trade_caravans"] = static_cast<std::int64_t>(trade_system_.caravan_count());
   status["trade_contracts"] = static_cast<std::int64_t>(trade_system_.contract_count());
   status["trade_days"] = static_cast<std::int64_t>(trade_days_);
+  // M38-TRADE-01: караванная статистика сессии.
+  status["sc_caravans"] = sc_caravans_;
+  status["sc_trade_food"] = sc_trade_food_;
+  status["sc_trade_stone"] = sc_trade_stone_;
 
   // --- M11-INT-04: приёмник ленты и плавка --------------------------------
   status["sc_stock_ore"] = sc_stock_ore_;
@@ -5977,6 +6063,11 @@ bool NeonDepths::load(godot::String path) {
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
   sc_murders_ = 0;
+  // M38-TRADE-01: торговые счётчики тоже сессионные (в v13 их нет), а курсор
+  // событий setup_trade() ниже ставит за стартовые Departed.
+  sc_caravans_ = 0;
+  sc_trade_food_ = 0;
+  sc_trade_stone_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
