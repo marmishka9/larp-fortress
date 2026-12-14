@@ -1,12 +1,12 @@
 // src/sim/animals/animals.cpp — животные: приручение, голод, охрана, выпас
-// (M31-ANIMALS-01 … M41-ANIMALS-05).
+// (M31-ANIMALS-01 … M44-ANIMALS-06).
 //
 // Зона: src/sim/animals/** (AGENTS.md §2). Контракты: contracts/core.hpp
 // (EntityId, Vec3i). Ни RNG, ни скрытого/глобального состояния: при одинаковой
 // истории вызовов результат побайтово одинаков. tick_day проходит вектор один
 // раз и уплотняет его на месте (erase без выделения памяти), поэтому 1000
-// животных укладываются в бюджет < 2 мс Debug. graze не аллоцирует и меняет
-// одно поле найденной записи.
+// животных укладываются в бюджет < 2 мс Debug. graze/graze_all не аллоцируют:
+// они только записывают Animal::pasture01, а голод меняет tick_day.
 
 #include "animals.hpp"
 
@@ -52,6 +52,14 @@ float sanitize_tame_threshold(float value) noexcept {
 
 AnimalParams sanitize_params(AnimalParams params) noexcept {
   params.hunger_per_day = sanitize_nonnegative(params.hunger_per_day);
+  // Выпас за день не может быть слабее дневного голода (M44-ANIMALS-06): иначе
+  // скот на ПОЛНОМ пастбище всё равно медленно голодал бы, и обещание
+  // «пастбище кормит» зависело бы от конфигурации. Поэтому поле сначала
+  // санитизируется как неотрицательное, затем поднимается до hunger_per_day.
+  params.graze_hunger_per_day = sanitize_nonnegative(params.graze_hunger_per_day);
+  if (params.graze_hunger_per_day < params.hunger_per_day) {
+    params.graze_hunger_per_day = params.hunger_per_day;
+  }
   params.health_loss_hungry = sanitize_nonnegative(params.health_loss_hungry);
   params.feed_tameness_gain = sanitize_nonnegative(params.feed_tameness_gain);
   params.feed_hunger_reduction = sanitize_nonnegative(params.feed_hunger_reduction);
@@ -107,6 +115,9 @@ bool AnimalSystem::add(const Animal& animal) {
   copy.health01 = clamp01(copy.health01);
   copy.hunger01 = clamp01(copy.hunger01);
   copy.tameness01 = clamp01(copy.tameness01);
+  // Пастбище — доля 0..1 и только у скота (M44-ANIMALS-06): собака/волк с
+  // ненулевым pasture01 из сейва не должна «пастись» в tick_day.
+  copy.pasture01 = is_grazer(copy) ? clamp01(copy.pasture01) : 0.0f;
   // Уже приручённое животное не «дичает»: tame только поднимается.
   if (copy.tameness01 >= params_.tame_threshold) {
     copy.tame = true;
@@ -165,39 +176,34 @@ bool in_pen(Vec3i pos, const AnimalPen& pen) noexcept {
 }
 
 bool AnimalSystem::graze(EntityId id, float pasture01) {
-  const float pasture = clamp01(pasture01);
-  if (!(pasture > 0.0f)) {
-    return false;
-  }
   Animal* animal = find(id);
   if (animal == nullptr || !is_grazer(*animal)) {
     return false;
   }
-  animal->hunger01 = clamp01(animal->hunger01 - pasture * kGrazingHungerReduction);
+  // M44-ANIMALS-06: graze только назначает пастбище. Голод не трогаем — его
+  // снимает tick_day один раз за день.
+  animal->pasture01 = clamp01(pasture01);
   return true;
 }
 
 bool AnimalSystem::graze(EntityId id, float pasture01, const AnimalPen& pen) {
-  const Animal* animal = find(id);
-  if (animal == nullptr || !pen.contains(animal->pos)) {
+  Animal* animal = find(id);
+  if (animal == nullptr || !pen.contains(animal->pos) || !is_grazer(*animal)) {
     return false;
   }
-  return graze(id, pasture01);
+  animal->pasture01 = clamp01(pasture01);
+  return true;
 }
 
 std::uint32_t AnimalSystem::graze_all(float pasture01) {
   const float pasture = clamp01(pasture01);
-  if (!(pasture > 0.0f)) {
-    return 0;
-  }
-  const float reduction = pasture * kGrazingHungerReduction;
 
   std::uint32_t grazed = 0;
   for (Animal& animal : animals_) {
     if (!is_grazer(animal)) {
       continue;
     }
-    animal.hunger01 = clamp01(animal.hunger01 - reduction);
+    animal.pasture01 = pasture;
     ++grazed;
   }
   return grazed;
@@ -205,17 +211,13 @@ std::uint32_t AnimalSystem::graze_all(float pasture01) {
 
 std::uint32_t AnimalSystem::graze_all(float pasture01, const AnimalPen& pen) {
   const float pasture = clamp01(pasture01);
-  if (!(pasture > 0.0f)) {
-    return 0;
-  }
-  const float reduction = pasture * kGrazingHungerReduction;
 
   std::uint32_t grazed = 0;
   for (Animal& animal : animals_) {
     if (!is_grazer(animal) || !pen.contains(animal.pos)) {
       continue;
     }
-    animal.hunger01 = clamp01(animal.hunger01 - reduction);
+    animal.pasture01 = pasture;
     ++grazed;
   }
   return grazed;
@@ -228,11 +230,21 @@ AnimalDayResult AnimalSystem::tick_day(float days) {
   }
 
   const float hunger_gain = params_.hunger_per_day * days;
+  const float graze_loss = params_.graze_hunger_per_day * days;
   const float health_loss = params_.health_loss_hungry * days;
   const std::uint32_t units = whole_units_for_days(days);
 
   for (Animal& animal : animals_) {
-    animal.hunger01 = clamp01(animal.hunger01 + hunger_gain);
+    // Выпас и голод считаются одной суммой за день (M44-ANIMALS-06): сначала
+    // «съедаем» graze_hunger_per_day * pasture01, потом прибавляем дневной
+    // голод, и только затем зажимаем. Раздельные зажимы (сначала потеря, потом
+    // прирост) на нижней границе «съедали» бы выпас и скот на полном пастбище
+    // всё равно голодал бы, хотя graze_hunger_per_day >= hunger_per_day.
+    float hunger = animal.hunger01 + hunger_gain;
+    if (animal.pasture01 > 0.0f && is_grazer(animal)) {
+      hunger -= graze_loss * animal.pasture01;
+    }
+    animal.hunger01 = clamp01(hunger);
     if (animal.hunger01 >= kAnimalStarvingHunger01) {
       animal.health01 = clamp01(animal.health01 - health_loss);
     }

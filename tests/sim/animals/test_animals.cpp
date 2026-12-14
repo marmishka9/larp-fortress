@@ -22,11 +22,17 @@
 //   * add/remove/find, отказ на дубликат, kNoEntity, AnimalKind::Count;
 //   * границы: доли зажимаются, пустая система, clear, memory_bytes;
 //   * детерминизм: одинаковая история даёт одинаковое состояние;
-//   * выпас (M41-ANIMALS-05): graze снижает голод только у скота
-//     (Livestock + Goat/Chicken), pasture01 зажимается, голод не ниже 0;
-//     AnimalPen/in_pen с включительными границами, вне загона не пасётся;
-//     graze_all пасёт только скот и одним проходом;
-//     скот без пастбища по-прежнему голодает в tick_day;
+//   * выпас (M41-ANIMALS-05, семантика M44-ANIMALS-06): graze/graze_all только
+//     устанавливают Animal::pasture01 (0..1) и не трогают голод; tick_day
+//     снимает graze_hunger_per_day * pasture01 за день; pasture01 зажимается,
+//     p == 0 сбрасывает пастбище; пасётся только скот (Livestock + Goat/
+//     Chicken), собаки и волки — false;
+//     AnimalPen/in_pen с включительными границами, перевёрнутый загон пуст;
+//     graze с загоном отказывает животному вне границ, graze_all — одним
+//     проходом;
+//   * санитизация graze_hunger_per_day >= hunger_per_day и инвариант выживания:
+//     30 дней полного пастбища без feed — скот жив и даёт продукт, без
+//     пастбища (и на половине пастбища) — голодает и гибнет;
 //   * бюджет: 1000 животных tick_day < 2 мс Debug и graze_all < 2 мс на проход.
 
 #include <chrono>
@@ -72,7 +78,8 @@ nd::Animal make_guard(std::uint32_t raw, int x = 0, int y = 0, int z = 0) {
 
 bool same_animal(const nd::Animal& a, const nd::Animal& b) {
   return a.id == b.id && a.kind == b.kind && a.role == b.role && a.health01 == b.health01 &&
-         a.hunger01 == b.hunger01 && a.tameness01 == b.tameness01 && a.tame == b.tame &&
+         a.hunger01 == b.hunger01 && a.pasture01 == b.pasture01 && a.tameness01 == b.tameness01 &&
+         a.breed_cooldown_days == b.breed_cooldown_days && a.tame == b.tame &&
          a.guarding == b.guarding && a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.pos.z == b.pos.z;
 }
 
@@ -353,14 +360,25 @@ TEST_CASE("sim_animals: add/remove/find and boundaries", "[sim_animals]") {
   REQUIRE(animals.find(ent(2))->tameness01 == 1.0f);
   REQUIRE(animals.find(ent(2))->tame);
 
-  REQUIRE(animals.size() == 2);
+  // pasture01 зажимается в 0..1 и остаётся нулевым у не-скота (M44-ANIMALS-06).
+  nd::Animal grassy = make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  grassy.pasture01 = 5.0f;
+  REQUIRE(animals.add(grassy));
+  REQUIRE(animals.find(ent(3))->pasture01 == 1.0f);
+
+  nd::Animal dog_with_pasture = make_animal(4, nd::AnimalKind::Dog, nd::AnimalRole::Guard);
+  dog_with_pasture.pasture01 = 1.0f;
+  REQUIRE(animals.add(dog_with_pasture));
+  REQUIRE(animals.find(ent(4))->pasture01 == 0.0f);
+
+  REQUIRE(animals.size() == 4);
   REQUIRE_FALSE(animals.empty());
-  REQUIRE(animals.memory_bytes() >= 2 * sizeof(nd::Animal));
+  REQUIRE(animals.memory_bytes() >= 4 * sizeof(nd::Animal));
 
   REQUIRE(animals.remove(ent(1)));
   REQUIRE(animals.find(ent(1)) == nullptr);
   REQUIRE_FALSE(animals.remove(ent(1)));
-  REQUIRE(animals.size() == 1);
+  REQUIRE(animals.size() == 3);
 
   animals.clear();
   REQUIRE(animals.empty());
@@ -586,11 +604,14 @@ TEST_CASE("sim_animals: identical histories produce identical state", "[sim_anim
   }
 }
 
-TEST_CASE("sim_animals: grazing lowers hunger for livestock only", "[sim_animals]") {
-  // M41-ANIMALS-05: пасётся только скот (Livestock + Goat/Chicken).
+TEST_CASE("sim_animals: grazing sets pasture and tick_day drains hunger once", "[sim_animals]") {
+  // M44-ANIMALS-06: graze — установка пастбища, голод меняет только tick_day
+  // (один раз за день), а не каждый вызов graze.
   nd::AnimalParams params;
-  params.hunger_per_day = 0.0f; // состояние меняет только graze
+  params.hunger_per_day = 0.0f;       // в этом тесте голод двигает только выпас
+  params.graze_hunger_per_day = 0.2f; // >= hunger_per_day, поэтому остаётся 0.2
   nd::AnimalSystem animals(params);
+  REQUIRE(animals.params().graze_hunger_per_day == 0.2f);
 
   nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
   goat.hunger01 = 0.5f;
@@ -618,50 +639,74 @@ TEST_CASE("sim_animals: grazing lowers hunger for livestock only", "[sim_animals
   goat_guard.hunger01 = 0.5f;
   REQUIRE(animals.add(goat_guard));
 
-  // Полное пастбище: 0.5 - 0.2 = 0.3.
+  // graze только назначает пастбище: голод сразу не меняется.
   REQUIRE(animals.graze(ent(1), 1.0f));
+  REQUIRE(animals.find(ent(1))->pasture01 == 1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.5f);
+
+  REQUIRE(animals.graze(ent(2), 0.5f));
+  REQUIRE(animals.find(ent(2))->pasture01 == 0.5f);
+  REQUIRE(animals.find(ent(2))->hunger01 == 0.5f);
+
+  // pasture01 > 1 зажимается в 1 (повторный вызов — тоже только установка).
+  REQUIRE(animals.graze(ent(1), 100.0f));
+  REQUIRE(animals.find(ent(1))->pasture01 == 1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.5f);
+
+  // Один день: 0.5 - 1.0 * 0.2 = 0.3 у козы, 0.5 - 0.5 * 0.2 = 0.4 у курицы.
+  animals.tick_day(1.0f);
   REQUIRE(animals.find(ent(1))->hunger01 > 0.29f);
   REQUIRE(animals.find(ent(1))->hunger01 < 0.31f);
-
-  // Половина пастбища: 0.5 - 0.5 * 0.2 = 0.4.
-  REQUIRE(animals.graze(ent(2), 0.5f));
   REQUIRE(animals.find(ent(2))->hunger01 > 0.39f);
   REQUIRE(animals.find(ent(2))->hunger01 < 0.41f);
 
-  // pasture01 > 1 зажимается в 1: снова -0.2.
-  REQUIRE(animals.graze(ent(1), 100.0f));
+  // Пастбище сохраняется между днями: второй день снова снимает ту же ставку.
+  animals.tick_day(1.0f);
   REQUIRE(animals.find(ent(1))->hunger01 > 0.09f);
   REQUIRE(animals.find(ent(1))->hunger01 < 0.11f);
+  REQUIRE(animals.find(ent(2))->hunger01 > 0.29f);
+  REQUIRE(animals.find(ent(2))->hunger01 < 0.31f);
 
-  // Не-скот: false, состояние не меняется.
+  // Не-скот: false, пастбище и голод не меняются.
   REQUIRE_FALSE(animals.graze(ent(3), 1.0f));
+  REQUIRE(animals.find(ent(3))->pasture01 == 0.0f);
   REQUIRE(animals.find(ent(3))->hunger01 == 0.5f);
   REQUIRE_FALSE(animals.graze(ent(4), 1.0f));
+  REQUIRE(animals.find(ent(4))->pasture01 == 0.0f);
   REQUIRE(animals.find(ent(4))->hunger01 == 0.5f);
   REQUIRE_FALSE(animals.graze(ent(5), 1.0f));
-  REQUIRE(animals.find(ent(5))->hunger01 == 0.5f);
+  REQUIRE(animals.find(ent(5))->pasture01 == 0.0f);
   REQUIRE_FALSE(animals.graze(ent(6), 1.0f));
-  REQUIRE(animals.find(ent(6))->hunger01 == 0.5f);
+  REQUIRE(animals.find(ent(6))->pasture01 == 0.0f);
 
-  // Нет животного, нулевое/отрицательное/NaN пастбище — false.
+  // Нет животного — false.
   REQUIRE_FALSE(animals.graze(ent(99), 1.0f));
-  REQUIRE_FALSE(animals.graze(ent(2), 0.0f));
-  REQUIRE_FALSE(animals.graze(ent(2), -1.0f));
-  REQUIRE_FALSE(animals.graze(ent(2), std::numeric_limits<float>::quiet_NaN()));
-  REQUIRE(animals.find(ent(2))->hunger01 > 0.39f);
-  REQUIRE(animals.find(ent(2))->hunger01 < 0.41f);
 
-  // Ниже нуля голод не уходит.
+  // Ноль/отрицательное/NaN сбрасывают пастбище в 0, но вызов остаётся успешным.
+  REQUIRE(animals.graze(ent(2), 0.0f));
+  REQUIRE(animals.find(ent(2))->pasture01 == 0.0f);
+  REQUIRE(animals.graze(ent(1), -1.0f));
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.0f);
+  REQUIRE(animals.graze(ent(1), std::numeric_limits<float>::quiet_NaN()));
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.0f);
+
+  // Без пастбища голод в этих настройках (hunger_per_day == 0) не растёт.
+  animals.tick_day(1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.09f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.11f);
+  REQUIRE(animals.find(ent(2))->hunger01 > 0.29f);
+  REQUIRE(animals.find(ent(2))->hunger01 < 0.31f);
+
+  // Ниже нуля голод не уходит: 0.05 - 0.2 = 0.
   nd::Animal starving = make_animal(7, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
   starving.hunger01 = 0.05f;
   REQUIRE(animals.add(starving));
   REQUIRE(animals.graze(ent(7), 1.0f));
-  REQUIRE(animals.find(ent(7))->hunger01 == 0.0f);
-  REQUIRE(animals.graze(ent(7), 1.0f)); // уже нулевой голод — всё равно успех
+  animals.tick_day(1.0f);
   REQUIRE(animals.find(ent(7))->hunger01 == 0.0f);
 
-  // graze_all — тот же эффект одним проходом, только для скота.
-  nd::AnimalSystem herd;
+  // graze_all — то же назначение пастбища одним проходом, только для скота.
+  nd::AnimalSystem herd(params);
   nd::Animal herd_goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
   herd_goat.hunger01 = 0.5f;
   nd::Animal herd_chicken = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
@@ -673,17 +718,72 @@ TEST_CASE("sim_animals: grazing lowers hunger for livestock only", "[sim_animals
   REQUIRE(herd.add(herd_dog));
 
   REQUIRE(herd.graze_all(1.0f) == 2);
+  REQUIRE(herd.find(ent(1))->pasture01 == 1.0f);
+  REQUIRE(herd.find(ent(2))->pasture01 == 1.0f);
+  REQUIRE(herd.find(ent(3))->pasture01 == 0.0f);
+  REQUIRE(herd.find(ent(1))->hunger01 == 0.5f); // голод ещё не тронут
+  herd.tick_day(1.0f);
   REQUIRE(herd.find(ent(1))->hunger01 > 0.29f);
   REQUIRE(herd.find(ent(1))->hunger01 < 0.31f);
   REQUIRE(herd.find(ent(2))->hunger01 > 0.29f);
   REQUIRE(herd.find(ent(2))->hunger01 < 0.31f);
   REQUIRE(herd.find(ent(3))->hunger01 == 0.5f);
-  REQUIRE(herd.graze_all(0.0f) == 0);
+
+  // graze_all(0) снимает пастбище у всего скота (счётчик — сколько обошли).
+  REQUIRE(herd.graze_all(0.0f) == 2);
+  REQUIRE(herd.find(ent(1))->pasture01 == 0.0f);
+  REQUIRE(herd.find(ent(2))->pasture01 == 0.0f);
+  herd.tick_day(1.0f);
+  REQUIRE(herd.find(ent(1))->hunger01 > 0.29f);
+  REQUIRE(herd.find(ent(1))->hunger01 < 0.31f);
 }
 
-TEST_CASE("sim_animals: pen bounds are inclusive and stop grazing outside", "[sim_animals]") {
-  // M41-ANIMALS-05: загон ограничивает выпас.
+TEST_CASE("sim_animals: graze_hunger_per_day is at least hunger_per_day", "[sim_animals]") {
+  // M44-ANIMALS-06: полное пастбище не может быть слабее дневного голода.
+  constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+  nd::AnimalParams low;
+  low.hunger_per_day = 0.5f;
+  low.graze_hunger_per_day = 0.1f; // слабее голода — поднимается до него
+  nd::AnimalSystem low_system(low);
+  REQUIRE(low_system.params().graze_hunger_per_day == low_system.params().hunger_per_day);
+
+  nd::AnimalParams negative;
+  negative.hunger_per_day = 0.2f;
+  negative.graze_hunger_per_day = -5.0f; // отрицательное → 0 → поднимается
+  nd::AnimalSystem negative_system(negative);
+  REQUIRE(negative_system.params().graze_hunger_per_day == negative_system.params().hunger_per_day);
+
+  nd::AnimalParams nan;
+  nan.hunger_per_day = 0.3f;
+  nan.graze_hunger_per_day = kNaN;
+  nd::AnimalSystem nan_system(nan);
+  REQUIRE(nan_system.params().graze_hunger_per_day == nan_system.params().hunger_per_day);
+
+  // Дефолты тоже согласованы: полное пастбище покрывает дневной голод.
+  nd::AnimalSystem defaults;
+  REQUIRE(defaults.params().graze_hunger_per_day >= defaults.params().hunger_per_day);
+  REQUIRE(defaults.params().graze_hunger_per_day > 0.0f);
+
+  // set_params санитизирует так же: выше дневного голода значение сохраняется,
+  // ниже — поднимается.
+  nd::AnimalParams grown;
+  grown.hunger_per_day = 0.9f;
+  grown.graze_hunger_per_day = 0.6f;
+  defaults.set_params(grown);
+  REQUIRE(defaults.params().graze_hunger_per_day == 0.9f);
+
+  nd::AnimalParams no_hunger;
+  no_hunger.hunger_per_day = 0.0f;
+  no_hunger.graze_hunger_per_day = 0.0f;
+  defaults.set_params(no_hunger);
+  REQUIRE(defaults.params().graze_hunger_per_day == 0.0f);
+}
+
+TEST_CASE("sim_animals: pen bounds are inclusive and gate pasture assignment", "[sim_animals]") {
+  // M44-ANIMALS-06: загон ограничивает установку пастбища.
   const nd::AnimalPen pen{nd::Vec3i{0, 0, 0}, nd::Vec3i{4, 4, 1}};
+  REQUIRE_FALSE(pen.empty());
   REQUIRE(pen.contains(nd::Vec3i{0, 0, 0}));
   REQUIRE(pen.contains(nd::Vec3i{4, 4, 1})); // верхняя граница включительна
   REQUIRE(pen.contains(nd::Vec3i{2, 2, 1}));
@@ -696,56 +796,111 @@ TEST_CASE("sim_animals: pen bounds are inclusive and stop grazing outside", "[si
 
   // Вырожденный загон — ровно один тайл.
   const nd::AnimalPen single{nd::Vec3i{7, 7, 7}, nd::Vec3i{7, 7, 7}};
+  REQUIRE_FALSE(single.empty());
   REQUIRE(single.contains(nd::Vec3i{7, 7, 7}));
   REQUIRE_FALSE(single.contains(nd::Vec3i{8, 7, 7}));
 
-  // Перевёрнутые границы делают загон пустым.
+  // Перевёрнутые границы не нормализуются: загон пуст и никого не принимает.
   const nd::AnimalPen inverted{nd::Vec3i{5, 0, 0}, nd::Vec3i{0, 0, 0}};
+  REQUIRE(inverted.empty());
   REQUIRE_FALSE(inverted.contains(nd::Vec3i{2, 0, 0}));
+  REQUIRE_FALSE(nd::in_pen(nd::Vec3i{2, 0, 0}, inverted));
 
   nd::AnimalParams params;
   params.hunger_per_day = 0.0f;
+  params.graze_hunger_per_day = 0.2f;
   nd::AnimalSystem animals(params);
   nd::Animal inside = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 2, 2, 1);
   inside.hunger01 = 0.6f;
   nd::Animal outside = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock, 9, 2, 1);
   outside.hunger01 = 0.6f;
+  // Не-скот внутри границ тоже не получает пастбища.
+  nd::Animal dog_inside = make_guard(3, 1, 1, 1);
+  dog_inside.hunger01 = 0.6f;
   REQUIRE(animals.add(inside));
   REQUIRE(animals.add(outside));
+  REQUIRE(animals.add(dog_inside));
 
   REQUIRE(animals.graze(ent(1), 1.0f, pen));
-  REQUIRE(animals.find(ent(1))->hunger01 > 0.39f);
-  REQUIRE(animals.find(ent(1))->hunger01 < 0.41f);
+  REQUIRE(animals.find(ent(1))->pasture01 == 1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.6f); // голод тронет только tick_day
 
   REQUIRE_FALSE(animals.graze(ent(2), 1.0f, pen));
+  REQUIRE(animals.find(ent(2))->pasture01 == 0.0f);
   REQUIRE(animals.find(ent(2))->hunger01 == 0.6f);
 
-  // graze_all с загоном пасёт только животное внутри границ.
+  REQUIRE_FALSE(animals.graze(ent(3), 1.0f, pen)); // собака — не скот
+  REQUIRE(animals.find(ent(3))->pasture01 == 0.0f);
+
+  animals.tick_day(1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.39f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.41f);
+  REQUIRE(animals.find(ent(2))->hunger01 == 0.6f);
+
+  // graze_all с загоном назначает пастбище только животному внутри границ.
   REQUIRE(animals.graze_all(0.5f, pen) == 1);
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.5f);
+  REQUIRE(animals.find(ent(2))->pasture01 == 0.0f);
+  animals.tick_day(1.0f);
   REQUIRE(animals.find(ent(1))->hunger01 > 0.29f);
   REQUIRE(animals.find(ent(1))->hunger01 < 0.31f);
   REQUIRE(animals.find(ent(2))->hunger01 == 0.6f);
+
+  // Пустой (перевёрнутый) загон не назначает пастбище никому.
+  REQUIRE(animals.graze_all(1.0f, inverted) == 0);
+  REQUIRE_FALSE(animals.graze(ent(1), 1.0f, inverted));
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.5f); // не тронуто отказом
 
   // Нет животного — false независимо от загона.
   REQUIRE_FALSE(animals.graze(ent(99), 1.0f, pen));
 }
 
-TEST_CASE("sim_animals: livestock without pasture still starves", "[sim_animals]") {
-  // M41-ANIMALS-05: выпас — отдельный вызов, tick_day без пастбища не меняется.
-  nd::AnimalParams params;
-  params.hunger_per_day = 0.5f;
+TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed",
+          "[sim_animals]") {
+  // M44-ANIMALS-06, инвариант выживания: полное пастбище >= дневного голода,
+  // поэтому скот жив и даёт продукт, а без пастбища (или на половине) гибнет.
+  nd::AnimalParams params; // дефолты: hunger_per_day 0.5, graze_hunger_per_day 0.6
+  REQUIRE(params.graze_hunger_per_day >= params.hunger_per_day);
+
   nd::AnimalSystem animals(params);
+  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(animals.graze(ent(1), 1.0f)); // пастбище назначается один раз
 
-  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 20, 20, 0);
-  REQUIRE(animals.add(goat));
+  std::uint32_t milk = 0;
+  for (int day = 0; day < 30; ++day) {
+    milk += animals.tick_day(1.0f).milk;
+  }
+  REQUIRE(animals.size() == 1);
+  const nd::Animal* fed = animals.find(ent(1));
+  REQUIRE(fed != nullptr);
+  REQUIRE(fed->health01 == 1.0f);
+  REQUIRE(fed->hunger01 == 0.0f);
+  REQUIRE(milk == 30);
 
-  const nd::AnimalPen pen{nd::Vec3i{0, 0, 0}, nd::Vec3i{4, 4, 1}};
-  REQUIRE_FALSE(animals.graze(ent(1), 1.0f, pen)); // вне загона
-  REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
+  // Один длинный тик даёт тот же результат: 30 дней × 1 единица молока.
+  nd::AnimalSystem long_tick(params);
+  REQUIRE(long_tick.add(make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(long_tick.graze(ent(2), 1.0f));
+  const nd::AnimalDayResult month = long_tick.tick_day(30.0f);
+  REQUIRE(month.milk == 30);
+  REQUIRE(long_tick.size() == 1);
 
-  animals.tick_day(1.0f); // голод как раньше: +0.5
-  REQUIRE(animals.find(ent(1))->hunger01 > 0.49f);
-  REQUIRE(animals.find(ent(1))->hunger01 < 0.51f);
+  // Без пастбища тот же скот голодает и гибнет.
+  nd::AnimalSystem starved(params);
+  REQUIRE(starved.add(make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  for (int day = 0; day < 30; ++day) {
+    starved.tick_day(1.0f);
+  }
+  REQUIRE(starved.empty());
+
+  // Половины пастбища не хватает: 0.5 * 0.6 = 0.3 < 0.5 голода в день.
+  nd::AnimalSystem half(params);
+  REQUIRE(half.add(make_animal(4, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(half.graze(ent(4), 0.5f));
+  for (int day = 0; day < 30; ++day) {
+    half.tick_day(1.0f);
+  }
+  REQUIRE(half.empty());
 }
 
 TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]") {
@@ -763,6 +918,9 @@ TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]"
                                     static_cast<int>(i / 1024))));
   }
 
+  // M44-ANIMALS-06: выпас применяется в tick_day, поэтому полное пастбище
+  // тоже входит в бюджет дня.
+  REQUIRE(animals.graze_all(1.0f) == kAnimals);
   animals.tick_day(1.0f); // прогрев
 
   const auto start = std::chrono::steady_clock::now();
@@ -779,18 +937,17 @@ TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]"
   REQUIRE(per_day_ms < kBudgetMsPerDay);
 }
 
-TEST_CASE("sim_animals: 1000 animals graze under 2 ms", "[sim_animals][perf]") {
-  // M41-ANIMALS-05: выпас всего стада одним проходом укладывается в бюджет.
+TEST_CASE("sim_animals: 1000 animals graze_all under 2 ms", "[sim_animals][perf]") {
+  // M44-ANIMALS-06: назначение пастбища всему стаду одним проходом
+  // укладывается в бюджет.
   constexpr std::uint32_t kAnimals = 1000;
   constexpr std::uint32_t kPasses = 50;
   constexpr double kBudgetMsPerPass = 2.0;
 
   nd::AnimalSystem animals;
   for (std::uint32_t i = 0; i < kAnimals; ++i) {
-    nd::Animal goat = make_animal(2000 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock,
-                                  static_cast<int>(i % 32), static_cast<int>((i / 32) % 32), 0);
-    goat.hunger01 = 0.5f;
-    REQUIRE(animals.add(goat));
+    REQUIRE(animals.add(make_animal(2000 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock,
+                                    static_cast<int>(i % 32), static_cast<int>((i / 32) % 32), 0)));
   }
 
   REQUIRE(animals.graze_all(0.5f) == kAnimals); // прогрев
@@ -803,6 +960,8 @@ TEST_CASE("sim_animals: 1000 animals graze under 2 ms", "[sim_animals][perf]") {
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
   const double per_pass_ms = elapsed_ms / static_cast<double>(kPasses);
 
+  REQUIRE(animals.size() == kAnimals);
+  REQUIRE(animals.animals().front().pasture01 == 1.0f);
   std::printf("sim_animals perf: %.3f ms/pass graze_all (%u animals)\n", per_pass_ms,
               static_cast<unsigned>(kAnimals));
   REQUIRE(per_pass_ms < kBudgetMsPerPass);
