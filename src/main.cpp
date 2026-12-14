@@ -144,6 +144,27 @@
 //     (id/вид/роль/доли/флаги/позиция). После load счётчик родов поднимается по
 //     старшему id приплода, чтобы новые дети не столкнулись с сохранёнными.
 //
+// M34-SAVE-07: sidecar v11 сохраняет правосудие.
+//   * Блок дел: u32 count (<= 2048; если дел больше — пишутся последние) +
+//     count × {u8 type, u8 verdict, f32 damage, Tick tick, i32 accused_index,
+//     i32 victim_index, u8 witness_count + witness_count × i32, u8
+//     evidence_count + evidence_count × u32 DefId}. Индексы — позиции в
+//     residents_/worker_ids_, -1 — участник вне колонии (внешний нападавший,
+//     умерший или изгнанный житель). Дела идут в порядке регистрации, поэтому
+//     файл байт-детерминирован.
+//   * При load запись валидируется (type/verdict < Count, индексы в границах
+//     или -1, witness_count <= kMaxWitnesses, evidence_count <= kMaxEvidence,
+//     damage 0..1) и восстанавливается через JusticeSystem::restore_case();
+//     kNoCase — reject всего sidecar. Внешние участники получают синтетический
+//     EntityId (0x60000000/0x61000000 + номер дела), свидетели — worker_ids_.
+//     После load last_judged_ = sc_verdicts_ = justice_.case_count(): приговоры
+//     уже вынесены, повторно трибунал их не судит.
+//   * Блок тюрьмы: u32 count == residents_.size() + count × Tick. Размер обязан
+//     совпасть с населением, иначе sidecar отвергается. exiled_ не пишется:
+//     изгнанные удалены из residents_, а флаги после load ложные.
+//   * v1–v10 читаются прежними ветками: дел и сроков в них нет,
+//     reset_justice_systems() уже обнулил правосудие.
+//
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
 //     фиксированный base (вода): kFoodPerDayBase/kWaterPerDayBase больше не
@@ -345,6 +366,22 @@ constexpr std::uint32_t kDemoStateMaxResidents = 4096;
 constexpr std::uint32_t kDemoStateMaxWounds = 4096;
 constexpr std::uint32_t kDemoStateMaxConditions = 4096;
 constexpr std::uint32_t kDemoStateMaxParts = 1024;
+// M34-SAVE-07: v11 дописывает дела правосудия (тип/приговор/участники-индексы/
+// свидетели/улики/damage/tick) и сроки тюрьмы (Tick на жителя). Блоки идут
+// после v10 и читаются только для v11: файлы v1–v10 восстанавливают правосудие
+// прежней веткой (reset_justice_systems() — дел и сроков нет).
+constexpr std::uint32_t kDemoStateVersionJustice = 11;
+// Потолок дел в файле: журнал за сессию может вырасти, но для расследования
+// достаточно 2048 последних дел; излишек обрезается (пишутся последние).
+constexpr std::uint32_t kDemoStateMaxJusticeCases = 2048;
+// Синтетические id для участников дела, которых больше нет среди жителей (волк,
+// рейдер, умерший/изгнанный): 0x60000000 + номер дела для нападавшего и
+// 0x61000000 + номер дела для жертвы. Диапазоны не пересекаются с жителями
+// (entt), волками (0x40000000), рейдерами (0x50000000) и зверями (0x70000000+
+// /0x71000000+), а разные базы держат accused != victim даже у внешних дел.
+constexpr std::uint32_t kExternalAccusedIdBase = 0x60000000u;
+// 0xFFFFFFFF (как у браков/детей) — «индекса нет»: участник вне residents_.
+constexpr std::int32_t kSavedNoResident = -1;
 
 // M11-INT-05: дикая фауна витрины.
 //   * виды: 0 deer, 1 boar, 2 wolf (числа входят в статус);
@@ -489,6 +526,22 @@ struct SavedVenue {
   float upkeep = 0.0f;
   std::uint8_t active = 1;
   Vec3i pos{};
+};
+
+// M34-SAVE-07: дело правосудия из sidecar v11. Участники — индексы в
+// residents_/worker_ids_ (после load сущности создаются заново), -1 —
+// участника среди жителей нет (внешний нападавший/умерший/изгнанный). Улики —
+// DefId предметов. Формат детерминирован: дела идут в порядке регистрации,
+// save пишет последние kDemoStateMaxJusticeCases.
+struct SavedJusticeCase {
+  std::uint8_t type = 0;
+  std::uint8_t verdict = 0;
+  float damage = 0.0f;
+  Tick tick = 0;
+  std::int32_t accused_index = kSavedNoResident;
+  std::int32_t victim_index = kSavedNoResident;
+  std::vector<std::int32_t> witnesses;
+  std::vector<DefId> evidence;
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -1191,6 +1244,8 @@ private:
   void tick_culture();
   // M33-SAVE-06: применить записи v10 поверх setup_tamed_animals()/setup_culture().
   void apply_saved_fauna_culture();
+  // M34-SAVE-07: применить дела и сроки тюрьмы из v11 после setup_work().
+  void apply_saved_justice();
   Vec3i find_showcase_spot(Vec3i near, int max_radius) const;
   // M11-INT-06: приток мигрантов и последствия потребностей.
   void step_migration();
@@ -1390,6 +1445,12 @@ private:
   bool loaded_fauna_valid_ = false;
   std::vector<SavedAnimal> loaded_animals_;
   std::vector<SavedVenue> loaded_venues_;
+  // M34-SAVE-07: дела и сроки тюрьмы из v11. Для v1–v10 valid остаётся false:
+  // дел/сроков в файле нет, а reset_justice_systems() уже вернул их к нулю.
+  bool loaded_justice_valid_ = false;
+  std::vector<SavedJusticeCase> loaded_cases_;
+  bool loaded_prison_valid_ = false;
+  std::vector<Tick> loaded_prison_until_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -3938,6 +3999,48 @@ void NeonDepths::apply_saved_fauna_culture() {
   sc_culture_bonus_ = static_cast<double>(bonus.mood_delta);
 }
 
+// M34-SAVE-07: восстановление дел и сроков тюрьмы из v11. Индексы участников
+// уже проверены load_demo_state; здесь только маппинг на worker_ids_ и
+// синтетические id для внешних нападавших (волк/рейдер), которых после load
+// среди жителей нет. Дела восстанавливаются ровно с сохранёнными приговорами,
+// повторный трибунал их не пересматривает (last_judged_ = case_count).
+void NeonDepths::apply_saved_justice() {
+  justice_.clear();
+  for (std::size_t case_index = 0; case_index < loaded_cases_.size(); ++case_index) {
+    const SavedJusticeCase& saved = loaded_cases_[case_index];
+    CrimeRecord crime;
+    crime.type = static_cast<CrimeType>(saved.type);
+    crime.damage = saved.damage;
+    crime.tick = saved.tick;
+    if (saved.accused_index >= 0 &&
+        static_cast<std::size_t>(saved.accused_index) < worker_ids_.size()) {
+      crime.accused = worker_ids_[static_cast<std::size_t>(saved.accused_index)];
+    } else {
+      crime.accused =
+          static_cast<EntityId>(kExternalAccusedIdBase + static_cast<std::uint32_t>(case_index));
+    }
+    if (saved.victim_index >= 0 &&
+        static_cast<std::size_t>(saved.victim_index) < worker_ids_.size()) {
+      crime.victim = worker_ids_[static_cast<std::size_t>(saved.victim_index)];
+    } else {
+      crime.victim = kNoEntity;
+    }
+    crime.witnesses.reserve(saved.witnesses.size());
+    for (const std::int32_t index : saved.witnesses) {
+      if (index >= 0 && static_cast<std::size_t>(index) < worker_ids_.size()) {
+        crime.witnesses.push_back(worker_ids_[static_cast<std::size_t>(index)]);
+      }
+    }
+    crime.evidence = saved.evidence;
+    (void)justice_.restore_case(crime, static_cast<Verdict>(saved.verdict));
+  }
+  last_judged_ = static_cast<std::uint32_t>(justice_.case_count());
+  sc_verdicts_ = static_cast<std::int64_t>(justice_.case_count());
+  prison_until_ = loaded_prison_until_;
+  prison_until_.resize(residents_.size(), 0);
+  exiled_.assign(residents_.size(), false);
+}
+
 // Игровые сутки культуры: daily_bonus (настроение + общение) всем живым и
 // редкий праздник. next_culture_tick_ страхует от повторного применения
 // бонуса в один день (ветка и так вызывается на смене суток, но после load
@@ -5366,6 +5469,12 @@ bool NeonDepths::load(godot::String path) {
   // (иначе индексы браков/детей из v6 и синхронизация позиций разъедутся).
   // setup_work() пересоздаёт доску/воркеров на загруженном населении.
   setup_work();
+  // M34-SAVE-07: дела правосудия и сроки тюрьмы восстанавливаются после
+  // worker_ids_ (индексы участников → сущности).
+  if (loaded_state_version_ >= kDemoStateVersionJustice && loaded_justice_valid_ &&
+      loaded_prison_valid_) {
+    apply_saved_justice();
+  }
   // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
   // sidecar формат не расширяем — животные пересоздаются после load.
   place_animals();
@@ -5538,10 +5647,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 10: блоки v2–v9 остаются на своих местах байт-в-байт, v10 дописан в
-  // конец файла. Поэтому старый загрузчик тоже читается нами (см.
-  // load_demo_state), а новый разбирает v1..v10 последовательными ветками.
-  std::uint32_t version = kDemoStateVersionFaunaCulture;
+  // Версия 11: блоки v2–v10 остаются на своих местах байт-в-байт, v11 дописан в
+  // конец файла (дела правосудия и сроки тюрьмы). Поэтому старый загрузчик тоже
+  // читается нами (см. load_demo_state), а новый разбирает v1..v11 ветками.
+  std::uint32_t version = kDemoStateVersionJustice;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -5941,6 +6050,87 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&active, sizeof(active));
     put(&venue.pos, sizeof(venue.pos));
   }
+
+  // --- v11: дела правосудия и сроки тюрьмы --------------------------------
+  // Дела идут в порядке регистрации — он детерминирован. Пишутся только
+  // разобранные (judged) дела: формат хранит вердикт, а дело без приговора
+  // после load пришлось бы либо выдумывать, либо терять; к моменту save
+  // трибунал уже разобрал все дела прошлых суток. Если разобранных дел больше
+  // kDemoStateMaxJusticeCases, сохраняются последние: свежая история важнее, а
+  // last_judged_ после load равен case_count(), поэтому приговоры не
+  // переигрываются. Участники — индексы residents_/worker_ids_ (-1 — нет
+  // среди жителей: внешний нападавший, умерший/изгнанный). Свидетели, которых
+  // больше нет среди жителей, пропускаются. Формат: u8 type, u8 verdict,
+  // f32 damage, Tick tick, i32 accused, i32 victim, u8 witness_count +
+  // индексы, u8 evidence_count + u32 DefId.
+  const auto case_index = [&index_of](EntityId id) -> std::int32_t {
+    const std::uint32_t index = index_of(id);
+    return index == 0xFFFFFFFFu ? kSavedNoResident : static_cast<std::int32_t>(index);
+  };
+  const std::uint32_t total_cases = static_cast<std::uint32_t>(justice_.case_count());
+  std::vector<std::uint32_t> judged_cases;
+  judged_cases.reserve(std::min<std::size_t>(total_cases, kDemoStateMaxJusticeCases));
+  for (std::uint32_t case_id = 0; case_id < total_cases; ++case_id) {
+    const CaseResult* result = justice_.result(case_id);
+    if (result == nullptr || !result->judged) {
+      continue;
+    }
+    judged_cases.push_back(case_id);
+  }
+  const std::uint32_t first_case =
+      judged_cases.size() > kDemoStateMaxJusticeCases
+          ? static_cast<std::uint32_t>(judged_cases.size() - kDemoStateMaxJusticeCases)
+          : 0u;
+  const std::uint32_t saved_case_count =
+      static_cast<std::uint32_t>(judged_cases.size()) - first_case;
+  put(&saved_case_count, sizeof(saved_case_count));
+  for (std::uint32_t i = first_case; i < judged_cases.size(); ++i) {
+    const std::uint32_t case_id = judged_cases[i];
+    const CrimeRecord* crime = justice_.crime(case_id);
+    const CaseResult* result = justice_.result(case_id);
+    if (crime == nullptr || result == nullptr) {
+      continue; // не достижимо: judged_cases собраны из того же состояния
+    }
+    const std::uint8_t type = static_cast<std::uint8_t>(crime->type);
+    const std::uint8_t verdict = static_cast<std::uint8_t>(result->verdict);
+    const std::int32_t accused = case_index(crime->accused);
+    const std::int32_t victim = case_index(crime->victim);
+    std::vector<std::int32_t> witnesses;
+    witnesses.reserve(crime->witnesses.size());
+    for (const EntityId witness : crime->witnesses) {
+      const std::uint32_t index = index_of(witness);
+      if (index != 0xFFFFFFFFu) {
+        witnesses.push_back(static_cast<std::int32_t>(index));
+      }
+    }
+    const std::uint8_t witness_count = static_cast<std::uint8_t>(witnesses.size());
+    const std::uint8_t evidence_count = static_cast<std::uint8_t>(crime->evidence.size());
+    put(&type, sizeof(type));
+    put(&verdict, sizeof(verdict));
+    put(&crime->damage, sizeof(crime->damage));
+    put(&crime->tick, sizeof(crime->tick));
+    put(&accused, sizeof(accused));
+    put(&victim, sizeof(victim));
+    put(&witness_count, sizeof(witness_count));
+    for (const std::int32_t index : witnesses) {
+      put(&index, sizeof(index));
+    }
+    put(&evidence_count, sizeof(evidence_count));
+    for (const DefId evidence : crime->evidence) {
+      put(&evidence, sizeof(evidence));
+    }
+  }
+
+  // Срок тюрьмы пишется по жителю (0 — не сидит). Размер обязан совпасть с
+  // населением: после load это проверяется, иначе sidecar отвергается.
+  // Изгнанные не пишутся: они удалены из residents_, а exiled_ после load
+  // ложные.
+  const std::uint32_t prison_count = static_cast<std::uint32_t>(residents_.size());
+  put(&prison_count, sizeof(prison_count));
+  for (std::size_t i = 0; i < residents_.size(); ++i) {
+    const Tick until = i < prison_until_.size() ? prison_until_[i] : 0;
+    put(&until, sizeof(until));
+  }
   return out.good();
 }
 
@@ -5990,11 +6180,17 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_fauna_valid_ = false;
   loaded_animals_.clear();
   loaded_venues_.clear();
+  // M34-SAVE-07: дела и сроки тюрьмы v11 по умолчанию пусты; ниже их
+  // перезапишет блок v11 (для v1–v10 он остаётся пустым).
+  loaded_justice_valid_ = false;
+  loaded_cases_.clear();
+  loaded_prison_valid_ = false;
+  loaded_prison_until_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
-      version != kDemoStateVersionFaunaCulture) {
+      version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice) {
     return false;
   }
   loaded_state_version_ = version;
@@ -6591,6 +6787,86 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_venues_.push_back(venue);
   }
   loaded_fauna_valid_ = true;
+
+  // v10 и старше: блока правосудия в файле нет — дела/сроки остаются пустыми.
+  if (loaded_state_version_ < kDemoStateVersionJustice) {
+    loaded_justice_valid_ = false;
+    loaded_prison_valid_ = false;
+    return in.good();
+  }
+  // --- v11: дела правосудия и сроки тюрьмы ---------------------------------
+  // Дела: тип/приговор, damage 0..1, тик, индексы участников (-1 — внешний или
+  // отсутствует), свидетели (индексы) и улики (DefId). Всё проверяется до
+  // restore_case: битый файл отвергается целиком.
+  std::uint32_t saved_case_count = 0;
+  get(&saved_case_count, sizeof(saved_case_count));
+  if (saved_case_count > kDemoStateMaxJusticeCases) {
+    return false; // дел больше, чем витрина сохраняет
+  }
+  loaded_cases_.clear();
+  loaded_cases_.reserve(saved_case_count);
+  for (std::uint32_t i = 0; i < saved_case_count; ++i) {
+    SavedJusticeCase saved;
+    std::uint8_t type = 0;
+    std::uint8_t verdict = 0;
+    get(&type, sizeof(type));
+    get(&verdict, sizeof(verdict));
+    get(&saved.damage, sizeof(saved.damage));
+    get(&saved.tick, sizeof(saved.tick));
+    get(&saved.accused_index, sizeof(saved.accused_index));
+    get(&saved.victim_index, sizeof(saved.victim_index));
+    if (type >= static_cast<std::uint8_t>(CrimeType::Count) ||
+        verdict >= static_cast<std::uint8_t>(Verdict::Count)) {
+      return false;
+    }
+    if (saved.accused_index < kSavedNoResident ||
+        saved.accused_index >= static_cast<std::int32_t>(residents_count) ||
+        saved.victim_index < kSavedNoResident ||
+        saved.victim_index >= static_cast<std::int32_t>(residents_count)) {
+      return false;
+    }
+    if (!(saved.damage >= 0.0f && saved.damage <= 1.0f)) {
+      return false;
+    }
+    std::uint8_t witness_count = 0;
+    get(&witness_count, sizeof(witness_count));
+    if (witness_count > kMaxWitnesses) {
+      return false;
+    }
+    saved.witnesses.resize(witness_count);
+    for (std::int32_t& witness : saved.witnesses) {
+      get(&witness, sizeof(witness));
+      if (witness < 0 || witness >= static_cast<std::int32_t>(residents_count)) {
+        return false;
+      }
+    }
+    std::uint8_t evidence_count = 0;
+    get(&evidence_count, sizeof(evidence_count));
+    if (evidence_count > kMaxEvidence) {
+      return false;
+    }
+    saved.evidence.resize(evidence_count);
+    for (DefId& evidence : saved.evidence) {
+      get(&evidence, sizeof(evidence));
+      if (evidence == kInvalidDef) {
+        return false;
+      }
+    }
+    saved.type = type;
+    saved.verdict = verdict;
+    loaded_cases_.push_back(std::move(saved));
+  }
+  std::uint32_t prison_count = 0;
+  get(&prison_count, sizeof(prison_count));
+  if (prison_count != residents_count) {
+    return false; // блок сроков не совпал с населением
+  }
+  loaded_prison_until_.resize(prison_count);
+  for (Tick& until : loaded_prison_until_) {
+    get(&until, sizeof(until));
+  }
+  loaded_justice_valid_ = true;
+  loaded_prison_valid_ = true;
   return in.good();
 }
 
