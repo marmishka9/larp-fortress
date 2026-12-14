@@ -1,0 +1,21 @@
+id: M32-ANIMALS-03
+owner: coder
+milestone: M32
+title: "Животные: кормление снижает голод и порог приручения"
+goal: "feed насыщает животное и растит tameness; tame_threshold=0/NaN не делает всех ручными; тесты на границы."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M31-ANIMALS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M32-ANIMALS-03 && cmake --build build/tasks/M32-ANIMALS-03 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M32-ANIMALS-03 -R animals --output-on-failure"
+acceptance:
+  - "feed(id, amount) уменьшает hunger01 на amount * feed_hunger_reduction (новый параметр, дефолт) и растит tameness"
+  - "feed насытившегося не уводит hunger ниже 0, tameness выше 1"
+  - "tame_threshold <= 0 или NaN санитизируется в безопасный минимум; add() не делает всех ручными"
+  - "старые тесты зелёные, 1000 животных tick_day <2 мс Debug"
+report: "AGENTS.md §10"
