@@ -1,0 +1,22 @@
+id: M28-FOOD-02
+owner: coder
+milestone: M28
+title: "Сельхоз: рост культур от воды/почвы"
+goal: "Модель грядки: рост 0..1, вода/плодородие/погода ускоряют, урожай при созревании, повторный посев; чистые функции, тесты."
+zone:
+  - "src/sim/food/**"
+  - "tests/sim/food/**"
+contracts:
+  - "include/contracts/data.hpp"
+  - "include/contracts/world.hpp"
+depends_on: ["M5-FOOD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M28-FOOD-02 && cmake --build build/tasks/M28-FOOD-02 --target sim_food -j 2"
+  test: "ctest --test-dir build/tasks/M28-FOOD-02 -R food --output-on-failure"
+acceptance:
+  - "growth растёт от воды/почвы/погоды, не выходит за 0..1"
+  - "созревшая грядка даёт урожай ровно один раз, затем reset/повторный посев"
+  - "засуха/мороз замедляют или убивают культуру по порогам"
+  - "1000 грядок <1 мс Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,21 @@
+id: M28-PERF-01
+owner: tester
+milestone: M28
+title: "Перф: 1000 жителей на тик"
+goal: "Бенчмарк 1000 жителей: Needs+Mood+Body+Medical/Family/Skills + path/job smoke; p95 в бюджете и без утечек."
+zone:
+  - "tests/perf/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: ["M5-NEEDS-02", "M7-MED-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target perf -j 2"
+  test: "ctest --test-dir build/debug -R perf --output-on-failure"
+acceptance:
+  - "1000 жителей × 1000 тиков прогоняются без падений"
+  - "p95 тика в Debug укладывается в согласованный бюджет (<=5 мс)"
+  - "нет утечек/разрастания памяти между прогонами (условный счётчик)"
+  - "тест зарегистрирован в CTest perf"
+report: "AGENTS.md §10"

@@ -1,0 +1,21 @@
+id: M28-INT-01
+owner: integrator
+milestone: M28
+title: "Save v7: фермы"
+goal: "Sidecar v7 сохраняет ключи грядок (farms_), после load sc_farms восстанавливается; v1–v6 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M27-INT-01", "M26-SAVE-03"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v7 пишет u32 count + ключи грядок"
+  - "после load farms_ и sc_farms совпадают; дубликаты/битые ключи отсекаются"
+  - "v1–v6 читаются, фермы пустые"
+  - "headless без ERROR, CTest 78/78"
+report: "AGENTS.md §10"
