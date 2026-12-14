@@ -1,0 +1,21 @@
+id: M41-ANIMALS-05
+owner: coder
+milestone: M41
+title: "Животные: выпас и загон"
+goal: "AnimalSystem: выпас снижает голод у скота на пастбище, загон ограничивает бродяжничество; тесты."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M33-ANIMALS-04"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-ANIMALS-05 && cmake --build build/tasks/M41-ANIMALS-05 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-ANIMALS-05 -R animals --output-on-failure"
+acceptance:
+  - "graze(id, pasture01) снижает hunger01, только Livestock/Goat/Chicken, не ниже 0"
+  - "голодный скот без пастбища голодает как раньше"
+  - "pen_contains(pos, pen) или аналог: животное вне загона не пасётся"
+  - "1000 животных <2 мс Debug"
+report: "AGENTS.md §10"

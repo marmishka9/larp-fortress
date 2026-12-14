@@ -1,0 +1,20 @@
+id: M41-WORK-02
+owner: coder
+milestone: M41
+title: "Работа: индексы и масштаб 1000"
+goal: "WorkSystem: убрать линейные поиски job/worker из tick, индексы JobId/EntityId; 1000 работ и 1000 воркеров в бюджете."
+zone:
+  - "src/sim/work/**"
+  - "tests/sim/work/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M4-WORK-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-WORK-02 && cmake --build build/tasks/M41-WORK-02 --target sim_work sim_work_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-WORK-02 -R work --output-on-failure"
+acceptance:
+  - "поиск работы/воркера по id — O(1) (unordered_map или сортированный индекс), поведение не меняется"
+  - "1000 работ × 1000 воркеров тик <5 мс Debug"
+  - "старые тесты work зелёные, зона соблюдена"
+report: "AGENTS.md §10"

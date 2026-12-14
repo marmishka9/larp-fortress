@@ -1,0 +1,21 @@
+id: M41-CULTURE-02
+owner: coder
+milestone: M41
+title: "Культура: содержание и посещаемость"
+goal: "CultureSystem: суммарное содержание активных мест и бонус посещаемости по качеству/вместимости; тесты."
+zone:
+  - "src/sim/culture/**"
+  - "tests/sim/culture/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M31-CULTURE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-CULTURE-02 && cmake --build build/tasks/M41-CULTURE-02 --target sim_culture sim_culture_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-CULTURE-02 -R culture --output-on-failure"
+acceptance:
+  - "daily_upkeep() = сумма upkeep активных мест"
+  - "attendance_bonus(VenueId, visitors) растёт с quality и visitors, ограничен max_mood_bonus"
+  - "неактивные места не дают бонус и не требуют содержания"
+  - "1000 мест × 1000 дней <5 мс Debug"
+report: "AGENTS.md §10"

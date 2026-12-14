@@ -1,0 +1,20 @@
+id: M41-JUSTICE-06
+owner: coder
+milestone: M41
+title: "Правосудие: кражи и штрафы"
+goal: "report_theft(attacker,victim,evidence,tick), рекомендованный Fine, эффекты штрафа; тесты."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M34-JUSTICE-05"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-JUSTICE-06 && cmake --build build/tasks/M41-JUSTICE-06 --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-JUSTICE-06 -R justice --output-on-failure"
+acceptance:
+  - "report_theft создаёт валидное дело Theft с уликами"
+  - "Guilty → Fine, Insufficient → Acquit; fine_value > 0"
+  - "1000 дел <2 мс Debug, старые тесты зелёные"
+report: "AGENTS.md §10"
