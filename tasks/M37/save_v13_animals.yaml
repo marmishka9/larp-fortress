@@ -1,0 +1,21 @@
+id: M37-SAVE-09
+owner: integrator
+milestone: M37
+title: "Save v13: кулдаун разведения и стадо до 512"
+goal: "v13 сохраняет breed_cooldown_days животных; лимит v10 поднят до 512, чтобы приплод не терялся; дубликаты памяти v12 reject."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M37-FIX-02", "M36-SAVE-08"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "kDemoStateMaxFauna=512; v10 читает/пишет до 512 животных"
+  - "v13 пишет u32 count + count × {u32 id, f32 breed_cooldown_days}; load валидирует id/0..10000 и применяет к AnimalSystem"
+  - "v12 reject дубликатов (a,b) памяти"
+  - "v1–v12 читаются; CTest 81/81, headless 0 ERROR, save байт-детерминирован"
+report: "AGENTS.md §10"
