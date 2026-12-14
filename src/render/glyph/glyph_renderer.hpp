@@ -56,6 +56,13 @@ inline constexpr std::uint16_t kGlyphDoor = '+';
 inline constexpr std::uint16_t kGlyphLiquid = '~';
 inline constexpr std::uint16_t kGlyphGas = ':';
 
+// Liquid ids and the depth threshold used by the background tint: water is
+// liquid 1 (contracts/world.hpp). Levels 0..7; `>= kLiquidDeepLevel` reads as
+// deep water and gets the brighter background plus bold, the shallow one a
+// plain blue background. Other liquids keep the black terrain background.
+inline constexpr std::uint8_t kLiquidWaterId = 1;
+inline constexpr std::uint8_t kLiquidDeepLevel = 4;
+
 // Tile `type` ids understood by the built-in mapping (docs/SPEC.md §17).
 // Anything else renders as a wall in the material colour, so future tile kinds
 // stay visible before the mapping is extended.

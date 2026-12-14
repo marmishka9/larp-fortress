@@ -5,7 +5,8 @@
 //     `AsciiRenderer` по-прежнему пишет те же индексы fg для типов/материалов;
 //   * цветокоррекция: identity, gamma, saturation, contrast, lift, alpha;
 //   * colorblind-палитра: 5 сигнальных цветов попарно различимы (CIE76);
-//   * диапазоны глифов отсортированы, не пересекаются, лежат в uint16/атласе;
+//   * диапазоны глифов отсортированы, не пересекаются; atlas-диапазоны лежат в
+//     32x32-атласе, а CP437-символы (≈ ☺ ☻ ♠ ♣) — прямые uint16-коды;
 //   * разрешение палитры для 20 000 глифов укладывается в Debug-бюджет < 4 мс.
 
 #include <algorithm>
@@ -220,18 +221,24 @@ TEST_CASE("render_glyph: colorblind signal palette has five distinguishable colo
 
 TEST_CASE("render_glyph: glyph ranges fit uint16 and the atlas", "[render_glyph]") {
   REQUIRE(nd::glyph_ranges_valid());
-  REQUIRE(nd::kGlyphRangeCount == 6);
+  REQUIRE(nd::kGlyphRangeCount == 7);
+  REQUIRE(nd::kGlyphAtlasRangeCount == 6);
   REQUIRE(nd::kGlyphAtlasSize == 1024);
 
   for (std::size_t i = 0; i < nd::kGlyphRangeCount; ++i) {
     const nd::GlyphRange range = nd::kGlyphRanges[i];
+    const auto id = static_cast<nd::GlyphRangeId>(i);
     REQUIRE(range.valid());
     REQUIRE(range.size() > 0);
-    REQUIRE(static_cast<std::uint32_t>(range.last) < nd::kGlyphAtlasSize);
-    REQUIRE(nd::glyph_in_range(range.first, static_cast<nd::GlyphRangeId>(i)));
-    REQUIRE(nd::glyph_in_range(range.last, static_cast<nd::GlyphRangeId>(i)));
-    REQUIRE_FALSE(nd::glyph_in_range(static_cast<std::uint16_t>(range.first - 1),
-                                     static_cast<nd::GlyphRangeId>(i)));
+    if (nd::glyph_range_is_atlas(id)) {
+      REQUIRE(static_cast<std::uint32_t>(range.last) < nd::kGlyphAtlasSize);
+    } else {
+      // Direct code-point block: outside the atlas, still a uint16 code.
+      REQUIRE(range.first > nd::kGlyphRanges[nd::kGlyphAtlasRangeCount - 1].last);
+    }
+    REQUIRE(nd::glyph_in_range(range.first, id));
+    REQUIRE(nd::glyph_in_range(range.last, id));
+    REQUIRE_FALSE(nd::glyph_in_range(static_cast<std::uint16_t>(range.first - 1), id));
     if (i > 0) {
       REQUIRE(range.first > nd::kGlyphRanges[i - 1].last);
     }
@@ -244,6 +251,37 @@ TEST_CASE("render_glyph: glyph ranges fit uint16 and the atlas", "[render_glyph]
   REQUIRE_FALSE(nd::glyph_in_range(0xFFFF, nd::GlyphRangeId::Ascii));
   REQUIRE_FALSE(nd::glyph_in_range(0x0100, nd::GlyphRangeId::Ascii));
   REQUIRE(nd::glyph_in_range(0x0100, nd::GlyphRangeId::Terrain));
+}
+
+TEST_CASE("render_glyph: CP437 symbols are direct uint16 code points", "[render_glyph]") {
+  using nd::GlyphRangeId;
+
+  const std::uint16_t cp437[] = {
+      nd::kGlyphCp437Club,  nd::kGlyphCp437Spade,       nd::kGlyphCp437Approx,
+      nd::kGlyphCp437Smile, nd::kGlyphCp437SmileFilled,
+  };
+  for (const std::uint16_t glyph : cp437) {
+    REQUIRE(glyph > 0x007F); // above printable ASCII
+    REQUIRE(static_cast<std::uint32_t>(glyph) >= nd::kGlyphAtlasSize);
+    REQUIRE(nd::glyph_in_range(glyph, GlyphRangeId::Cp437));
+    REQUIRE_FALSE(nd::glyph_in_range(glyph, GlyphRangeId::Ascii));
+    for (std::size_t i = 0; i < nd::kGlyphAtlasRangeCount; ++i) {
+      REQUIRE_FALSE(nd::glyph_in_range(glyph, static_cast<GlyphRangeId>(i)));
+    }
+  }
+
+  // Exact code points from the CP437 set (no drift in the constants).
+  REQUIRE(nd::kGlyphCp437Approx == 0x2248);
+  REQUIRE(nd::kGlyphCp437Smile == 0x263A);
+  REQUIRE(nd::kGlyphCp437SmileFilled == 0x263B);
+  REQUIRE(nd::kGlyphCp437Spade == 0x2660);
+  REQUIRE(nd::kGlyphCp437Club == 0x2663);
+
+  const nd::GlyphRange& cp437_range = nd::glyph_range(GlyphRangeId::Cp437);
+  REQUIRE(cp437_range.first > nd::glyph_range(GlyphRangeId::Overlay).last);
+  REQUIRE(cp437_range.last < 0xFFFF);
+  REQUIRE(nd::glyph_range_is_atlas(GlyphRangeId::Overlay));
+  REQUIRE_FALSE(nd::glyph_range_is_atlas(GlyphRangeId::Cp437));
 }
 
 TEST_CASE("render_glyph: 20000 glyph palette lookups fit the Debug budget", "[render_glyph]") {

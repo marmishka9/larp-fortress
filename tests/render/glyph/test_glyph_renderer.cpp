@@ -6,8 +6,10 @@
 //   * копание тайла с `World::mark_dirty` меняет ровно один глиф, полный
 //     пересбор не выполняется; повторный update без грязи ничего не публикует;
 //   * `AsciiRenderer::mark_dirty` даёт тайловую гранулярность (для сущностей);
-//   * 20 000 глифов (200x100) укладываются в бюджет < 4 мс на лучшем из
-//     нескольких прогонов (docs/ARCHITECTURE.md §11);
+//   * вода получает синий фон, глубокая (liquid_level >= kLiquidDeepLevel) —
+//     LightBlue/bold; пол и стены остаются на чёрном фоне, fg не меняется;
+//   * 20 000 глифов (200x100, с водой в смеси) укладываются в бюджет < 4 мс на
+//     лучшем из нескольких прогонов (docs/ARCHITECTURE.md §11);
 //   * камера за границей мира и z вне мира не падают и дают '.';
 //   * overlay-колбэк перекрывает глиф тайла (приоритет сущностей/предметов);
 //   * флаг палитры переключает DF-цвета и монохром.
@@ -166,17 +168,84 @@ TEST_CASE("render_glyph: digging a tile changes only the dirty glyph", "[render_
   REQUIRE(door.glyphs[door_index].glyph == nd::kGlyphDoor);
 }
 
+TEST_CASE("render_glyph: water background encodes depth", "[render_glyph]") {
+  nd::World world;
+  world.size = {32, 32, 32};
+  world.at({5, 10, 0}).type = nd::kTileTypeFloor;
+  world.at({6, 10, 0}).type = nd::kTileTypeWall;
+  nd::Tile& shallow = world.at({7, 10, 0});
+  shallow.liquid = nd::kLiquidWaterId;
+  shallow.liquid_level = 1;
+  nd::Tile& deep = world.at({8, 10, 0});
+  deep.liquid = nd::kLiquidWaterId;
+  deep.liquid_level = nd::kLiquidDeepLevel;
+  nd::Tile& deep_full = world.at({9, 10, 0});
+  deep_full.liquid = nd::kLiquidWaterId;
+  deep_full.liquid_level = 7;
+  nd::Tile& lava = world.at({10, 10, 0});
+  lava.liquid = 2;
+  lava.liquid_level = 7;
+
+  nd::AsciiRenderer renderer;
+  nd::Camera camera{};
+  camera.center = {10.0f, 10.0f};
+  camera.z = 0;
+
+  nd::RenderSnapshot snapshot;
+  renderer.render(world, camera, kWidth, kHeight, snapshot);
+
+  const auto glyph_at = [&](int x) -> const nd::GlyphInstance& {
+    const std::size_t index = cell_index(snapshot, kWidth, x, 10);
+    REQUIRE(index < snapshot.glyphs.size());
+    return snapshot.glyphs[index];
+  };
+
+  // Floor and wall keep the black background and the legacy fg.
+  REQUIRE(glyph_at(5).glyph == nd::kGlyphFloor);
+  REQUIRE(glyph_at(5).bg == static_cast<std::uint8_t>(nd::DfColor::Black));
+  REQUIRE(glyph_at(5).fg == static_cast<std::uint8_t>(nd::DfColor::Brown));
+  REQUIRE(glyph_at(6).glyph == nd::kGlyphWall);
+  REQUIRE(glyph_at(6).bg == static_cast<std::uint8_t>(nd::DfColor::Black));
+  REQUIRE(glyph_at(6).fg == static_cast<std::uint8_t>(nd::DfColor::Gray));
+
+  // Shallow water: blue background, plain (not bold), fg untouched.
+  REQUIRE(glyph_at(7).glyph == nd::kGlyphLiquid);
+  REQUIRE(glyph_at(7).fg == static_cast<std::uint8_t>(nd::DfColor::Blue));
+  REQUIRE(glyph_at(7).bg == static_cast<std::uint8_t>(nd::DfColor::Blue));
+  REQUIRE((glyph_at(7).flags & nd::kGlyphFlagBold) == 0);
+
+  // Deep water at and above the threshold: brighter background plus bold.
+  for (const int x : {8, 9}) {
+    REQUIRE(glyph_at(x).glyph == nd::kGlyphLiquid);
+    REQUIRE(glyph_at(x).fg == static_cast<std::uint8_t>(nd::DfColor::Blue));
+    REQUIRE(glyph_at(x).bg == static_cast<std::uint8_t>(nd::DfColor::LightBlue));
+    REQUIRE((glyph_at(x).flags & nd::kGlyphFlagBold) != 0);
+  }
+
+  // Only water tints the background: other liquids stay black and keep the
+  // legacy bold flag.
+  REQUIRE(glyph_at(10).glyph == nd::kGlyphLiquid);
+  REQUIRE(glyph_at(10).fg == static_cast<std::uint8_t>(nd::DfColor::LightRed));
+  REQUIRE(glyph_at(10).bg == static_cast<std::uint8_t>(nd::DfColor::Black));
+  REQUIRE((glyph_at(10).flags & nd::kGlyphFlagBold) != 0);
+}
+
 TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
   nd::World world;
   world.size = {256, 128, 16};
 
-  // Fill the visible 200x100 slice at z=0 with varied surface/material pairs.
+  // Fill the visible 200x100 slice at z=0 with varied surface/material pairs
+  // and a water column every 7 tiles so the water depth path is in the mix.
   for (int y = 0; y < 100; ++y) {
     for (int x = 0; x < 200; ++x) {
       nd::Tile& tile = world.at({static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                                  static_cast<std::int16_t>(0)});
       tile.type = static_cast<std::uint8_t>(1 + ((x + y) % 4));
       tile.material = static_cast<std::uint16_t>((x * 3 + y) % 8);
+      if (x % 7 == 0) {
+        tile.liquid = nd::kLiquidWaterId;
+        tile.liquid_level = static_cast<std::uint8_t>(1 + ((x + y) % 7));
+      }
     }
   }
 

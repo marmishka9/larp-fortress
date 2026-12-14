@@ -284,12 +284,24 @@ bool AsciiRenderer::layout_matches(const Camera& camera, int width, int height,
 
 GlyphInstance AsciiRenderer::base_glyph(const Tile& tile) const {
   GlyphInstance glyph{};
+  // Terrain background: floor/wall/empty stay black. Only water tints it.
   glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
 
   if (tile.liquid != 0 && tile.liquid_level > 0) {
     glyph.glyph = kGlyphLiquid;
     glyph.fg = liquid_color(tile.liquid);
-    glyph.flags = kGlyphFlagBold;
+    glyph.flags = kGlyphFlagBold; // all liquids stay bold by default
+    if (tile.liquid == kLiquidWaterId) {
+      // Shallow water: blue background, not bold; deep water: brighter
+      // background and bold. The DF palette has no DarkBlue, so depth also
+      // uses bold.
+      if (tile.liquid_level >= kLiquidDeepLevel) {
+        glyph.bg = static_cast<std::uint8_t>(DfColor::LightBlue);
+      } else {
+        glyph.bg = static_cast<std::uint8_t>(DfColor::Blue);
+        glyph.flags = 0;
+      }
+    }
   } else if (tile.type == kTileTypeEmpty) {
     if (tile.gas != 0 && tile.gas_conc > 0) {
       glyph.glyph = kGlyphGas;
