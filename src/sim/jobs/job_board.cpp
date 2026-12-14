@@ -158,8 +158,10 @@ private:
 // только `Impl*`.
 struct JobBoard::Impl {
   std::vector<Job> jobs;                    // плотно; порядок меняется при удалении
+  std::vector<Tick> claim_ticks;            // параллельно jobs: tick захвата (0 = свободна)
   SlotIndex index;                          // JobId -> слот в jobs
   JobId next_id = 1;                        // монотонный, не переиспользуется
+  Tick now = 0;                             // текущий tick, обновляется tick_claims
   std::vector<std::uint64_t> query_scratch; // упакованные (priority, id)
 };
 
@@ -175,9 +177,11 @@ void remove_job(JobBoard::Impl& board, JobId id) {
   const std::uint32_t last = static_cast<std::uint32_t>(board.jobs.size() - 1);
   if (slot != last) {
     board.jobs[slot] = board.jobs[last];
+    board.claim_ticks[slot] = board.claim_ticks[last];
     board.index.insert(board.jobs[slot].id, slot);
   }
   board.jobs.pop_back();
+  board.claim_ticks.pop_back();
 }
 
 Job* find_job(JobBoard& board, JobId id) {
@@ -246,19 +250,25 @@ JobId JobBoard::create(JobKind kind, Vec3i target) {
   job.filter = 0;
 
   impl->jobs.push_back(job);
+  impl->claim_ticks.push_back(0);
   impl->index.insert(job.id, static_cast<std::uint32_t>(impl->jobs.size() - 1));
   return job.id;
 }
 
 bool JobBoard::claim(JobId id, EntityId who) {
-  if (who == kNoEntity) {
+  if (who == kNoEntity || impl == nullptr) {
     return false;
   }
-  Job* job = find_job(*this, id);
-  if (job == nullptr || job->assignee != kNoEntity) {
+  const std::uint32_t slot = impl->index.find(id);
+  if (slot == kNoSlot) {
     return false;
   }
-  job->assignee = who;
+  Job& job = impl->jobs[slot];
+  if (job.assignee != kNoEntity) {
+    return false;
+  }
+  job.assignee = who;
+  impl->claim_ticks[slot] = impl->now;
   return true;
 }
 
@@ -269,10 +279,15 @@ void JobBoard::complete(JobId id) {
 }
 
 void JobBoard::release(JobId id) {
-  Job* job = find_job(*this, id);
-  if (job != nullptr) {
-    job->assignee = kNoEntity;
+  if (impl == nullptr) {
+    return;
   }
+  const std::uint32_t slot = impl->index.find(id);
+  if (slot == kNoSlot) {
+    return;
+  }
+  impl->jobs[slot].assignee = kNoEntity;
+  impl->claim_ticks[slot] = 0;
 }
 
 void JobBoard::cancel(JobId id) {
@@ -348,6 +363,68 @@ bool set_filter(JobBoard& board, JobId id, std::uint16_t filter) {
   }
   job->filter = filter;
   return true;
+}
+
+bool claim(JobBoard& board, JobId id, EntityId who) {
+  return board.claim(id, who);
+}
+
+bool release(JobBoard& board, JobId id) {
+  const Job* job = board.get(id);
+  if (job == nullptr || job->assignee == kNoEntity) {
+    return false;
+  }
+  board.release(id);
+  return true;
+}
+
+EntityId claimant(const JobBoard& board, JobId id) {
+  const Job* job = board.get(id);
+  return job == nullptr ? kNoEntity : job->assignee;
+}
+
+void tick_claims(JobBoard& board, Tick now, Tick timeout) {
+  if (board.impl == nullptr) {
+    return;
+  }
+  board.impl->now = now;
+  std::vector<Job>& jobs = board.impl->jobs;
+  std::vector<Tick>& ticks = board.impl->claim_ticks;
+  for (std::size_t i = 0; i < jobs.size(); ++i) {
+    if (jobs[i].assignee == kNoEntity) {
+      continue;
+    }
+    const Tick claimed_at = ticks[i];
+    // now может отставать от claim tick при откате времени — тогда не истекаем.
+    if (now >= claimed_at && now - claimed_at >= timeout) {
+      jobs[i].assignee = kNoEntity;
+      ticks[i] = 0;
+    }
+  }
+}
+
+JobId next_for(JobBoard& board, EntityId who, std::uint16_t filter_mask) {
+  (void)who;
+  if (board.impl == nullptr) {
+    return 0;
+  }
+  JobId best_id = 0;
+  std::uint64_t best_key = 0;
+  for (const Job& job : board.impl->jobs) {
+    if (job.assignee != kNoEntity) {
+      continue; // только открытые работы
+    }
+    if (filter_mask != 0 && (job.filter & filter_mask) == 0) {
+      continue; // 0 принимает любую работу
+    }
+    const std::uint64_t key =
+        (static_cast<std::uint64_t>(job.priority) << 32) | static_cast<std::uint64_t>(job.id);
+    if (best_id == 0 || key < best_key) {
+      best_key = key;
+      best_id = job.id;
+    }
+  }
+  return best_id;
 }
 
 } // namespace jobs_detail

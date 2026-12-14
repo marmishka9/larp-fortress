@@ -17,6 +17,7 @@
 // (см. contract_request в отчёте M4-JOBS-01).
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -397,4 +398,151 @@ TEST_CASE("sim_jobs: move transfers ownership and leaves the source empty", "[si
   const nd::JobId next = source.create(nd::JobKind::Study, tile(0));
   REQUIRE(next != 0);
   REQUIRE(source.get(next) != nullptr);
+}
+
+// --- M30-JOBS-02: захват, освобождение, истечение, выдача -----------------
+
+TEST_CASE("sim_jobs: claim helper is exclusive and claimant tracks the owner", "[sim_jobs]") {
+  nd::JobBoard board;
+  const nd::JobId id = board.create(nd::JobKind::Dig, tile(0));
+
+  REQUIRE(nd::jobs_detail::claimant(board, id) == nd::kNoEntity);
+  REQUIRE_FALSE(nd::jobs_detail::claim(board, id, nd::kNoEntity));
+  REQUIRE(nd::jobs_detail::claim(board, id, worker(1)));
+  REQUIRE(nd::jobs_detail::claimant(board, id) == worker(1));
+
+  // Занятую работу не отдаёт ни другому жителю, ни повторно тому же.
+  REQUIRE_FALSE(nd::jobs_detail::claim(board, id, worker(2)));
+  REQUIRE_FALSE(nd::jobs_detail::claim(board, id, worker(1)));
+  REQUIRE(nd::jobs_detail::claimant(board, id) == worker(1));
+
+  // Занятая работа не попадает в открытый пул.
+  std::vector<nd::JobId> out;
+  board.query(nd::JobKind::Count, 0, nd::JobRegion{}, out);
+  REQUIRE(out.empty());
+
+  REQUIRE(nd::jobs_detail::release(board, id));
+  REQUIRE(nd::jobs_detail::claimant(board, id) == nd::kNoEntity);
+  REQUIRE_FALSE(nd::jobs_detail::release(board, id)); // уже свободна
+
+  // После release работу может взять другой житель.
+  REQUIRE(nd::jobs_detail::claim(board, id, worker(2)));
+  REQUIRE(board.get(id)->assignee == worker(2));
+
+  const nd::JobId missing = 999999;
+  REQUIRE_FALSE(nd::jobs_detail::claim(board, missing, worker(3)));
+  REQUIRE(nd::jobs_detail::claimant(board, missing) == nd::kNoEntity);
+  REQUIRE_FALSE(nd::jobs_detail::release(board, missing));
+}
+
+TEST_CASE("sim_jobs: tick_claims expires stale claims without removing the job", "[sim_jobs]") {
+  nd::JobBoard board;
+  const nd::JobId a = board.create(nd::JobKind::Dig, tile(0));
+  const nd::JobId b = board.create(nd::JobKind::Chop, tile(1));
+  const nd::JobId open = board.create(nd::JobKind::Haul, tile(2));
+
+  nd::jobs_detail::tick_claims(board, 10, 100); // now = 10
+  REQUIRE(nd::jobs_detail::claim(board, a, worker(1)));
+  REQUIRE(nd::jobs_detail::claim(board, b, worker(2)));
+
+  nd::jobs_detail::tick_claims(board, 50, 100); // прожили 40 < 100
+  REQUIRE(nd::jobs_detail::claimant(board, a) == worker(1));
+  REQUIRE(nd::jobs_detail::claimant(board, b) == worker(2));
+
+  nd::jobs_detail::tick_claims(board, 109, 100); // прожили 99 < 100
+  REQUIRE(nd::jobs_detail::claimant(board, a) == worker(1));
+
+  nd::jobs_detail::tick_claims(board, 110, 100); // ровно 100 -> истечение
+  REQUIRE(nd::jobs_detail::claimant(board, a) == nd::kNoEntity);
+  REQUIRE(nd::jobs_detail::claimant(board, b) == nd::kNoEntity);
+  // Работа не удалена: она снова открыта и её можно взять.
+  REQUIRE(board.get(a) != nullptr);
+  REQUIRE(board.get(b) != nullptr);
+  REQUIRE(board.get(open)->assignee == nd::kNoEntity);
+  REQUIRE(nd::jobs_detail::claim(board, a, worker(3)));
+  REQUIRE(nd::jobs_detail::claimant(board, a) == worker(3));
+
+  // release сбрасывает claim tick, а повторный захват отсчитывает срок заново.
+  REQUIRE(nd::jobs_detail::release(board, a));
+  nd::jobs_detail::tick_claims(board, 200, 100); // now = 200
+  REQUIRE(nd::jobs_detail::claim(board, a, worker(4)));
+  REQUIRE(nd::jobs_detail::release(board, a));
+  REQUIRE(nd::jobs_detail::claim(board, a, worker(5))); // claim tick = 200
+  nd::jobs_detail::tick_claims(board, 299, 100);        // 99 < 100
+  REQUIRE(nd::jobs_detail::claimant(board, a) == worker(5));
+  nd::jobs_detail::tick_claims(board, 300, 100); // 100 -> истечение
+  REQUIRE(nd::jobs_detail::claimant(board, a) == nd::kNoEntity);
+
+  // timeout == 0 освобождает захват немедленно.
+  REQUIRE(nd::jobs_detail::claim(board, a, worker(6)));
+  nd::jobs_detail::tick_claims(board, 300, 0);
+  REQUIRE(nd::jobs_detail::claimant(board, a) == nd::kNoEntity);
+}
+
+TEST_CASE("sim_jobs: next_for picks the best open job by priority and filter", "[sim_jobs]") {
+  nd::JobBoard board;
+  const nd::JobId low = board.create(nd::JobKind::Dig, tile(0));
+  const nd::JobId high_a = board.create(nd::JobKind::Dig, tile(1));
+  const nd::JobId high_b = board.create(nd::JobKind::Chop, tile(2));
+  const nd::JobId mid = board.create(nd::JobKind::Build, tile(3));
+
+  REQUIRE(nd::jobs_detail::set_priority(board, low, 5));
+  REQUIRE(nd::jobs_detail::set_priority(board, high_a, 1));
+  REQUIRE(nd::jobs_detail::set_priority(board, high_b, 1));
+  REQUIRE(nd::jobs_detail::set_priority(board, mid, 2));
+  REQUIRE(nd::jobs_detail::set_filter(board, high_a, 0x1));
+  REQUIRE(nd::jobs_detail::set_filter(board, high_b, 0x2));
+  REQUIRE(nd::jobs_detail::set_filter(board, mid, 0x1 | 0x2));
+
+  // Без маски: приоритет 1, при равенстве — меньший id.
+  REQUIRE(nd::jobs_detail::next_for(board, worker(1), 0) == high_a);
+  REQUIRE(nd::jobs_detail::next_for(board, worker(1), 0x1) == high_a);
+  REQUIRE(nd::jobs_detail::next_for(board, worker(1), 0x2) == high_b);
+  REQUIRE(nd::jobs_detail::next_for(board, worker(1), 0x4) == 0);
+
+  // Занятые работы пропускаются.
+  REQUIRE(nd::jobs_detail::claim(board, high_a, worker(1)));
+  REQUIRE(nd::jobs_detail::next_for(board, worker(2), 0) == high_b);
+  REQUIRE(nd::jobs_detail::claim(board, high_b, worker(2)));
+  REQUIRE(nd::jobs_detail::next_for(board, worker(3), 0) == mid);
+  REQUIRE(nd::jobs_detail::claim(board, mid, worker(3)));
+  REQUIRE(nd::jobs_detail::next_for(board, worker(4), 0) == low);
+  REQUIRE(nd::jobs_detail::claim(board, low, worker(4)));
+  REQUIRE(nd::jobs_detail::next_for(board, worker(5), 0) == 0);
+
+  nd::JobBoard empty;
+  REQUIRE(nd::jobs_detail::next_for(empty, worker(1), 0) == 0);
+}
+
+TEST_CASE("sim_jobs: 10k claims stay within the debug budget", "[sim_jobs]") {
+  constexpr std::uint32_t kCount = 10000;
+  nd::JobBoard board;
+
+  std::vector<nd::JobId> ids;
+  ids.reserve(kCount);
+  for (std::uint32_t i = 0; i < kCount; ++i) {
+    ids.push_back(board.create(nd::JobKind::Dig, tile(static_cast<int>(i % 100))));
+  }
+
+  const auto start = std::chrono::steady_clock::now();
+  std::uint32_t claimed = 0;
+  for (std::uint32_t i = 0; i < kCount; ++i) {
+    if (nd::jobs_detail::claim(board, ids[i], worker(i + 1))) {
+      ++claimed;
+    }
+  }
+  const auto elapsed = std::chrono::steady_clock::now() - start;
+
+  REQUIRE(claimed == kCount);
+  REQUIRE(nd::jobs_detail::claimant(board, ids[0]) == worker(1));
+  REQUIRE_FALSE(nd::jobs_detail::claim(board, ids[0], worker(2)));
+  const double elapsed_ms = std::chrono::duration<double, std::milli>(elapsed).count();
+  REQUIRE(elapsed_ms < 2.0);
+
+  for (std::uint32_t i = 0; i < kCount; ++i) {
+    REQUIRE(nd::jobs_detail::release(board, ids[i]));
+  }
+  for (std::uint32_t i = 0; i < kCount; ++i) {
+    REQUIRE(nd::jobs_detail::claimant(board, ids[i]) == nd::kNoEntity);
+  }
 }
