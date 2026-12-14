@@ -8,7 +8,8 @@
 // ConstructionSystem — тонкий бухгалтер материалов вокруг склада:
 //   * affordable() — хватает ли предметов на BuildSpec;
 //   * consume()/refund() — списать/вернуть ровно item_count единиц;
-//   * place()/remove() — записать/очистить тайл и вернуть материалы при сносе.
+//   * place()/remove() — записать/очистить тайл; при сносе вернуть материалы
+//     только за тайл, помеченный kTileFlagPlayerBuilt (природное — без возврата).
 //
 // Почему отдельно от WorkSystem: отмена постройки обязана вернуть материалы,
 // а снос — забрать их в склад. Обе операции должны быть атомарны и тестируемы
@@ -26,11 +27,13 @@ namespace work {
 
 class Stockpile;
 
-// Записывает постройку в тайл (wall/floor/door/...). false — координаты вне
-// мира. Не трогает склад: материал списывается/возвращается отдельно.
+// Записывает постройку в тайл (wall/floor/door/...) и ставит бит
+// kTileFlagPlayerBuilt. false — координаты вне мира. Не трогает склад:
+// материал списывается/возвращается отдельно.
 bool place_tile(World& world, Vec3i target, const BuildSpec& spec);
 
-// Очищает тайл до пустого (type = kTileTypeEmpty, flags = 0). false — вне мира.
+// Очищает тайл до пустого (type = kTileTypeEmpty, flags = 0), в том числе
+// снимает kTileFlagPlayerBuilt. false — вне мира.
 bool clear_tile(World& world, Vec3i target);
 
 class ConstructionSystem {
@@ -59,8 +62,9 @@ public:
   // Ставит постройку и НЕ списывает материалы (цена уже списана вызывающим).
   bool place(World& world, Vec3i target, const BuildSpec& spec) const;
 
-  // Сносит тайл и возвращает item/material/item_count в склад. false — тайл
-  // вне мира или уже пуст (в этом случае материалы не возвращаются).
+  // Сносит тайл и снимает kTileFlagPlayerBuilt. Возвращает item/material/
+  // item_count в склад только если тайл был построен игроком; природная стена
+  // очищается без возврата. false — тайл вне мира или уже пуст.
   bool remove(World& world, Vec3i target, const BuildSpec& spec) const;
 
 private:

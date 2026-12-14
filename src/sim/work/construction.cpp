@@ -24,6 +24,8 @@ bool place_tile(World& world, Vec3i target, const BuildSpec& spec) {
   if (spec.tile_type == kTileTypeDoor) {
     tile.flags |= kTileFlagDoor;
   }
+  // Всё, что ставит place_tile, поставлено игроком: снос вернёт материалы.
+  tile.flags |= kTileFlagPlayerBuilt;
   tile.liquid = 0;
   tile.liquid_level = 0;
   tile.gas = 0;
@@ -98,10 +100,13 @@ bool ConstructionSystem::remove(World& world, Vec3i target, const BuildSpec& spe
   if (!world.in_bounds(target) || tile_empty(world.at(target))) {
     return false;
   }
+  // Возврат материалов — только за постройку игрока. Природная стена/дерево
+  // снимаются молча: камень из недр мира не материализуется на складе.
+  const bool player_built = (world.at(target).flags & kTileFlagPlayerBuilt) != 0;
   if (!clear_tile(world, target)) {
     return false;
   }
-  if (spec.item_count > 0) {
+  if (player_built && spec.item_count > 0) {
     refund(spec);
   }
   return true;

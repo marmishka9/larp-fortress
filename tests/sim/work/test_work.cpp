@@ -285,6 +285,7 @@ TEST_CASE("sim_work: build places a wall when materials are available", "[sim_wo
   REQUIRE(world.at(target).type == nd::work::kTileTypeWall);
   REQUIRE(world.at(target).material == 9);
   REQUIRE((world.at(target).flags & nd::work::kTileFlagBlocking) != 0);
+  REQUIRE((world.at(target).flags & nd::work::kTileFlagPlayerBuilt) != 0);
   REQUIRE(store.count_of(7) == 2);
   REQUIRE(system.completed_count() == 1);
 }
@@ -368,7 +369,9 @@ TEST_CASE("sim_work: remove clears the tile and returns material", "[sim_work]")
   make_world(world, 8, 8, 4);
   const Vec3i target = tile(4, 4, 0);
   world.at(target).type = nd::work::kTileTypeWall;
-  world.at(target).flags = nd::work::kTileFlagBlocking;
+  // Стена построена игроком — только за такую снос возвращает материалы.
+  world.at(target).flags =
+      static_cast<std::uint16_t>(nd::work::kTileFlagBlocking | nd::work::kTileFlagPlayerBuilt);
   world.at(target).material = 9;
 
   nd::work::Stockpile store(tile(0, 0, 0));
@@ -402,4 +405,84 @@ TEST_CASE("sim_work: remove clears the tile and returns material", "[sim_work]")
   REQUIRE(completion.material == 9);
   REQUIRE(completion.item == 7);
   REQUIRE(system.completion_count() == 0);
+}
+
+TEST_CASE("sim_work: placing marks player-built and removing refunds and clears the bit",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(2, 2, 0);
+
+  nd::work::Stockpile store(tile(0, 0, 0));
+  nd::work::ConstructionSystem construction(&store);
+
+  nd::work::BuildSpec spec;
+  spec.tile_type = nd::work::kTileTypeWall;
+  spec.material = 9;
+  spec.item = 7;
+  spec.item_count = 2;
+
+  REQUIRE(construction.place(world, target, spec));
+  REQUIRE(world.at(target).type == nd::work::kTileTypeWall);
+  REQUIRE((world.at(target).flags & nd::work::kTileFlagBlocking) != 0);
+  REQUIRE((world.at(target).flags & nd::work::kTileFlagPlayerBuilt) != 0);
+
+  REQUIRE(construction.remove(world, target, spec));
+  REQUIRE(world.at(target).type == nd::work::kTileTypeEmpty);
+  REQUIRE((world.at(target).flags & nd::work::kTileFlagPlayerBuilt) == 0);
+  REQUIRE(store.count_of(7) == 2); // материалы построенного возвращены
+}
+
+TEST_CASE("sim_work: natural wall is removed without refund", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(5, 5, 0);
+  // Природная стена: blocking есть, player-built — нет.
+  world.at(target).type = nd::work::kTileTypeWall;
+  world.at(target).flags = nd::work::kTileFlagBlocking;
+  world.at(target).material = 9;
+
+  nd::work::Stockpile store(tile(0, 0, 0));
+  nd::work::ConstructionSystem construction(&store);
+
+  nd::work::BuildSpec spec;
+  spec.material = 9;
+  spec.item = 7;
+  spec.item_count = 2;
+
+  REQUIRE(construction.remove(world, target, spec));
+  REQUIRE(world.at(target).type == nd::work::kTileTypeEmpty);
+  REQUIRE((world.at(target).flags & nd::work::kTileFlagPlayerBuilt) == 0);
+  REQUIRE(store.count_of(7) == 0); // камень из природной стены не возвращается
+}
+
+TEST_CASE("sim_work: remove workflow on a natural wall gives no stone", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(4, 5, 0);
+  world.at(target).type = nd::work::kTileTypeWall;
+  world.at(target).flags = nd::work::kTileFlagBlocking;
+  world.at(target).material = 9;
+
+  nd::work::Stockpile store(tile(0, 0, 0));
+  nd::work::ConstructionSystem construction(&store);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  system.set_construction(&construction);
+  REQUIRE(system.add_worker(worker(1), tile(3, 5, 0)));
+
+  nd::work::BuildSpec spec;
+  spec.material = 9;
+  spec.item = 7;
+  spec.item_count = 2;
+
+  const JobId id = system.add_remove(target, spec, 3, 1);
+  REQUIRE(id != 0);
+  run_ticks(system, board, id, 8);
+
+  REQUIRE(board.get(id) == nullptr);
+  REQUIRE(world.at(target).type == nd::work::kTileTypeEmpty);
+  REQUIRE(store.count_of(7) == 0);
+  REQUIRE(system.completed_count() == 1);
 }

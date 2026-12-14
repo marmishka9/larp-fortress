@@ -39,8 +39,12 @@ inline constexpr std::uint8_t kTileTypeRamp = 4;
 inline constexpr std::uint8_t kTileTypeDoor = 5;
 
 // Tile flag bits (mirror of src/world/path/path_cost.hpp).
+// Биты 0–3 уже заняты path_cost/fire/gas/pressure: blocking/door/danger/water.
+// Бит 4 — sim-собственный: тайл поставлен игроком (place_tile). По нему снос
+// решает, возвращать ли материалы: природная стена снимается без возврата.
 inline constexpr std::uint16_t kTileFlagBlocking = 1u << 0;
 inline constexpr std::uint16_t kTileFlagDoor = 1u << 1;
+inline constexpr std::uint16_t kTileFlagPlayerBuilt = 1u << 4;
 
 // Сколько абстрактных единиц работы добавляется за один вызов tick(). Один
 // вызов — один «шаг» системы (на 2 Гц это половина игровой секунды); реальный
