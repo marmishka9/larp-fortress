@@ -1,0 +1,22 @@
+id: M42-DATA-02
+owner: content
+milestone: M42
+title: "Контент: лекарства, ткани, еда"
+goal: "Добавить 5 items, 2 plant, 2 recipe, ru/en; данные и схемы валидны."
+zone:
+  - "data/items/**"
+  - "data/plants/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M41-DATA-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh && PATH=\"$TMPDIR/nd-venv/bin:$PATH\" python3 scripts/validate-schemas.py"
+acceptance:
+  - "5 item (2 еды/лекарство/ткань/материал), 2 plant, 2 recipe"
+  - "все новые defs reachable (recipe/plant byproducts/raw tag), без orphan"
+  - "ru/en паритет"
+report: "AGENTS.md §10"
