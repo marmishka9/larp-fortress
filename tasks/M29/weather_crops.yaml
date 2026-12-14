@@ -1,0 +1,20 @@
+id: M29-WEATHER-02
+owner: coder
+milestone: M29
+title: "Погода: влажность почвы и множитель роста культур"
+goal: "Добавить в WeatherSystem осадки/влажность и множитель роста культур для будущей интеграции ферм; тесты."
+zone:
+  - "src/world/weather/**"
+  - "tests/world/weather/**"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M9-WEATHER-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M29-WEATHER-02 && cmake --build build/tasks/M29-WEATHER-02 --target world_weather -j 2"
+  test: "ctest --test-dir build/tasks/M29-WEATHER-02 -R weather --output-on-failure"
+acceptance:
+  - "soil_moisture 0..1 растёт от дождя, падает в жару"
+  - "crop_growth_multiplier 0.2..1.5 зависит от влаги/температуры"
+  - "детерминизм, границы, 10k тиков бюджет"
+report: "AGENTS.md §10"

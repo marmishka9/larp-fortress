@@ -1,0 +1,23 @@
+id: M29-MOD-02
+owner: coder
+milestone: M29
+title: "Моды: пример мода с рецептом и hot reload"
+goal: "Добавить рабочий пример JSON+Lua мода (новый рецепт/событие), manifest, README и тест загрузки/хука; hot reload не ломает базу."
+zone:
+  - "src/modding/**"
+  - "mods/**"
+  - "tests/modding/**"
+contracts:
+  - "include/contracts/modding.hpp"
+  - "include/contracts/data.hpp"
+depends_on: ["M10-MOD-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M29-MOD-02 && cmake --build build/tasks/M29-MOD-02 --target modding -j 2"
+  test: "ctest --test-dir build/tasks/M29-MOD-02 -R modding --output-on-failure"
+acceptance:
+  - "пример мода в mods/example_crops с manifest и Lua hook"
+  - "загрузка base+mod даёт новый деф/рецепт без дублей"
+  - "hot reload примера не ломает базу и хуки"
+  - "тесты modding зелёные"
+report: "AGENTS.md §10"

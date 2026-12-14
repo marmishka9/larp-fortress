@@ -1,0 +1,21 @@
+id: M29-UI-02
+owner: coder
+milestone: M29
+title: "UI: панель хозяйства J"
+goal: "Новая панель J: фермы/еда/вода/едят/могилы/семьи/дети/рождения; не трогать main.gd (зона audio)."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/ascii_view.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M27-UI-01", "M22-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "J открывает хозяйство, Esc закрывает"
+  - "видны sc_farms/sc_food/sc_water/sc_eating/sc_graves/sc_families/sc_children/sc_births"
+  - "кликабельная строка меню J"
+  - "12+ панелей smoke, headless без ERROR"
+report: "AGENTS.md §10"

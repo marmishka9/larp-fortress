@@ -1,0 +1,21 @@
+id: M29-AUDIO-02
+owner: integrator
+milestone: M29
+title: "Аудио: убрать ObjectDB leak и добавить настройку громкости"
+goal: "Починить утечку на выходе (ObjectDB warning), сделать mute/громкость устойчивыми; headless и обычный запуск без предупреждений."
+zone:
+  - "godot/audio/**"
+  - "godot/ui/main.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M21-AUDIO-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "обычный запуск с --quit-after не печатает ObjectDB leak warning"
+  - "F10 mute, громкость -28 dB, после выхода генератор остановлен"
+  - "headless без ERROR"
+  - "панели/назначения не ломаются"
+report: "AGENTS.md §10"
