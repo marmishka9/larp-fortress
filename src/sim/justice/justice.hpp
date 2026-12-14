@@ -67,7 +67,8 @@ enum class CrimeType : std::uint8_t {
   Theft = 1,        // кража
   Trespass = 2,     // проникновение / порча чужого
   Disobedience = 3, // неподчинение приказу
-  Count = 4,
+  Murder = 4,       // убийство (жертва мертва, damage = 1.0)
+  Count = 5,
 };
 
 constexpr bool is_valid_crime_type(CrimeType type) noexcept {
@@ -85,6 +86,8 @@ constexpr const char* crime_type_name(CrimeType type) noexcept {
     return "trespass";
   case CrimeType::Disobedience:
     return "disobedience";
+  case CrimeType::Murder:
+    return "murder";
   case CrimeType::Count:
     break;
   }
@@ -92,8 +95,10 @@ constexpr const char* crime_type_name(CrimeType type) noexcept {
 }
 
 // Базовая тяжесть преступления (1..3): множитель штрафа, срока и урона.
+// Убийство — максимальная тяжесть (3), как самое тяжкое из преступлений.
 constexpr std::uint8_t crime_severity(CrimeType type) noexcept {
   switch (type) {
+  case CrimeType::Murder:
   case CrimeType::Assault:
     return 3;
   case CrimeType::Theft:
@@ -221,6 +226,9 @@ inline constexpr int kJustColonyOpinion = 5;
 inline constexpr int kUnjustColonyOpinionHarsh = -20;    // строже рекомендованного
 inline constexpr int kUnjustColonyOpinionLenient = -10;  // мягче рекомендованного
 inline constexpr int kUnjustColonyOpinionInnocent = -30; // осуждён невиновный
+// Убийство потрясает колонию сильнее любого другого дела: даже справедливое
+// изгнание убийцы оставляет горький след в мнении колонии о приговоре.
+inline constexpr int kMurderColonyShock = -25;
 // Обида обвиняемого за несправедливый приговор добавляется к его мнению.
 inline constexpr int kUnjustGrievance = -10;
 
@@ -254,9 +262,9 @@ bool is_valid_crime(const CrimeRecord& crime) noexcept;
 // Insufficient. Учитываются только валидные уникальные свидетели и улики.
 Investigation investigate_crime(const CrimeRecord& crime) noexcept;
 
-// Рекомендованный приговор: при Insufficient — Acquit; иначе Assault ->
-// Exile при suspicion >= kExileSuspicion, иначе Beating; Theft/Trespass ->
-// Fine; Disobedience -> Prison.
+// Рекомендованный приговор: при Insufficient — Acquit; иначе Murder -> Exile,
+// Assault -> Exile при suspicion >= kExileSuspicion, иначе Beating;
+// Theft/Trespass -> Fine; Disobedience -> Prison.
 Verdict recommended_verdict(CrimeType type, const Investigation& investigation) noexcept;
 
 // То же, но с учётом урона: доказанное нападение с damage >= kExileDamage
@@ -310,6 +318,13 @@ public:
   // damage зажимается в 0..1 (NaN/отрицательный -> 0).
   CaseId report_assault(EntityId attacker, EntityId victim, std::vector<EntityId> witnesses,
                         std::vector<DefId> evidence, float damage, Tick tick);
+
+  // Регистрирует убийство как дело типа Murder. Жертва мертва, поэтому урон
+  // фиксируется максимальным (damage = 1.0), а приговор при доказанной вине —
+  // изгнание. Участники, свидетели и улики проверяются record_crime();
+  // невалидная запись возвращает kNoCase и не сохраняется.
+  CaseId report_murder(EntityId attacker, EntityId victim, std::vector<EntityId> witnesses,
+                       std::vector<DefId> evidence, Tick tick);
 
   // Автоматический суд по сохранённому делу: следствие + рекомендованный
   // приговор. Осуждённому выносит Fine/Prison/Beating/Exile, при недостатке

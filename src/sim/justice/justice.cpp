@@ -82,6 +82,8 @@ bool evidence_is_countable(const CrimeRecord& crime, std::size_t index) noexcept
 
 int base_suspicion(CrimeType type) noexcept {
   switch (type) {
+  case CrimeType::Murder:
+    return 25;
   case CrimeType::Assault:
     return 20;
   case CrimeType::Theft:
@@ -207,6 +209,10 @@ Verdict recommended_verdict(CrimeType type, const Investigation& investigation,
     return Verdict::Acquit;
   }
   switch (type) {
+  case CrimeType::Murder:
+    // Убийство: доказанная вина всегда заслуживает изгнания, независимо от
+    // урона и подозрения сверх порога.
+    return Verdict::Exile;
   case CrimeType::Assault:
     // Тяжёлое нападение: либо подозрение на потолке, либо серьёзный урон.
     if (investigation.suspicion >= kExileSuspicion || damage >= kExileDamage) {
@@ -260,14 +266,27 @@ CaseResult evaluate_case(const CrimeRecord& crime, Verdict verdict) noexcept {
     break;
   }
 
+  // Убийство: жертва мертва, поэтому дело всегда несёт полный урон здоровью, а
+  // изгнание заменяет тюремный срок. Оправдание обвиняемого ничего не наносит:
+  // последствия остаются обычными для Acquit.
+  const bool murder_conviction = crime.type == CrimeType::Murder && verdict != Verdict::Acquit;
+  if (murder_conviction) {
+    result.effects.health_damage = 1.0f;
+    result.effects.prison_days = 0;
+  }
+
   if (!result.just) {
     // Обида обвиняемого: несправедливый приговор бьёт по мнению сильнее самого
     // наказания. Колония тоже реагирует — см. colony_opinion().
     opinion += kUnjustGrievance;
   }
   result.effects.opinion_delta = to_opinion(opinion);
-  result.effects.colony_opinion_delta =
-      to_opinion(colony_opinion(result.investigation, verdict, recommended));
+
+  int colony = colony_opinion(result.investigation, verdict, recommended);
+  if (murder_conviction) {
+    colony += kMurderColonyShock;
+  }
+  result.effects.colony_opinion_delta = to_opinion(colony);
   return result;
 }
 
@@ -334,6 +353,21 @@ CaseId JusticeSystem::report_assault(EntityId attacker, EntityId victim,
   crime.witnesses = std::move(witnesses);
   crime.evidence = std::move(evidence);
   crime.damage = sanitize_damage(damage);
+  crime.tick = tick;
+  return record_crime(std::move(crime));
+}
+
+CaseId JusticeSystem::report_murder(EntityId attacker, EntityId victim,
+                                    std::vector<EntityId> witnesses, std::vector<DefId> evidence,
+                                    Tick tick) {
+  CrimeRecord crime;
+  crime.type = CrimeType::Murder;
+  crime.accused = attacker;
+  crime.victim = victim;
+  crime.witnesses = std::move(witnesses);
+  crime.evidence = std::move(evidence);
+  // Жертва мертва: урон фиксирован и не зависит от вызывающей стороны.
+  crime.damage = 1.0f;
   crime.tick = tick;
   return record_crime(std::move(crime));
 }
