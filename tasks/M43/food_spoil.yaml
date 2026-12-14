@@ -18,4 +18,6 @@ acceptance:
   - "preserve_factor(item/tag) замедляет порчу (сушёное/пеммикан)"
   - "10k порций <2 мс, детерминизм"
 report: "AGENTS.md §10"
-critic: required
+critic:
+  required: true
+  verdict: pending

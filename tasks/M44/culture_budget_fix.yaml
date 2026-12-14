@@ -21,3 +21,4 @@ acceptance:
 critic:
   required: true
   verdict: pending
+report: "AGENTS.md §10"

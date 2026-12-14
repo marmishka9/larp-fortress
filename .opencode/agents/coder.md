@@ -23,6 +23,21 @@ permissions:
     resource: "tests/**"
     effect: allow
   - action: edit
+    resource: "tests/integration/**"
+    effect: deny
+  - action: edit
+    resource: "tests/golden/**"
+    effect: deny
+  - action: edit
+    resource: "tests/tools/**"
+    effect: deny
+  - action: edit
+    resource: "tests/perf/**"
+    effect: deny
+  - action: edit
+    resource: "tests/content/**"
+    effect: deny
+  - action: edit
     resource: "godot/render/**"
     effect: allow
   - action: edit

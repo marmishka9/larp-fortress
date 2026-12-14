@@ -18,4 +18,6 @@ acceptance:
   - "шрам снижает эффективность функций части, не убивает; лечение его не убирает"
   - "10k тиков/1000 тел в бюджете, тесты границ"
 report: "AGENTS.md §10"
-critic: required
+critic:
+  required: true
+  verdict: pending

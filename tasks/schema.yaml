@@ -26,6 +26,7 @@ properties:
     enum:
       - orchestrator
       - architect
+      - designer
       - coder
       - content
       - tester
@@ -84,6 +85,33 @@ properties:
   report:
     type: string
     const: "AGENTS.md §10"
+  state:
+    type: string
+    enum: ["draft", "ready", "in_progress", "review", "done", "blocked"]
+    description: >-
+      Статус задачи. Опционален: у задач M0–M44 его может не быть, тогда
+      статус берётся с доски. `--strict` проверяет только `state: done`.
+  batch:
+    type: string
+    minLength: 1
+    description: "Идентификатор батча, например m43-wave-1"
+  evidence:
+    type: array
+    minItems: 1
+    items:
+      type: string
+      minLength: 1
+    description: >-
+      Пути к логам проверок в tasks/evidence/ (rc + хвост вывода). Обязательны
+      для закрытия; наличие файлов проверяет scripts/validate-tasks.sh --strict.
+  caused_by:
+    type: array
+    items:
+      type: string
+      minLength: 1
+    description: >-
+      id задач или батчей, из-за которых появилась эта задача (регрессия,
+      последствие). Для traceability, закрытие не блокирует.
   critic:
     type: object
     additionalProperties: false
@@ -102,7 +130,10 @@ properties:
         description: "Итоговый вердикт critic; pending — ещё не вынесен"
       report:
         type: string
-        description: "Путь или ссылка на отчёт critic по этой задаче"
+        description: >-
+          Путь к отчёту critic: tasks/reviews/<task-id>.<sha>.md (шаблон —
+          tasks/reviews/_template.md). Существование файла проверяет
+          scripts/validate-tasks.sh --strict.
 allOf:
   - if:
       properties:
@@ -114,3 +145,19 @@ allOf:
       properties:
         reason:
           minLength: 20
+  # Закрытая задача обязана иметь вердикт approve и evidence.
+  - if:
+      properties:
+        state:
+          const: done
+      required: [state]
+    then:
+      required: [critic, evidence]
+      properties:
+        evidence:
+          minItems: 1
+        critic:
+          required: [verdict]
+          properties:
+            verdict:
+              const: approve

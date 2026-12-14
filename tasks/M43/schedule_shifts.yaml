@@ -18,4 +18,6 @@ acceptance:
   - "activity_at учитывает смену/сезон и пересечения часов"
   - "1000 расписаний <2 мс, старые тесты"
 report: "AGENTS.md §10"
-critic: required
+critic:
+  required: true
+  verdict: pending

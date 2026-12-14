@@ -18,4 +18,6 @@ acceptance:
   - "обслуживание даёт временный quality bonus и не ломает очередь/заказы"
   - "1000 станков <5 мс, тесты"
 report: "AGENTS.md §10"
-critic: required
+critic:
+  required: true
+  verdict: pending

@@ -28,6 +28,9 @@ permissions:
   - action: edit
     resource: "tests/content/**"
     effect: allow
+  - action: edit
+    resource: "docs/design/**"
+    effect: deny
   - action: shell
     resource: "bash scripts/validate-data.sh*"
     effect: allow

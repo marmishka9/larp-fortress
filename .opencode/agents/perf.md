@@ -32,6 +32,9 @@ permissions:
     resource: "ctest *"
     effect: allow
   - action: shell
+    resource: "bash scripts/bench*.sh *"
+    effect: allow
+  - action: shell
     resource: "ninja *"
     effect: allow
   - action: shell
