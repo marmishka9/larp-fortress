@@ -24,7 +24,7 @@ tasks/evidence/<task-id>.<short-sha>.<check>.log
 task: M44-ANIMALS-06
 check: test
 command: ctest --test-dir build/tasks/M44-ANIMALS-06 -R animals --output-on-failure
-cwd: /Users/dupper/Projects/neon-depths
+cwd: $PWD
 date: 2026-12-14T16:40:12
 rc: 0
 
