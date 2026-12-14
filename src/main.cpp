@@ -863,8 +863,9 @@ const BodyPlanDef& showcase_body_plan() {
     result.key = "body:showcase_humanoid";
     result.name_key = "body.showcase";
 
-    const auto add = [&result](BodyPartId id, BodyPartId parent, float relative_size,
-                               std::uint32_t functions, bool vital) {
+    const auto add = [&result, &kTissueRatios](BodyPartId id, BodyPartId parent,
+                                               float relative_size, std::uint32_t functions,
+                                               bool vital) {
       BodyPartDef def;
       def.id = id;
       def.parent = parent;
