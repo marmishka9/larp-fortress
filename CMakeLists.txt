@@ -189,7 +189,11 @@ if(NEON_BUILD_GODOT)
                                   sim_work entities_body entities_medical worldgen_global
                                   worldgen_history economy_trade worldgen_legends
                                   sim_colony_events sim_memorial sim_family sim_food sim_justice
-                                  sim_animals sim_culture)
+                                  sim_animals sim_culture
+                                  # M35-INT-01: локальный fallback-банк диалогов жителей
+                                  # (src/ml/dialogue). MlClient не нужен: get_dialogue()
+                                  # вызывает только чистую dialogue_fallback().
+                                  ml_dialogue)
 endif()
 
 # --- сводка ---------------------------------------------------------------

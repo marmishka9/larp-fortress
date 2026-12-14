@@ -180,6 +180,19 @@
 //     жителя и дневное производство покрывает расход выросшей колонии — голодная
 //     колония не растёт. Темп волн (600 тиков, 5–10) и cap 1000 не менялись.
 //
+// M35-INT-01: диалоги жителей в витрине (без сети и ML-клиента).
+//   * get_dialogue() идёт по residents_ от dialogue_index_ и берёт первого
+//     живого (resident_vitals_[i].dead == false); после выдачи индекс
+//     сдвигается на i+1, поэтому подряд идущие вызовы обходят колонию по кругу.
+//     Живых нет (пустая колония или все мертвы) — пустой Dictionary.
+//   * Вход собирается из состояния жителя: имя «житель N», роль «раненый» при
+//     открытой ране (has_open_wound) или «житель колонии», Mood из residents_[i],
+//     событие «рейд» при raid_active_, иначе «голод» при Hunger < 60, иначе
+//     «обычный день»; created_tick = clock_.tick.
+//   * Реплика — чистая dialogue_fallback(input, DialogueLanguage::Ru) из
+//     src/ml/dialogue: тот же Mood/контекст всегда дают тот же текст и тон,
+//     MlClient/base_url не трогаются. Dictionary: name, text, tone, index.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -225,6 +238,7 @@
 #include "industry/belts/belts.hpp"
 #include "industry/mining/mining.hpp"
 #include "industry/power/power_system.hpp"
+#include "ml/dialogue/dialogue_service.hpp"
 #include "render/glyph/glyph_renderer.hpp"
 #include "save/world/world_serializer.hpp"
 #include "sim/animals/animals.hpp"
@@ -601,6 +615,9 @@ constexpr float kFeedHungerThreshold = 60.0f;
 constexpr float kDrinkThirstThreshold = 60.0f;
 constexpr float kFoodRationPoints = 35.0f;
 constexpr float kWaterRationPoints = 45.0f;
+// M35-INT-01: ниже этого Hunger реплика жителя жалуется на голод. Совпадает с
+// порогом кормления, но это отдельная политика витрины диалогов.
+constexpr float kDialogueHungerThreshold = 60.0f;
 constexpr Tick kFoodLogTicks = 200;
 // «Голод» пишется в event_log не чаще раза в игровые сутки, а не каждый тик.
 constexpr Tick kHungerLogTicks = kTicksPerDay;
@@ -1182,6 +1199,9 @@ public:
   godot::String get_frame_bbcode(int width, int height, int z);
   // tick/дата/seed/камера/жители/последняя операция ввода-вывода.
   godot::Dictionary get_status() const;
+  // M35-INT-01: реплика следующего живого жителя (локальный fallback).
+  // {name,text,tone,index}; пустой Dictionary — живых нет.
+  godot::Dictionary get_dialogue();
   // Сейв тайлов через WorldSerializer (src/save/world/**). Часы и жители в
   // формат мира не входят: после load() они восстанавливаются заново.
   bool save(godot::String path);
@@ -1294,6 +1314,9 @@ private:
   std::int64_t dig_count_ = 0;
   bool demo_started_ = false;
   bool raid_active_ = false;
+  // M35-INT-01: откуда get_dialogue() ищет следующего живого жителя. Круговой
+  // обход по residents_; в сейв не входит.
+  std::size_t dialogue_index_ = 0;
   // M12-MAIN-01: курсор DF-интерфейса (клик/клавиши). В сейв не входит.
   int cursor_x_ = 0;
   int cursor_y_ = 0;
@@ -1487,6 +1510,8 @@ void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("get_frame_bbcode", "width", "height", "z"),
                               &NeonDepths::get_frame_bbcode);
   godot::ClassDB::bind_method(godot::D_METHOD("get_status"), &NeonDepths::get_status);
+  // M35-INT-01: реплика NPC из локального fallback-банка (без ML/сети).
+  godot::ClassDB::bind_method(godot::D_METHOD("get_dialogue"), &NeonDepths::get_dialogue);
   godot::ClassDB::bind_method(godot::D_METHOD("save", "path"), &NeonDepths::save);
   godot::ClassDB::bind_method(godot::D_METHOD("load", "path"), &NeonDepths::load);
 }
@@ -5326,6 +5351,56 @@ godot::Dictionary NeonDepths::get_status() const {
       "? loot ! power X ai | V caravan r raider @ you | "
       "D dig Space pause +/- speed S/L save [ ] slice arrows pan");
   return status;
+}
+
+godot::Dictionary NeonDepths::get_dialogue() {
+  const std::size_t count = residents_.size();
+  if (count == 0) {
+    return godot::Dictionary();
+  }
+  // Круговой обход от dialogue_index_: берём первого живого жителя. Мёртвые
+  // (resident_vitals_[i].dead) не говорят, но остаются в residents_ до
+  // update_deaths(), поэтому индекс пропускается, а не считается «нет живых».
+  std::size_t index = count;
+  for (std::size_t step = 0; step < count; ++step) {
+    const std::size_t candidate = (dialogue_index_ + step) % count;
+    if (candidate < resident_vitals_.size() && !resident_vitals_[candidate].dead) {
+      index = candidate;
+      break;
+    }
+  }
+  if (index == count) {
+    return godot::Dictionary(); // живых нет — реплики нет
+  }
+
+  const Resident& resident = residents_[index];
+  DialogueInput input;
+  input.speaker_name = "житель " + std::to_string(index);
+  const bool wounded =
+      index < resident_vitals_.size() &&
+      has_open_wound(resident_vitals_[index].health, medical_system_.params().closed_wound_size_m);
+  input.role = wounded ? "раненый" : "житель колонии";
+  input.mood = resident.mood;
+  if (raid_active_) {
+    input.event = "рейд";
+  } else if (need_value(resident.needs, NeedKind::Hunger) < kDialogueHungerThreshold) {
+    input.event = "голод";
+  } else {
+    input.event = "обычный день";
+  }
+  input.created_tick = clock_.tick;
+
+  // Чистая функция: без MlClient, без base_url, без сети. Тон выводится из
+  // Mood, текст — детерминированный fallback-банк по тону и контексту.
+  const DialogueLine line = dialogue_fallback(input, DialogueLanguage::Ru);
+
+  godot::Dictionary reply;
+  reply["name"] = to_godot_string(input.speaker_name);
+  reply["text"] = to_godot_string(line.text);
+  reply["tone"] = to_godot_string(std::string(dialogue_tone_name(line.tone)));
+  reply["index"] = static_cast<std::int64_t>(index);
+  dialogue_index_ = index + 1;
+  return reply;
 }
 
 bool NeonDepths::save(godot::String path) {
