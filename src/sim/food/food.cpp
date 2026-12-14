@@ -11,7 +11,10 @@
 //   * приём пищи списывает блюдо и занимает место в столовой сразу, а Hunger
 //     восстанавливается только по истечении eat_seconds;
 //   * голод восстанавливается в той же единице хранения, что и sim/needs
-//     (байт 0..255), но без зависимости от чужой зоны: пересчёт локальный.
+//     (байт 0..255), но без зависимости от чужой зоны: пересчёт локальный;
+//   * порча (M43-FOOD-03) — floor(count * доля) штук на позицию, опустевшие
+//     позиции уходят через take(); класс консервации приходит колбэком, чтобы
+//     зона не зависела от data registry.
 
 #include "food.hpp"
 
@@ -42,6 +45,35 @@ int storage_delta(float points) noexcept {
 
 bool finite_positive(float value) noexcept {
   return value > 0.0f && std::isfinite(value);
+}
+
+// Применяет порчу к каждой позиции склада: ratio_for() возвращает долю порчи
+// конкретной позиции. Снимок склада делается в фиксированный массив (без
+// выделения памяти), а количество меняется через take(): он и удаляет
+// опустевшие позиции, и не даёт уйти в минус.
+template <typename RatioFor>
+std::uint32_t spoil_each(FoodStock& stock, RatioFor ratio_for) noexcept {
+  const std::span<const FoodStack> stacks = stock.stacks();
+  std::array<FoodStack, kMaxFoodStacks> snapshot{};
+  const std::size_t count = stacks.size();
+  if (count > snapshot.size()) { // защитно: не бывает, ёмкость склада та же
+    return 0;
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    snapshot[i] = stacks[i];
+  }
+
+  std::uint64_t removed = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::uint32_t loss = spoil_amount(snapshot[i].count, ratio_for(snapshot[i]));
+    if (loss == 0) {
+      continue;
+    }
+    removed += stock.take(snapshot[i].item, loss);
+  }
+  constexpr std::uint64_t kRemovedMax = std::numeric_limits<std::uint32_t>::max();
+  return removed > kRemovedMax ? static_cast<std::uint32_t>(kRemovedMax)
+                               : static_cast<std::uint32_t>(removed);
 }
 
 } // namespace
@@ -150,6 +182,66 @@ std::span<const FoodStack> FoodStock::stacks() const noexcept {
 void FoodStock::clear() noexcept {
   stacks_ = {};
   count_ = 0;
+}
+
+float preserve_factor(Preservation preservation) noexcept {
+  switch (preservation) {
+  case Preservation::Dried:
+    return kDriedPreserveFactor;
+  case Preservation::Canned:
+    return kCannedPreserveFactor;
+  case Preservation::Fresh:
+  case Preservation::Count:
+    break;
+  }
+  return kFreshPreserveFactor;
+}
+
+std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept {
+  if (count == 0 || !(ratio > 0.0f) || !std::isfinite(ratio)) {
+    return 0;
+  }
+  if (ratio >= 1.0f) {
+    return count;
+  }
+  // Считаем в double: uint32 * доля в float теряет точность на больших
+  // складах, а floor нужен честный. Приведение к целому для положительного
+  // числа — и есть floor.
+  const double scaled = static_cast<double>(count) * static_cast<double>(ratio);
+  if (scaled >= static_cast<double>(count)) {
+    return count;
+  }
+  return static_cast<std::uint32_t>(scaled);
+}
+
+std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept {
+  if (!(ratio > 0.0f) || !std::isfinite(ratio)) {
+    return 0;
+  }
+  const float clamped = ratio > 1.0f ? 1.0f : ratio;
+  return spoil_each(stock, [clamped](const FoodStack&) noexcept { return clamped; });
+}
+
+std::uint32_t spoil_day(FoodStock& stock, float base_ratio, Preservation preservation) noexcept {
+  if (!(base_ratio > 0.0f) || !std::isfinite(base_ratio)) {
+    return 0;
+  }
+  const float factor = preserve_factor(preservation);
+  return spoil_each(
+      stock, [base_ratio, factor](const FoodStack&) noexcept { return base_ratio * factor; });
+}
+
+std::uint32_t spoil_day(FoodStock& stock, float base_ratio, PreservationLookup lookup,
+                        const void* context) noexcept {
+  if (!(base_ratio > 0.0f) || !std::isfinite(base_ratio)) {
+    return 0;
+  }
+  if (lookup == nullptr) {
+    return spoil_day(stock, base_ratio, Preservation::Fresh);
+  }
+  return spoil_each(stock, [base_ratio, lookup, context](const FoodStack& stack) noexcept {
+    return base_ratio * preserve_factor(lookup(stack.item, context));
+  });
 }
 
 const Meal* choose_meal(float hunger, const FoodStock& stock,

@@ -12,7 +12,9 @@
 //   * Meal::nutrition — пункты голода 0..100, которые блюдо восстанавливает;
 //   * Meal::eat_seconds — игровые/реальные секунды до конца приёма пищи;
 //   * Needs::hunger в контракте — байт 0..255, снаружи работаем с логической
-//     шкалой 0..100 через hunger_value()/add_hunger_points().
+//     шкалой 0..100 через hunger_value()/add_hunger_points();
+//   * доля порчи за сутки — 0..1, потери позиции — floor(count * доля) штук
+//     (spoil_food/spoil_day, см. раздел «Порча и консервация»).
 //
 // Детерминизм: у модуля нет глобального состояния. Порядок ингредиентов склада
 // стабилен (сортировка по DefId), выбор блюда идёт по порядку каталога —
@@ -79,6 +81,71 @@ private:
   std::array<FoodStack, kMaxFoodStacks> stacks_{};
   std::size_t count_ = 0;
 };
+
+// ---------------------------------------------------------------------------
+// Порча и консервация (M43-FOOD-03).
+//
+// Модель простая и намеренно не физическая: за игровые сутки склад теряет долю
+// запаса, а класс консервации эту долю уменьшает. Множители фиксированы и не
+// зависят от реестра данных: модуль еды не читает теги и не знает про
+// `Registry`. Соответствие `DefId -> Preservation` задаёт вызывающая сторона
+// (content/data) через колбэк `PreservationLookup`, поэтому зона sim/food не
+// тянет зависимость от data.
+//
+// Единицы:
+//   * ratio/base_ratio — доля запаса за сутки, 0..1 (1 = портится всё);
+//   * preserve_factor() — множитель доли: 1.0 свежее, 0.25 сушёное/пеммикан,
+//     0.1 консервы;
+//   * потери позиции — floor(count * ratio): считаются целые штуки, поэтому
+//     последняя порция либо теряется целиком, либо остаётся.
+// ---------------------------------------------------------------------------
+
+// Класс консервации предмета. Значения стабильны (порядок задаёт таблицу
+// множителей), Count — граница.
+enum class Preservation : std::uint8_t {
+  Fresh = 0,  // свежее/сырое: портится с полной скоростью
+  Dried = 1,  // сушёное, вяленое, пеммикан: 0.25 доли
+  Canned = 2, // консервы, герметичная упаковка: 0.1 доли
+  Count = 3,
+};
+
+inline constexpr float kFreshPreserveFactor = 1.0f;
+inline constexpr float kDriedPreserveFactor = 0.25f;
+inline constexpr float kCannedPreserveFactor = 0.1f;
+
+// Множитель доли порчи для класса консервации. Неизвестное значение (в том
+// числе Count) трактуется как свежее — защитно, чтобы мусорный DefId не
+// «консервировал» еду бесплатно.
+float preserve_factor(Preservation preservation) noexcept;
+
+// Колбэк `DefId -> Preservation`. `context` — заимствованный указатель
+// вызывающего (например, реестр тегов); модуль его не владеет и не хранит.
+// nullptr-колбэк означает «сведений нет» и трактуется как Preservation::Fresh.
+// noexcept здесь намеренно нет: колбэк приходит из content/data, и навязывать
+// ему спецификацию исключений — лишняя связность на границе зоны.
+using PreservationLookup = Preservation (*)(DefId item, const void* context);
+
+// Сколько штук из count потеряет позиция за сутки при доле ratio (0..1):
+// floor(count * ratio), но не больше count. ratio <= 0/NaN — 0; ratio >= 1 —
+// count. count == 0 — 0.
+std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept;
+
+// Порча всего склада одной долей ratio: каждая позиция теряет
+// spoil_amount(), опустевшие позиции удаляются. Возвращает суммарно
+// удалённое количество (с зажимом в uint32). ratio <= 0/NaN — no-op;
+// ratio > 1 трактуется как 1, чтобы склад не ушёл в минус.
+std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept;
+
+// Одна операция игровых суток: каждая позиция теряет
+// floor(count * base_ratio * preserve_factor(preservation)). Возвращает
+// удалённое количество. base_ratio <= 0/NaN — no-op.
+std::uint32_t spoil_day(FoodStock& stock, float base_ratio, Preservation preservation) noexcept;
+
+// То же, но класс консервации берётся из колбэка по DefId — так склад из
+// свежего мяса и пеммикана портится по-разному, а зона остаётся без
+// зависимости от data. lookup == nullptr — все позиции считаются свежими.
+std::uint32_t spoil_day(FoodStock& stock, float base_ratio, PreservationLookup lookup,
+                        const void* context) noexcept;
 
 // Описание блюда. `item` — предмет на складе; `nutrition` — сколько пунктов
 // голода восстанавливает один приём; `eat_seconds` — сколько это занимает.

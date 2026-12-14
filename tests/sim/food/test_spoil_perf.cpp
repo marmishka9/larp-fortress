@@ -1,0 +1,87 @@
+// tests/sim/food/test_spoil_perf.cpp — бюджет порчи (M43-FOOD-03).
+//
+// Сценарий: склад из 250 позиций по 40 штук = 10 000 порций. Один вызов
+// spoil_food() / spoil_day() должен укладываться в 2 мс (Debug) — это бюджет
+// из acceptance задачи, а не перф-гейт всего тика.
+//
+// Склад пересоздаётся до замера (наполнение не входит в sample), замер — p95
+// по прогонам, чтобы разовый промах планировщика не маскировал хвост.
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <vector>
+
+#include "food.hpp"
+
+#if defined(NEON_TESTS_USE_CATCH2)
+#include <catch2/catch_test_macros.hpp>
+#else
+#include "mini_test.hpp"
+#endif
+
+namespace {
+
+constexpr std::size_t kStacks = 250;
+constexpr std::uint32_t kPerStack = 40;
+constexpr std::size_t kRuns = 200;
+constexpr double kBudgetMs = 2.0;
+
+// 10 000 порций: 250 позиций по 40 штук.
+void fill_stock(nd::FoodStock& stock) {
+  for (std::size_t i = 0; i < kStacks; ++i) {
+    stock.add(static_cast<nd::DefId>(i + 1), kPerStack);
+  }
+}
+
+nd::Preservation half_preserved(nd::DefId item, const void* context) {
+  (void)context;
+  return (item % 2u) == 0u ? nd::Preservation::Dried : nd::Preservation::Canned;
+}
+
+double p95_of(std::vector<double>& samples) {
+  std::sort(samples.begin(), samples.end());
+  return samples[(samples.size() * 95u) / 100u];
+}
+
+} // namespace
+
+TEST_CASE("sim_food: 10k portions spoil within 2 ms (debug)", "[sim_food][perf]") {
+  nd::FoodStock stock;
+
+  std::vector<double> uniform(kRuns);
+  std::vector<double> preserved(kRuns);
+  std::uint64_t checksum = 0;
+
+  for (std::size_t run = 0; run < kRuns; ++run) {
+    stock.clear();
+    fill_stock(stock);
+    auto start = std::chrono::steady_clock::now();
+    checksum += nd::spoil_food(stock, 0.5f);
+    auto end = std::chrono::steady_clock::now();
+    uniform[run] = std::chrono::duration<double, std::milli>(end - start).count();
+
+    stock.clear();
+    fill_stock(stock);
+    start = std::chrono::steady_clock::now();
+    checksum += nd::spoil_day(stock, 0.5f, &half_preserved, nullptr);
+    end = std::chrono::steady_clock::now();
+    preserved[run] = std::chrono::duration<double, std::milli>(end - start).count();
+  }
+  stock.clear();
+
+  // Результат наблюдаем, иначе оптимизатор вправе выкинуть вызовы.
+  REQUIRE(checksum > 0);
+
+  const double uniform_p95 = p95_of(uniform);
+  const double preserved_p95 = p95_of(preserved);
+  std::printf("sim_food spoil perf: %zu portions, spoil_food p95=%.3f ms, "
+              "spoil_day p95=%.3f ms\n",
+              static_cast<std::size_t>(kStacks) * kPerStack, uniform_p95, preserved_p95);
+
+  REQUIRE(uniform_p95 < kBudgetMs);
+  REQUIRE(preserved_p95 < kBudgetMs);
+}
