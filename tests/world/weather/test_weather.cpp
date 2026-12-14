@@ -1,4 +1,5 @@
-// tests/world/weather/test_weather.cpp — тесты задачи M9-WEATHER-01.
+// tests/world/weather/test_weather.cpp — тесты задач M9-WEATHER-01 и
+// M29-WEATHER-02.
 //
 // Зона: tests/world/weather/** (AGENTS.md §2). Покрытие:
 //   * детерминизм от seed и тика, включая прыжок вперёд;
@@ -8,7 +9,11 @@
 //   * дождь чаще весной/осенью, чем летом; буря редка, но случается;
 //   * температура/осадки/облачность/ветер в разумных пределах;
 //   * set_weather форсирует состояние и даёт детерминированные детали;
-//   * 10k тиков укладываются в 5 мс Debug (acceptance M9-WEATHER-01).
+//   * влажность почвы: границы 0..1, дождь/буря увлажняют, ясно/жара сушат,
+//     детерминизм и независимость от шага tick();
+//   * множитель роста культур: границы 0.2..1.5, реакция на влагу, снег/мороз
+//     не выше 0.5;
+//   * 10k тиков укладываются в 5 мс Debug (acceptance M9-WEATHER-01/M29-WEATHER-02).
 
 #include <array>
 #include <chrono>
@@ -269,6 +274,164 @@ TEST_CASE("world_weather: config is sanitised", "[world_weather]") {
 
   nd::WeatherSystem reversed(make_config(2, 900, 100));
   REQUIRE(reversed.config().transition_max_ticks >= reversed.config().transition_min_ticks);
+}
+
+TEST_CASE("world_weather: soil moisture rises with rain and stays bounded", "[world_weather]") {
+  nd::WeatherSystem weather(make_config(4242, 600, 600));
+  weather.tick(0);
+  const float start = weather.soil_moisture();
+  REQUIRE(start == nd::kWeatherInitialSoilMoisture);
+  REQUIRE(start >= nd::kWeatherSoilMoistureMin);
+  REQUIRE(start <= nd::kWeatherSoilMoistureMax);
+
+  // Дождь увлажняет почву.
+  REQUIRE(weather.set_weather(nd::WeatherKind::Rain));
+  weather.tick(300);
+  const float after_rain = weather.soil_moisture();
+  REQUIRE(after_rain > start);
+  REQUIRE(after_rain <= nd::kWeatherSoilMoistureMax);
+
+  // Буря увлажняет сильнее дождя.
+  REQUIRE(weather.set_weather(nd::WeatherKind::Storm));
+  weather.tick(500);
+  const float after_storm = weather.soil_moisture();
+  REQUIRE(after_storm > after_rain);
+  REQUIRE(after_storm <= nd::kWeatherSoilMoistureMax);
+
+  // Долгая буря насыщает почву, но не выходит за верхнюю границу.
+  nd::WeatherSystem saturated(make_config(4242, 20'000, 20'000));
+  saturated.tick(0);
+  REQUIRE(saturated.set_weather(nd::WeatherKind::Storm));
+  saturated.tick(19'999);
+  REQUIRE(saturated.soil_moisture() == nd::kWeatherSoilMoistureMax);
+
+  // Долгая ясная погода высушивает почву до нижней границы.
+  nd::WeatherSystem parched(make_config(4242, 20'000, 20'000));
+  parched.tick(0);
+  REQUIRE(parched.set_weather(nd::WeatherKind::Clear));
+  parched.tick(19'999);
+  REQUIRE(parched.soil_moisture() == nd::kWeatherSoilMoistureMin);
+}
+
+TEST_CASE("world_weather: clear and heat dry the soil", "[world_weather]") {
+  nd::WeatherSystem weather(make_config(77, 600, 600));
+  // Лето, отрезок начинается ровно на границе: до перехода ещё 600 тиков.
+  weather.tick(90 * nd::kWeatherTicksPerDay);
+  REQUIRE(weather.state().season == 1u);
+  weather.tick(weather.next_change_tick());
+  const nd::Tick base = weather.segment_start_tick();
+  REQUIRE(weather.next_change_tick() > base + 500);
+
+  REQUIRE(weather.set_weather(nd::WeatherKind::Storm));
+  weather.tick(base + 400);
+  const float wet = weather.soil_moisture();
+
+  // Ясно и жарко: температура выше нейтральной, почва сохнет.
+  REQUIRE(weather.set_weather(nd::WeatherKind::Clear));
+  REQUIRE(weather.temperature_offset_dk() > 0);
+  weather.tick(base + 500);
+  const float dry = weather.soil_moisture();
+  REQUIRE(dry < wet);
+  REQUIRE(dry >= nd::kWeatherSoilMoistureMin);
+}
+
+TEST_CASE("world_weather: crop growth multiplier responds to soil moisture", "[world_weather]") {
+  // Сухая почва: ясно много тиков подряд.
+  nd::WeatherSystem dry(make_config(21, 20'000, 20'000));
+  dry.tick(0);
+  REQUIRE(dry.set_weather(nd::WeatherKind::Clear));
+  dry.tick(2'000);
+  REQUIRE(dry.soil_moisture() < 0.4f);
+  const float dry_multiplier = dry.crop_growth_multiplier();
+
+  // Оптимум влаги: дождь до ~0.65, затем ясно на один тик (та же температура).
+  nd::WeatherSystem wet(make_config(21, 20'000, 20'000));
+  wet.tick(0);
+  REQUIRE(wet.set_weather(nd::WeatherKind::Rain));
+  wet.tick(400);
+  REQUIRE(wet.soil_moisture() > 0.6f);
+  REQUIRE(wet.set_weather(nd::WeatherKind::Clear));
+  wet.tick(401);
+  const float wet_multiplier = wet.crop_growth_multiplier();
+
+  REQUIRE(wet_multiplier > dry_multiplier);
+  REQUIRE(wet_multiplier > 1.0f); // оптимум влаги даёт рост выше базового
+  REQUIRE(dry_multiplier >= nd::kWeatherCropGrowthMultiplierMin);
+  REQUIRE(wet_multiplier <= nd::kWeatherCropGrowthMultiplierMax);
+}
+
+TEST_CASE("world_weather: snow and frost cap crop growth at 0.5", "[world_weather]") {
+  nd::WeatherSystem winter(make_config(8, 600, 600));
+  winter.tick(275 * nd::kWeatherTicksPerDay); // зима
+  REQUIRE(winter.state().season == 3u);
+
+  REQUIRE(winter.set_weather(nd::WeatherKind::Snow));
+  REQUIRE(winter.temperature_offset_dk() <= nd::kWeatherFrostTemperatureDk);
+  const float snow_multiplier = winter.crop_growth_multiplier();
+  REQUIRE(snow_multiplier >= nd::kWeatherCropGrowthMultiplierMin);
+  REQUIRE(snow_multiplier <= nd::kWeatherCropGrowthFrostMax);
+
+  // Мороз без снега тоже ограничивает рост.
+  REQUIRE(winter.set_weather(nd::WeatherKind::Clear));
+  REQUIRE(winter.temperature_offset_dk() <= nd::kWeatherFrostTemperatureDk);
+  REQUIRE(winter.crop_growth_multiplier() <= nd::kWeatherCropGrowthFrostMax);
+
+  // Снег вне зимы (override мода/скрипта) тоже не даёт роста выше 0.5.
+  nd::WeatherSystem spring(make_config(8, 600, 600));
+  spring.tick(0);
+  REQUIRE(spring.set_weather(nd::WeatherKind::Snow));
+  REQUIRE(spring.crop_growth_multiplier() <= nd::kWeatherCropGrowthFrostMax);
+}
+
+TEST_CASE("world_weather: moisture and crop multiplier stay within documented bounds",
+          "[world_weather]") {
+  nd::WeatherSystem weather(make_config(2027, 300, 900));
+  const nd::Tick limit = nd::kWeatherDaysPerYear * nd::kWeatherTicksPerDay;
+
+  float min_multiplier = nd::kWeatherCropGrowthMultiplierMax;
+  float max_multiplier = nd::kWeatherCropGrowthMultiplierMin;
+  for (nd::Tick now = 0; now < limit; now += 37) {
+    weather.tick(now);
+    const float moisture = weather.soil_moisture();
+    const float multiplier = weather.crop_growth_multiplier();
+    REQUIRE(std::isfinite(moisture));
+    REQUIRE(std::isfinite(multiplier));
+    REQUIRE(moisture >= nd::kWeatherSoilMoistureMin);
+    REQUIRE(moisture <= nd::kWeatherSoilMoistureMax);
+    REQUIRE(multiplier >= nd::kWeatherCropGrowthMultiplierMin);
+    REQUIRE(multiplier <= nd::kWeatherCropGrowthMultiplierMax);
+    min_multiplier = multiplier < min_multiplier ? multiplier : min_multiplier;
+    max_multiplier = multiplier > max_multiplier ? multiplier : max_multiplier;
+  }
+  // За год множитель заметно меняется от сезона и погоды, а не стоит на месте.
+  REQUIRE(max_multiplier - min_multiplier > 0.3f);
+}
+
+TEST_CASE("world_weather: soil moisture is deterministic and step independent", "[world_weather]") {
+  const nd::WeatherConfig config = make_config(1357, 400, 900);
+  nd::WeatherSystem sequential(config);
+  for (nd::Tick now = 0; now < 10'000; ++now) {
+    sequential.tick(now);
+  }
+
+  nd::WeatherSystem jumped(config);
+  jumped.tick(9'999);
+  REQUIRE(jumped.soil_moisture() == sequential.soil_moisture());
+  REQUIRE(jumped.crop_growth_multiplier() == sequential.crop_growth_multiplier());
+
+  // Копия независима и при одинаковых вызовах даёт тот же результат.
+  nd::WeatherSystem copy(jumped);
+  for (nd::Tick now = 10'000; now < 12'000; ++now) {
+    sequential.tick(now);
+    copy.tick(now);
+  }
+  REQUIRE(copy.soil_moisture() == sequential.soil_moisture());
+  REQUIRE(copy.crop_growth_multiplier() == sequential.crop_growth_multiplier());
+
+  // Повторный tick на том же тике влажность не меняет.
+  const float moisture = sequential.soil_moisture();
+  sequential.tick(11'999);
+  REQUIRE(sequential.soil_moisture() == moisture);
 }
 
 TEST_CASE("world_weather: 10k ticks fit the Debug budget", "[world_weather]") {

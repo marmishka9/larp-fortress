@@ -1,7 +1,8 @@
 #pragma once
 
 // ---------------------------------------------------------------------------
-// src/world/weather/weather.hpp — погода: сезоны, ветер и осадки (M9-WEATHER-01).
+// src/world/weather/weather.hpp — погода: сезоны, ветер, осадки и влажность
+// почвы (M9-WEATHER-01, M29-WEATHER-02).
 //
 // Зона: src/world/weather/** (AGENTS.md §2). Заголовок внутренний: контракты
 // core.hpp/world.hpp не описывают погоду, поэтому `WeatherSystem` — API модуля
@@ -25,7 +26,14 @@
 //   * temperature_offset_dk — сдвиг температуры воздуха в деци-кельвинах,
 //     [-kWeatherMaxTemperatureOffsetDk, +kWeatherMaxTemperatureOffsetDk];
 //     precipitation/cloud_cover/storm_intensity — [0, 1];
-//   * ветер — м/с в осях x/y (мировые оси, +x/ +y).
+//   * ветер — м/с в осях x/y (мировые оси, +x/ +y);
+//   * soil_moisture — влажность почвы 0..1 для ферм: растёт от rain/storm,
+//     падает в clear/heat; дрейф линеен от параметров отрезка, а точка отсчёта
+//     ставится на границе отрезка или на set_weather(). Поэтому значение зависит
+//     только от погоды и тика, но не от того, какими шагами вызывали tick();
+//   * crop_growth_multiplier — множитель роста культур 0.2..1.5 от влажности,
+//     температуры и сезона; снег и мороз ограничивают его 0.5. Чистая функция
+//     снимка состояния, побочных эффектов нет.
 //
 // Память: состояние — POD-поля системы, в тике не аллоцирует; догон отрезков
 // стоит O(число пропущенных отрезков), обычный тик — O(1).
@@ -57,6 +65,17 @@ inline constexpr Tick kWeatherDefaultMaxTicks = 2400; // 2 дня
 // Границы temperature_offset_dk (деци-кельвины).
 inline constexpr std::int16_t kWeatherMinTemperatureOffsetDk = -200;
 inline constexpr std::int16_t kWeatherMaxTemperatureOffsetDk = 200;
+
+// Влажность почвы и рост культур (M29-WEATHER-02). Влажность нормирована в
+// 0..1: начальное значение нового мира — 0.55 (умеренно влажно). Множитель
+// роста культур меняется в 0.2..1.5; снег и мороз не дают выше 0.5.
+inline constexpr float kWeatherSoilMoistureMin = 0.0f;
+inline constexpr float kWeatherSoilMoistureMax = 1.0f;
+inline constexpr float kWeatherInitialSoilMoisture = 0.55f;
+inline constexpr float kWeatherCropGrowthMultiplierMin = 0.2f;
+inline constexpr float kWeatherCropGrowthMultiplierMax = 1.5f;
+inline constexpr std::int16_t kWeatherFrostTemperatureDk = -50;
+inline constexpr float kWeatherCropGrowthFrostMax = 0.5f;
 
 // Состояние неба. Порядок — часть внутреннего API зоны; новые значения
 // добавлять перед Count.
@@ -142,6 +161,19 @@ public:
     return Vec2f{state_.wind_x, state_.wind_y};
   }
 
+  // Влажность почвы 0..1 (M29-WEATHER-02). Растёт от rain/storm, падает в
+  // clear/heat, ограничена kWeatherSoilMoistureMin..kWeatherSoilMoistureMax.
+  // Обновляется в tick() и при set_weather(); детерминирована от seed и тика.
+  float soil_moisture() const noexcept {
+    return moisture_;
+  }
+
+  // Множитель роста культур 0.2..1.5 от влажности, температуры и сезона
+  // (M29-WEATHER-02). Снег и мороз (temperature_offset_dk <=
+  // kWeatherFrostTemperatureDk) ограничивают значение kWeatherCropGrowthFrostMax.
+  // Чистая функция снимка: систему не меняет.
+  float crop_growth_multiplier() const noexcept;
+
   // Отладочные/тестовые аксессоры расписания.
   std::uint64_t segment_index() const noexcept {
     return segment_;
@@ -178,6 +210,16 @@ private:
   float cloud_cover_ = 0.0f;
   float storm_intensity_ = 0.0f;
   std::int16_t temp_jitter_dk_ = 0;
+
+  // Влажность почвы (M29-WEATHER-02): moisture_base_ зафиксирована на
+  // moisture_origin_, внутри отрезка значение линейно дрейфует с
+  // moisture_rate_per_tick_. Так tick(now) остаётся идемпотентным и не зависит
+  // от шага вызовов.
+  float moisture_ = kWeatherInitialSoilMoisture;
+  float moisture_base_ = kWeatherInitialSoilMoisture;
+  float moisture_rate_per_tick_ = 0.0f;
+  Tick moisture_origin_ = 0;
+  bool has_moisture_segment_ = false;
 };
 
 } // namespace nd

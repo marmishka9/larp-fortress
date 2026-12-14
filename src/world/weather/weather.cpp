@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// src/world/weather/weather.cpp — автомат погоды (M9-WEATHER-01).
+// src/world/weather/weather.cpp — автомат погоды (M9-WEATHER-01) и влажность
+// почвы с множителем роста культур (M29-WEATHER-02).
 //
 // Зона: src/world/weather/** (AGENTS.md §2). См. weather.hpp — модель.
 //
@@ -53,6 +54,103 @@ constexpr KindWeights kSeasonWeights[kWeatherSeasonsPerYear] = {
     {18, 32, 10, 3, 37}, // зима
 };
 
+float clamp01(float value) noexcept {
+  return std::min(1.0f, std::max(0.0f, value));
+}
+
+float clamp_moisture(float value) noexcept {
+  return std::min(kWeatherSoilMoistureMax, std::max(kWeatherSoilMoistureMin, value));
+}
+
+// Дрейф влажности почвы за тик. Осадки увлажняют, облачность почти нейтральна,
+// ясно — сушит; испарение растёт с температурой выше нейтральной. 1200 тиков =
+// игровой день: сутки дождя дают примерно +0.4, сутки ясной жары — около -0.26.
+float soil_moisture_rate_per_tick(WeatherKind kind, std::int16_t temp_dk) noexcept {
+  float rate = 0.0f;
+  switch (kind) {
+  case WeatherKind::Clear:
+    rate = -0.00012f;
+    break;
+  case WeatherKind::Cloudy:
+    rate = -0.00003f;
+    break;
+  case WeatherKind::Rain:
+    rate = 0.00035f;
+    break;
+  case WeatherKind::Storm:
+    rate = 0.00055f;
+    break;
+  case WeatherKind::Snow:
+    // Снег почти не питает почву: влага связана до оттепели.
+    rate = 0.00002f;
+    break;
+  case WeatherKind::Count:
+  default:
+    rate = 0.0f;
+    break;
+  }
+
+  // Жара: дополнительное испарение, насыщается к +20 K над нейтралью.
+  if (temp_dk > 0) {
+    const float heat = std::min(1.0f, static_cast<float>(temp_dk) / 200.0f);
+    rate -= 0.0002f * heat;
+  }
+  return rate;
+}
+
+// Вклад влажности в рост: 0.15 на сухой почве, 1.0 около 0.65, 0.6 при
+// переувлажнении.
+float moisture_growth_factor(float moisture) noexcept {
+  constexpr float kOptimal = 0.65f;
+  constexpr float kDryFactor = 0.15f;
+  constexpr float kWetFactor = 0.6f;
+  if (moisture <= kOptimal) {
+    return lerp(kDryFactor, 1.0f, clamp01(moisture / kOptimal));
+  }
+  return lerp(1.0f, kWetFactor, clamp01((moisture - kOptimal) / (1.0f - kOptimal)));
+}
+
+// Вклад температуры: 0 ниже -6 °C (деци-кельвины: -60 dk), 1 в комфорте
+// [-20, +100] dk, спад до 0.4 при жаре +200 dk.
+float temperature_growth_factor(std::int16_t temp_dk) noexcept {
+  constexpr float kColdLimit = -60.0f;
+  constexpr float kComfortLow = -20.0f;
+  constexpr float kComfortHigh = 100.0f;
+  constexpr float kHeatLimit = 200.0f;
+  constexpr float kHeatMinFactor = 0.4f;
+  const float temp = static_cast<float>(temp_dk);
+  if (temp <= kColdLimit) {
+    return 0.0f;
+  }
+  if (temp < kComfortLow) {
+    return (temp - kColdLimit) / (kComfortLow - kColdLimit);
+  }
+  if (temp <= kComfortHigh) {
+    return 1.0f;
+  }
+  return lerp(1.0f, kHeatMinFactor, clamp01((temp - kComfortHigh) / (kHeatLimit - kComfortHigh)));
+}
+
+// Сезонный вклад: весна — посев, лето — пик, осень — дозревание, зима — покой.
+float season_growth_factor(std::uint8_t season) noexcept {
+  switch (season % kWeatherSeasonsPerYear) {
+  case 0:
+    return 1.15f;
+  case 1:
+    return 1.20f;
+  case 2:
+    return 0.95f;
+  case 3:
+    return 0.55f;
+  default:
+    return 1.0f;
+  }
+}
+
+// Общий масштаб, чтобы идеальные условия (лето, оптимум влаги и температуры)
+// давали верхнюю границу kWeatherCropGrowthMultiplierMax.
+constexpr float kCropGrowthScale = 1.25f;
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -89,6 +187,11 @@ void WeatherSystem::reset() noexcept {
   cloud_cover_ = 0.0f;
   storm_intensity_ = 0.0f;
   temp_jitter_dk_ = 0;
+  moisture_ = kWeatherInitialSoilMoisture;
+  moisture_base_ = kWeatherInitialSoilMoisture;
+  moisture_rate_per_tick_ = 0.0f;
+  moisture_origin_ = 0;
+  has_moisture_segment_ = false;
   state_ = WeatherState{};
 }
 
@@ -101,6 +204,13 @@ void WeatherSystem::tick(Tick now) {
     initialized_ = true;
     segment_ = 0;
     segment_start_ = 0;
+    // Перемотка в прошлое начинает влажность с исходного значения, а не
+    // догоняет уже прожитые отрезки.
+    moisture_ = kWeatherInitialSoilMoisture;
+    moisture_base_ = kWeatherInitialSoilMoisture;
+    moisture_rate_per_tick_ = 0.0f;
+    moisture_origin_ = 0;
+    has_moisture_segment_ = false;
     enter_segment(0);
   }
   while (now >= next_change_) {
@@ -118,6 +228,18 @@ Rng WeatherSystem::segment_rng(std::uint64_t salt) const noexcept {
 }
 
 void WeatherSystem::enter_segment(Tick start) noexcept {
+  // Влажность: закрываем предыдущий отрезок на его границе параметрами прежнего
+  // отрезка, затем новый отсчёт начинается с этой точки. Догон прыжком даёт то
+  // же значение, что и последовательный прогон: внутри отрезка формула — чистая
+  // функция elapsed.
+  if (has_moisture_segment_) {
+    const Tick elapsed = start > moisture_origin_ ? start - moisture_origin_ : 0;
+    moisture_base_ =
+        clamp_moisture(moisture_base_ + moisture_rate_per_tick_ * static_cast<float>(elapsed));
+  }
+  moisture_origin_ = start;
+  moisture_ = moisture_base_;
+
   segment_start_ = start;
   Rng rng = segment_rng(segment_);
 
@@ -145,6 +267,12 @@ void WeatherSystem::enter_segment(Tick start) noexcept {
   }
 
   next_change_ = start + span;
+
+  // Параметры влажности считаются после выбора вида и замены снега на границе
+  // зимы, чтобы rate соответствовал фактическому состоянию отрезка.
+  moisture_rate_per_tick_ =
+      soil_moisture_rate_per_tick(kind_, temperature_offset(season, kind_, temp_jitter_dk_));
+  has_moisture_segment_ = true;
 }
 
 WeatherKind WeatherSystem::pick_kind(Rng& rng, std::uint8_t season) noexcept {
@@ -287,6 +415,27 @@ void WeatherSystem::refresh_state(Tick now) noexcept {
   state_.cloud_cover = cloud_cover_;
   state_.storm_intensity = storm_intensity_;
   state_.temperature_offset_dk = temperature_offset(state_.season, kind_, temp_jitter_dk_);
+
+  // Влажность почвы дрейфует от зафиксированной точки. Для одного и того же now
+  // результат одинаковый (tick идемпотентен), прыжок вперёд не отличается от
+  // последовательного прогона.
+  const Tick elapsed = now > moisture_origin_ ? now - moisture_origin_ : 0;
+  moisture_ =
+      clamp_moisture(moisture_base_ + moisture_rate_per_tick_ * static_cast<float>(elapsed));
+}
+
+float WeatherSystem::crop_growth_multiplier() const noexcept {
+  float value = season_growth_factor(state_.season) * moisture_growth_factor(moisture_) *
+                temperature_growth_factor(state_.temperature_offset_dk) * kCropGrowthScale;
+
+  // Снег и мороз останавливают рост независимо от влаги и сезона (инвариант
+  // задачи M29-WEATHER-02: не выше kWeatherCropGrowthFrostMax).
+  if (state_.kind == WeatherKind::Snow ||
+      state_.temperature_offset_dk <= kWeatherFrostTemperatureDk) {
+    value = std::min(value, kWeatherCropGrowthFrostMax);
+  }
+  return std::max(kWeatherCropGrowthMultiplierMin,
+                  std::min(kWeatherCropGrowthMultiplierMax, value));
 }
 
 bool WeatherSystem::set_weather(WeatherKind kind) noexcept {
@@ -299,12 +448,29 @@ bool WeatherSystem::set_weather(WeatherKind kind) noexcept {
     segment_start_ = 0;
     enter_segment(0);
   }
+
+  // Ребейз влажности на текущий тик параметрами прежнего отрезка: после override
+  // влажность не должна зависеть от того, сколько раз и в каком порядке вызывали
+  // set_weather() на одном и том же тике.
+  const Tick now = state_.tick;
+  const Tick elapsed = now > moisture_origin_ ? now - moisture_origin_ : 0;
+  moisture_base_ =
+      clamp_moisture(moisture_base_ + moisture_rate_per_tick_ * static_cast<float>(elapsed));
+  moisture_origin_ = now;
+  moisture_ = moisture_base_;
+  has_moisture_segment_ = true;
+
   kind_ = kind;
   // Детали override-погоды детерминированы: тот же отрезок и вид дают те же
   // ветер/облачность/осадки при повторном вызове.
   Rng rng = segment_rng(segment_ ^ 0xA5A5A5A5A5A5A5A5ull);
   fill_details(kind_, rng);
-  refresh_state(state_.tick);
+
+  const std::uint8_t season = season_of_day(static_cast<std::uint32_t>(now / kWeatherTicksPerDay));
+  moisture_rate_per_tick_ =
+      soil_moisture_rate_per_tick(kind_, temperature_offset(season, kind_, temp_jitter_dk_));
+
+  refresh_state(now);
   return true;
 }
 
