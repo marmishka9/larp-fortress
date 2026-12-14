@@ -1,0 +1,20 @@
+id: M39-RAID-01
+owner: integrator
+milestone: M39
+title: "Рейды: обход препятствий"
+goal: "step_raiders обходит валуны/деревья/стены, а не стоит перед ними; на дефолтном seed рейд доходит до колонии и жители дают сдачи."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M38-COMBAT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "если прямой шаг к центру упирается в wall/door/край, рейдер пробует перпендикулярный шаг и обходной (4 направления), не заходя в стену"
+  - "на seed 20261213 toggle_raid + 12000 тиков: рейдеры приближаются к колонии (min dist <= 10) и есть sc_raiders_killed>0 или раны жителей"
+  - "нет прохода сквозь стены; save v13 не ломается; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
