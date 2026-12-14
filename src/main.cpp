@@ -113,6 +113,23 @@
 //   * Файлы v1–v9 читаются прежними ветками: животные и культура в них
 //     отсутствуют и пересоздаются детерминированно, формат не ломается.
 //
+// M34-INT-01: продукция домашних животных и дела об убийстве.
+//   * tick_tamed_animals() забирает AnimalDayResult у AnimalSystem::tick_day:
+//     молоко коз и яйца кур добавляются к sc_food_stock_ (clamp kFoodCap) и
+//     копится в sc_milk_/sc_eggs_. Голодные (hunger01 >= 0.8) и больные
+//     (health01 <= 0.3) звери продукции не дают — это решает модуль animals;
+//     строка о прибавке пишется в дневной журнал, только если продукция была.
+//   * у каждого жителя есть last_attacker_/last_attack_tick_ (параллельно
+//     residents_): укус волка (id 0x40000000+индекс) и удар рейдера
+//     (0x50000000+индекс) при applied записывают нападавшего и тик.
+//   * смерть жителя не позже kMurderWindowTicks (200) после последнего
+//     нападения заводит дело Murder (report_murder, свидетели — до трёх
+//     ближайших живых), ++sc_murders_. Дело судит обычный трибунал
+//     (Acquit/Exile); наказание к внешнему нападавшему не применяется.
+//   * sc_milk_/sc_eggs_/sc_murders_ — статистика сессии: в sidecar v10 их нет,
+//     load() сбрасывает счётчики, а животные/культура восстанавливаются как
+//     раньше, поэтому формат v10 не меняется.
+//
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
 //     фиксированный base (вода): kFoodPerDayBase/kWaterPerDayBase больше не
@@ -344,6 +361,11 @@ constexpr float kAnimalBitePenetration = 0.3f;
 //     а Medicine ребёнка/жителя пока не моделируется (см. отчёт).
 constexpr Tick kJusticeAssaultCooldownTicks = 100;
 constexpr std::size_t kJusticeMaxWitnesses = 3;
+// M34-INT-01: смерть жителя в этом окне после последнего нападения (укус волка
+// или удар рейдера) считается убийством: 200 тиков = 10 игровых секунд при
+// 20 Гц. Более раннее нападение к делу не ведёт — смерть списывается на голод,
+// сепсис или другой источник.
+constexpr Tick kMurderWindowTicks = 200;
 constexpr Tick kPrisonTicksPerDay = kTicksPerDay;
 constexpr float kShowcaseDoctorSkill01 = 0.6f;
 
@@ -1224,6 +1246,13 @@ private:
   Tick next_dispute_tick_ = 0;                          // следующий бытовой конфликт жителей
   std::int64_t sc_verdicts_ = 0;                        // вынесенных приговоров за сессию
   std::int64_t sc_exiled_ = 0;                          // изгнанных жителей за сессию
+  // M34-INT-01: последний нападавший на жителя (волк 0x40000000+индекс, рейдер
+  // 0x50000000+индекс) и тик этого нападения. Параллельны residents_; смерть в
+  // пределах kMurderWindowTicks после записи заводит дело Murder.
+  std::vector<EntityId> last_attacker_;
+  std::vector<Tick> last_attack_tick_;
+  std::int64_t sc_murders_ = 0; // дел Murder заведено за сессию
+
   WorldMap history_map_{};  // глобальная карта 128x128, размечена историей
   HistoryResult history_{}; // события/фракции/поселения истории-lite
   std::uint32_t history_years_ = 0;
@@ -1257,6 +1286,9 @@ private:
   Tick next_culture_tick_ = 0;    // защита от повторного дневного бонуса
   std::int64_t sc_animals_ = 0;   // домашних животных сейчас
   std::int64_t sc_tamed_ = 0;     // из них приручено (tame)
+  // M34-INT-01: продукция коз/кур за сессию (единицы; в sidecar не входят).
+  std::int64_t sc_milk_ = 0;      // надоено молока (козы)
+  std::int64_t sc_eggs_ = 0;      // собрано яиц (куры)
   double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
   std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
 
@@ -1908,6 +1940,9 @@ void NeonDepths::init_vitals() {
   // M32-INT-02: приговоры начинаются с чистого листа.
   prison_until_.assign(residents_.size(), 0);
   exiled_.assign(residents_.size(), false);
+  // M34-INT-01: нападений ещё не было — дела об убийстве не из чего строить.
+  last_attacker_.assign(residents_.size(), kNoEntity);
+  last_attack_tick_.assign(residents_.size(), 0);
 }
 
 // --- M32-INT-02: правосудие, приговоры, лечение ---------------------------
@@ -1993,8 +2028,12 @@ void NeonDepths::reset_justice_systems() {
   last_judged_ = 0;
   sc_verdicts_ = 0;
   sc_exiled_ = 0;
+  // M34-INT-01: дела Murder тоже сессионные (justice_.clear() их уже убрал).
+  sc_murders_ = 0;
   prison_until_.assign(residents_.size(), 0);
   exiled_.assign(residents_.size(), false);
+  last_attacker_.assign(residents_.size(), kNoEntity);
+  last_attack_tick_.assign(residents_.size(), 0);
   treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
 }
 
@@ -2121,6 +2160,8 @@ void NeonDepths::remove_resident_at(std::size_t index) {
   erase_at(meal_until_);
   erase_at(prison_until_);
   erase_at(exiled_);
+  erase_at(last_attacker_);
+  erase_at(last_attack_tick_);
   treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
 }
 
@@ -2360,8 +2401,14 @@ void NeonDepths::step_raid_damage() {
         health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
     if (outcome.applied) {
       // M32-INT-02: удар рейдера — тоже дело об нападении (урон 0.5).
-      report_assault(static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i)), target,
-                     0.5f, kJusticeAssaultCooldownTicks);
+      const EntityId attacker = static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i));
+      // M34-INT-01: жертва запоминает нападавшего — смерть в пределах
+      // kMurderWindowTicks превратит удар в дело Murder.
+      if (target < last_attacker_.size() && target < last_attack_tick_.size()) {
+        last_attacker_[target] = attacker;
+        last_attack_tick_[target] = clock_.tick;
+      }
+      report_assault(attacker, target, 0.5f, kJusticeAssaultCooldownTicks);
     }
   }
 }
@@ -2387,6 +2434,23 @@ void NeonDepths::update_deaths() {
     // M32-INT-02: мёртвого пациента очередь больше не лечит.
     if (i < worker_ids_.size() && worker_ids_[i] != kNoEntity) {
       (void)treatment_queue_.cancel(worker_ids_[i]);
+    }
+    // M34-INT-01: смерть в пределах kMurderWindowTicks после последнего
+    // нападения — убийство. Дело уходит в JusticeSystem как Murder (жертва
+    // мертва, damage = 1.0) со свидетелями рядом; судит его обычный трибунал,
+    // а приговор к внешнему нападавшему (волк/рейдер) не применяется —
+    // process_justice_verdicts() наказывает только жителя-обвиняемого.
+    if (i < last_attack_tick_.size() && i < last_attacker_.size() && last_attack_tick_[i] != 0 &&
+        clock_.tick - last_attack_tick_[i] <= kMurderWindowTicks && i < worker_ids_.size() &&
+        worker_ids_[i] != kNoEntity) {
+      const CaseId murder_case =
+          justice_.report_murder(last_attacker_[i], worker_ids_[i],
+                                 nearby_witnesses(i, kJusticeMaxWitnesses), {}, clock_.tick);
+      if (murder_case != JusticeSystem::kNoCase) {
+        ++sc_murders_;
+        push_log_line("[neon-depths] убийство: житель " + std::to_string(i) + ", дело #" +
+                      std::to_string(murder_case));
+      }
     }
     // M19-INT-01: могила в MemorialSystem. Причина: голод/жажда → Starvation,
     // сепсис → Illness, остальное (рейд, волки, шок) → Violence.
@@ -2522,6 +2586,10 @@ void NeonDepths::reset_extra_systems() {
   sc_food_eaten_ = 0;
   sc_water_produced_ = 0;
   sc_water_drunk_ = 0;
+  // M34-INT-01: продукция животных — статистика сессии (sc_murders_ сбрасывает
+  // reset_justice_systems() ниже).
+  sc_milk_ = 0;
+  sc_eggs_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   init_vitals();
@@ -3301,9 +3369,16 @@ void NeonDepths::animal_bite(WildAnimal& animal, std::size_t resident) {
     // M32-INT-02: укус — нападение. Нападавший — зверь (свой диапазон id),
     // жертва — житель, урон оцениваем по энергии укуса (25 Дж ≈ 0.125).
     const std::size_t animal_index = static_cast<std::size_t>(&animal - animals_.data());
+    const EntityId attacker =
+        static_cast<EntityId>(0x40000000u + static_cast<std::uint32_t>(animal_index));
+    // M34-INT-01: запоминаем, кто укусил и когда: смерть в пределах
+    // kMurderWindowTicks заводит дело Murder, а не только Assault.
+    if (resident < last_attacker_.size() && resident < last_attack_tick_.size()) {
+      last_attacker_[resident] = attacker;
+      last_attack_tick_[resident] = clock_.tick;
+    }
     const float damage = std::min(1.0f, kAnimalBiteEnergyJ / 200.0f);
-    report_assault(static_cast<EntityId>(0x40000000u + static_cast<std::uint32_t>(animal_index)),
-                   resident, damage, kJusticeAssaultCooldownTicks);
+    report_assault(attacker, resident, damage, kJusticeAssaultCooldownTicks);
   }
 }
 
@@ -3545,14 +3620,31 @@ void NeonDepths::setup_tamed_animals() {
   sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
 }
 
-// Игровые сутки домашних животных: голод, кормление из общего запаса еды и
-// пересчёт sc_tamed_. Вызов ровно один раз за сутки, поэтому одно животное
-// получает не больше одной порции в день. Сытые (hunger01 <= 0.5) не едят.
+// Игровые сутки домашних животных: продукция, голод, кормление из общего
+// запаса еды и пересчёт sc_tamed_. Вызов ровно один раз за сутки, поэтому одно
+// животное получает не больше одной порции в день. Сытые (hunger01 <= 0.5) не
+// едят. M34-INT-01: молоко коз и яйца кур из AnimalDayResult попадают в
+// sc_food_stock_ (clamp kFoodCap) и в sc_milk_/sc_eggs_.
 void NeonDepths::tick_tamed_animals() {
   if (tamed_animals_.empty()) {
     return;
   }
-  tamed_animals_.tick_day(1.0f);
+  // M34-INT-01: продукция за прошедший день. Молоко коз и яйца кур — еда:
+  // hunger01 < 0.8 и health01 > 0.3 проверяет сам AnimalSystem, голодные и
+  // больные звери дают 0. Сумма идёт в общий склад (clamp kFoodCap) и в
+  // сессионные счётчики, а не в отдельный «молочный» запас.
+  const AnimalDayResult products = tamed_animals_.tick_day(1.0f);
+  const std::int64_t produced = static_cast<std::int64_t>(products.milk + products.eggs);
+  if (produced > 0) {
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + produced);
+    sc_milk_ += static_cast<std::int64_t>(products.milk);
+    sc_eggs_ += static_cast<std::int64_t>(products.eggs);
+    std::string note = "[neon-depths] animals: milk=+";
+    note += std::to_string(products.milk);
+    note += " eggs=+" + std::to_string(products.eggs);
+    note += " food=" + std::to_string(sc_food_stock_);
+    push_log_line(std::move(note));
+  }
   for (const Animal& animal : tamed_animals_.animals()) {
     if (sc_food_stock_ <= 0) {
       break;
@@ -3927,6 +4019,8 @@ bool NeonDepths::spawn_resident() {
   // переаллоцирует и указатели очереди лечения остаются валидными.
   prison_until_.push_back(0);
   exiled_.push_back(false);
+  last_attacker_.push_back(kNoEntity); // M34-INT-01: нового жителя не били
+  last_attack_tick_.push_back(0);
 
   if (work_) {
     const EntityId worker = worker_registry_.create();
@@ -3973,6 +4067,12 @@ bool NeonDepths::remove_last_resident() {
   }
   if (last < exiled_.size()) {
     exiled_.pop_back();
+  }
+  if (last < last_attacker_.size()) {
+    last_attacker_.pop_back();
+  }
+  if (last < last_attack_tick_.size()) {
+    last_attack_tick_.pop_back();
   }
   return true;
 }
@@ -4787,6 +4887,8 @@ godot::Dictionary NeonDepths::get_status() const {
   // --- M32-INT-02: правосудие и очередь лечения ---------------------------
   status["sc_justice_cases"] = static_cast<std::int64_t>(justice_.case_count());
   status["sc_verdicts"] = sc_verdicts_;
+  // M34-INT-01: дела Murder, заведённые по смерти жителя от волка/рейдера.
+  status["sc_murders"] = sc_murders_;
   std::int64_t prisoners = 0;
   for (const Tick until : prison_until_) {
     if (until > clock_.tick) {
@@ -4852,6 +4954,9 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_animal_attacks"] = sc_animal_attacks_;
   // M32-INT-03: домашние животные (приручение) и культура (бонус/праздники).
   status["sc_tamed"] = sc_tamed_;
+  // M34-INT-01: продукция коз/кур за сессию (единицы, не запас).
+  status["sc_milk"] = sc_milk_;
+  status["sc_eggs"] = sc_eggs_;
   status["sc_culture_bonus"] = sc_culture_bonus_;
   status["sc_festivals"] = sc_festivals_;
 
@@ -5105,6 +5210,12 @@ bool NeonDepths::load(godot::String path) {
   sc_food_eaten_ = 0;
   sc_water_produced_ = 0;
   sc_water_drunk_ = 0;
+  // M34-INT-01: продукция животных и дела Murder тоже сессионные: в v10 их нет,
+  // после load счётчики начинаются с нуля (sc_murders_ дополнительно сбрасывает
+  // reset_justice_systems() ниже).
+  sc_milk_ = 0;
+  sc_eggs_ = 0;
+  sc_murders_ = 0;
   last_day_farm_harvest_ = 0;
   next_hunger_log_tick_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
