@@ -4,7 +4,7 @@ extends Control
 ## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
 ## правосудие (L), животные (P), культура (I), разговор (Q), справка (?/H),
 ## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 /
-## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01.
+## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01 / M36-UI-02.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
@@ -687,10 +687,12 @@ func _truthy(value: Variant) -> bool:
 	return false
 
 
-## Панель J: хозяйство — фермы, еда/вода, едят, могилы, семьи/дети/рождения
-## и оборот еды/воды за сессию (M33-UI-06). Счётчики приходят из статуса
+## Панель J: хозяйство — фермы, еда/вода, едят, могилы, семьи/дети/рождения,
+## беременности и очередь лечения (M36-UI-02), оборот еды/воды за сессию
+## (M33-UI-06). Счётчики приходят из статуса
 ## (sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk), рост
-## культур — среднее по грядкам sc_crop_growth (0..1, два знака).
+## культур — среднее по грядкам sc_crop_growth (0..1, два знака). Отсутствующие
+## ключи sc_pregnancies/sc_treatment_queue показываются прочерком.
 func _text_household(status: Dictionary) -> String:
 	var lines := PackedStringArray()
 	lines.append("ХОЗЯЙСТВО [J] · Esc закрыть")
@@ -703,6 +705,8 @@ func _text_household(status: Dictionary) -> String:
 	lines.append("  семьи      %s" % _num_text(status, "sc_families", 0))
 	lines.append("  детей      %s" % _num_text(status, "sc_children", 0))
 	lines.append("  рождений   %s" % _num_text(status, "sc_births", 0))
+	lines.append("  беременные %s" % _num_text(status, "sc_pregnancies", 0))
+	lines.append("  лечение    %s" % _num_text(status, "sc_treatment_queue", 0))
 	lines.append("")
 	# Приход/расход: пара «произведено / съедено (выпито)» в одной строке,
 	# чтобы панель не разрасталась; рост культур — среднее по всем грядкам.
