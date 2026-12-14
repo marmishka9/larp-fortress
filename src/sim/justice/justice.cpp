@@ -40,6 +40,16 @@ std::int16_t to_opinion(int value) noexcept {
   return static_cast<std::int16_t>(clamp_opinion(value));
 }
 
+// Урон жертве — доля здоровья 0..1. Мусор (NaN, отрицательное) не должен
+// просачиваться в дело и менять приговор: он превращается в 0, избыток
+// зажимается в 1.
+float sanitize_damage(float damage) noexcept {
+  if (!(damage > 0.0f)) { // true для NaN, отрицательных и нуля
+    return 0.0f;
+  }
+  return damage > 1.0f ? 1.0f : damage;
+}
+
 // Свидетель учитывается, только если это заданная сущность, не обвиняемый, не
 // жертва и не повтор. Ограничение O(n^2) безопасно: n <= kMaxWitnesses.
 bool witness_is_countable(const CrimeRecord& crime, std::size_t index) noexcept {
@@ -188,12 +198,21 @@ Investigation investigate_crime(const CrimeRecord& crime) noexcept {
 }
 
 Verdict recommended_verdict(CrimeType type, const Investigation& investigation) noexcept {
+  return recommended_verdict(type, investigation, 0.0f);
+}
+
+Verdict recommended_verdict(CrimeType type, const Investigation& investigation,
+                            float damage) noexcept {
   if (investigation.outcome != InvestigationOutcome::Guilty) {
     return Verdict::Acquit;
   }
   switch (type) {
   case CrimeType::Assault:
-    return investigation.suspicion >= kExileSuspicion ? Verdict::Exile : Verdict::Beating;
+    // Тяжёлое нападение: либо подозрение на потолке, либо серьёзный урон.
+    if (investigation.suspicion >= kExileSuspicion || damage >= kExileDamage) {
+      return Verdict::Exile;
+    }
+    return Verdict::Beating;
   case CrimeType::Theft:
   case CrimeType::Trespass:
     return Verdict::Fine;
@@ -205,6 +224,10 @@ Verdict recommended_verdict(CrimeType type, const Investigation& investigation) 
   return Verdict::Acquit;
 }
 
+Verdict recommended_verdict(const CrimeRecord& crime) noexcept {
+  return recommended_verdict(crime.type, investigate_crime(crime), crime.damage);
+}
+
 CaseResult evaluate_case(const CrimeRecord& crime, Verdict verdict) noexcept {
   CaseResult result;
   result.investigation = investigate_crime(crime);
@@ -212,7 +235,7 @@ CaseResult evaluate_case(const CrimeRecord& crime, Verdict verdict) noexcept {
     return result;
   }
 
-  const Verdict recommended = recommended_verdict(crime.type, result.investigation);
+  const Verdict recommended = recommended_verdict(crime.type, result.investigation, crime.damage);
   result.verdict = verdict;
   result.judged = true;
   result.just = verdict == recommended;
@@ -299,6 +322,43 @@ CaseResult JusticeSystem::apply_verdict(std::uint32_t case_id, Verdict verdict) 
   }
   stored->result = evaluate_case(stored->crime, verdict);
   return stored->result;
+}
+
+CaseId JusticeSystem::report_assault(EntityId attacker, EntityId victim,
+                                     std::vector<EntityId> witnesses, std::vector<DefId> evidence,
+                                     float damage, Tick tick) {
+  CrimeRecord crime;
+  crime.type = CrimeType::Assault;
+  crime.accused = attacker;
+  crime.victim = victim;
+  crime.witnesses = std::move(witnesses);
+  crime.evidence = std::move(evidence);
+  crime.damage = sanitize_damage(damage);
+  crime.tick = tick;
+  return record_crime(std::move(crime));
+}
+
+CaseResult JusticeSystem::auto_trial(CaseId case_id) {
+  Case* stored = find_case(case_id);
+  if (stored == nullptr) {
+    return CaseResult{};
+  }
+  stored->result = evaluate_case(stored->crime, recommended_verdict(stored->crime));
+  return stored->result;
+}
+
+std::size_t JusticeSystem::tribunal() {
+  std::size_t judged = 0;
+  for (Case& stored : cases_) {
+    if (stored.result.judged) {
+      continue;
+    }
+    stored.result = evaluate_case(stored.crime, recommended_verdict(stored.crime));
+    if (stored.result.judged) {
+      ++judged;
+    }
+  }
+  return judged;
 }
 
 } // namespace nd

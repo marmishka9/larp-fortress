@@ -54,6 +54,9 @@ inline constexpr int kMaxSuspicion = 100;
 inline constexpr int kGuiltThreshold = 50;
 // С этого подозрения тяжкое преступление (Assault) заслуживает изгнания.
 inline constexpr int kExileSuspicion = 90;
+// Нападение с уроном не меньше этой доли здоровья жертвы (0..1) тоже тянет
+// на изгнание, даже если свидетелей/улик хватило только на порог вины.
+inline constexpr float kExileDamage = 0.5f;
 inline constexpr int kWitnessWeight = 12;  // вклад одного свидетеля
 inline constexpr int kEvidenceWeight = 20; // вклад одной улики
 
@@ -106,16 +109,22 @@ constexpr std::uint8_t crime_severity(CrimeType type) noexcept {
 
 // Одно зафиксированное дело. `witnesses` и `evidence` — прямые участники и
 // предметные улики; `evidence` хранит DefId ItemDef'ов (оружие, украденное
-// имущество), 0 недопустим. `tick` — детерминированная метка события, её
-// передаёт вызывающая сторона.
+// имущество), 0 недопустим. `damage` — зафиксированный урон жертве как доля
+// здоровья 0..1 (только для нападений; 0 у прочих дел). `tick` —
+// детерминированная метка события, её передаёт вызывающая сторона.
 struct CrimeRecord {
   CrimeType type = CrimeType::Disobedience;
   EntityId accused = kNoEntity;
   EntityId victim = kNoEntity;
   std::vector<EntityId> witnesses;
   std::vector<DefId> evidence;
+  float damage = 0.0f;
   Tick tick = 0;
 };
+
+// Идентификатор дела внутри JusticeSystem (0-based). Неизвестный/отклонённый
+// номер — JusticeSystem::kNoCase.
+using CaseId = std::uint32_t;
 
 // Итог следствия. `witness_count`/`evidence_count` — сколько валидных записей
 // реально учтено (дубликаты и мусор не считаются).
@@ -250,6 +259,16 @@ Investigation investigate_crime(const CrimeRecord& crime) noexcept;
 // Fine; Disobedience -> Prison.
 Verdict recommended_verdict(CrimeType type, const Investigation& investigation) noexcept;
 
+// То же, но с учётом урона: доказанное нападение с damage >= kExileDamage
+// заслуживает Exile независимо от подозрения. Для остальных типов damage
+// игнорируется. damage == 0 даёт результат 2-аргументной версии.
+Verdict recommended_verdict(CrimeType type, const Investigation& investigation,
+                            float damage) noexcept;
+
+// Рекомендованный приговор по записанному делу: следствие по crime плюс
+// тяжесть/урон из записи. Чистая функция, идёт в auto_trial().
+Verdict recommended_verdict(const CrimeRecord& crime) noexcept;
+
 // Полный разбор дела: следствие, сверка приговора с рекомендованным и
 // последствия. Чистая функция; невалидный Verdict даёт judged = false и
 // нулевые последствия. Справедливость приговора считается до применения
@@ -284,6 +303,24 @@ public:
   // Выносит приговор, сохраняет и возвращает результат. Неизвестный номер —
   // CaseResult с judged = false и нулевыми последствиями.
   CaseResult apply_verdict(std::uint32_t case_id, Verdict verdict);
+
+  // Регистрирует нападение как дело типа Assault. Участники, свидетели и
+  // улики проверяются record_crime(); невалидная запись (нет участников,
+  // дубликаты, переполнение лимитов) возвращает kNoCase и не сохраняется.
+  // damage зажимается в 0..1 (NaN/отрицательный -> 0).
+  CaseId report_assault(EntityId attacker, EntityId victim, std::vector<EntityId> witnesses,
+                        std::vector<DefId> evidence, float damage, Tick tick);
+
+  // Автоматический суд по сохранённому делу: следствие + рекомендованный
+  // приговор. Осуждённому выносит Fine/Prison/Beating/Exile, при недостатке
+  // улик или невиновности — Acquit. Результат сохраняется (result()) и
+  // возвращается; неизвестный номер — CaseResult с judged = false.
+  CaseResult auto_trial(CaseId case_id);
+
+  // Автоматически судит все ещё не разобранные дела в порядке регистрации.
+  // Возвращает число вынесенных приговоров; уже вынесенные (включая
+  // апелляции) не пересматривает. Детерминирован.
+  std::size_t tribunal();
 
   void clear() noexcept {
     cases_.clear();

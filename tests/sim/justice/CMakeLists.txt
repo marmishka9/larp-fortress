@@ -6,7 +6,7 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(sim_justice_tests test_justice.cpp test_perf.cpp)
+add_executable(sim_justice_tests test_justice.cpp test_report.cpp test_perf.cpp)
 
 # src/sim/justice — приватный заголовок зоны; он не входит в
 # include/contracts/**, поэтому путь добавляется явно.
