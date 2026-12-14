@@ -864,6 +864,7 @@ const BodyPlanDef& showcase_body_plan() {
     result.name_key = "body.showcase";
 
     const auto add = [&result](BodyPartId id, BodyPartId parent, float relative_size,
+
                                std::uint32_t functions, bool vital) {
       BodyPartDef def;
       def.id = id;
