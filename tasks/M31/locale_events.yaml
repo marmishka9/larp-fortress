@@ -1,0 +1,19 @@
+id: M31-CONTENT-02
+owner: content
+milestone: M31
+title: "Локализация болезней и порчи урожая"
+goal: "Добавить ru/en ключи для новых событий: kind.disease/blight и 6 причин; паритет и валидный JSON."
+zone:
+  - "locales/**"
+contracts: []
+depends_on: ["M30-EVENTS-02"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "python3 -c 'import json; [json.load(open(f)) for f in (\"locales/ru.json\",\"locales/en.json\")]'"
+acceptance:
+  - "colony.kind.disease и colony.kind.blight в ru/en"
+  - "colony.disease.outbreak/dirty_water/crowding в ru/en"
+  - "colony.blight.fungus/pests/drought в ru/en"
+  - "набор ключей ru и en совпадает, JSON валиден"
+report: "AGENTS.md §10"
