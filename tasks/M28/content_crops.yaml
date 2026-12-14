@@ -1,0 +1,23 @@
+id: M28-CONTENT-01
+owner: content
+milestone: M28
+title: "Культуры: пшеница, овощи, семена и еда"
+goal: "Добавить 3 культуры/семени, 3 пищевых предмета и 3 рецепта для ферм; ru/en локализация."
+zone:
+  - "data/items/**"
+  - "data/plants/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M2-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh"
+acceptance:
+  - "item:wheat/vegetables/seeds + plant defs"
+  - "3 рецепта (хлеб/похлёбка/семена) из существующих defs"
+  - "ru/en паритет"
+  - "validate-schemas 19 схем, data ok"
+report: "AGENTS.md §10"
