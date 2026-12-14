@@ -439,7 +439,12 @@ constexpr std::uint32_t kDemoStateMaxJusticeCases = 2048;
 // 0x61000000 + номер дела для жертвы. Диапазоны не пересекаются с жителями
 // (entt), волками (0x40000000), рейдерами (0x50000000) и зверями (0x70000000+
 // /0x71000000+), а разные базы держат accused != victim даже у внешних дел.
+// M37-FIX-02: victim_index == -1 (жертва вне колонии) больше не превращается в
+// kNoEntity — is_valid_crime отверг бы такое дело, и restore_case молча терял
+// запись. Синтетическая жертва делает дело валидным, а разные базы гарантируют
+// accused != victim и у пары «внешний нападавший + внешняя жертва».
 constexpr std::uint32_t kExternalAccusedIdBase = 0x60000000u;
+constexpr std::uint32_t kExternalVictimIdBase = 0x61000000u;
 // 0xFFFFFFFF (как у браков/детей) — «индекса нет»: участник вне residents_.
 constexpr std::int32_t kSavedNoResident = -1;
 
@@ -1299,6 +1304,14 @@ private:
   // M37-INT-01: ежедневные разговоры живых взрослых — мнение для form_pairs().
   void step_social_life();
   void remove_resident_at(std::size_t index);
+  // M37-FIX-02: чистит граф отношений от id (исходящие и входящие рёбра) и от
+  // воспоминаний о нём. Память графа — история, но изгнанного/ушедшего жителя в
+  // ней быть не должно: save и так пропускает не-жителей, а in-memory граф
+  // после этой чистки не держит удалённый id вовсе.
+  void purge_relations_for(EntityId id);
+  // M37-FIX-02: круговой обход get_dialogue() не должен после erase указывать
+  // на другого жителя/за границу вектора.
+  void fix_dialogue_index_after_erase(std::size_t index);
   // true — дело действительно создано (кулдаун не сработал).
   bool report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
   void enqueue_wounded(std::size_t index);
@@ -1424,6 +1437,10 @@ private:
   Tick next_dispute_tick_ = 0;                          // следующий бытовой конфликт жителей
   std::int64_t sc_verdicts_ = 0;                        // вынесенных приговоров за сессию
   std::int64_t sc_exiled_ = 0;                          // изгнанных жителей за сессию
+  // M37-FIX-02: дела, которые restore_case отверг при load (kNoCase). Счётчик
+  // вместо тихого (void): потеря дела видна в статусе, а остальные дела
+  // восстанавливаются дальше.
+  std::int64_t sc_justice_restore_failures_ = 0;
   // M34-INT-01: последний нападавший на жителя (волк 0x40000000+индекс, рейдер
   // 0x50000000+индекс) и тик этого нападения. Параллельны residents_; смерть в
   // пределах kMurderWindowTicks после записи заводит дело Murder.
@@ -2301,6 +2318,7 @@ void NeonDepths::reset_justice_systems() {
   last_judged_ = 0;
   sc_verdicts_ = 0;
   sc_exiled_ = 0;
+  sc_justice_restore_failures_ = 0;
   // M34-INT-01: дела Murder тоже сессионные (justice_.clear() их уже убрал).
   sc_murders_ = 0;
   prison_until_.assign(residents_.size(), 0);
@@ -2405,14 +2423,15 @@ void NeonDepths::step_disputes() {
   if (!report_assault(worker_ids_[actor], victim, damage, 3u * kTicksPerDay)) {
     return; // дело не создано (кулдаун нападавшего) — отношений не трогаем
   }
-  // M36-INT-01: ссора снижает мнение в обе стороны (жертва — слабее: 6 против
-  // 10) и оставляет обоим память Fight. apply_social_event пишет память с
-  // tick=0, поэтому record_memory переставляет метку на реальный тик — иначе
-  // tick_decay считал бы запись старше 7 суток сразу после ссоры.
+  // M37-FIX-02: ссора снижает мнение в обе стороны на -10/-6 (жертва — слабее).
+  // apply_social_event(Fight) здесь не годится: Fight даёт -25, умноженное на
+  // intensity, зажимается в -100, и одна ссора обнуляла отношение. Память
+  // Fight 70/40 пишется явно с реальным тиком ссоры — tick_decay считает её
+  // свежей (иначе запись с tick=0 выглядела бы старше 7 суток сразу).
   const EntityId actor_id = worker_ids_[actor];
   const EntityId victim_id = worker_ids_[victim];
-  (void)apply_social_event(relations_, actor_id, victim_id, SocialEvent::Fight, 10);
-  (void)apply_social_event(relations_, victim_id, actor_id, SocialEvent::Fight, 6);
+  (void)relations_.adjust_opinion(actor_id, victim_id, -10);
+  (void)relations_.adjust_opinion(victim_id, actor_id, -6);
   (void)relations_.record_memory(actor_id, victim_id, SocialEvent::Fight, clock_.tick, 70);
   (void)relations_.record_memory(victim_id, actor_id, SocialEvent::Fight, clock_.tick, 40);
 }
@@ -2432,6 +2451,12 @@ void NeonDepths::remove_resident_at(std::size_t index) {
       (void)work_->remove_worker(id);
     }
     (void)family_.on_death(id);
+    // M37-FIX-02: изгнанного больше нет среди жителей — нападавший-житель не
+    // должен держать кулдаун и «висеть» в map после erase.
+    assault_cooldown_.erase(id);
+    // M37-FIX-02: граф чистится, пока worker_ids_ ещё содержат всех: рёбра в
+    // обе стороны и память о жителе не должны пережить его изгнание.
+    purge_relations_for(id);
   }
   const auto erase_at = [index](auto& list) {
     if (index < list.size()) {
@@ -2447,7 +2472,85 @@ void NeonDepths::remove_resident_at(std::size_t index) {
   erase_at(exiled_);
   erase_at(last_attacker_);
   erase_at(last_attack_tick_);
+  // M37-FIX-02: круговой обход диалога не должен после erase попасть в чужого
+  // жителя или за конец вектора.
+  fix_dialogue_index_after_erase(index);
   treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
+}
+
+// M37-FIX-02: убирает из графа все упоминания id. remove(a, b) трогает только
+// ребро и намеренно хранит память, поэтому граф перестраивается через публичный
+// API: снимок всех рёбер (top() при лимите 32 возвращает всю исходящую связь) и
+// памяти по каждому оставшемуся жителю, затем clear() и повторное заполнение без
+// id. Жителей без WorkSystem (kNoEntity) и внешние id, которых нет в
+// worker_ids_, граф не содержит: рёбра и память пишутся только по жителям
+// (setup_family, ссоры, разговоры). Вызов редкий (изгнание), поэтому O(N*degree)
+// перестройка дешевле, чем забытые рёбра.
+void NeonDepths::purge_relations_for(EntityId id) {
+  if (id == kNoEntity) {
+    return;
+  }
+  struct SavedEdge {
+    EntityId from = kNoEntity;
+    EntityId to = kNoEntity;
+    int opinion = 0;
+    std::uint8_t flags = 0;
+  };
+  struct SavedMemoryRow {
+    EntityId from = kNoEntity;
+    EntityId to = kNoEntity;
+    SocialEvent event = SocialEvent::Talk;
+    Tick tick = 0;
+    int weight = 0;
+  };
+  std::vector<SavedEdge> edges;
+  std::vector<SavedMemoryRow> memories;
+  std::vector<Relationship> row;
+  row.reserve(RelationshipGraph::kMaxEdgesPerEntity);
+  for (const EntityId from : worker_ids_) {
+    if (from == kNoEntity || from == id) {
+      continue;
+    }
+    relations_.top(from, RelationshipGraph::kMaxEdgesPerEntity, row);
+    for (const Relationship& edge : row) {
+      if (edge.other == id) {
+        continue;
+      }
+      edges.push_back(SavedEdge{from, edge.other, edge.opinion, edge.flags});
+    }
+    const std::size_t count = relations_.memory_count(from);
+    const RelationMemory* entries = relations_.memories(from);
+    for (std::size_t m = 0; m < count && entries != nullptr; ++m) {
+      const RelationMemory& memory = entries[m];
+      if (memory.other == id || memory.weight < 1) {
+        continue;
+      }
+      memories.push_back(
+          SavedMemoryRow{from, memory.other, memory.event, memory.tick, memory.weight});
+    }
+  }
+  relations_.clear();
+  for (const SavedEdge& edge : edges) {
+    (void)relations_.add(edge.from, edge.to, edge.opinion, edge.flags);
+  }
+  for (const SavedMemoryRow& memory : memories) {
+    (void)relations_.record_memory(memory.from, memory.to, memory.event, memory.tick,
+                                   memory.weight);
+  }
+}
+
+// M37-FIX-02: dialogue_index_ — позиция следующего кандидата get_dialogue().
+// После erase по index позиции выше сдвигаются на 1; если курсор стоял ровно на
+// удалённом жителе, его нужно вернуть в начало (позиция теперь занята следующим).
+void NeonDepths::fix_dialogue_index_after_erase(std::size_t index) {
+  if (dialogue_index_ > index) {
+    --dialogue_index_;
+  } else if (dialogue_index_ == index) {
+    dialogue_index_ = 0;
+  }
+  if (residents_.empty() || dialogue_index_ >= residents_.size()) {
+    dialogue_index_ = 0;
+  }
 }
 
 // Применяет новые приговоры трибунала (все дела с last_judged_ до case_count).
@@ -2510,6 +2613,13 @@ void NeonDepths::process_justice_verdicts() {
       line += "изгнание";
       break;
     case Verdict::Fine: {
+      // M37-FIX-02: штраф платит только житель-обвиняемый (target —
+      // позиция в residents_). Внешний нападавший (волк/рейдер) или
+      // изгнанный/умерший участник штраф не платит: склад за него не трогаем.
+      if (!accused_is_resident) {
+        line += "штраф (нападавший вне колонии)";
+        break;
+      }
       const std::uint32_t stones =
           std::clamp<std::uint32_t>(result->effects.fine_value / 120u, 1u, 255u);
       ItemStack taken;
@@ -2517,6 +2627,7 @@ void NeonDepths::process_justice_verdicts() {
       line += paid ? "штраф " + std::to_string(stones) + " камня" : "штраф (склад пуст)";
       break;
     }
+
     case Verdict::Count:
       break;
     }
@@ -2737,9 +2848,15 @@ void NeonDepths::update_deaths() {
     if (i < last_attack_tick_.size() && i < last_attacker_.size() && last_attack_tick_[i] != 0 &&
         clock_.tick - last_attack_tick_[i] <= kMurderWindowTicks && i < worker_ids_.size() &&
         worker_ids_[i] != kNoEntity) {
-      const CaseId murder_case =
-          justice_.report_murder(last_attacker_[i], worker_ids_[i],
-                                 nearby_witnesses(i, kJusticeMaxWitnesses), {}, clock_.tick);
+      // M37-FIX-02: обвиняемый не может быть свидетелем по своему делу —
+      // is_valid_crime отверг бы такую запись, и убийство молча не заводилось
+      // бы (как было с report_assault до M36-INT-01).
+      std::vector<EntityId> witnesses = nearby_witnesses(i, kJusticeMaxWitnesses);
+      witnesses.erase(std::remove(witnesses.begin(), witnesses.end(), last_attacker_[i]),
+                      witnesses.end());
+      const CaseId murder_case = justice_.report_murder(last_attacker_[i], worker_ids_[i],
+                                                        std::move(witnesses), {}, clock_.tick);
+
       if (murder_case != JusticeSystem::kNoCase) {
         ++sc_murders_;
         push_log_line("[neon-depths] убийство: житель " + std::to_string(i) + ", дело #" +
@@ -4309,8 +4426,16 @@ void NeonDepths::apply_saved_fauna_culture() {
 // синтетические id для внешних нападавших (волк/рейдер), которых после load
 // среди жителей нет. Дела восстанавливаются ровно с сохранёнными приговорами,
 // повторный трибунал их не пересматривает (last_judged_ = case_count).
+// M37-FIX-02: victim_index == -1 тоже получает синтетический id
+// (kExternalVictimIdBase + номер): с kNoEntity is_valid_crime отвергал дело
+// (жертва обязательна), и restore_case молча терял его. Возврат restore_case
+// проверяется: отказ (kNoCase) считается в sc_justice_restore_failures_, но не
+// обрывает цикл — остальные дела восстанавливаются. Sidecar при этом не
+// отвергается: битые записи уже отсеяны load_demo_state, а kNoCase здесь может
+// означать только конфликт дедупликации/пустой worker id.
 void NeonDepths::apply_saved_justice() {
   justice_.clear();
+  sc_justice_restore_failures_ = 0;
   for (std::size_t case_index = 0; case_index < loaded_cases_.size(); ++case_index) {
     const SavedJusticeCase& saved = loaded_cases_[case_index];
     CrimeRecord crime;
@@ -4328,7 +4453,8 @@ void NeonDepths::apply_saved_justice() {
         static_cast<std::size_t>(saved.victim_index) < worker_ids_.size()) {
       crime.victim = worker_ids_[static_cast<std::size_t>(saved.victim_index)];
     } else {
-      crime.victim = kNoEntity;
+      crime.victim =
+          static_cast<EntityId>(kExternalVictimIdBase + static_cast<std::uint32_t>(case_index));
     }
     crime.witnesses.reserve(saved.witnesses.size());
     for (const std::int32_t index : saved.witnesses) {
@@ -4337,7 +4463,10 @@ void NeonDepths::apply_saved_justice() {
       }
     }
     crime.evidence = saved.evidence;
-    (void)justice_.restore_case(crime, static_cast<Verdict>(saved.verdict));
+    if (justice_.restore_case(crime, static_cast<Verdict>(saved.verdict)) ==
+        JusticeSystem::kNoCase) {
+      ++sc_justice_restore_failures_;
+    }
   }
   last_judged_ = static_cast<std::uint32_t>(justice_.case_count());
   sc_verdicts_ = static_cast<std::int64_t>(justice_.case_count());
@@ -4572,43 +4701,14 @@ bool NeonDepths::spawn_resident() {
 // Убирает последнего жителя вместе с его телом/эффектами/воркером. Нужен для
 // отрицательного population_delta петиции (M13-INT-01): инвариант векторов и
 // индексы остальных жителей при этом сохраняются.
+// M37-FIX-02: путь один — remove_resident_at(last), чтобы ушедший житель так же
+// получал family_.on_death, чистку графа/кулдауна и коррекцию dialogue_index_,
+// как при изгнании. Иначе его рёбра и память оставались в графе.
 bool NeonDepths::remove_last_resident() {
   if (residents_.size() <= 1) {
     return false; // игрока не убираем
   }
-  const std::size_t last = residents_.size() - 1;
-  if (last < worker_ids_.size()) {
-    // M32-INT-02: ушедшего жителя очередь лечения больше не держит.
-    if (worker_ids_[last] != kNoEntity) {
-      (void)treatment_queue_.cancel(worker_ids_[last]);
-    }
-    if (work_ && worker_ids_[last] != kNoEntity) {
-      (void)work_->remove_worker(worker_ids_[last]);
-    }
-    worker_ids_.pop_back();
-  }
-  residents_.pop_back();
-  if (last < resident_vitals_.size()) {
-    resident_vitals_.pop_back();
-  }
-  if (last < resident_effects_.size()) {
-    resident_effects_.pop_back();
-  }
-  if (last < meal_until_.size()) {
-    meal_until_.pop_back();
-  }
-  if (last < prison_until_.size()) {
-    prison_until_.pop_back();
-  }
-  if (last < exiled_.size()) {
-    exiled_.pop_back();
-  }
-  if (last < last_attacker_.size()) {
-    last_attacker_.pop_back();
-  }
-  if (last < last_attack_tick_.size()) {
-    last_attack_tick_.pop_back();
-  }
+  remove_resident_at(residents_.size() - 1);
   return true;
 }
 
@@ -5435,6 +5535,9 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   status["sc_prisoners"] = prisoners;
   status["sc_exiled"] = sc_exiled_;
+  // M37-FIX-02: дела, которые restore_case отверг при load (видно, что дело
+  // потеряно, а не «тихо исчезло»).
+  status["sc_justice_restore_failures"] = sc_justice_restore_failures_;
   status["sc_treatment_queue"] = static_cast<std::int64_t>(treatment_queue_.size());
   // Синоним для acceptance задачи (M32-INT-02): очередь лечения.
   status["sc_queued"] = static_cast<std::int64_t>(treatment_queue_.size());
