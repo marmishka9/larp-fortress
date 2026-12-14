@@ -22,6 +22,8 @@ var _player: AudioStreamPlayer = null
 var _playback: AudioStreamGeneratorPlayback = null
 var _active: bool = false
 var _muted: bool = false
+## Настроенная громкость (dB). Mute подменяет её на MUTE_DB, не теряя значение.
+var _volume_db: float = VOLUME_DB
 
 var _rng := RandomNumberGenerator.new()
 
@@ -52,7 +54,7 @@ func _ready() -> void:
 	_rng.seed = 0x5EED_A0D1
 	_player = AudioStreamPlayer.new()
 	_player.name = "AmbientPlayer"
-	_player.volume_db = VOLUME_DB
+	_player.volume_db = _volume_db
 	_player.process_mode = PROCESS_MODE_ALWAYS
 	add_child(_player)
 
@@ -70,12 +72,21 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	# ObjectDB leak (M29-AUDIO-02): при выходе сразу после stop() ссылка на
+	# AudioStreamGeneratorPlayback остаётся в очереди звукового сервера, и
+	# Godot печатает "1 ObjectDB instance leaked". Порядок: stop -> дать
+	# аудиопотоку обработать stop (≈ буфер 60 мс) -> stream = null -> free.
+	# Иначе говоря, это детерминированная развязка гонки движка, а не утечка
+	# нашего узла (сам AudioStreamPlayer — дочерний и освобождается здесь же).
 	_active = false
 	_playback = null
 	_voices.clear()
 	if _player != null:
 		_player.stop()
+		OS.delay_msec(60)
 		_player.stream = null
+		_player.free()
+		_player = null
 
 
 func _audio_available() -> bool:
@@ -158,11 +169,23 @@ func toggle_mute() -> void:
 func set_muted(muted: bool) -> void:
 	_muted = muted
 	if _player != null:
-		_player.volume_db = MUTE_DB if _muted else VOLUME_DB
+		_player.volume_db = MUTE_DB if _muted else _volume_db
 
 
 func is_muted() -> bool:
 	return _muted
+
+
+## Настроенная (не mute) громкость в dB. Сеттер клампит в [-60, 0]; mute
+## продолжает действовать, пока снят, — значение запомнится для возврата.
+func volume_db() -> float:
+	return _volume_db
+
+
+func set_volume_db(db: float) -> void:
+	_volume_db = clampf(db, -60.0, 0.0)
+	if _player != null and not _muted:
+		_player.volume_db = _volume_db
 
 
 func _process(delta: float) -> void:

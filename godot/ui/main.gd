@@ -290,11 +290,17 @@ func _update_audio(status: Dictionary) -> void:
 	_audio_initialized = true
 
 
-## Строка статуса звука; пустая, пока нет узла эмбиента.
+## Строка статуса звука; пустая, пока нет узла эмбиента. M29-AUDIO-02:
+## показываем настроенную громкость (dB), при mute — явный маркер.
 func _audio_status_text() -> String:
 	if ambient == null or not ambient.has_method("is_muted"):
 		return ""
-	return "звук выкл" if bool(ambient.call("is_muted")) else "звук вкл"
+	if bool(ambient.call("is_muted")):
+		return "звук выкл"
+	var db := -28.0
+	if ambient.has_method("volume_db"):
+		db = float(ambient.call("volume_db"))
+	return "звук вкл (%d dB)" % int(round(db))
 
 
 ## --- команды для AsciiView (ввод) -----------------------------------------
