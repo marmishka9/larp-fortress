@@ -1,0 +1,24 @@
+id: M31-INT-01
+owner: integrator
+milestone: M31
+title: "Фермы: рост культур и погода в витрине, save v8"
+goal: "Заменить плоский урожай на CropState на грядку: рост от weather soil_moisture/crop_growth_multiplier, сбор по созревании, повторный посев, save v8."
+zone:
+  - "src/main.cpp"
+  - "CMakeLists.txt"
+contracts:
+  - "include/contracts/world.hpp"
+  - "include/contracts/sim.hpp"
+depends_on: ["M27-INT-01", "M28-FOOD-02", "M29-WEATHER-02", "M28-INT-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "main линкует sim_food и использует CropState по ключу грядки"
+  - "в дневной ветке рост идёт от soil_moisture/crop_growth_multiplier, созревшая даёт harvest_amount еды и пересаживается"
+  - "kFarmFoodPerDay удалён; sc_crops/sc_crops_mature/sc_crops_dead в get_status"
+  - "save v8 пишет/читает ключ+growth+flags+planted_tick; v7 читается (грядки пересаживаются)"
+  - "глиф фермы отличается для зрелой/мёртвой; CTest 79/79, headless 0 ERROR"
+report: "AGENTS.md §10"
