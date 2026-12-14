@@ -1,9 +1,13 @@
-// tests/sim/animals/test_animals.cpp — животные M31-ANIMALS-01
+// tests/sim/animals/test_animals.cpp — животные M31-ANIMALS-01 / M32-ANIMALS-03
 // (зона tests/sim/animals/**).
 //
 // Покрытие:
 //   * feed растит tameness, зажимает в 0..1 и делает животное домашним на
-//     пороге (включительно, один раз);
+//     пороге (включительно, один раз); feed снижает hunger01 на
+//     amount * feed_hunger_reduction и не уводит его ниже 0;
+//   * границы параметров: feed_hunger_reduction < 0/NaN → 0;
+//     tame_threshold NaN/<= 0 → kDefaultTameThreshold, (0, kMinTameThreshold)
+//     → kMinTameThreshold, > 1 → 1 (нулевой порог не делает всех ручными);
 //   * голод растёт, при полном голоде здоровье падает, погибшее животное
 //     удаляется из системы; days <= 0 — no-op;
 //   * охрана: ближайший хищник в радиусе, tie-break по меньшему EntityId,
@@ -17,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -114,6 +119,108 @@ TEST_CASE("sim_animals: taming threshold is inclusive and one-way", "[sim_animal
   REQUIRE(animals.feed(ent(1), 0.02f)); // 0.49 + 0.01 = 0.5 — граница включительно
   REQUIRE(animals.find(ent(1))->tame);
   REQUIRE(animals.find(ent(1))->tameness01 == 0.5f);
+}
+
+TEST_CASE("sim_animals: feeding lowers hunger and raises tameness", "[sim_animals]") {
+  // M32-ANIMALS-03: feed = корм, а не только приручение.
+  nd::AnimalParams params;
+  params.feed_hunger_reduction = 0.5f; // дефолт
+  params.feed_tameness_gain = 0.25f;
+  params.tame_threshold = 1.0f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat.hunger01 = 0.8f;
+  REQUIRE(animals.add(goat));
+
+  // 1 единица корма: голод 0.8 - 0.5 = 0.3, tameness 0 + 0.25.
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.29f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.31f);
+  REQUIRE(animals.find(ent(1))->tameness01 > 0.24f);
+  REQUIRE(animals.find(ent(1))->tameness01 < 0.26f);
+  REQUIRE_FALSE(animals.find(ent(1))->tame);
+
+  // Насыщение ниже нуля не уходит, tameness не выше единицы.
+  REQUIRE(animals.feed(ent(1), 100.0f));
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
+  REQUIRE(animals.find(ent(1))->tameness01 == 1.0f);
+  REQUIRE(animals.find(ent(1))->tame);
+}
+
+TEST_CASE("sim_animals: feed hunger reduction can be configured and is sanitized",
+          "[sim_animals]") {
+  nd::AnimalParams params;
+  params.feed_tameness_gain = 0.0f;
+  params.feed_hunger_reduction = 0.25f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat.hunger01 = 1.0f;
+  REQUIRE(animals.add(goat));
+
+  REQUIRE(animals.feed(ent(1), 2.0f)); // 1.0 - 2 * 0.25 = 0.5
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.49f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.51f);
+
+  // Отрицательная/NaN доля санитизируется в 0: корм не «добавляет» голод.
+  params.feed_hunger_reduction = -0.5f;
+  animals.set_params(params);
+  REQUIRE(animals.params().feed_hunger_reduction == 0.0f);
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.49f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.51f);
+}
+
+TEST_CASE("sim_animals: zero/NaN taming threshold does not tame everyone", "[sim_animals]") {
+  // M32-ANIMALS-03: clamp01(0) = 0 раньше делал всех ручными.
+  constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
+
+  nd::AnimalParams zero;
+  zero.tame_threshold = 0.0f;
+  nd::AnimalSystem zero_system(zero);
+  REQUIRE(zero_system.params().tame_threshold == nd::kDefaultTameThreshold);
+  REQUIRE(zero_system.add(make_animal(1, nd::AnimalKind::Wolf, nd::AnimalRole::Wild)));
+  REQUIRE_FALSE(zero_system.find(ent(1))->tame);
+  REQUIRE(zero_system.feed(ent(1), 0.1f)); // tameness 0.1 < 0.5
+  REQUIRE_FALSE(zero_system.find(ent(1))->tame);
+
+  nd::AnimalParams negative;
+  negative.tame_threshold = -1.0f;
+  nd::AnimalSystem negative_system(negative);
+  REQUIRE(negative_system.params().tame_threshold == nd::kDefaultTameThreshold);
+  REQUIRE(negative_system.add(make_animal(1, nd::AnimalKind::Wolf, nd::AnimalRole::Wild)));
+  REQUIRE_FALSE(negative_system.find(ent(1))->tame);
+
+  nd::AnimalParams nan;
+  nan.tame_threshold = kNaN;
+  nd::AnimalSystem nan_system(nan);
+  REQUIRE(nan_system.params().tame_threshold == nd::kDefaultTameThreshold);
+  REQUIRE(nan_system.add(make_animal(1, nd::AnimalKind::Wolf, nd::AnimalRole::Wild)));
+  REQUIRE_FALSE(nan_system.find(ent(1))->tame);
+
+  // Крошечный положительный порог поднимается до минимума, а не до нуля.
+  nd::AnimalParams tiny;
+  tiny.tame_threshold = 0.001f;
+  nd::AnimalSystem tiny_system(tiny);
+  REQUIRE(tiny_system.params().tame_threshold == nd::kMinTameThreshold);
+  REQUIRE(tiny_system.params().tame_threshold > 0.0f);
+
+  nd::Animal almost = make_animal(1, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  almost.tameness01 = 0.04f; // ниже минимума
+  REQUIRE(tiny_system.add(almost));
+  REQUIRE_FALSE(tiny_system.find(ent(1))->tame);
+
+  nd::Animal at_min = make_animal(2, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  at_min.tameness01 = 0.05f; // ровно минимум — включительно
+  REQUIRE(tiny_system.add(at_min));
+  REQUIRE(tiny_system.find(ent(2))->tame);
+
+  // Порог > 1 зажимается в 1, а не остаётся недостижимым.
+  nd::AnimalParams high;
+  high.tame_threshold = 5.0f;
+  nd::AnimalSystem high_system(high);
+  REQUIRE(high_system.params().tame_threshold == 1.0f);
 }
 
 TEST_CASE("sim_animals: hunger drains health and kills", "[sim_animals]") {

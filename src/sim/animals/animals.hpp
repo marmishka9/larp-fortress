@@ -12,13 +12,14 @@
 //
 // Модель:
 //   * Animal — одна запись животного. health01/hunger01/tameness01 — доли
-//     0..1. hunger01 растёт, tameness01 растёт только от кормления; `tame`
-//     ставится один раз при достижении AnimalParams::tame_threshold и больше
-//     не снимается. `guarding` — флаг активной охраны (домашняя собака).
+//     0..1. hunger01 растёт от голода и падает от кормления, tameness01 растёт
+//     только от кормления; `tame` ставится один раз при достижении
+//     AnimalParams::tame_threshold и больше не снимается. `guarding` — флаг
+//     активной охраны (домашняя собака).
 //   * AnimalSystem хранит вектор животных и не имеет глобального состояния.
-//     add/remove/find — регистрация и поиск; feed — приручение; tick_day —
-//     голод, потеря здоровья и удаление погибших; guard_alert — ближайший
-//     хищник в радиусе охраны.
+//     add/remove/find — регистрация и поиск; feed — насыщение и приручение;
+//     tick_day — голод, потеря здоровья и удаление погибших; guard_alert —
+//     ближайший хищник в радиусе охраны.
 //   * Детерминизм: случайности нет, Rng не нужен. Порядок обхода — порядок
 //     добавления (вектор), при равной дистанции guard_alert выбирает меньший
 //     сырой EntityId. Никаких хеш-таблиц и адресов памяти.
@@ -53,15 +54,23 @@ enum class AnimalRole : std::uint8_t {
   Wild = 2,
 };
 
-// Настройки животноводства. Все поля неотрицательные; tame_threshold
-// зажимается в 0..1 (см. AnimalSystem). Радиус охраны — в ТАЙЛАХ, евклидово
+// Настройки животноводства. Все поля неотрицательные и санитизируются в
+// AnimalSystem::set_params: NaN/отрицательные доли становятся 0 (см.
+// исключение для tame_threshold ниже). Радиус охраны — в ТАЙЛАХ, евклидово
 // расстояние по Vec3i.
 struct AnimalParams {
   float hunger_per_day = 0.5f;      // +доля голода за игровой день
   float health_loss_hungry = 0.25f; // -доля здоровья за день полного голода
   float feed_tameness_gain = 0.25f; // +доля приручения за единицу корма
-  float tame_threshold = 1.0f;      // порог, после которого tame = true
-  float guard_radius = 12.0f;       // радиус охраны, тайлы
+  // -доля голода за единицу корма: feed снижает hunger01 на amount * это.
+  float feed_hunger_reduction = 0.5f;
+  // Порог, после которого tame = true. Санитизация (M32-ANIMALS-03):
+  //   * NaN или <= 0 — порог сбрасывается в kDefaultTameThreshold (0.5),
+  //     иначе 0/NaN делали бы всех животных ручными сразу;
+  //   * 0 < value < kMinTameThreshold — поднимается до kMinTameThreshold;
+  //   * > 1 — зажимается в 1.0.
+  float tame_threshold = 1.0f;
+  float guard_radius = 12.0f; // радиус охраны, тайлы
 };
 
 // Одна запись животного. Поля расположены в порядке задачи: id/kind/role
@@ -82,6 +91,14 @@ struct Animal {
 // убывает на AnimalParams::health_loss_hungry за игровой день.
 inline constexpr float kAnimalStarvingHunger01 = 1.0f;
 
+// Минимальный допустимый порог приручения: tiny, но > 0, чтобы животное с
+// нулевым tameness не считалось ручным «по ошибке конфигурации».
+inline constexpr float kMinTameThreshold = 0.05f;
+
+// Куда сбрасывается невалидный (NaN или <= 0) tame_threshold. Это безопасный
+// дефолт, а не минимум: при tameness01 = 0 животное остаётся диким.
+inline constexpr float kDefaultTameThreshold = 0.5f;
+
 // Сырое значение EntityId: сравнение и tie-break идут по стабильному uint32.
 inline constexpr std::uint32_t animal_raw_id(EntityId id) noexcept {
   return static_cast<std::uint32_t>(id);
@@ -96,8 +113,9 @@ public:
   const AnimalParams& params() const noexcept {
     return params_;
   }
-  // Настройки санитизируются: отрицательные/NaN доли становятся 0,
-  // tame_threshold зажимается в 0..1.
+  // Настройки санитизируются: отрицательные/NaN доли становятся 0;
+  // feed_hunger_reduction — тоже >= 0; tame_threshold поднимается до
+  // kMinTameThreshold, а NaN/<= 0 сбрасывается в kDefaultTameThreshold.
   void set_params(AnimalParams params) noexcept;
 
   // --- регистрация -------------------------------------------------------
@@ -113,9 +131,11 @@ public:
   Animal* find(EntityId id) noexcept;
 
   // --- кормление и приручение -------------------------------------------
-  // amount > 0 — единицы корма. tameness01 += amount * feed_tameness_gain,
-  // зажимается в 0..1. При достижении tame_threshold ставится tame = true
-  // (один раз, назад не снимается). false: нет животного или amount <= 0.
+  // amount > 0 — единицы корма. hunger01 -= amount * feed_hunger_reduction,
+  // tameness01 += amount * feed_tameness_gain; оба зажимаются в 0..1, поэтому
+  // насыщение не уходит ниже 0, а tameness не выше 1. При достижении
+  // tame_threshold ставится tame = true (один раз, назад не снимается).
+  // false: нет животного или amount <= 0.
   bool feed(EntityId id, float amount);
 
   // --- игровой день ------------------------------------------------------

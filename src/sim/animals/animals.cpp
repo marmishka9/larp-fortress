@@ -31,11 +31,29 @@ float sanitize_nonnegative(float value) noexcept {
   return value > 0.0f ? value : 0.0f;
 }
 
+// Порог приручения (M32-ANIMALS-03). NaN и <= 0 недопустимы: при нуле
+// tameness01 >= 0 всегда, и все животные становились бы ручными. Такой вход
+// сбрасывается в kDefaultTameThreshold, а (0, kMinTameThreshold) поднимается
+// до kMinTameThreshold; больше единицы — зажимается.
+float sanitize_tame_threshold(float value) noexcept {
+  if (!(value > 0.0f)) {
+    return kDefaultTameThreshold;
+  }
+  if (value < kMinTameThreshold) {
+    return kMinTameThreshold;
+  }
+  if (value > 1.0f) {
+    return 1.0f;
+  }
+  return value;
+}
+
 AnimalParams sanitize_params(AnimalParams params) noexcept {
   params.hunger_per_day = sanitize_nonnegative(params.hunger_per_day);
   params.health_loss_hungry = sanitize_nonnegative(params.health_loss_hungry);
   params.feed_tameness_gain = sanitize_nonnegative(params.feed_tameness_gain);
-  params.tame_threshold = clamp01(params.tame_threshold);
+  params.feed_hunger_reduction = sanitize_nonnegative(params.feed_hunger_reduction);
+  params.tame_threshold = sanitize_tame_threshold(params.tame_threshold);
   params.guard_radius = sanitize_nonnegative(params.guard_radius);
   return params;
 }
@@ -106,6 +124,7 @@ bool AnimalSystem::feed(EntityId id, float amount) {
     return false;
   }
 
+  animal->hunger01 = clamp01(animal->hunger01 - amount * params_.feed_hunger_reduction);
   animal->tameness01 = clamp01(animal->tameness01 + amount * params_.feed_tameness_gain);
   if (animal->tameness01 >= params_.tame_threshold) {
     animal->tame = true;
