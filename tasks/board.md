@@ -260,3 +260,10 @@ WIP: один агент — одна задача. Батч — не больш
 | M25-INT-01 | Цели колонии: milestones | done | m25 | `src/main.cpp` |
 | M25-UI-01 | Панель целей O | done | m25 | `godot/ui/**` |
 | M26-SAVE-03 | Save v6: браки/дети | done | m26 | `src/main.cpp` |
+
+## M27 — фермы
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M27-INT-01 | Фермы: грядки и урожай | done | m27 | `src/main.cpp` |
+| M27-UI-01 | Режим 8 и sc_farms | done | m27 | `godot/ui/**` |
