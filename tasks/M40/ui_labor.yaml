@@ -1,0 +1,18 @@
+id: M40-UI-04
+owner: coder
+milestone: M40
+title: "UI: рабочие на фермах и скоте"
+goal: "Панель J показывает sc_farmers/sc_herders/sc_labor_factor; безопасные прочерки."
+zone:
+  - "godot/ui/panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M33-UI-06", "M40-LABOR-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "J: фермеры, пастухи, фактор труда (2 знака)"
+  - "отсутствующие ключи → —; 18 панелей smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"
