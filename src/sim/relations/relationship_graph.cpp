@@ -327,8 +327,7 @@ bool RelationshipGraph::record_memory(EntityId a, EntityId other, SocialEvent ev
   if (a == kNoEntity || other == kNoEntity || a == other || event == SocialEvent::Count) {
     return false;
   }
-  const int clamped = clamp_memory_weight(weight);
-  if (clamped == 0) {
+  if (clamp_memory_weight(weight) == 0) {
     return false;
   }
 
@@ -336,12 +335,21 @@ bool RelationshipGraph::record_memory(EntityId a, EntityId other, SocialEvent ev
   if (node == nullptr) {
     node = ensure_node(a);
   }
+  return store_memory(*node, other, event, tick, weight);
+}
+
+bool RelationshipGraph::store_memory(Node& node, EntityId other, SocialEvent event, Tick tick,
+                                     int weight) {
+  const int clamped = clamp_memory_weight(weight);
+  if (clamped == 0 || event == SocialEvent::Count) {
+    return false;
+  }
 
   // Повторное событие с тем же участником обновляет запись: иначе болтовня
   // вытеснила бы из ограниченной памяти действительно важные события.
   const RawEntity key = raw_entity(other);
-  for (std::uint8_t i = 0; i < node->memory_count; ++i) {
-    RelationMemory& memory = node->memories[i];
+  for (std::uint8_t i = 0; i < node.memory_count; ++i) {
+    RelationMemory& memory = node.memories[i];
     if (raw_entity(memory.other) != key) {
       continue;
     }
@@ -353,16 +361,16 @@ bool RelationshipGraph::record_memory(EntityId a, EntityId other, SocialEvent ev
     return true;
   }
 
-  std::uint8_t slot = node->memory_count;
-  if (node->memory_count < kMaxMemoriesPerEntity) {
-    ++node->memory_count;
+  std::uint8_t slot = node.memory_count;
+  if (node.memory_count < kMaxMemoriesPerEntity) {
+    ++node.memory_count;
   } else {
     // Вытесняем самое слабое; при равенстве — самое старое, затем меньший
     // индекс. Сравнение только по хранимым полям, поэтому детерминировано.
     slot = 0;
-    for (std::uint8_t i = 1; i < node->memory_count; ++i) {
-      const RelationMemory& candidate = node->memories[i];
-      const RelationMemory& victim = node->memories[slot];
+    for (std::uint8_t i = 1; i < node.memory_count; ++i) {
+      const RelationMemory& candidate = node.memories[i];
+      const RelationMemory& victim = node.memories[slot];
       if (candidate.weight < victim.weight ||
           (candidate.weight == victim.weight && candidate.tick < victim.tick)) {
         slot = i;
@@ -370,7 +378,7 @@ bool RelationshipGraph::record_memory(EntityId a, EntityId other, SocialEvent ev
     }
   }
 
-  node->memories[slot] = RelationMemory{other, static_cast<std::int16_t>(clamped), tick, event};
+  node.memories[slot] = RelationMemory{other, static_cast<std::int16_t>(clamped), tick, event};
   return true;
 }
 
@@ -546,6 +554,112 @@ bool apply_social_event(RelationshipGraph& graph, SocialEvent event, EntityId ac
     return forward;
   }
   return apply_one_way(graph, event, target, actor, delta, tick);
+}
+
+SocialEffect apply_social_event(RelationshipGraph& graph, EntityId a, EntityId b, SocialEvent event,
+                                int intensity) {
+  SocialEffect result{};
+  if (event == SocialEvent::Count || a == kNoEntity || b == kNoEntity || a == b || intensity <= 0) {
+    return result;
+  }
+
+  // Верхняя граница — как в reciprocal-варианте: больше 100 шагов силы у
+  // события не бывает, и это защищает от переполнения int.
+  const int steps = std::min(intensity, 100);
+  const SocialEffect effect = social_effect(event);
+  const int delta = static_cast<int>(effect.opinion_delta) * steps;
+  result.opinion_delta = static_cast<std::int16_t>(delta);
+  result.clear_flags = effect.clear_flags;
+
+  // Один поиск узла на всё событие: adjust_opinion + flags + record_memory по
+  // отдельности сделали бы 5–7 хеш-проб в горячем пути (100k событий).
+  RelationshipGraph::Node* node = graph.find_node(a);
+  if (node == nullptr) {
+    node = graph.ensure_node(a);
+  }
+  Relationship* edge = graph.find_edge(*node, b);
+  if (edge == nullptr) {
+    if (node->count >= RelationshipGraph::kMaxEdgesPerEntity) {
+      return SocialEffect{};
+    }
+    edge = &node->edges[node->count];
+    *edge = Relationship{b, 0, relation_flags::kNone};
+    ++node->count;
+    ++graph.edge_count_;
+  }
+
+  edge->opinion = to_opinion(static_cast<int>(edge->opinion) + delta);
+  if (effect.clear_flags != relation_flags::kNone) {
+    edge->flags =
+        static_cast<std::uint8_t>(edge->flags & static_cast<std::uint8_t>(~effect.clear_flags));
+  }
+  const int opinion = static_cast<int>(edge->opinion);
+  if (opinion >= kFriendOpinion) {
+    edge->flags = static_cast<std::uint8_t>(edge->flags | relation_flags::kFriend);
+  }
+  if (opinion <= kRivalOpinion) {
+    edge->flags = static_cast<std::uint8_t>(edge->flags | relation_flags::kRival);
+  }
+  if (opinion <= kGrudgeOpinion) {
+    edge->flags = static_cast<std::uint8_t>(edge->flags | relation_flags::kGrudge);
+  }
+
+  const int weight = delta < 0 ? -delta : delta;
+  graph.store_memory(*node, b, event, 0, weight);
+  return result;
+}
+
+void tick_decay(RelationshipGraph& graph, Tick now, std::uint32_t forget_after) {
+  for (RelationshipGraph::Node& node : graph.nodes_) {
+    for (std::uint8_t i = 0; i < node.count; ++i) {
+      Relationship& edge = node.edges[i];
+      const int opinion = static_cast<int>(edge.opinion);
+      if (opinion > kTickOpinionDecay) {
+        edge.opinion = static_cast<std::int16_t>(opinion - kTickOpinionDecay);
+      } else if (opinion > 0) {
+        edge.opinion = 0;
+      } else if (opinion < -kTickOpinionDecay) {
+        edge.opinion = static_cast<std::int16_t>(opinion + kTickOpinionDecay);
+      } else if (opinion < 0) {
+        edge.opinion = 0;
+      }
+
+      std::uint8_t clear = relation_flags::kNone;
+      const int current = static_cast<int>(edge.opinion);
+      if (current < kFriendOpinion) {
+        clear = static_cast<std::uint8_t>(clear | relation_flags::kFriend);
+      }
+      if (current > kRivalOpinion) {
+        clear = static_cast<std::uint8_t>(clear | relation_flags::kRival);
+      }
+      if (current > kGrudgeOpinion) {
+        clear = static_cast<std::uint8_t>(clear | relation_flags::kGrudge);
+      }
+      if (clear != relation_flags::kNone) {
+        edge.flags = static_cast<std::uint8_t>(edge.flags & static_cast<std::uint8_t>(~clear));
+      }
+    }
+
+    std::uint8_t write = 0;
+    for (std::uint8_t read = 0; read < node.memory_count; ++read) {
+      RelationMemory memory = node.memories[read];
+      const int weight = static_cast<int>(memory.weight) - kTickMemoryDecay;
+      if (weight <= 0) {
+        continue; // воспоминание полностью остыло
+      }
+      memory.weight = static_cast<std::int16_t>(weight);
+      const bool aged = now > memory.tick && (now - memory.tick) >= forget_after;
+      if (aged && weight <= kWeakMemoryWeight) {
+        continue; // старое и слабое забывается
+      }
+      node.memories[write] = memory;
+      ++write;
+    }
+    for (std::uint8_t i = write; i < node.memory_count; ++i) {
+      node.memories[i] = RelationMemory{};
+    }
+    node.memory_count = write;
+  }
 }
 
 } // namespace nd

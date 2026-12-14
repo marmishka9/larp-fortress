@@ -84,6 +84,13 @@ inline constexpr int kOpinionDecayPerDay = 100;
 // Память остывает медленнее мнения: сильное событие помнится несколько дней.
 inline constexpr int kMemoryDecayPerDay = 25;
 
+// M30-REL-02: тиковое (не дневное) старение — малая скорость, чтобы отношения
+// менялись плавно между дневными пересчётами. Слабая и старая память
+// забывается в tick_decay().
+inline constexpr int kTickOpinionDecay = 1;
+inline constexpr int kTickMemoryDecay = 1;
+inline constexpr int kWeakMemoryWeight = 25;
+
 // Социальное взаимодействие (docs/SPEC.md §6.5). Без глобального состояния.
 enum class SocialEvent : std::uint8_t {
   Talk = 0,     // разговор
@@ -288,12 +295,19 @@ private:
   Relationship* find_edge(Node& node, EntityId b);
   const Relationship* find_edge(const Node& node, EntityId b) const;
   bool can_add(EntityId a, EntityId b) const;
+  // Общая часть record_memory: обновляет/вытесняет запись в уже найденном
+  // узле, не разыскивая его повторно (горячий путь apply_social_event).
+  bool store_memory(Node& node, EntityId other, SocialEvent event, Tick tick, int weight);
   void rehash(std::size_t capacity);
   void insert_slot(RawEntity key, std::uint32_t slot);
 
   std::vector<Node> nodes_;
   std::vector<std::uint32_t> table_; // открытая адресация: RawEntity -> slot
   std::size_t edge_count_ = 0;
+
+  friend void tick_decay(RelationshipGraph& graph, Tick now, std::uint32_t forget_after);
+  friend SocialEffect apply_social_event(RelationshipGraph& graph, EntityId a, EntityId b,
+                                         SocialEvent event, int intensity);
 };
 
 // Применяет социальное событие к ребру actor -> target:
@@ -310,5 +324,31 @@ private:
 // сохраняется (best-effort по направлениям, без откатов).
 bool apply_social_event(RelationshipGraph& graph, SocialEvent event, EntityId actor,
                         EntityId target, int intensity = 1, bool reciprocal = true, Tick tick = 0);
+
+// M30-REL-02: направленный вариант события a -> b (без reciprocal-флага).
+//   * intensity зажимается в 0..100; 0 — no-op (возвращает нулевой эффект);
+//   * мнение меняется на social_effect(event).opinion_delta * intensity и
+//     зажимается в -100..100; ребро создаётся при отсутствии;
+//   * clear_flags события применяются сразу, затем по порогам выставляются
+//     kFriend / kRival / kGrudge;
+//   * воспоминание о b пишется с меткой tick = 0; повторные события обновляют
+//     существующую запись, а не плодят новые.
+// Возвращает применённый эффект: opinion_delta уже умножен на intensity (до
+// клампа мнения), clear_flags — маска снятых флагов. Если ребро создать нельзя
+// (actor/target невалидны, self-edge, лимит 32 связи), возвращает нулевой
+// SocialEffect и не меняет граф.
+SocialEffect apply_social_event(RelationshipGraph& graph, EntityId a, EntityId b, SocialEvent event,
+                                int intensity);
+
+// M30-REL-02: тиковое старение, детерминированное по порядку хранения узлов.
+//   * мнение каждого ребра тянется к 0 на kTickOpinionDecay (не переходя ноль);
+//   * флаги kFriend / kRival / kGrudge снимаются, если текущее мнение вышло за
+//     соответствующий порог; kLover старением не трогается;
+//   * вес каждой памяти уменьшается на kTickMemoryDecay; обнулённые записи
+//     удаляются, а запись старше forget_after (now - tick >= forget_after) и
+//     слабая (вес <= kWeakMemoryWeight) забывается;
+//   * рёбра и их количество не меняются. now <= memory.tick не считается
+//     старением (защита от немонотонных часов).
+void tick_decay(RelationshipGraph& graph, Tick now, std::uint32_t forget_after);
 
 } // namespace nd
