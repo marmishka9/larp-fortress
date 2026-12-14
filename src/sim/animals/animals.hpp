@@ -18,8 +18,14 @@
 //     активной охраны (домашняя собака).
 //   * AnimalSystem хранит вектор животных и не имеет глобального состояния.
 //     add/remove/find — регистрация и поиск; feed — насыщение и приручение;
-//     tick_day — голод, потеря здоровья и удаление погибших; guard_alert —
-//     ближайший хищник в радиусе охраны.
+//     tick_day — голод, потеря здоровья, удаление погибших, спад кулдауна
+//     разведения и продукция (молоко коз / яйца кур); breed — потомок пары
+//     домашних животных одного вида; guard_alert — ближайший хищник в радиусе
+//     охраны.
+//   * Продукция (M33-ANIMALS-04): за один полный игровой день коза даёт
+//     единицу молока, курица — единицу яйца; собаки и волки не дают ничего.
+//     Производящее животное должно быть сытым (hunger01 < 0.8) и здоровым
+//     (health01 > 0.3). Дробный день единиц не даёт (units = floor(days)).
 //   * Детерминизм: случайности нет, Rng не нужен. Порядок обхода — порядок
 //     добавления (вектор), при равной дистанции guard_alert выбирает меньший
 //     сырой EntityId. Никаких хеш-таблиц и адресов памяти.
@@ -71,6 +77,15 @@ struct AnimalParams {
   //   * > 1 — зажимается в 1.0.
   float tame_threshold = 1.0f;
   float guard_radius = 12.0f; // радиус охраны, тайлы
+  // Разведение (M33-ANIMALS-04). Пара домашних животных одного вида даёт
+  // потомка, если оба сыты (hunger01 <= breed_hunger_max) и их кулдаун
+  // (Animal::breed_cooldown_days) равен нулю. После успешного breed оба
+  // родителя получают кулдаун breed_cooldown_days, который спадает в tick_day.
+  float breed_cooldown_days = 3.0f;
+  float breed_hunger_max = 0.5f; // максимальный hunger01 родителя
+  // Потолок стада. 0 — разведение запрещено. По умолчанию 500: оценка памяти
+  // из docs/PERFORMANCE.md §4 («животные: 500 × 2 КБ»).
+  std::uint32_t max_animals = 500;
 };
 
 // Одна запись животного. Поля расположены в порядке задачи: id/kind/role
@@ -82,9 +97,24 @@ struct Animal {
   float health01 = 1.0f;
   float hunger01 = 0.0f;
   float tameness01 = 0.0f;
+  // Остаток кулдауна разведения в игровых днях. > 0 — животное не участвует
+  // в breed; tick_day уменьшает значение до нуля.
+  float breed_cooldown_days = 0.0f;
   bool tame = false;
   bool guarding = false;
   Vec3i pos{};
+};
+
+// Итог игрового дня. feed/breed меняют состояние сразу, поэтому tick_day
+// возвращает только продукцию за прошедшие дни. `births` зарезервировано под
+// детерминированное разведение внутри tick_day; текущая реализация разводит
+// только явным breed(), поэтому поле остаётся нулевым.
+struct AnimalDayResult {
+  std::uint32_t milk = 0;
+  std::uint32_t eggs = 0;
+  std::uint32_t births = 0;
+
+  friend bool operator==(const AnimalDayResult&, const AnimalDayResult&) = default;
 };
 
 // Полное голодное состояние: при hunger01 >= этого значения здоровье
@@ -98,6 +128,14 @@ inline constexpr float kMinTameThreshold = 0.05f;
 // Куда сбрасывается невалидный (NaN или <= 0) tame_threshold. Это безопасный
 // дефолт, а не минимум: при tameness01 = 0 животное остаётся диким.
 inline constexpr float kDefaultTameThreshold = 0.5f;
+
+// Пороги продукции (M33-ANIMALS-04): животное даёт молоко/яйца только пока
+// оно сытое (hunger01 < 0.8) и достаточно здоровое (health01 > 0.3).
+inline constexpr float kAnimalProduceHunger01 = 0.8f;
+inline constexpr float kAnimalProduceHealth01 = 0.3f;
+
+// Начальная доля приручения у потомка, полученного через breed().
+inline constexpr float kAnimalChildTameness01 = 0.2f;
 
 // Сырое значение EntityId: сравнение и tie-break идут по стабильному uint32.
 inline constexpr std::uint32_t animal_raw_id(EntityId id) noexcept {
@@ -139,11 +177,28 @@ public:
   bool feed(EntityId id, float amount);
 
   // --- игровой день ------------------------------------------------------
-  // days <= 0/NaN — no-op. Каждому животному: hunger01 растёт на
-  // hunger_per_day * days; при полном голоде health01 падает на
-  // health_loss_hungry * days. Животные с health01 <= 0 удаляются (порядок
-  // оставшихся сохраняется). Аллокаций нет.
-  void tick_day(float days);
+  // days <= 0/NaN — zero result и no-op. Каждому животному: hunger01 растёт
+  // на hunger_per_day * days; при полном голоде health01 падает на
+  // health_loss_hungry * days; breed_cooldown_days спадает до нуля.
+  // Животные с health01 <= 0 удаляются (порядок оставшихся сохраняется).
+  // Возвращает продукцию за tick: коза даёт floor(days) единиц молока, курица
+  // — floor(days) яиц, если после обновления hunger01 < 0.8 и health01 > 0.3;
+  // собаки и волки не дают. Аллокаций нет.
+  AnimalDayResult tick_day(float days);
+
+  // --- разведение --------------------------------------------------------
+  // Пара домашних животных одного вида (не Wolf) даёт потомка с
+  // child_id, если:
+  //   * a != b, оба id валидны и существуют, child_id свободен;
+  //   * оба tame, один и тот же AnimalKind, вид != Wolf;
+  //   * hunger01 <= breed_hunger_max у обоих;
+  //   * breed_cooldown_days == 0 у обоих;
+  //   * animals().size() < max_animals.
+  // Потомок получает kind родителей, tameness01 = kAnimalChildTameness01,
+  // полное здоровье, нулевой голод и позицию parent a; роль — Guard для Dog,
+  // иначе Livestock. После успеха оба родителя получают кулдаун
+  // breed_cooldown_days. false — любой из пунктов не выполнен.
+  bool breed(EntityId a, EntityId b, EntityId child_id);
 
   // --- охрана ------------------------------------------------------------
   // Домашняя собака-охранник: найдено, role == Guard, tame, guarding,

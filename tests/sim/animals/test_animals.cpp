@@ -12,6 +12,13 @@
 //     удаляется из системы; days <= 0 — no-op;
 //   * охрана: ближайший хищник в радиусе, tie-break по меньшему EntityId,
 //     вне радиуса/мёртвые/не-охранники не находятся;
+//   * продукция (M33-ANIMALS-04): коза даёт молоко, курица — яйца, собаки и
+//     волки не дают; голодное (hunger01 >= 0.8) и слабое (health01 <= 0.3)
+//     животное продукции не даёт; дробный день не даёт единиц;
+//   * разведение: пара домашних одного вида (не Wolf) даёт потомка с
+//     tameness01 = 0.2; отказы на не-домашних, разные виды, Wolf, голодных,
+//     занятый child_id, совпадающие id и лимит max_animals; кулдаун
+//     спадает в tick_day;
 //   * add/remove/find, отказ на дубликат, kNoEntity, AnimalKind::Count;
 //   * границы: доли зажимаются, пустая система, clear, memory_bytes;
 //   * детерминизм: одинаковая история даёт одинаковое состояние;
@@ -249,8 +256,8 @@ TEST_CASE("sim_animals: non-positive days are a no-op", "[sim_animals]") {
   nd::AnimalSystem animals;
   REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
 
-  animals.tick_day(0.0f);
-  animals.tick_day(-5.0f);
+  REQUIRE(animals.tick_day(0.0f) == nd::AnimalDayResult{});
+  REQUIRE(animals.tick_day(-5.0f) == nd::AnimalDayResult{});
   REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
   REQUIRE(animals.find(ent(1))->health01 == 1.0f);
   REQUIRE(animals.size() == 1);
@@ -354,6 +361,196 @@ TEST_CASE("sim_animals: add/remove/find and boundaries", "[sim_animals]") {
   REQUIRE(animals.empty());
   REQUIRE(animals.size() == 0);
   REQUIRE(animals.find(ent(2)) == nullptr);
+}
+
+TEST_CASE("sim_animals: milk and eggs depend on kind and condition", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f; // состояние не меняется между днями
+  params.health_loss_hungry = 0.0f;
+  nd::AnimalSystem animals(params);
+
+  // Сытые и здоровые на границах включительно по условиям продукции.
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat.hunger01 = 0.79f;
+  goat.health01 = 0.31f;
+  REQUIRE(animals.add(goat));
+
+  nd::Animal chicken = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  chicken.hunger01 = 0.0f;
+  chicken.health01 = 0.31f;
+  REQUIRE(animals.add(chicken));
+
+  // Голодная коза и слабая курица продукции не дают.
+  nd::Animal hungry_goat = make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  hungry_goat.hunger01 = 0.8f;
+  REQUIRE(animals.add(hungry_goat));
+
+  nd::Animal weak_chicken = make_animal(4, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  weak_chicken.health01 = 0.3f;
+  REQUIRE(animals.add(weak_chicken));
+
+  // Собаки и волки не производят ничего.
+  REQUIRE(animals.add(make_guard(5)));
+  nd::Animal wolf = make_animal(6, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  wolf.tame = true;
+  REQUIRE(animals.add(wolf));
+
+  const nd::AnimalDayResult day = animals.tick_day(1.0f);
+  REQUIRE(day.milk == 1);
+  REQUIRE(day.eggs == 1);
+  REQUIRE(day.births == 0);
+
+  // Дробный день единиц не даёт.
+  REQUIRE(animals.tick_day(0.5f) == nd::AnimalDayResult{});
+
+  // Два дня — две единицы с каждого подходящего животного.
+  const nd::AnimalDayResult two_days = animals.tick_day(2.0f);
+  REQUIRE(two_days.milk == 2);
+  REQUIRE(two_days.eggs == 2);
+}
+
+TEST_CASE("sim_animals: hunger grown during the tick suppresses production", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.25f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat.hunger01 = 0.6f; // 0.6 + 0.25 = 0.85 >= 0.8 после дня
+  REQUIRE(animals.add(goat));
+
+  nd::Animal chicken = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  chicken.hunger01 = 0.0f; // 0.25 < 0.8 — яйца остаются
+  REQUIRE(animals.add(chicken));
+
+  const nd::AnimalDayResult day = animals.tick_day(1.0f);
+  REQUIRE(day.milk == 0);
+  REQUIRE(day.eggs == 1);
+}
+
+TEST_CASE("sim_animals: breed creates a child and enforces cooldown", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.breed_cooldown_days = 2.0f;
+  params.breed_hunger_max = 0.5f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat_a = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 3, 4, 5);
+  goat_a.tame = true;
+  goat_a.hunger01 = 0.5f;
+  nd::Animal goat_b = make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 7, 8, 9);
+  goat_b.tame = true;
+  goat_b.hunger01 = 0.5f;
+  REQUIRE(animals.add(goat_a));
+  REQUIRE(animals.add(goat_b));
+
+  REQUIRE(animals.breed(ent(1), ent(2), ent(3)));
+  REQUIRE(animals.size() == 3);
+
+  const nd::Animal* child = animals.find(ent(3));
+  REQUIRE(child != nullptr);
+  REQUIRE(child->kind == nd::AnimalKind::Goat);
+  REQUIRE(child->role == nd::AnimalRole::Livestock);
+  REQUIRE(child->tameness01 == nd::kAnimalChildTameness01);
+  REQUIRE_FALSE(child->tame);
+  REQUIRE(child->health01 == 1.0f);
+  REQUIRE(child->hunger01 == 0.0f);
+  REQUIRE((child->pos.x == 3 && child->pos.y == 4 && child->pos.z == 5));
+  REQUIRE(child->breed_cooldown_days == 0.0f);
+
+  // Оба родителя получили кулдаун; сразу повторно разводить нельзя.
+  REQUIRE(animals.find(ent(1))->breed_cooldown_days == 2.0f);
+  REQUIRE(animals.find(ent(2))->breed_cooldown_days == 2.0f);
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), ent(4)));
+
+  // Один день — кулдаун 1, ещё нельзя; второй день — 0, снова можно.
+  REQUIRE(animals.tick_day(1.0f).births == 0);
+  REQUIRE(animals.find(ent(1))->breed_cooldown_days == 1.0f);
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), ent(4)));
+  REQUIRE(animals.tick_day(1.0f).births == 0);
+  REQUIRE(animals.find(ent(1))->breed_cooldown_days == 0.0f);
+  REQUIRE(animals.breed(ent(1), ent(2), ent(4)));
+}
+
+TEST_CASE("sim_animals: breed rejects invalid pairs", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.breed_cooldown_days = 0.0f;
+  params.breed_hunger_max = 0.5f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat_a = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat_a.tame = true;
+  nd::Animal goat_b = make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat_b.tame = true;
+  nd::Animal wild_goat = make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  nd::Animal chicken = make_animal(4, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  chicken.tame = true;
+  nd::Animal wolf_a = make_animal(5, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  wolf_a.tame = true;
+  nd::Animal wolf_b = make_animal(6, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  wolf_b.tame = true;
+  nd::Animal hungry_goat = make_animal(7, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  hungry_goat.tame = true;
+  hungry_goat.hunger01 = 0.51f; // выше breed_hunger_max
+
+  REQUIRE(animals.add(goat_a));
+  REQUIRE(animals.add(goat_b));
+  REQUIRE(animals.add(wild_goat));
+  REQUIRE(animals.add(chicken));
+  REQUIRE(animals.add(wolf_a));
+  REQUIRE(animals.add(wolf_b));
+  REQUIRE(animals.add(hungry_goat));
+
+  REQUIRE_FALSE(animals.breed(ent(1), ent(1), ent(10))); // одинаковые родители
+  REQUIRE_FALSE(animals.breed(nd::kNoEntity, ent(2), ent(10)));
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), nd::kNoEntity));
+  REQUIRE_FALSE(animals.breed(ent(1), ent(3), ent(10)));  // второй не домашний
+  REQUIRE_FALSE(animals.breed(ent(1), ent(4), ent(10)));  // разные виды
+  REQUIRE_FALSE(animals.breed(ent(5), ent(6), ent(10)));  // Wolf не разводится
+  REQUIRE_FALSE(animals.breed(ent(1), ent(7), ent(10)));  // голодный родитель
+  REQUIRE_FALSE(animals.breed(ent(1), ent(99), ent(10))); // нет второго родителя
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), ent(1)));   // child_id занят
+  REQUIRE(animals.breed(ent(1), ent(2), ent(10)));
+  REQUIRE(animals.find(ent(10))->kind == nd::AnimalKind::Goat);
+}
+
+TEST_CASE("sim_animals: breed respects max_animals", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.breed_cooldown_days = 0.0f;
+  params.max_animals = 3;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal goat_a = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat_a.tame = true;
+  nd::Animal goat_b = make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat_b.tame = true;
+  REQUIRE(animals.add(goat_a));
+  REQUIRE(animals.add(goat_b));
+
+  REQUIRE(animals.breed(ent(1), ent(2), ent(3))); // 2 -> 3, лимит достигнут
+  REQUIRE(animals.size() == 3);
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), ent(4)));
+
+  nd::AnimalParams no_breeding;
+  no_breeding.max_animals = 0;
+  animals.set_params(no_breeding);
+  REQUIRE_FALSE(animals.breed(ent(1), ent(2), ent(5)));
+
+  // Собачья пара разрешена (не Wolf), потомок-охранник получает роль Guard.
+  nd::AnimalParams dog_params;
+  dog_params.hunger_per_day = 0.0f;
+  dog_params.breed_cooldown_days = 0.0f;
+  dog_params.max_animals = 10;
+  nd::AnimalSystem dogs(dog_params);
+  nd::Animal dog_a = make_animal(1, nd::AnimalKind::Dog, nd::AnimalRole::Guard);
+  dog_a.tame = true;
+  nd::Animal dog_b = make_animal(2, nd::AnimalKind::Dog, nd::AnimalRole::Guard);
+  dog_b.tame = true;
+  REQUIRE(dogs.add(dog_a));
+  REQUIRE(dogs.add(dog_b));
+  REQUIRE(dogs.breed(ent(1), ent(2), ent(3)));
+  REQUIRE(dogs.find(ent(3))->role == nd::AnimalRole::Guard);
 }
 
 TEST_CASE("sim_animals: identical histories produce identical state", "[sim_animals]") {

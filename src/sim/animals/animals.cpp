@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace nd {
 
@@ -55,7 +56,26 @@ AnimalParams sanitize_params(AnimalParams params) noexcept {
   params.feed_hunger_reduction = sanitize_nonnegative(params.feed_hunger_reduction);
   params.tame_threshold = sanitize_tame_threshold(params.tame_threshold);
   params.guard_radius = sanitize_nonnegative(params.guard_radius);
+  params.breed_cooldown_days = sanitize_nonnegative(params.breed_cooldown_days);
+  params.breed_hunger_max = clamp01(params.breed_hunger_max);
   return params;
+}
+
+// Целые единицы продукции за tick: дробный день единиц не даёт. Верхняя
+// граница защищает static_cast от огромного/бесконечного days.
+std::uint32_t whole_units_for_days(float days) noexcept {
+  if (!(days >= 1.0f)) {
+    return 0;
+  }
+  constexpr float kMaxUnitsPerAnimal = 1.0e6f;
+  const float capped = days < kMaxUnitsPerAnimal ? days : kMaxUnitsPerAnimal;
+  return static_cast<std::uint32_t>(capped);
+}
+
+// Сложение счётчиков продукции с насыщением вместо переполнения.
+void saturating_add(std::uint32_t& total, std::uint32_t amount) noexcept {
+  constexpr std::uint32_t kMax = std::numeric_limits<std::uint32_t>::max();
+  total = amount > kMax - total ? kMax : total + amount;
 }
 
 } // namespace
@@ -132,18 +152,32 @@ bool AnimalSystem::feed(EntityId id, float amount) {
   return true;
 }
 
-void AnimalSystem::tick_day(float days) {
+AnimalDayResult AnimalSystem::tick_day(float days) {
+  AnimalDayResult result;
   if (!(days > 0.0f)) {
-    return;
+    return result;
   }
 
   const float hunger_gain = params_.hunger_per_day * days;
   const float health_loss = params_.health_loss_hungry * days;
+  const std::uint32_t units = whole_units_for_days(days);
 
   for (Animal& animal : animals_) {
     animal.hunger01 = clamp01(animal.hunger01 + hunger_gain);
     if (animal.hunger01 >= kAnimalStarvingHunger01) {
       animal.health01 = clamp01(animal.health01 - health_loss);
+    }
+    animal.breed_cooldown_days = sanitize_nonnegative(animal.breed_cooldown_days - days);
+
+    // Продукция по виду и состоянию после обновления: сытая и здоровая коза
+    // даёт молоко, курица — яйца. Собаки/волки не дают ничего.
+    if (units > 0 && animal.health01 > kAnimalProduceHealth01 &&
+        animal.hunger01 < kAnimalProduceHunger01) {
+      if (animal.kind == AnimalKind::Goat) {
+        saturating_add(result.milk, units);
+      } else if (animal.kind == AnimalKind::Chicken) {
+        saturating_add(result.eggs, units);
+      }
     }
   }
 
@@ -161,6 +195,60 @@ void AnimalSystem::tick_day(float days) {
   if (kept < animals_.size()) {
     animals_.resize(kept);
   }
+  return result;
+}
+
+bool AnimalSystem::breed(EntityId a, EntityId b, EntityId child_id) {
+  if (a == kNoEntity || b == kNoEntity || child_id == kNoEntity || a == b) {
+    return false;
+  }
+  if (animals_.size() >= params_.max_animals) {
+    return false;
+  }
+  if (find(child_id) != nullptr) {
+    return false;
+  }
+
+  const Animal* parent_a = find(a);
+  const Animal* parent_b = find(b);
+  if (parent_a == nullptr || parent_b == nullptr) {
+    return false;
+  }
+  if (!parent_a->tame || !parent_b->tame) {
+    return false;
+  }
+  if (parent_a->kind != parent_b->kind || parent_a->kind == AnimalKind::Wolf) {
+    return false;
+  }
+  if (parent_a->hunger01 > params_.breed_hunger_max ||
+      parent_b->hunger01 > params_.breed_hunger_max) {
+    return false;
+  }
+  if (parent_a->breed_cooldown_days > 0.0f || parent_b->breed_cooldown_days > 0.0f) {
+    return false;
+  }
+
+  Animal child;
+  child.id = child_id;
+  child.kind = parent_a->kind;
+  child.role = child.kind == AnimalKind::Dog ? AnimalRole::Guard : AnimalRole::Livestock;
+  child.tameness01 = kAnimalChildTameness01;
+  child.pos = parent_a->pos;
+  if (!add(child)) {
+    return false;
+  }
+
+  // add() мог перевыделить вектор: родителей ищем заново, указатели выше уже
+  // не используем.
+  Animal* bred_a = find(a);
+  Animal* bred_b = find(b);
+  if (bred_a != nullptr) {
+    bred_a->breed_cooldown_days = params_.breed_cooldown_days;
+  }
+  if (bred_b != nullptr) {
+    bred_b->breed_cooldown_days = params_.breed_cooldown_days;
+  }
+  return true;
 }
 
 bool AnimalSystem::is_guard(EntityId id) const noexcept {
