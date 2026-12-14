@@ -92,6 +92,21 @@
 //     WildAnimal (дикая фауна) и домашние Animal — разные типы: витрина
 //     рисует и тех, и других, но системы у них независимые.
 //
+// M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
+//   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
+//     фиксированный base (вода): kFoodPerDayBase/kWaterPerDayBase больше не
+//     растут на residents_.size(), поэтому еда не появляется «из воздуха»;
+//   * sc_food_produced_/sc_food_eaten_/sc_water_produced_/sc_water_drunk_ —
+//     статистика сессии: произведено (base+урожай) и потреблено (порции жителей
+//     и скота). В sidecar v9 их нет: формат сейва не менялся, после load()
+//     счётчики начинаются с нуля;
+//   * порция еды/воды по-прежнему списывается ровно один раз (M19-INT-01:
+//     житель «ест» 40 тиков, скот кормится раз в сутки); при пустом складе
+//     приёма нет, а критический голод пишется в event_log не чаще раза в сутки;
+//   * волна мигрантов принимается, только если склад держит 2 еды и 1 воду на
+//     жителя и дневное производство покрывает расход выросшей колонии — голодная
+//     колония не растёт. Темп волн (600 тиков, 5–10) и cap 1000 не менялись.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -392,27 +407,45 @@ constexpr Tick kMigrantWaveTicks = 600;
 constexpr std::size_t kMigrantWaveMin = 5;
 constexpr std::size_t kMigrantWaveMax = 10;
 
-// M11-INT-07: еда, вода и кормление колонии.
+// M33-BAL-01: еда/вода и кормление колонии.
 //   * старт 600 еды / 800 воды, потолки 2000 / 3000;
-//   * ежедневно (ветка смены суток) +40 еды и +60 воды, но не выше потолка;
+//   * ежедневно фиксированный подвоз: kFoodPerDayBase + урожай созревших грядок,
+//     kWaterPerDayBase; «+1 за жителя» удалён — запас не растёт от населения;
 //   * кормление: hunger < 60 и есть еда → −1 еда, satisfy_need(Hunger, 35);
 //     жажда < 60 и есть вода → −1 вода, satisfy_need(Thirst, 45); не больше
 //     одной порции каждого ресурса на жителя за тик;
 //   * при нуле запасов голод/жажда снова убивают (NeedEffects без изменений);
-//   * sc_food/sc_water/sc_fed/sc_watered входят в sidecar v3.
+//   * sc_food/sc_water/sc_fed/sc_watered входят в sidecar v3;
+//     sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk — только
+//     сессия (v9 не менялся).
 constexpr std::int64_t kFoodStart = 600;
 constexpr std::int64_t kWaterStart = 800;
 constexpr std::int64_t kFoodCap = 2000;
 constexpr std::int64_t kWaterCap = 3000;
-// Базовый подвоз + 1 единица на жителя в сутки: иначе при росте до сотен
-// жителей фиксированные 40/60 не покрывают еду/воду и колония вымирает.
-constexpr std::int64_t kFoodPerDayBase = 20;
-constexpr std::int64_t kWaterPerDayBase = 20;
+// Базовый подвоз без масштабирования по населению (M33-BAL-01). 20 жителей
+// съедают ~0.71 порции + скот, поэтому 12 еды в сутки < расхода (~13.7):
+// без грядок запас честно убывает. 30 воды в сутки покрывают ~30 жителей
+// (0.89 порции): после удаления «+1 за жителя» воде нужен запас на рост,
+// иначе миграция встанет ровно на стартовом населении.
+constexpr std::int64_t kFoodPerDayBase = 12;
+constexpr std::int64_t kWaterPerDayBase = 30;
+// Верхняя оценка дневного расхода на жителя (голод 25/сутки при порции 35 ≈
+// 0.71; жажда 40 при порции 45 ≈ 0.89) округлена до 1, чтобы миграция не
+// обещала колонии больше, чем она реально съест.
+constexpr std::int64_t kFoodPerResidentPerDay = 1;
+constexpr std::int64_t kWaterPerResidentPerDay = 1;
+// Шесть домашних животных и не больше порции на каждого в сутки.
+constexpr std::int64_t kTamedFoodPerDay = 6;
+// Резерв на жителя, ниже которого волна мигрантов не принимается (M33-BAL-01).
+constexpr std::int64_t kMigrantFoodReservePerResident = 2;
+constexpr std::int64_t kMigrantWaterReservePerResident = 1;
 constexpr float kFeedHungerThreshold = 60.0f;
 constexpr float kDrinkThirstThreshold = 60.0f;
 constexpr float kFoodRationPoints = 35.0f;
 constexpr float kWaterRationPoints = 45.0f;
 constexpr Tick kFoodLogTicks = 200;
+// «Голод» пишется в event_log не чаще раза в игровые сутки, а не каждый тик.
+constexpr Tick kHungerLogTicks = kTicksPerDay;
 
 // M14-INT-01: назначения прямоугольником (DF dig/chop/build/remove).
 //   * вид: 0 dig, 1 chop, 2 build wall, 3 remove;
@@ -1196,7 +1229,18 @@ private:
   std::int64_t sc_water_stock_ = kWaterStart; // запас воды колонии (порций)
   std::int64_t sc_fed_ = 0;                   // выдано порций еды за сессию
   std::int64_t sc_watered_ = 0;               // выдано порций воды за сессию
-  LegendsResult legends_{};                   // герои/артефакты/осады из history_
+  // M33-BAL-01: статистика сессии (в sidecar v9 не входит). produced — сумма
+  // base + урожай за сутки; eaten/drunk — каждая списанная порция.
+  std::int64_t sc_food_produced_ = 0;  // произведено еды (base + урожай)
+  std::int64_t sc_food_eaten_ = 0;     // съедено порций (жители и скот)
+  std::int64_t sc_water_produced_ = 0; // произведено воды (подвоз)
+  std::int64_t sc_water_drunk_ = 0;    // выпито порций воды
+  // Урожай грядок за прошлые сутки: по нему миграция решает, прокормит ли
+  // колония новых жителей (M33-BAL-01).
+  std::int64_t last_day_farm_harvest_ = 0;
+  // Не спамить «голод» в event_log: следующий тик, когда его можно писать.
+  Tick next_hunger_log_tick_ = 0;
+  LegendsResult legends_{}; // герои/артефакты/осады из history_
 
   // --- M13-INT-01: погода и события колонии --------------------------------
   WeatherSystem weather_system_{}; // автомат погоды от seed_
@@ -2144,16 +2188,40 @@ void NeonDepths::step_health() {
           --sc_food_stock_;
           meal_until = clock_.tick + kMealTicks;
           ++sc_fed_;
+          // M33-BAL-01: каждая взятая порция — ровно одна съеденная единица.
+          ++sc_food_eaten_;
         }
       }
       if (need_value(needs, NeedKind::Thirst) < kDrinkThirstThreshold && sc_water_stock_ > 0) {
         --sc_water_stock_;
         satisfy_need(needs, NeedKind::Thirst, kWaterRationPoints);
         ++sc_watered_;
+        ++sc_water_drunk_;
       }
       const NeedEffects effects = evaluate_need_effects(needs, residents_[i].mood);
       resident_effects_[i] = effects;
       apply_need_effects(vitals.health, effects, dt);
+      // M33-BAL-01: критический голод (полоса 0..10) виден в журнале, но не
+      // чаще раза в игровые сутки — иначе event_log забился бы одним сообщением
+      // на каждом тике голодающей колонии.
+      if (need_value(needs, NeedKind::Hunger) <= kNeedEffectCritical &&
+          clock_.tick >= next_hunger_log_tick_) {
+        std::int64_t in_critical = 0;
+        for (const Resident& resident : residents_) {
+          if (need_value(resident.needs, NeedKind::Hunger) <= kNeedEffectCritical) {
+            ++in_critical;
+          }
+        }
+        std::string note = "[neon-depths] голод: ";
+        note += std::to_string(in_critical);
+        note += " жителей в критической полосе, food=";
+        note += std::to_string(sc_food_stock_);
+        event_log_.push_back(std::move(note));
+        if (event_log_.size() > 5) {
+          event_log_.erase(event_log_.begin());
+        }
+        next_hunger_log_tick_ = clock_.tick + kHungerLogTicks;
+      }
     }
     health_system_.tick(vitals.body, vitals.health, dt);
     medical_system_.tick(vitals.body, vitals.health, dt);
@@ -2384,6 +2452,13 @@ void NeonDepths::reset_extra_systems() {
   sc_water_stock_ = kWaterStart;
   sc_fed_ = 0;
   sc_watered_ = 0;
+  // M33-BAL-01: счётчики производства/потребления — статистика сессии.
+  sc_food_produced_ = 0;
+  sc_food_eaten_ = 0;
+  sc_water_produced_ = 0;
+  sc_water_drunk_ = 0;
+  last_day_farm_harvest_ = 0;
+  next_hunger_log_tick_ = 0;
   init_vitals();
   // M32-INT-02: дела/приговоры/очередь лечения в sidecar не входят.
   reset_justice_systems();
@@ -2862,13 +2937,18 @@ void NeonDepths::advance_clock() {
     // advance_day стоит только в ветке смены дня.
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
-    // M11-INT-07/M22: подвоз еды/воды масштабируется с населением.
-    const std::int64_t fed_pop = static_cast<std::int64_t>(residents_.size());
     // M31-INT-01: грядки дают еду только через сбор созревшей культуры; рост
     // идёт от влажности почвы и множителя погоды (tick_farms).
+    // M33-BAL-01: свободного «+1 за жителя» нет — подвоз фиксированный, еда
+    // растёт только от base и урожая, вода — только от base.
     const std::int64_t farm_harvest = tick_farms();
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop + farm_harvest);
-    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase + fed_pop);
+    const std::int64_t food_gain = kFoodPerDayBase + farm_harvest;
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + food_gain);
+    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase);
+    sc_food_produced_ += food_gain;
+    sc_water_produced_ += kWaterPerDayBase;
+    // Урожай прошедших суток — вход для миграционного гейта (step_migration).
+    last_day_farm_harvest_ = farm_harvest;
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
     // M25-INT-01: раз в сутки проверяем цели колонии.
@@ -2936,6 +3016,8 @@ void NeonDepths::advance_clock() {
     food += " water=" + std::to_string(sc_water_stock_);
     food += " fed=" + std::to_string(sc_fed_);
     food += " watered=" + std::to_string(sc_watered_);
+    food += " produced=" + std::to_string(sc_food_produced_);
+    food += " eaten=" + std::to_string(sc_food_eaten_);
     godot::UtilityFunctions::print(to_godot_string(food));
   }
   if (clock_.tick % kProductionLogTicks == 0u && clock_.tick != 0u) {
@@ -3415,6 +3497,8 @@ void NeonDepths::tick_tamed_animals() {
     // feed не меняет размер вектора, поэтому обход по ссылке безопасен.
     if (tamed_animals_.feed(animal.id, kAnimalFeedAmount)) {
       --sc_food_stock_;
+      // M33-BAL-01: порция скота — тоже съеденная еда (баланс склада честный).
+      ++sc_food_eaten_;
     }
   }
   sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
@@ -3587,9 +3671,27 @@ void NeonDepths::step_migration() {
     std::size_t wave = kMigrantWaveMin + static_cast<std::size_t>(
                                              wave_noise % (kMigrantWaveMax - kMigrantWaveMin + 1u));
     wave = std::min(wave, kPopulationCap - residents_.size());
-    for (std::size_t m = 0; m < wave; ++m) {
-      if (!spawn_resident()) {
-        break; // ставить некуда — волна заканчивается раньше
+    // M33-BAL-01: голодная колония не растёт. Волна принимается, только если:
+    //   * склад держит 2 еды и 1 воду на текущего жителя (запас на будущее);
+    //   * дневное производство (base + урожай прошедших суток) покрывает
+    //     расход уже выросшей колонии: 1 еда и 1 вода на жителя + скот.
+    // Темп волны и cap 1000 не меняются — меняется только допуск.
+    const std::int64_t future_pop =
+        static_cast<std::int64_t>(residents_.size()) + static_cast<std::int64_t>(wave);
+    const std::int64_t food_per_day = kFoodPerDayBase + last_day_farm_harvest_;
+    const std::int64_t food_need = future_pop * kFoodPerResidentPerDay + kTamedFoodPerDay;
+    const std::int64_t water_need = future_pop * kWaterPerResidentPerDay;
+    const std::int64_t reserve_food =
+        kMigrantFoodReservePerResident * static_cast<std::int64_t>(residents_.size());
+    const std::int64_t reserve_water =
+        kMigrantWaterReservePerResident * static_cast<std::int64_t>(residents_.size());
+    const bool reserves_ok = sc_food_stock_ >= reserve_food && sc_water_stock_ >= reserve_water;
+    const bool production_ok = food_per_day >= food_need && kWaterPerDayBase >= water_need;
+    if (reserves_ok && production_ok) {
+      for (std::size_t m = 0; m < wave; ++m) {
+        if (!spawn_resident()) {
+          break; // ставить некуда — волна заканчивается раньше
+        }
       }
     }
   }
@@ -4654,6 +4756,11 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_water"] = sc_water_stock_;
   status["sc_fed"] = sc_fed_;
   status["sc_watered"] = sc_watered_;
+  // M33-BAL-01: производство/потребление за сессию (в sidecar не входят).
+  status["sc_food_produced"] = sc_food_produced_;
+  status["sc_food_eaten"] = sc_food_eaten_;
+  status["sc_water_produced"] = sc_water_produced_;
+  status["sc_water_drunk"] = sc_water_drunk_;
 
   // --- M12-MAIN-01: DF-интерфейс (верхняя строка/лог) ---------------------
   status["population"] = static_cast<std::int64_t>(residents_.size());
@@ -4866,6 +4973,14 @@ bool NeonDepths::load(godot::String path) {
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
+  // M33-BAL-01: счётчики производства/потребления — статистика текущей сессии,
+  // в sidecar v9 их нет (формат не менялся): после load считаем заново.
+  sc_food_produced_ = 0;
+  sc_food_eaten_ = 0;
+  sc_water_produced_ = 0;
+  sc_water_drunk_ = 0;
+  last_day_farm_harvest_ = 0;
+  next_hunger_log_tick_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
     // v2: здоровье/раны жителей и sc_* счётчики прочитаны из файла, поэтому
     // тела не трогаем. История и караваны у своих систем без публичного
