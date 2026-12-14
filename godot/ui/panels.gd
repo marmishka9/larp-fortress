@@ -5,7 +5,7 @@ extends Control
 ## правосудие (L), животные (P), культура (I), разговор (Q), справка (?/H),
 ## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 /
 ## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01 / M36-UI-02 /
-## M38-UI-03.
+## M38-UI-03 / M40-UI-04.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
@@ -699,8 +699,11 @@ func _truthy(value: Variant) -> bool:
 ## беременности и очередь лечения (M36-UI-02), оборот еды/воды за сессию
 ## (M33-UI-06). Счётчики приходят из статуса
 ## (sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk), рост
-## культур — среднее по грядкам sc_crop_growth (0..1, два знака). Отсутствующие
-## ключи sc_pregnancies/sc_treatment_queue показываются прочерком.
+## культур — среднее по грядкам sc_crop_growth (0..1, два знака). Труд
+## (M40-UI-04): фермеры sc_farmers, пастухи sc_herders и фактор труда
+## sc_labor_factor (0..1, два знака) стоят в секции производства/расхода.
+## Отсутствующие ключи (sc_pregnancies/sc_treatment_queue/sc_farmers/...) —
+## прочерк.
 func _text_household(status: Dictionary) -> String:
 	var lines := PackedStringArray()
 	lines.append("ХОЗЯЙСТВО [J] · Esc закрыть")
@@ -728,6 +731,12 @@ func _text_household(status: Dictionary) -> String:
 		_num_text(status, "sc_water_drunk", 0),
 	])
 	lines.append("  культуры   %s" % _num_text(status, "sc_crop_growth", 2))
+	# Труд (M40-UI-04): рабочие на фермах/скоте и общий фактор 0..1. Строки
+	# живут в этой же секции, чтобы не заводить отдельный блок и не раздувать
+	# панель; отсутствующие ключи дают прочерк через _num_text.
+	lines.append("  фермеры    %s" % _num_text(status, "sc_farmers", 0))
+	lines.append("  пастухи    %s" % _num_text(status, "sc_herders", 0))
+	lines.append("  труд       %s" % _num_text(status, "sc_labor_factor", 2))
 	if not _all_present(status, HOUSEHOLD_FLOW_KEYS):
 		lines.append("")
 		lines.append("%s — счётчиков нет или ключ не отдан" % DASH)
