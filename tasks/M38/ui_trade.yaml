@@ -1,0 +1,18 @@
+id: M38-UI-03
+owner: coder
+milestone: M38
+title: "UI: караваны и торговые поставки в T"
+goal: "Панель T показывает sc_caravans/sc_trade_food/sc_trade_stone; безопасные прочерки."
+zone:
+  - "godot/ui/panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M32-UI-05", "M38-TRADE-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "T: караваны, еда от караванов, камень от караванов"
+  - "отсутствующие ключи → —; 18 панелей smoke, headless 0 SCRIPT ERROR"
+report: "AGENTS.md §10"
