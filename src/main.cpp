@@ -1272,6 +1272,8 @@ private:
   void reset_justice_systems();
   void process_justice_verdicts();
   void step_disputes();
+  // M37-INT-01: ежедневные разговоры живых взрослых — мнение для form_pairs().
+  void step_social_life();
   void remove_resident_at(std::size_t index);
   // true — дело действительно создано (кулдаун не сработал).
   bool report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
@@ -1995,6 +1997,75 @@ void NeonDepths::seed_relations() {
       (void)relations_.set_opinion(worker_ids_[i], worker_ids_[j], 55);
       (void)relations_.set_opinion(worker_ids_[j], worker_ids_[i], 55);
     }
+  }
+}
+
+// M37-INT-01: ежедневная социальная жизнь. Стартовые соседи получают взаимные
+// 55 в seed_relations(), но мигранты и выросшие дети связей не получают, а
+// суточное затухание (decay + tick_decay) к нулю обнуляет старые мнения —
+// через ~30 дней form_pairs() некого сводить, и sc_families падает до 0.
+// Здесь до form_pairs() живые взрослые разговаривают: до 32 пар в сутки,
+// Talk 3 вперёд / 2 обратно и память 20/15. Пара набирает взаимные 50 за
+// ~7 дней ежедневных разговоров, после чего form_pairs() заключает брак и
+// исключает её из следующих дней (женатых пропускаем сразу).
+// Окно из 32 пар сдвигается по списку взрослых раз в 14 суток (эпоха от
+// clock_.tick, а не от clock_.day: день заворачивается каждый месяц), поэтому
+// в социальную жизнь попадают новые мигранты, а не только стартовые 20.
+void NeonDepths::step_social_life() {
+  constexpr std::size_t kMaxTalksPerDay = 32;
+  constexpr std::uint32_t kWindowDays = 14;
+  constexpr std::uint32_t kTicksPerWindow = kWindowDays * kTicksPerDay;
+
+  const std::size_t count = std::min(worker_ids_.size(), residents_.size());
+  if (count < 2) {
+    return;
+  }
+
+  // Живые взрослые в порядке индексов: не dead, не ребёнок семьи, есть
+  // запись в WorkSystem (worker_ids_ != kNoEntity держится и после load).
+  std::vector<std::size_t> adults;
+  adults.reserve(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    if (worker_ids_[i] == kNoEntity) {
+      continue;
+    }
+    if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+      continue;
+    }
+    if (family_.is_child(worker_ids_[i])) {
+      continue;
+    }
+    adults.push_back(i);
+  }
+  const std::size_t population = adults.size();
+  if (population < 2) {
+    return;
+  }
+
+  const std::size_t epoch = static_cast<std::size_t>(clock_.tick / kTicksPerWindow);
+  const std::size_t start = (epoch * kMaxTalksPerDay) % population;
+
+  // Соседние по списку взрослые: (k, k+1). Женатые пары пропускаем (их
+  // form_pairs() всё равно исключает), но сканирование продолжаем, чтобы
+  // занять освободившиеся сутки следующими кандидатами.
+  std::size_t made = 0;
+  for (std::size_t step = 0; step < population && made < kMaxTalksPerDay; ++step) {
+    const std::size_t k = (start + step) % population;
+    const std::size_t a = adults[k];
+    const std::size_t b = adults[(k + 1) % population];
+    const EntityId id_a = worker_ids_[a];
+    const EntityId id_b = worker_ids_[b];
+    if (id_a == kNoEntity || id_b == kNoEntity || id_a == id_b) {
+      continue;
+    }
+    if (family_.is_married(id_a) || family_.is_married(id_b)) {
+      continue;
+    }
+    (void)apply_social_event(relations_, id_a, id_b, SocialEvent::Talk, 3);
+    (void)apply_social_event(relations_, id_b, id_a, SocialEvent::Talk, 2);
+    (void)relations_.record_memory(id_a, id_b, SocialEvent::Talk, clock_.tick, 20);
+    (void)relations_.record_memory(id_b, id_a, SocialEvent::Talk, clock_.tick, 15);
+    ++made;
   }
 }
 
@@ -3287,6 +3358,10 @@ void NeonDepths::advance_clock() {
     step_disputes();
     (void)justice_.tribunal();
     process_justice_verdicts();
+    // M37-INT-01: разговоры живых взрослых строят взаимное мнение, чтобы после
+    // смертей и миграций появлялись новые пары. Стоит до form_pairs(), иначе
+    // брак в этом дне не успел бы сложиться.
+    step_social_life();
     // M22-INT-01: раз в день — пары по взаимному мнению, затем беременность/
     // роды/взросление. События пишем в журнал (виден в UI/статусе).
     {
