@@ -8,11 +8,18 @@
 // не порождает. Бюджет 1000 могил/скорбящих < 1 мс Debug держится на том, что
 // add_grave — один push_back, а compute_grief — линейный проход без аллокаций
 // (кроме роста out, который переиспользуется вызывающей стороной).
+//
+// Запросы M30-MEM-02 — только чтение: find_grave (первое вхождение по порядку
+// захоронения), graves_sorted_by_year/name (стабильные срезы id с очисткой
+// out), count_by_cause (6 слотов, сумма == size) и summary() (один проход,
+// без аллокаций).
 
 #include "memorial.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace nd {
 
@@ -134,8 +141,98 @@ const Grave* MemorialSystem::get(GraveId id) const noexcept {
   return &graves_[id];
 }
 
+MemorialSummary MemorialSystem::summary() const noexcept {
+  MemorialSummary result;
+  result.size = size();
+  result.capacity = capacity_;
+  result.empty = graves_.empty();
+  if (result.empty) {
+    return result;
+  }
+  // Годы не обязаны быть монотонными по порядку захоронения (даты приходят из
+  // контента/сейва), поэтому ищем минимум и максимум одним проходом.
+  std::uint32_t oldest = graves_.front().year;
+  std::uint32_t newest = oldest;
+  for (std::size_t i = 1; i < graves_.size(); ++i) {
+    const std::uint32_t year = graves_[i].year;
+    if (year < oldest) {
+      oldest = year;
+    }
+    if (year > newest) {
+      newest = year;
+    }
+  }
+  result.oldest_year = oldest;
+  result.newest_year = newest;
+  return result;
+}
+
 void MemorialSystem::clear() noexcept {
   graves_.clear();
+}
+
+GraveId find_grave(const MemorialSystem& memorial, EntityId deceased) noexcept {
+  // Безымянная могила (deceased == kNoEntity) сущностью не адресуется: иначе
+  // запрос «найди могилу неизвестного» возвращал бы произвольную запись.
+  if (deceased == kNoEntity) {
+    return kNoGrave;
+  }
+  const std::vector<Grave>& graves = memorial.graves();
+  for (std::size_t i = 0; i < graves.size(); ++i) {
+    if (graves[i].deceased == deceased) {
+      return static_cast<GraveId>(i);
+    }
+  }
+  return kNoGrave;
+}
+
+void graves_sorted_by_year(const MemorialSystem& memorial, std::vector<GraveId>& out) {
+  const std::vector<Grave>& graves = memorial.graves();
+  out.clear();
+  out.reserve(graves.size());
+  for (std::size_t i = 0; i < graves.size(); ++i) {
+    out.push_back(static_cast<GraveId>(i));
+  }
+  // (year, id): год смерти, затем порядок захоронения. id уникален, поэтому
+  // результат детерминирован независимо от устойчивости сортировки.
+  std::stable_sort(out.begin(), out.end(), [&graves](GraveId lhs, GraveId rhs) {
+    const std::uint32_t lhs_year = graves[lhs].year;
+    const std::uint32_t rhs_year = graves[rhs].year;
+    if (lhs_year != rhs_year) {
+      return lhs_year < rhs_year;
+    }
+    return lhs < rhs;
+  });
+}
+
+void graves_sorted_by_name(const MemorialSystem& memorial, std::vector<GraveId>& out) {
+  const std::vector<Grave>& graves = memorial.graves();
+  out.clear();
+  out.reserve(graves.size());
+  for (std::size_t i = 0; i < graves.size(); ++i) {
+    out.push_back(static_cast<GraveId>(i));
+  }
+  // (name, id): побайтовое сравнение std::string, затем порядок захоронения.
+  std::stable_sort(out.begin(), out.end(), [&graves](GraveId lhs, GraveId rhs) {
+    const std::string& lhs_name = graves[lhs].name;
+    const std::string& rhs_name = graves[rhs].name;
+    if (lhs_name != rhs_name) {
+      return lhs_name < rhs_name;
+    }
+    return lhs < rhs;
+  });
+}
+
+MemorialCounts count_by_cause(const MemorialSystem& memorial) noexcept {
+  MemorialCounts counts;
+  constexpr std::size_t kSlots = static_cast<std::size_t>(GraveCause::Count);
+  for (const Grave& grave : memorial.graves()) {
+    const auto slot = static_cast<std::size_t>(static_cast<std::uint16_t>(grave.cause));
+    // Мусорная причина вне enum не теряется: попадает в Unknown, чтобы
+    // инвариант «сумма == size()» держался на любых данных.
+    ++counts.by_cause[slot < kSlots ? slot : 0u];
+  }
+  return counts;
 }
 
 HistoryEvent make_death_event(const Grave& grave, GraveId id) noexcept {

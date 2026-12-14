@@ -1,4 +1,4 @@
-# tests/sim/memorial/CMakeLists.txt — тесты задачи M5-MEMORIAL-01
+# tests/sim/memorial/CMakeLists.txt — тесты задач M5-MEMORIAL-01 и M30-MEM-02
 # (зона tests/sim/memorial/**).
 #
 # Цель sim_memorial_tests собирается отдельно и регистрируется в CTest как
@@ -6,7 +6,11 @@
 # выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии, иначе
 # встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(sim_memorial_tests test_memorial.cpp test_memorial_perf.cpp)
+add_executable(sim_memorial_tests
+               test_memorial.cpp
+               test_memorial_perf.cpp
+               test_memorial_queries.cpp
+               test_memorial_queries_perf.cpp)
 
 # src/sim/memorial — приватный заголовок зоны; он не входит в
 # include/contracts/**, поэтому путь добавляется явно.

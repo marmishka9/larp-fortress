@@ -22,6 +22,14 @@
 //     kMemorialHistoryEventDeath (6, после kind-ов worldgen history 1..5).
 //     payload = (cause << 16) | grave_id; site/year берутся из могилы.
 //
+// Запросы (M30-MEM-02, только чтение, состояние не меняется):
+//   * find_grave — первый (минимальный GraveId, т.е. самое раннее захоронение)
+//     могила погибшего; kNoGrave, если такого нет или deceased == kNoEntity;
+//   * graves_sorted_by_year / graves_sorted_by_name — стабильные срезы id
+//     (year, id) и (name, id); out очищается, graves() не переупорядочивается;
+//   * count_by_cause — 6 счётчиков по GraveCause, сумма == size();
+//   * MemorialSystem::summary() — size/capacity/диапазон годов без аллокаций.
+//
 // Гарантии:
 //   * призраков нет: модуль не создаёт сущностей и не хранит ссылок на жизнь;
 //     Grave::deceased — только стабильный raw-идентификатор для фильтрации;
@@ -32,6 +40,7 @@
 //     ёмкости out.
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -124,6 +133,24 @@ struct BurialResult {
   HistoryEvent history{};
 };
 
+// Число могил по каждой причине смерти. by_cause индексируется значением
+// GraveCause в порядке enum (Unknown..OldAge, 6 слотов). Причина вне
+// диапазона (мусор в данных) учитывается как Unknown. Сумма элементов всегда
+// равна size() могильника, поэтому счётчики годятся для отчётов и баланса.
+struct MemorialCounts {
+  std::array<std::uint32_t, static_cast<std::size_t>(GraveCause::Count)> by_cause{};
+};
+
+// Сводка могильника без аллокаций: размер, ёмкость и диапазон годов.
+// У пустого могильника oldest_year == newest_year == 0 и empty == true.
+struct MemorialSummary {
+  std::uint32_t size = 0;
+  std::uint32_t capacity = 0;
+  std::uint32_t oldest_year = 0;
+  std::uint32_t newest_year = 0;
+  bool empty = true;
+};
+
 // Могильник и система памяти мёртвых. Состояние — только vector<Grave> и
 // параметры; копируется/перемещается как value-type. Не владеет сущностями,
 // поэтому не порождает призраков.
@@ -174,6 +201,11 @@ public:
     return graves_;
   }
 
+  // Сводка колонии: size/capacity и минимальный/максимальный год смерти.
+  // Один линейный проход, без аллокаций и без изменения состояния; безопасна
+  // в горячем пути (65535 могил — доли миллисекунды Debug).
+  MemorialSummary summary() const noexcept;
+
   void clear() noexcept;
 
 private:
@@ -185,6 +217,24 @@ private:
 // Событие истории о смерти. payload = (cause << 16) | (grave_id & 0xFFFF).
 // a/b = 0: мемориал не знает фракций; site/year — из могилы.
 HistoryEvent make_death_event(const Grave& grave, GraveId id) noexcept;
+
+// Поиск могилы погибшего. Порядок — порядок захоронения, поэтому находится
+// ПЕРВАЯ (минимальный GraveId) запись о deceased; повторные могилы того же
+// EntityId не перетирают более раннюю. deceased == kNoEntity не ищется:
+// безымянная могила не адресуется сущностью, поэтому kNoGrave. Не мутирует
+// могильник и ничего не аллоцирует.
+GraveId find_grave(const MemorialSystem& memorial, EntityId deceased) noexcept;
+
+// Стабильные срезы id могил; out очищается и заполняется индексами graves().
+// Порядок: по возрастанию (year, GraveId) / по возрастанию (name, GraveId).
+// Имена сравниваются побайтово (std::string::operator<), поэтому результат
+// детерминирован между платформами. Сам могильник не меняется. Аллокация —
+// только рост out у вызывающей стороны.
+void graves_sorted_by_year(const MemorialSystem& memorial, std::vector<GraveId>& out);
+void graves_sorted_by_name(const MemorialSystem& memorial, std::vector<GraveId>& out);
+
+// Счётчики по причинам смерти. Сумма by_cause == memorial.size() всегда.
+MemorialCounts count_by_cause(const MemorialSystem& memorial) noexcept;
 
 constexpr GraveCause death_event_cause(std::uint32_t payload) noexcept {
   return static_cast<GraveCause>(static_cast<std::uint16_t>(payload >> 16));
