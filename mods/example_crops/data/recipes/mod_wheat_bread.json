@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "id": "recipe:mod_wheat_bread",
+  "name_key": "recipe.mod_wheat_bread",
+  "desc_key": "recipe.mod_wheat_bread.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:wheat", "count": 2 },
+    { "kind": "item", "def": "item:grain", "count": 1 },
+    { "kind": "fluid", "def": "fluid:water", "count": 1 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:mod_wheat_bread", "count": 2 }
+  ],
+  "heat_required_k": 473,
+  "work_seconds": 1200,
+  "power_w": 200,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

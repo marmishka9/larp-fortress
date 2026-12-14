@@ -1,0 +1,8 @@
+{
+  "id": "example_crops",
+  "name": "Example Crops",
+  "version": "1.0.0",
+  "scripts": {
+    "init": "scripts/init.lua"
+  }
+}
