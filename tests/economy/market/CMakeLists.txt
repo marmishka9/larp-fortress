@@ -6,7 +6,7 @@
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
 add_executable(economy_market_tests test_market.cpp test_market_elasticity.cpp
-                                 test_market_history.cpp)
+                                 test_market_history.cpp test_market_analytics.cpp)
 
 # market.hpp / contract_system.hpp — приватные заголовки зоны (публичный API
 # контракта — только include/contracts/**), поэтому путь добавляется явно.

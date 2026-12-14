@@ -69,3 +69,12 @@ set_target_properties(
 
 add_test(NAME trade_perf COMMAND trade_perf)
 set_tests_properties(trade_perf PROPERTIES TIMEOUT 120 LABELS "bench;economy")
+
+# --- единый вход задачи M46-ECON-01 ---------------------------------------
+# Проверка задачи собирает `--target economy economy_tests`. Цели economy_tests
+# раньше не было; алиас объявлен здесь, потому что каталог trade подключается
+# последним (factions, market, trade — порядок сортировки тестового каркаса),
+# и все три тестовые цели к этому моменту уже существуют.
+add_custom_target(economy_tests
+                  DEPENDS economy_market_tests economy_trade_tests economy_factions_tests)
+set_target_properties(economy_tests PROPERTIES FOLDER "tests/economy")

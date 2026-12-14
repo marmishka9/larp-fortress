@@ -31,6 +31,9 @@
 //     `raid_chance` — дневная вероятность налёта: война даёт максимальный шанс,
 //     вражда (отношение <= kRaidAttitude) — растущий с враждой, союз — 0.
 //     Оба канала доступны и для пары фракций, и для игрока (по репутации);
+//     M46-ECON-01: дневной доход фракции от торговли с игроком тоже идёт через
+//     player_trade_factor (kPlayerTradeWealth), поэтому дружественная
+//     репутация обогащает фракцию, а вражда перекрывает этот канал;
 //   * налёты (`raids_pass`) бросаются детерминированно от seed/дня/пары через
 //     хеш, не трогая поток Rng, поэтому не сдвигают остальную симуляцию.
 //     Налёт отбирает богатство/материалы и немного население, пишет событие
@@ -173,6 +176,10 @@ inline constexpr int kPeaceReputationMin = -20;
 inline constexpr float kTradeNeutralBase = 0.5f;
 inline constexpr float kTradeAllianceBonus = 0.25f; // 1.0 + bonus*(0.5 + trade)
 inline constexpr float kTradePartnerWealth = 0.05f; // богатство за единицу trade_factor
+// M46-ECON-01: дневной доход фракции от торговли с игроком идёт от
+// player_trade_factor (репутация/статус), а не от фиксированной надбавки за
+// союз. Нейтральная репутация (0) даёт 0.5, союз — >1, вражда — 0.
+inline constexpr float kPlayerTradeWealth = 1.0f; // богатство за единицу player trade_factor
 
 // Вражда (attitude <= kRaidAttitude) уже порождает налёты без объявления войны.
 inline constexpr int kRaidAttitude = -30;

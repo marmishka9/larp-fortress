@@ -568,6 +568,94 @@ TEST_CASE("economy_trade: lifecycle and robbery are deterministic from seed/time
   }
 }
 
+TEST_CASE("economy_trade: loaded cargo raises robbery risk without breaking guards",
+          "[economy_trade]") {
+  // M46-ECON-01: пустой трюм сохраняет базовый риск, полный — до (1 + weight).
+  TradeSystem system(TradeSystem::Config{0.5f, 0.95f});
+
+  const std::uint32_t empty_id = system.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  const float empty_chance = system.robbery_chance(*system.caravan(empty_id));
+  REQUIRE(empty_chance > 0.0f);
+
+  const std::uint32_t loaded_id = system.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(system.add_cargo(loaded_id, make_stack(5, 40))); // Pack capacity 40: полный
+  const float loaded_chance = system.robbery_chance(*system.caravan(loaded_id));
+  REQUIRE(loaded_chance > empty_chance);
+  REQUIRE(loaded_chance <= 0.95f); // потолок max_robbery
+
+  // Частичный груз лежит между пустым и полным.
+  const std::uint32_t half_id = system.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(system.add_cargo(half_id, make_stack(5, 20)));
+  const float half_chance = system.robbery_chance(*system.caravan(half_id));
+  REQUIRE(half_chance > empty_chance);
+  REQUIRE(half_chance < loaded_chance);
+
+  // Полный комплект охраны обнуляет риск независимо от груза.
+  REQUIRE(system.set_guard(loaded_id, 2));
+  REQUIRE(system.robbery_chance(*system.caravan(loaded_id)) == 0.0f);
+
+  // Вес можно выключить: тогда груз на риск не влияет (обратная совместимость).
+  TradeSystem::Config flat_config;
+  flat_config.robbery_base = 0.5f;
+  flat_config.cargo_risk_weight = 0.0f;
+  TradeSystem flat(flat_config);
+  const std::uint32_t a = flat.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  const std::uint32_t b = flat.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(flat.add_cargo(b, make_stack(5, 40)));
+  REQUIRE(flat.robbery_chance(*flat.caravan(a)) == flat.robbery_chance(*flat.caravan(b)));
+
+  // Отрицательный вес не ломает риск: он зажимается снизу в 0.
+  TradeSystem::Config negative_config;
+  negative_config.robbery_base = 0.5f;
+  negative_config.cargo_risk_weight = -3.0f;
+  TradeSystem clamped(negative_config);
+  const std::uint32_t c = clamped.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  const std::uint32_t d = clamped.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(clamped.add_cargo(d, make_stack(5, 40)));
+  REQUIRE(clamped.robbery_chance(*clamped.caravan(c)) ==
+          clamped.robbery_chance(*clamped.caravan(d)));
+}
+
+TEST_CASE("economy_trade: late arrival costs faction reputation exactly once", "[economy_trade]") {
+  constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
+
+  // Вовремя: репутация не меняется.
+  TradeSystem on_time(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t on_time_id = on_time.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  on_time.advance_day(kDay);
+  REQUIRE(on_time.caravan(on_time_id)->late_days == 0u);
+  REQUIRE(close(on_time.reputation(3), 0.0f));
+
+  // Опоздание на 3 дня: штраф 3 * 0.05 = 0.15, репутация падает.
+  TradeSystem late(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t late_id = late.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  late.advance_day(4u * kDay); // ETA был 1 день
+  REQUIRE(late.caravan(late_id)->late_days == 3u);
+  REQUIRE(close(late.reputation(3), -0.15f));
+
+  // Повторные дни штраф не копят: прибытие наблюдается один раз.
+  late.advance_day(5u * kDay);
+  late.advance_day(6u * kDay);
+  REQUIRE(close(late.reputation(3), -0.15f));
+
+  // Очень поздняя доставка упирается в потолок max_late_reputation_penalty.
+  TradeSystem very_late(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t very_late_id =
+      very_late.spawn_caravan(CaravanKind::Pack, 4, make_route(1), 0);
+  very_late.advance_day(20u * kDay); // 19 дней опоздания
+  REQUIRE(very_late.caravan(very_late_id)->late_days == 19u);
+  REQUIRE(close(very_late.reputation(4), -0.30f)); // cap, а не 0.95
+
+  // Штраф можно отключить нулём: репутация остаётся нетронутой.
+  TradeSystem::Config no_penalty_config;
+  no_penalty_config.late_reputation_penalty = 0.0f;
+  TradeSystem no_penalty(no_penalty_config);
+  const std::uint32_t free_id = no_penalty.spawn_caravan(CaravanKind::Pack, 5, make_route(1), 0);
+  no_penalty.advance_day(4u * kDay);
+  REQUIRE(no_penalty.caravan(free_id)->late_days == 3u);
+  REQUIRE(close(no_penalty.reputation(5), 0.0f));
+}
+
 TEST_CASE("economy_trade: repeated construction releases state (RAII)", "[economy_trade]") {
   for (int i = 0; i < 1000; ++i) {
     TradeSystem system(TradeSystem::Config{0.1f, 0.9f});

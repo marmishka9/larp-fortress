@@ -20,6 +20,11 @@
 //   * bid/ask = price * (1 -/+ halfSpread) * (1 +/- reputation*impact).
 //     Положительная репутация снижает ask и повышает bid, но ask >= bid при
 //     любом reputation в [-1, 1] (проверено тестом: арбитража нет);
+//   * M46-ECON-01: halfSpread растёт с волатильностью истории
+//     (kVolatilityDays, коэффициент вариации): шоки прошлых дней делают рынок
+//     менее ликвидным. Множитель ограничен kMaxSpreadFactor, поэтому
+//     halfSpread < 1 и bid остаётся положительным; рынок без истории получает
+//     базовый kHalfSpread; moving_average/volatility — чистые функции кольца;
 //   * покупка снимает supply, продажа добавляет. Цена меняется на ближайшем
 //     update_daily — так контракт «ежедневное обновление» остаётся главным;
 //   * кольцевая история (M30-MARKET-02): у товара фиксированное окно
@@ -34,6 +39,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 
 namespace nd {
@@ -273,6 +279,66 @@ float MarketSystem::trend(std::size_t good, std::size_t days) const noexcept {
   return (newest - oldest) / oldest;
 }
 
+float MarketSystem::moving_average(std::size_t good, std::size_t days) const noexcept {
+  const Good* state = at(good);
+  if (state == nullptr || days == 0) {
+    return 0.0f;
+  }
+  const DayHistory& ring = state->day_history;
+  const std::size_t window = std::min<std::size_t>(days, ring.count);
+  if (window == 0) {
+    return 0.0f;
+  }
+  double sum = 0.0;
+  for (std::size_t i = 0; i < window; ++i) {
+    sum += static_cast<double>(ring.prices[ring_slot(ring, i)]);
+  }
+  return static_cast<float>(sum / static_cast<double>(window));
+}
+
+float MarketSystem::volatility(std::size_t good, std::size_t days) const noexcept {
+  const Good* state = at(good);
+  if (state == nullptr || days < 2) {
+    return 0.0f;
+  }
+  const DayHistory& ring = state->day_history;
+  const std::size_t window = std::min<std::size_t>(days, ring.count);
+  if (window < 2) {
+    return 0.0f;
+  }
+  // Два прохода: среднее, затем сумма квадратов отклонений. Для постоянного
+  // ряда отклонения ровно 0, поэтому волатильность плоского рынка — ровно 0.
+  double sum = 0.0;
+  for (std::size_t i = 0; i < window; ++i) {
+    sum += static_cast<double>(ring.prices[ring_slot(ring, i)]);
+  }
+  const double mean = sum / static_cast<double>(window);
+  if (!(mean > 0.0)) {
+    return 0.0f;
+  }
+  double variance = 0.0;
+  for (std::size_t i = 0; i < window; ++i) {
+    const double delta = static_cast<double>(ring.prices[ring_slot(ring, i)]) - mean;
+    variance += delta * delta;
+  }
+  variance /= static_cast<double>(window);
+  const double coefficient = std::sqrt(variance) / mean;
+  if (!(coefficient > 0.0)) {
+    return 0.0f;
+  }
+  return coefficient < static_cast<double>(kMaxVolatility) ? static_cast<float>(coefficient)
+                                                           : kMaxVolatility;
+}
+
+float MarketSystem::half_spread(std::size_t good) const noexcept {
+  const float vol = volatility(good, kVolatilityDays);
+  float factor = 1.0f + kVolatilitySpreadGain * vol;
+  if (factor > kMaxSpreadFactor) {
+    factor = kMaxSpreadFactor;
+  }
+  return kHalfSpread * factor;
+}
+
 double MarketSystem::volume(std::size_t good) const noexcept {
   const Good* state = at(good);
   return state != nullptr ? state->day_history.volume : 0.0;
@@ -463,7 +529,7 @@ float MarketSystem::ask(std::size_t good, float reputation) const noexcept {
     return 0.0f;
   }
   const float rep = clampf(reputation, -1.0f, 1.0f);
-  const float value = state->price * (1.0f + kHalfSpread) * (1.0f - rep * kReputationImpact);
+  const float value = state->price * (1.0f + half_spread(good)) * (1.0f - rep * kReputationImpact);
   return value > 0.0f ? value : 0.0f;
 }
 
@@ -473,7 +539,7 @@ float MarketSystem::bid(std::size_t good, float reputation) const noexcept {
     return 0.0f;
   }
   const float rep = clampf(reputation, -1.0f, 1.0f);
-  const float value = state->price * (1.0f - kHalfSpread) * (1.0f + rep * kReputationImpact);
+  const float value = state->price * (1.0f - half_spread(good)) * (1.0f + rep * kReputationImpact);
   return value > 0.0f ? value : 0.0f;
 }
 

@@ -623,9 +623,10 @@ void FactionSystem::economy_pass() noexcept {
     const float wealth_cap = population * 8.0f + 8.0f;
     float wealth_delta =
         state_ref.trade * territory * 2.0f - static_cast<float>(state_ref.army) * 0.05f;
-    if (players_[i].status == DiplomaticStatus::Alliance) {
-      wealth_delta += 0.5f;
-    }
+    // M46-ECON-01: торговля с игроком масштабируется player_trade_factor, а не
+    // фиксированной надбавкой за союз. Нейтральная репутация даёт 0.5 (прежнее
+    // значение), дружественная/союз — больше, вражда — 0.
+    wealth_delta += kPlayerTradeWealth * player_trade_factor(state_ref.id);
     // Торговый доход от партнёров: союз > нейтралитет, война обнуляет вклад.
     float trade_partners = 0.0f;
     for (std::size_t j = 0; j < n; ++j) {

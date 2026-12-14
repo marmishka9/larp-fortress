@@ -29,7 +29,14 @@
 //   * у товара есть кольцевая история цен на фиксированное окно kHistoryDays
 //     (M30-MARKET-02): update_daily пишет ровно одну точку за день, history()
 //     отдаёт свежие первыми, trend() сравнивает края окна, volume() копит
-//     фактические единицы сделок buy + sell.
+//     фактические единицы сделок buy + sell;
+//   * M46-ECON-01: поверх истории работают аналитика и спред. moving_average()
+//     даёт среднюю цену закрытия окна, volatility() — коэффициент вариации
+//     (стандартное отклонение / среднее) в [0, kMaxVolatility]. Волатильный
+//     товар торгуется с более широким спредом: half-spread умножается на
+//     min(1 + kVolatilitySpreadGain * volatility, kMaxSpreadFactor). Спокойный
+//     рынок без истории даёт прежний kHalfSpread, поэтому арбитража по-прежнему
+//     нет (ask >= bid при любой репутации).
 //
 // Без глобального состояния: всё состояние рынка принадлежит экземпляру
 // MarketSystem. Таблица профилей товаров — compile-time константа
@@ -174,6 +181,16 @@ inline constexpr std::uint64_t kDefaultSeed = 0x9E3779B97F4A7C15ull;
 // Окно истории цен: фиксированное, на товар, 30 дней. Кольцо предвыделено в
 // конструкторе/reset_defaults, поэтому update_daily не аллоцирует.
 inline constexpr std::size_t kHistoryDays = 30;
+
+// Аналитика цен и волатильный спред (M46-ECON-01).
+// Окно волатильности короче полной истории: реакция на свежие шоки, а не на
+// месяц назад. Оба значения — чистые функции кольца, без состояния.
+inline constexpr std::size_t kVolatilityDays = 14;
+inline constexpr float kMaxVolatility = 2.0f;        // потолок коэффициента вариации
+inline constexpr float kVolatilitySpreadGain = 1.5f; // прирост полуспреда на единицу vol
+inline constexpr float kMaxSpreadFactor = 2.0f;      // потолок множителя полуспреда
+static_assert(kHalfSpread * kMaxSpreadFactor < 1.0f,
+              "max spread must stay below price: bid stays positive");
 
 // Рынок одного региона (или одной площадки). Состояние целиком принадлежит
 // экземпляру; копирование допустимо и даёт независимый рынок.
@@ -340,6 +357,15 @@ public:
   // окно создано в конструкторе и переиспользуется.
   void reset_history() noexcept;
 
+  // --- Аналитика цен (M46-ECON-01) ----------------------------------------
+  // Среднее арифметическое до `days` свежих цен закрытия. Окно =
+  // min(days, записанных точек). 0 при пустой истории, days == 0 или
+  // несуществующем товаре.
+  float moving_average(std::size_t good, std::size_t days) const noexcept;
+  // Коэффициент вариации цен окна: stddev / mean, зажатый в [0, kMaxVolatility].
+  // 0 при < 2 точках, days < 2, mean <= 0 или несуществующем товаре.
+  float volatility(std::size_t good, std::size_t days) const noexcept;
+
   std::size_t history(GoodCategory good, float* out, std::size_t capacity) const noexcept {
     return history(index(good), out, capacity);
   }
@@ -348,6 +374,12 @@ public:
   }
   double volume(GoodCategory good) const noexcept {
     return volume(index(good));
+  }
+  float moving_average(GoodCategory good, std::size_t days) const noexcept {
+    return moving_average(index(good), days);
+  }
+  float volatility(GoodCategory good, std::size_t days) const noexcept {
+    return volatility(index(good), days);
   }
 
   // --- Торговля -----------------------------------------------------------
@@ -418,6 +450,11 @@ private:
   // Внутренняя запись цены закрытия дня в кольцо товара. Вызывается из
   // update_daily ровно один раз на товар; не аллоцирует.
   void record_day(std::size_t good) noexcept;
+
+  // Полуспред товара с поправкой на волатильность: kHalfSpread *
+  // min(1 + gain * volatility(kVolatilityDays), kMaxSpreadFactor). При пустой
+  // истории возвращает базовый kHalfSpread, то есть прежнее поведение.
+  float half_spread(std::size_t good) const noexcept;
 
   // Пересчитывает кэш unit_scale товара из текущих глобальных модификаторов.
   void recompute_scale(Good& good) noexcept;

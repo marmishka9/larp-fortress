@@ -20,7 +20,12 @@
 //   * опоздание: если караван впервые наблюдён после ETA, `late_days` растёт,
 //     а стоимость доставленного груза умножается на price_factor
 //     (1 - late_days * late_price_penalty, не ниже минимума). Оценка груза —
-//     через PriceSource-колбэк;
+//     через PriceSource-колбэк; опоздание один раз бьёт по репутации фракции
+//     прибытия (M46-ECON-01, Config::late_reputation_penalty);
+//   * риск ограбления растёт с загрузкой трюма (M46-ECON-01): ценный груз
+//     притягивает бандитов, пустой караван рискует не больше прежнего.
+//     Шанс = robbery_base * risk_factor * (1 - guard/guard_required) *
+//     (1 + cargo_risk_weight * fill), с потолком max_robbery;
 //   * контракты: доставка/закупка/охрана (ContractKind из contracts/data.hpp),
 //     с дедлайном, наградой (ItemStack) и репутацией. Для доставки можно задать
 //     `demand` (конкретный товар); товар списывается из трюма ровно один раз и
@@ -54,6 +59,10 @@ namespace trade {
 // Один игровой день = 1200 базовых тиков (docs/SPEC.md §3, contracts/core.hpp).
 inline constexpr std::uint32_t kTradeTicksPerDay = kBaseTickHz * 60u;
 static_assert(kTradeTicksPerDay == 1200u, "game day is 1200 base ticks");
+
+// Потолок вклада загрузки в риск ограбления (M46-ECON-01). Множитель риска
+// не превышает 2.0 даже при полностью забитом трюме.
+inline constexpr float kMaxCargoRiskWeight = 1.0f;
 
 // Вид каравана. Значения входят в формат данных; добавлять перед Count.
 enum class CaravanKind : std::uint8_t {
@@ -287,6 +296,16 @@ public:
     // занят другим караваном, ETA сдвигается на целое число таких шагов; так
     // расписание не создаёт два каравана в одном посте одновременно.
     std::uint32_t arrival_slot_ticks = kTradeTicksPerDay;
+    // M46-ECON-01: насколько загрузка трюма повышает риск ограбления. Множитель
+    // риска = 1 + cargo_risk_weight * fill (fill в [0, 1]), то есть пустой
+    // караван сохраняет прежний риск, полный — до (1 + weight). Значение
+    // зажимается в [0, kMaxCargoRiskWeight].
+    float cargo_risk_weight = 0.5f;
+    // M46-ECON-01: опоздание бьёт по репутации у фракции прибытия:
+    // delta = min(late_days * late_reputation_penalty, max_late_reputation_penalty).
+    // Применяется один раз, в момент первого наблюдения прибытия.
+    float late_reputation_penalty = 0.05f;
+    float max_late_reputation_penalty = 0.30f;
   };
 
   TradeSystem() = default;

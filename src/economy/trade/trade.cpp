@@ -19,10 +19,14 @@
 //     destination;
 //   * опоздание: late_days = (arrival_tick - eta_tick) / день; price_factor =
 //     clamp(1 - late_days * late_price_penalty, min_late_price_factor, 1).
-//     delivered_value = gross * price_factor;
-//   * ограбление: chance = robbery_base * risk_factor * (1 - guard/guard_required),
-//     при guard >= guard_required — 0. Ограбление теряет груз и проваливает
-//     привязанные контракты доставки и охраны (Delivery/Escort);
+//     delivered_value = gross * price_factor. Опоздание один раз вычитает из
+//     репутации фракции min(late_days * late_reputation_penalty,
+//     max_late_reputation_penalty) (M46-ECON-01);
+//   * ограбление: chance = robbery_base * risk_factor * (1 - guard/guard_required)
+//     * (1 + cargo_risk_weight * fill), при guard >= guard_required — 0.
+//     Загрузка трюма повышает риск, пустой трюм — нет (M46-ECON-01).
+//     Ограбление теряет груз и проваливает привязанные контракты доставки и
+//     охраны (Delivery/Escort);
 //   * контракт доставки выполняется только если в трюме достаточно товара
 //     (demand.def == 0 — любой товар, иначе совпадение def/material). Товар
 //     списывается один раз, после чего goods_deducted = true; прямой
@@ -36,6 +40,7 @@
 #include "trade.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <queue>
 #include <utility>
 
@@ -63,6 +68,17 @@ float clamp_reputation(float value) noexcept {
   }
   if (value < -1.0f) {
     return -1.0f;
+  }
+  return value;
+}
+
+// NaN-safe зажим в [0, 1]: отрицательные и NaN превращаются в 0.
+float clamp_unit(float value) noexcept {
+  if (!(value > 0.0f)) {
+    return 0.0f;
+  }
+  if (value > 1.0f) {
+    return 1.0f;
   }
   return value;
 }
@@ -508,7 +524,20 @@ float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {
   }
   const float openness =
       1.0f - static_cast<float>(caravan.guard) / static_cast<float>(profile.guard_required);
-  float chance = config_.robbery_base * profile.risk_factor * openness;
+  // Загрузка трюма (M46-ECON-01): полный трюм поднимает риск до (1 + weight),
+  // пустой оставляет базовый шанс. Вес зажимается в [0, kMaxCargoRiskWeight].
+  float cargo_factor = 1.0f;
+  if (profile.capacity > 0) {
+    const float fill = clamp_unit(static_cast<float>(caravan.cargo_units()) /
+                                  static_cast<float>(profile.capacity));
+    const float raw_weight = config_.cargo_risk_weight;
+    const float weight =
+        !(raw_weight > 0.0f)
+            ? 0.0f
+            : (raw_weight < kMaxCargoRiskWeight ? raw_weight : kMaxCargoRiskWeight);
+    cargo_factor += weight * fill;
+  }
+  float chance = config_.robbery_base * profile.risk_factor * openness * cargo_factor;
   if (chance < 0.0f) {
     chance = 0.0f;
   }
@@ -709,6 +738,21 @@ void TradeSystem::begin_arrival(TradeCaravan& caravan, const PriceSource* prices
     factor = 1.0f;
   }
   caravan.price_factor = factor;
+
+  // M46-ECON-01: опоздание бьёт по репутации у фракции прибытия ровно один
+  // раз — здесь, в момент первого наблюдения прибытия. Штраф линеен по дням
+  // и ограничен сверху, чтобы одна очень поздняя доставка не обнуляла
+  // репутацию целиком.
+  if (caravan.late_days > 0) {
+    const float raw_penalty =
+        static_cast<float>(caravan.late_days) * config_.late_reputation_penalty;
+    const float cap =
+        config_.max_late_reputation_penalty > 0.0f ? config_.max_late_reputation_penalty : 0.0f;
+    const float penalty = raw_penalty < cap ? raw_penalty : cap;
+    if (penalty > 0.0f) {
+      apply_reputation(caravan.faction, -penalty);
+    }
+  }
 
   caravan.cargo_delivered = true;
   float value = 0.0f;

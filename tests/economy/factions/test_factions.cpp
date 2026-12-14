@@ -139,6 +139,20 @@ float daily_wealth_delta(bool allied) {
   return system.state(1)->wealth - before;
 }
 
+// Прирост богатства фракции 1 за один день при заданной репутации игрока.
+// Всё остальное (seed, дефы, отношение) одинаково, поэтому разница — вклад
+// player_trade_factor (M46-ECON-01).
+float daily_wealth_delta_with_reputation(int reputation) {
+  FactionSystem system(31);
+  const std::vector<FactionDef> defs = {make_traders(1), make_traders(2)};
+  add_all(system, defs);
+  system.set_attitude(1, 2, 0);
+  system.adjust_reputation(1, reputation);
+  const float before = system.state(1)->wealth;
+  system.update_daily();
+  return system.state(1)->wealth - before;
+}
+
 } // namespace
 
 TEST_CASE("economy_factions: attitudes improve, worsen and clamp", "[economy_factions]") {
@@ -324,6 +338,23 @@ TEST_CASE("economy_factions: alliance raises trade, war blocks it", "[economy_fa
 
   // И это видно в экономике: союзный день богаче нейтрального.
   REQUIRE(daily_wealth_delta(true) > daily_wealth_delta(false));
+}
+
+TEST_CASE("economy_factions: player reputation feeds faction wealth", "[economy_factions]") {
+  // M46-ECON-01: дневной доход от торговли с игроком идёт через
+  // player_trade_factor. Дружественная репутация обогащает фракцию, вражда
+  // перекрывает канал; нейтральная — середина.
+  const float hostile = daily_wealth_delta_with_reputation(-100);
+  const float neutral = daily_wealth_delta_with_reputation(0);
+  const float friendly = daily_wealth_delta_with_reputation(100);
+
+  REQUIRE(friendly > neutral);
+  REQUIRE(neutral > hostile);
+  REQUIRE(hostile >= 0.0f); // рейд/вражда не создают отрицательного дохода
+
+  // Разница в точности равна вкладу канала: friendly 1.0, neutral 0.5.
+  REQUIRE(friendly - neutral > 0.4f);
+  REQUIRE(neutral - hostile > 0.4f);
 }
 
 TEST_CASE("economy_factions: hostility drives raids, alliance prevents them",
