@@ -1235,7 +1235,8 @@ private:
   void process_justice_verdicts();
   void step_disputes();
   void remove_resident_at(std::size_t index);
-  void report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
+  // true — дело действительно создано (кулдаун не сработал).
+  bool report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
   void enqueue_wounded(std::size_t index);
   std::size_t resident_index_of(EntityId id) const;
   std::vector<EntityId> nearby_witnesses(std::size_t victim, std::size_t max_count) const;
@@ -1413,6 +1414,9 @@ private:
   FamilySystem family_;          // пары/браки/беременности/дети
   Rng family_rng_{kDefaultSeed}; // сид из seed_ в setup_family()
   std::int64_t sc_births_ = 0;   // родов за сессию
+  // M36-INT-01: суммарное число воспоминаний графа (sc_relationship_memories).
+  // mutable — get_status() const обновляет кэш для отчёта и проверок.
+  mutable std::int64_t sc_relationship_memories_ = 0;
 
   // --- M25-INT-01: цели колонии -------------------------------------------
   std::vector<Milestone> milestones_;
@@ -1923,6 +1927,7 @@ void NeonDepths::setup_family() {
   family_.clear();
   family_rng_ = Rng{seed_ ^ 0x9E3779B97F4A7C15ull};
   sc_births_ = 0;
+  sc_relationship_memories_ = 0;
   // Витрина сжимает время семьи: 9 месяцев (252 дня) и 1/200 на пару не
   // влезают в демо-сессию, а мигранты заполняют cap 1000 раньше. 8 дней
   // беременности и 1/60 на пару дают редкие, но видимые роды; пара по-прежнему
@@ -2121,21 +2126,28 @@ std::vector<EntityId> NeonDepths::nearby_witnesses(std::size_t victim,
 // Регистрирует нападение как дело, соблюдая кулдаун на нападающего: за 100
 // тиков волк/рейдер создаёт не больше одного дела, иначе трибунал тонул бы в
 // однотипных приговорах. Невалидная запись кулдаун не сдвигает.
-void NeonDepths::report_assault(EntityId attacker, std::size_t victim, float damage,
+bool NeonDepths::report_assault(EntityId attacker, std::size_t victim, float damage,
                                 Tick cooldown) {
   if (victim >= worker_ids_.size() || worker_ids_[victim] == kNoEntity) {
-    return;
+    return false;
   }
   const auto last = assault_cooldown_.find(attacker);
   if (last != assault_cooldown_.end() && clock_.tick < last->second + cooldown) {
-    return;
+    return false;
   }
+  // M36-INT-01: обвиняемый не может быть свидетелем по своему делу —
+  // is_valid_crime отвергает такой CrimeRecord целиком. У бытовой ссоры
+  // нападавший почти всегда ближайший сосед жертвы и попадал в список
+  // свидетелей, поэтому дело молча не создавалось (кулдаун не сдвигался).
+  std::vector<EntityId> witnesses = nearby_witnesses(victim, kJusticeMaxWitnesses);
+  witnesses.erase(std::remove(witnesses.begin(), witnesses.end(), attacker), witnesses.end());
   const CaseId case_id = justice_.report_assault(attacker, worker_ids_[victim],
-                                                 nearby_witnesses(victim, kJusticeMaxWitnesses), {},
-                                                 damage, clock_.tick);
-  if (case_id != JusticeSystem::kNoCase) {
-    assault_cooldown_[attacker] = clock_.tick;
+                                                 std::move(witnesses), {}, damage, clock_.tick);
+  if (case_id == JusticeSystem::kNoCase) {
+    return false;
   }
+  assault_cooldown_[attacker] = clock_.tick;
+  return true;
 }
 
 // Чистое состояние правосудия/лечения: дела, сроки, изгнание и очередь не
@@ -2247,7 +2259,19 @@ void NeonDepths::step_disputes() {
   // Тяжёлый срыв (stress >= 85) — серьёзное нападение, вплоть до изгнания;
   // обычный — драка с поркой.
   const float damage = worst_stress >= 85 ? 0.6f : 0.25f;
-  report_assault(worker_ids_[actor], victim, damage, 3u * kTicksPerDay);
+  if (!report_assault(worker_ids_[actor], victim, damage, 3u * kTicksPerDay)) {
+    return; // дело не создано (кулдаун нападавшего) — отношений не трогаем
+  }
+  // M36-INT-01: ссора снижает мнение в обе стороны (жертва — слабее: 6 против
+  // 10) и оставляет обоим память Fight. apply_social_event пишет память с
+  // tick=0, поэтому record_memory переставляет метку на реальный тик — иначе
+  // tick_decay считал бы запись старше 7 суток сразу после ссоры.
+  const EntityId actor_id = worker_ids_[actor];
+  const EntityId victim_id = worker_ids_[victim];
+  (void)apply_social_event(relations_, actor_id, victim_id, SocialEvent::Fight, 10);
+  (void)apply_social_event(relations_, victim_id, actor_id, SocialEvent::Fight, 6);
+  (void)relations_.record_memory(actor_id, victim_id, SocialEvent::Fight, clock_.tick, 70);
+  (void)relations_.record_memory(victim_id, actor_id, SocialEvent::Fight, clock_.tick, 40);
 }
 
 // Удаляет жителя из всех параллельных массивов витрины. Используется
@@ -3209,6 +3233,13 @@ void NeonDepths::advance_clock() {
     // дневной бонус настроения/общения и иногда проводит праздник.
     tick_tamed_animals();
     tick_culture();
+    // M36-INT-01: суточное старение отношений до form_pairs(). decay(1, 0) тянет
+    // мнение к 0 на 1/день (55 -> 25 за 30 дней, поэтому пары складываются в
+    // первые дни); память остывает только в tick_decay (1/день и забывание
+    // слабых записей старше 7 суток) — дефолтные 25/день стирали Fight-память
+    // за 4 дня, и 7-суточный порог забывания не срабатывал.
+    relations_.decay(1, 0);
+    tick_decay(relations_, clock_.tick, 7u * kTicksPerDay);
     // M32-INT-02: бытовые конфликты, затем трибунал судит новые дела;
     // приговоры применяются сразу (тюрьма/порка/изгнание/штраф) и пишутся в журнал.
     step_disputes();
@@ -5059,6 +5090,9 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_births"] = sc_births_;
   // M32-SAVE-05: размер графа отношений и число беременных пар (sidecar v9).
   status["sc_relationship_edges"] = static_cast<std::int64_t>(relations_.edge_count());
+  // M36-INT-01: память ссор/помощи в графе; без событий только убывает.
+  sc_relationship_memories_ = static_cast<std::int64_t>(relations_.memory_entries());
+  status["sc_relationship_memories"] = sc_relationship_memories_;
   std::int64_t pregnancies = 0;
   for (const Marriage& marriage : family_.marriages()) {
     if (marriage.pregnant()) {
@@ -5700,6 +5734,7 @@ bool NeonDepths::load(godot::String path) {
   // стартовые симпатии): для v9 — рёбра из файла, для v1–v8 граф пуст, потому
   // что в файле связей нет. Порядок рёбер не важен: граф — множество.
   relations_.clear();
+  sc_relationship_memories_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionRelations && loaded_relations_valid_) {
     for (const SavedRelation& edge : loaded_relations_) {
       if (edge.a >= worker_ids_.size() || edge.b >= worker_ids_.size()) {
