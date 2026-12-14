@@ -1,0 +1,21 @@
+id: M43-SCHEDULE-02
+owner: coder
+milestone: M43
+title: "Расписания: смены и активности"
+goal: "Schedule: назначение смен, активность по часу с приоритетами, сезонная поправка; тесты."
+zone:
+  - "src/sim/schedule/**"
+  - "tests/sim/schedule/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-SCHEDULE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M43-SCHEDULE-02 && cmake --build build/tasks/M43-SCHEDULE-02 --target sim_schedule sim_schedule_tests -j 2"
+  test: "ctest --test-dir build/tasks/M43-SCHEDULE-02 -R schedule --output-on-failure"
+acceptance:
+  - "assign_shift(shift) даёт блоки Sleep/Work/Eat/Leisure без дыр"
+  - "activity_at учитывает смену/сезон и пересечения часов"
+  - "1000 расписаний <2 мс, старые тесты"
+report: "AGENTS.md §10"
+critic: required

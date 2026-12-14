@@ -1,0 +1,21 @@
+id: M43-BODY-01
+owner: coder
+milestone: M43
+title: "Тело: шрамы и последствия ран"
+goal: "После заживления глубоких ран остаются шрамы с функциональным штрафом; Body/Health учитывают их в death/functions."
+zone:
+  - "src/entities/body/**"
+  - "tests/entities/body/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: ["M7-BODY-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M43-BODY-01 && cmake --build build/tasks/M43-BODY-01 --target entities_body entities_body_tests -j 2"
+  test: "ctest --test-dir build/tasks/M43-BODY-01 -R body --output-on-failure"
+acceptance:
+  - "Condition/Scar: после healing глубокой раны создаётся шрам с part/severity"
+  - "шрам снижает эффективность функций части, не убивает; лечение его не убирает"
+  - "10k тиков/1000 тел в бюджете, тесты границ"
+report: "AGENTS.md §10"
+critic: required

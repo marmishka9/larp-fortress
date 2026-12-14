@@ -1,0 +1,21 @@
+id: M43-MACHINES-02
+owner: coder
+milestone: M43
+title: "Станки: обслуживание и ремонт"
+goal: "MachineSystem: maintain(entity, skill01) снижает износ и повышает качество на время; тесты."
+zone:
+  - "src/industry/machines/**"
+  - "tests/industry/machines/**"
+contracts:
+  - "include/contracts/industry.hpp"
+depends_on: ["M6-MACHINES-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M43-MACHINES-02 && cmake --build build/tasks/M43-MACHINES-02 --target industry_machines industry_machines_tests -j 2"
+  test: "ctest --test-dir build/tasks/M43-MACHINES-02 -R machines --output-on-failure"
+acceptance:
+  - "maintain снижает wear на skill01*amount, не ниже 0; broken станок требует ремонта"
+  - "обслуживание даёт временный quality bonus и не ломает очередь/заказы"
+  - "1000 станков <5 мс, тесты"
+report: "AGENTS.md §10"
+critic: required

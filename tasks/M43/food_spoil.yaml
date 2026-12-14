@@ -1,0 +1,21 @@
+id: M43-FOOD-03
+owner: coder
+milestone: M43
+title: "Еда: порча и консервация"
+goal: "FoodStock: порча части запаса за день, консервы/сушка замедляют; чистые функции, тесты."
+zone:
+  - "src/sim/food/**"
+  - "tests/sim/food/**"
+contracts:
+  - "include/contracts/data.hpp"
+depends_on: ["M5-FOOD-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M43-FOOD-03 && cmake --build build/tasks/M43-FOOD-03 --target sim_food sim_food_tests -j 2"
+  test: "ctest --test-dir build/tasks/M43-FOOD-03 -R food --output-on-failure"
+acceptance:
+  - "spoil_food(stock, ratio) уменьшает каждую позицию, не ниже 0, пустые удаляются"
+  - "preserve_factor(item/tag) замедляет порчу (сушёное/пеммикан)"
+  - "10k порций <2 мс, детерминизм"
+report: "AGENTS.md §10"
+critic: required
