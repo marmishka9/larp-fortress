@@ -50,6 +50,24 @@
 //     идут ни воспламенение, ни дым, ни тепло. Камень не горит и без флага
 //     (ignition_k == 0), флаг закрывает случай явно горючего материала стены.
 //
+// M46-FIRE-01 добавляет (внутренний API, контракт world.hpp не меняется):
+//   * мягкое воспламенение: шанс соседа растёт с перегревом над ignition_k
+//     (ignition_heat_gain/ignition_heat_range_dk). Красный тайл зажигается
+//     охотнее, чем едва дошедший до порога; при flammability = 1 поведение
+//     прежнее (шанс всё равно >= 1);
+//   * конвекцию: вверх (z+) огонь идёт с множителем 1 + convective_up_gain,
+//     вниз — convective_down_factor; дым поднимается (smoke_rise_factor) и
+//     слабее опускается (smoke_sink_factor). Горизонталь по-прежнему зависит
+//     только от ветра;
+//   * пожарных: `douse()` льёт воду на тайл — остужает его, копит «мокрость»
+//     до douse_max_water и тушит горящий тайл, когда воды накопилось на
+//     douse_extinguish_water. Мокрый тайл не зажигается (firebreak) ни от
+//     соседа, ни ручным ignite() без force; мокрость испаряется по
+//     damp_evaporation_per_tick, список ограничен max_damp_tiles;
+//   * повтор ожога: BurnHazard повторяется каждые burn_hazard_repeat_ticks,
+//     пока тайл остаётся горячее порога; 0 — один раз за жизнь ячейки, как
+//     было до M46-FIRE-01.
+//
 // Память: индекс «тайл -> ячейка» — плотный массив int32 по размеру сетки
 // (4 байта на тайл: 50 МБ для 256x256x192). Ячейки — компактный вектор,
 // который растёт только под активные тайлы. После прогрева шаг не аллоцирует.
@@ -97,6 +115,11 @@ inline constexpr float kNoTileFuel = -1.0f;
 // дым просто остаётся до следующего пожара, зато очередь не растёт без границы.
 inline constexpr std::size_t kFireMaxFadingSmoke = 16384;
 
+// Предел списка «мокрых» тайлов, созданных douse() (M46-FIRE-01). Список
+// разреженный и отсортированный по slot: без пожарных он пуст и ничего не
+// стоит, а верхняя граница не даёт пожарной команде залить весь мир.
+inline constexpr std::size_t kFireMaxDampTiles = 16384;
+
 // Ветер в мировых осях x/y, м/с — те же единицы и знаки, что у
 // WeatherSystem::wind() (src/world/weather). z не учитывается: ветер задаёт
 // преимущественное направление по горизонтали, вертикальное распространение
@@ -138,6 +161,35 @@ struct FireOptions {
   float wind_smoke_gain = 1.0f;         // вклад дот-произведения в перенос дыма
   float wind_smoke_max_factor = 3.0f;   // верхняя граница множителя дыма
   std::uint8_t smoke_fade_per_tick = 4; // убыль gas_conc у тайлов без огня за шаг
+  // --- мягкое воспламенение и конвекция (M46-FIRE-01) ----------------------
+  // Перегрев над ignition_k повышает шанс передачи огня:
+  //   1 + ignition_heat_gain * min(1, overshoot_dk / ignition_heat_range_dk).
+  // 0 в gain или range отключает надбавку (поведение M9-FIRE-02).
+  float ignition_heat_gain = 2.0f;
+  float ignition_heat_range_dk = 2000.0f;
+  // Конвекция по вертикали: вверх (z+) множитель 1 + up_gain, вниз — down.
+  // Горизонтальные соседи от этих полей не зависят: ими управляет ветер.
+  float convective_up_gain = 1.0f;     // 1 = вверх вдвое вероятнее
+  float convective_down_factor = 0.5f; // 0 = вниз огонь не идёт
+  // Дым тянет вверх: множители к smoke_spread для z+ и z-.
+  float smoke_rise_factor = 2.0f;
+  float smoke_sink_factor = 0.5f;
+  // --- пожарные и тушение (M46-FIRE-01) ------------------------------------
+  // Одна единица воды из douse() остужает тайл на столько deci-kelvin.
+  float douse_cooling_dk_per_unit = 1500.0f;
+  // Сколько воды «мокрости» испаряется за шаг (умножается на dt шага).
+  float damp_evaporation_per_tick = 0.25f;
+  // Потолок мокрости одного тайла; <= 0 отключает douse().
+  float douse_max_water = 8.0f;
+  // Накопленная вода, достаточная, чтобы потушить горящий тайл. <= 0 —
+  // douse() только остужает и создаёт firebreak, но не тушит.
+  float douse_extinguish_water = 1.0f;
+  // Предел числа мокрых тайлов; при переполнении новые douse() отклоняются.
+  std::size_t max_damp_tiles = kFireMaxDampTiles;
+  // --- ожоги (M46-FIRE-01) -------------------------------------------------
+  // Пока тайл горячее burn_hazard_dk, BurnHazard повторяется с этим интервалом
+  // (в шагах автомата). 0 — событие уходит один раз за жизнь ячейки.
+  std::uint16_t burn_hazard_repeat_ticks = 10;
 };
 
 // Что случилось с тайлом. Порядок — часть внутреннего API зоны (sim маппит его
@@ -171,7 +223,8 @@ struct FireCell {
   float burn_rate = 0.0f;     // единиц топлива за секунду при intensity = 1
   float heat_dk_per_s = 0.0f; // нагрев тайла за секунду при intensity = 1
   bool alive = true;
-  bool hazard_reported = false; // событие BurnHazard уже отправлено
+  bool hazard_reported = false;      // событие BurnHazard уже отправлено
+  std::uint16_t hazard_cooldown = 0; // шагов до следующего BurnHazard (M46-FIRE-01)
 };
 
 // Автомат огня. Не копируется и не переносится: ячейки и плотный индекс
@@ -252,6 +305,19 @@ public:
     return tile_fuel_.size();
   }
 
+  // --- пожарные: тушение и firebreak (M46-FIRE-01) -------------------------
+  // Вылить `units` воды на тайл. Вода остужает тайл, копится как «мокрость»
+  // (мокрый тайл не зажигается) и тушит горящий тайл, когда её накопилось на
+  // douse_extinguish_water. false — вне сетки, units <= 0, douse отключён или
+  // исчерпан max_damp_tiles.
+  bool douse(World& world, Vec3i pos, float units);
+
+  // Текущая мокрость тайла; 0, если он сухой или вне текущей сетки.
+  float damp_water(const World& world, Vec3i pos) const noexcept;
+  std::size_t damp_tiles() const noexcept {
+    return damp_.size();
+  }
+
   // --- запуск --------------------------------------------------------------
   // Зажигает тайл, если его материал горюч (или force). false — вне сетки,
   // уже горит или материал не горит без force.
@@ -326,6 +392,13 @@ private:
     float fuel = 0.0f;
   };
 
+  // Мокрость тайла после douse(). Список отсортирован по slot (binary search),
+  // чтобы поиск в горячем пути соседей не стоил лишнего, когда пожарных нет.
+  struct DampEntry {
+    std::size_t slot = 0;
+    float water = 0.0f;
+  };
+
   void step_once(World& world, float dt_seconds);
   void ensure_grid(const World& world);
 
@@ -333,6 +406,8 @@ private:
   std::size_t linear(Vec3i p) const noexcept;
 
   float lookup_tile_fuel(std::size_t slot) const noexcept;
+  float damp_water_at(std::size_t slot) const noexcept;
+  void evaporate_damp(float dt_seconds);
   bool blocking(const Tile& tile) const noexcept;
   // Множитель вероятности распространения для горизонтального соседа (dx,dy):
   // 1 + gain * dot * speed_norm, зажатый в [wind_min_factor, wind_max_factor].
@@ -353,7 +428,8 @@ private:
   void decay_smoke(World& world);
   void schedule_smoke_fade(Vec3i pos);
 
-  void extinguish(World& world, std::size_t cell_index, Tile& tile);
+  // consume_liquid = false — воду уже учёл douse(); tile.liquid_level не трогаем.
+  void extinguish(World& world, std::size_t cell_index, Tile& tile, bool consume_liquid);
   void burnout(World& world, std::size_t cell_index, Tile& tile);
   bool ignite_cell(World& world, Vec3i pos, const MaterialEntry& entry,
                    std::uint16_t temperature_dk);
@@ -375,6 +451,9 @@ private:
 
   // Топливо тайлов, заданное снаружи; отсортировано по slot.
   std::vector<TileFuelEntry> tile_fuel_;
+
+  // Мокрость после douse(), отсортирована по slot; пуста, если пожарных нет.
+  std::vector<DampEntry> damp_;
 
   // Активное множество и плотный индекс. index_[linear(p)] == cell index + 1,
   // 0 = тайл не горит.
