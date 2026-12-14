@@ -6471,8 +6471,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // --- v9: отношения, состояние браков и навыки детей ----------------------
   // Рёбра идут в порядке residents_: для каждого жителя — top() по убыванию
   // |opinion| (порядок детерминирован и не зависит от хеш-таблицы графа).
-  // Пишем только связи с opinion != 0 или flags != 0: пустое ребро — не
-  // информация. Индексы — позиции в residents_/worker_ids_ (как у браков);
+  // Пишем ВСЕ рёбра, включая нулевые: иначе edge_count после load падал бы
+  // (272 -> 23), хотя нулевое ребро — часть структуры графа и снова оживёт
+  // при следующем социальном событии. Индексы — позиции в residents_/
+  // worker_ids_ (как у браков);
   // излишек сверх kDemoStateMaxRelations обрезается на следующем save.
   std::vector<Relationship> edges;
   edges.reserve(RelationshipGraph::kMaxEdgesPerEntity);
@@ -6486,9 +6488,6 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     }
     relations_.top(from, RelationshipGraph::kMaxEdgesPerEntity, edges);
     for (const Relationship& edge : edges) {
-      if (edge.opinion == 0 && edge.flags == 0) {
-        continue;
-      }
       const std::uint32_t to = index_of(edge.other);
       if (to == 0xFFFFFFFFu) {
         continue; // связь на сущность вне residents_ (витрина таких не держит)
