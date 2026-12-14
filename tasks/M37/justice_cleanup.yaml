@@ -1,0 +1,22 @@
+id: M37-FIX-02
+owner: integrator
+milestone: M37
+title: "Правосудие/изгнание: мнения, чистка графа и внешние жертвы"
+goal: "Ссоры дают -10/-6 и память 70/40; изгнание чистит рёбра/кулдаун/индекс диалога; v11 не теряет дела с victim=-1; Fine не списывает за внешнего."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M37-FIX-01", "M36-SAVE-08"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "ссора: adjust_opinion -10/-6 + record_memory Fight 70/40 (не -100)"
+  - "remove_resident_at/remove_last_resident: family on_death, relations_.remove в обе стороны, assault_cooldown_.erase, dialogue_index_ корректен"
+  - "apply_saved_justice: victim_index=-1 → синтетический id, restore_case kNoCase не теряет дело молча"
+  - "Fine применяется только к accused-жителю; report_murder witnesses без обвиняемого"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
