@@ -60,6 +60,18 @@ constexpr std::string_view kPlagueReasons[] = {
     "colony.plague.stranger",
 };
 
+constexpr std::string_view kDiseaseReasons[] = {
+    "colony.disease.outbreak",
+    "colony.disease.dirty_water",
+    "colony.disease.crowding",
+};
+
+constexpr std::string_view kBlightReasons[] = {
+    "colony.blight.fungus",
+    "colony.blight.pests",
+    "colony.blight.drought",
+};
+
 constexpr std::string_view kUnknownTextKey = "colony.unknown";
 
 // Богатство в [0, 1]; NaN и отрицательные -> 0.
@@ -87,6 +99,10 @@ std::string_view event_kind_key(ColonyEventKind kind) noexcept {
     return "raid";
   case ColonyEventKind::PlagueRumor:
     return "plague";
+  case ColonyEventKind::DiseaseOutbreak:
+    return "disease";
+  case ColonyEventKind::CropBlight:
+    return "blight";
   case ColonyEventKind::Count:
     break;
   }
@@ -105,6 +121,10 @@ std::uint8_t reason_count(ColonyEventKind kind) noexcept {
     return static_cast<std::uint8_t>(std::size(kRaidReasons));
   case ColonyEventKind::PlagueRumor:
     return static_cast<std::uint8_t>(std::size(kPlagueReasons));
+  case ColonyEventKind::DiseaseOutbreak:
+    return static_cast<std::uint8_t>(std::size(kDiseaseReasons));
+  case ColonyEventKind::CropBlight:
+    return static_cast<std::uint8_t>(std::size(kBlightReasons));
   case ColonyEventKind::Count:
     break;
   }
@@ -136,6 +156,16 @@ std::string_view event_text_key(ColonyEventKind kind, std::uint8_t reason_index)
   case ColonyEventKind::PlagueRumor:
     if (reason_index < std::size(kPlagueReasons)) {
       return kPlagueReasons[reason_index];
+    }
+    break;
+  case ColonyEventKind::DiseaseOutbreak:
+    if (reason_index < std::size(kDiseaseReasons)) {
+      return kDiseaseReasons[reason_index];
+    }
+    break;
+  case ColonyEventKind::CropBlight:
+    if (reason_index < std::size(kBlightReasons)) {
+      return kBlightReasons[reason_index];
     }
     break;
   case ColonyEventKind::Count:
@@ -199,6 +229,25 @@ EventEffects resolve_event(const ColonyEvent& event, ColonyDecision decision) no
       effects.reputation_delta = -0.02f;
     }
     break;
+  case ColonyEventKind::DiseaseOutbreak:
+    if (accept) {
+      effects.population_delta = -severity;          // часть жителей слегла
+      effects.reputation_delta = 0.02f;              // карантин/лечение
+      effects.food_delta = -(people + severity * 2); // вода и еда на лечение
+    } else {
+      effects.population_delta = -(people + severity * 2); // больше больных
+      effects.reputation_delta = -0.05f;
+    }
+    break;
+  case ColonyEventKind::CropBlight:
+    if (accept) {
+      effects.reputation_delta = 0.01f;
+      effects.food_delta = -(people + severity * 2); // сжигаем заражённые грядки
+    } else {
+      effects.reputation_delta = -0.03f;
+      effects.food_delta = -(people * 2 + severity * 3); // порча разрастается
+    }
+    break;
   case ColonyEventKind::Count:
     break;
   }
@@ -258,6 +307,15 @@ float EventGenerator::kind_weight(ColonyEventKind kind) const noexcept {
     return 0.5f + 2.0f * wealth + std::min(2.0f, population / 20.0f);
   case ColonyEventKind::PlagueRumor:
     return 0.5f + std::min(2.0f, population / 30.0f);
+  case ColonyEventKind::DiseaseOutbreak:
+    // Скученность: в маленькой колонии вспышке неоткуда взяться.
+    if (population_ < 4u) {
+      return 0.0f;
+    }
+    return 0.4f + std::min(2.0f, population / 25.0f);
+  case ColonyEventKind::CropBlight:
+    // Бедная колония хуже хранит и защищает урожай — порча вероятнее.
+    return 0.3f + 1.5f * (1.0f - wealth);
   case ColonyEventKind::Count:
     break;
   }
@@ -298,6 +356,10 @@ std::uint16_t EventGenerator::choose_people(ColonyEventKind kind) {
     return static_cast<std::uint16_t>(rng_.range(4, 16));
   case ColonyEventKind::PlagueRumor:
     return static_cast<std::uint16_t>(rng_.range(0, 6));
+  case ColonyEventKind::DiseaseOutbreak:
+    return static_cast<std::uint16_t>(rng_.range(2, 10));
+  case ColonyEventKind::CropBlight:
+    return static_cast<std::uint16_t>(rng_.range(1, 6));
   case ColonyEventKind::Count:
     break;
   }
@@ -306,7 +368,8 @@ std::uint16_t EventGenerator::choose_people(ColonyEventKind kind) {
 
 std::uint8_t EventGenerator::severity_for(ColonyEventKind kind, std::uint16_t people) noexcept {
   std::uint32_t level = 1u + static_cast<std::uint32_t>(people) / 3u;
-  if (kind == ColonyEventKind::RaidWarning || kind == ColonyEventKind::PlagueRumor) {
+  if (kind == ColonyEventKind::RaidWarning || kind == ColonyEventKind::PlagueRumor ||
+      kind == ColonyEventKind::DiseaseOutbreak) {
     ++level;
   }
   if (level > kMaxSeverity) {

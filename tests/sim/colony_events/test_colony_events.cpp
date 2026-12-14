@@ -156,6 +156,125 @@ TEST_CASE("sim_colony_events: accept and decline effects are deterministic per k
           ce::resolve_event(raid, ce::ColonyDecision::Decline));
 }
 
+TEST_CASE("sim_colony_events: new kinds keep enum, key and reason invariants",
+          "[sim_colony_events]") {
+  // Номера существующих видов не изменились; новые идут перед Count.
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::MigrantPetition) == 0);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::Refugees) == 1);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::TradeOffer) == 2);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::RaidWarning) == 3);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::PlagueRumor) == 4);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::DiseaseOutbreak) == 5);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::CropBlight) == 6);
+  REQUIRE(static_cast<std::uint8_t>(ce::ColonyEventKind::Count) == 7);
+
+  REQUIRE(ce::event_kind_key(ce::ColonyEventKind::DiseaseOutbreak) == "disease");
+  REQUIRE(ce::event_kind_key(ce::ColonyEventKind::CropBlight) == "blight");
+
+  const ce::ColonyEventKind kinds[] = {ce::ColonyEventKind::DiseaseOutbreak,
+                                       ce::ColonyEventKind::CropBlight};
+  for (const ce::ColonyEventKind kind : kinds) {
+    REQUIRE(ce::event_kind_key(kind) != "unknown");
+    const std::uint8_t reasons = ce::reason_count(kind);
+    REQUIRE(reasons >= 1);
+    for (std::uint8_t index = 0; index < reasons; ++index) {
+      const std::string_view key = ce::event_text_key(kind, index);
+      REQUIRE(key != "colony.unknown");
+      REQUIRE(reason_matches_kind(kind, key));
+    }
+    // Индекс за пределами таблицы даёт "colony.unknown".
+    REQUIRE(ce::event_text_key(kind, reasons) == "colony.unknown");
+  }
+}
+
+TEST_CASE("sim_colony_events: disease outbreak costs supplies when treated",
+          "[sim_colony_events]") {
+  constexpr std::uint16_t kPeople = 6;
+  constexpr std::uint8_t kSeverity = 3;
+  const ce::ColonyEvent disease =
+      make_event(ce::ColonyEventKind::DiseaseOutbreak, kPeople, kSeverity);
+
+  const ce::EventEffects accept = ce::resolve_event(disease, ce::ColonyDecision::Accept);
+  REQUIRE(accept.population_delta == -static_cast<std::int32_t>(kSeverity));
+  REQUIRE(accept.food_delta == -(static_cast<std::int32_t>(kPeople) + kSeverity * 2));
+  REQUIRE(accept.reputation_delta > 0.0f);
+
+  const ce::EventEffects decline = ce::resolve_event(disease, ce::ColonyDecision::Decline);
+  REQUIRE(decline.population_delta == -(static_cast<std::int32_t>(kPeople) + kSeverity * 2));
+  REQUIRE(decline.food_delta == 0);
+  REQUIRE(decline.reputation_delta < 0.0f);
+
+  // Отказ оставляет больше больных, чем лечение.
+  REQUIRE(decline.population_delta < accept.population_delta);
+  REQUIRE(ce::resolve_event(disease, ce::ColonyDecision::Pending) == ce::EventEffects{});
+  REQUIRE(ce::resolve_event(disease, ce::ColonyDecision::Accept) == accept);
+  REQUIRE(ce::resolve_event(disease, ce::ColonyDecision::Decline) == decline);
+}
+
+TEST_CASE("sim_colony_events: crop blight destroys food and decline is worse",
+          "[sim_colony_events]") {
+  constexpr std::uint16_t kPeople = 6;
+  constexpr std::uint8_t kSeverity = 3;
+  const ce::ColonyEvent blight = make_event(ce::ColonyEventKind::CropBlight, kPeople, kSeverity);
+
+  const ce::EventEffects accept = ce::resolve_event(blight, ce::ColonyDecision::Accept);
+  REQUIRE(accept.population_delta == 0);
+  REQUIRE(accept.food_delta == -(static_cast<std::int32_t>(kPeople) + kSeverity * 2));
+  REQUIRE(accept.reputation_delta > 0.0f);
+
+  const ce::EventEffects decline = ce::resolve_event(blight, ce::ColonyDecision::Decline);
+  REQUIRE(decline.population_delta == 0);
+  REQUIRE(decline.food_delta == -(static_cast<std::int32_t>(kPeople) * 2 + kSeverity * 3));
+  REQUIRE(decline.reputation_delta < 0.0f);
+
+  // Отказ теряет больше еды, чем выжигание заражённых грядок.
+  REQUIRE(decline.food_delta < accept.food_delta);
+  REQUIRE(ce::resolve_event(blight, ce::ColonyDecision::Pending) == ce::EventEffects{});
+  REQUIRE(ce::resolve_event(blight, ce::ColonyDecision::Decline) == decline);
+}
+
+TEST_CASE("sim_colony_events: generator gates disease by population and stays deterministic",
+          "[sim_colony_events]") {
+  // Без населения вспышке болезни неоткуда взяться: вес вида равен нулю.
+  ce::EventGenerator empty = make_generator(5150, 0.5f, 0, 0);
+  for (std::uint32_t day = 1; day <= 200; ++day) {
+    const std::optional<ce::ColonyEvent> event = empty.poll(day);
+    REQUIRE(event.has_value());
+    REQUIRE_FALSE(event->kind == ce::ColonyEventKind::DiseaseOutbreak);
+  }
+
+  // В плотной колонии болезнь и порча урожая появляются, ключи причины валидны.
+  ce::EventGenerator dense = make_generator(20261214, 0.5f, 300, 0);
+  int disease_count = 0;
+  bool saw_blight = false;
+  bool reasons_ok = true;
+  for (std::uint32_t day = 1; day <= 300; ++day) {
+    const std::optional<ce::ColonyEvent> event = dense.poll(day);
+    REQUIRE(event.has_value());
+    if (event->kind == ce::ColonyEventKind::DiseaseOutbreak) {
+      ++disease_count;
+    }
+    if (event->kind == ce::ColonyEventKind::CropBlight) {
+      saw_blight = true;
+    }
+    reasons_ok = reasons_ok && reason_matches_kind(event->kind, event->text_key);
+  }
+  REQUIRE(disease_count > 0);
+  REQUIRE(saw_blight);
+  REQUIRE(reasons_ok);
+
+  // Одинаковый сид и условия — одинаковый поток, включая новые виды.
+  ce::EventGenerator left = make_generator(20261214, 0.5f, 300, 0);
+  ce::EventGenerator right = make_generator(20261214, 0.5f, 300, 0);
+  for (std::uint32_t day = 1; day <= 300; ++day) {
+    const std::optional<ce::ColonyEvent> a = left.poll(day);
+    const std::optional<ce::ColonyEvent> b = right.poll(day);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    REQUIRE(same_event(*a, *b));
+  }
+}
+
 TEST_CASE("sim_colony_events: cooldown gates events and zero chance is silent",
           "[sim_colony_events]") {
   constexpr std::uint32_t kCooldownDays = 4;
@@ -239,18 +358,20 @@ TEST_CASE("sim_colony_events: 10k decisions stay within the debug budget", "[sim
   constexpr std::size_t kDecisions = 10000;
   constexpr double kBudgetMs = 5.0;
 
-  ce::ColonyEvent events[5] = {
+  ce::ColonyEvent events[7] = {
       make_event(ce::ColonyEventKind::MigrantPetition, 3, 2),
       make_event(ce::ColonyEventKind::Refugees, 8, 4),
       make_event(ce::ColonyEventKind::TradeOffer, 4, 2),
       make_event(ce::ColonyEventKind::RaidWarning, 12, 5),
       make_event(ce::ColonyEventKind::PlagueRumor, 5, 3),
+      make_event(ce::ColonyEventKind::DiseaseOutbreak, 6, 3),
+      make_event(ce::ColonyEventKind::CropBlight, 6, 3),
   };
 
   std::int64_t checksum = 0;
   const auto start = std::chrono::steady_clock::now();
   for (std::size_t index = 0; index < kDecisions; ++index) {
-    const ce::ColonyEvent& event = events[index % 5];
+    const ce::ColonyEvent& event = events[index % 7];
     const ce::ColonyDecision decision =
         (index & 1u) == 0 ? ce::ColonyDecision::Accept : ce::ColonyDecision::Decline;
     const ce::EventEffects effects = ce::resolve_event(event, decision);
