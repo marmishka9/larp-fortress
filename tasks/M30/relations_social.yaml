@@ -1,0 +1,22 @@
+id: M30-REL-02
+owner: coder
+milestone: M30
+title: "Отношения: применение соцсобытий и забывание"
+goal: "RelationshipGraph: apply_social_event (мнение/флаги/память), tick_decay (забывание со временем), сводки tier; детерминированно."
+zone:
+  - "src/sim/relations/**"
+  - "tests/sim/relations/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-REL-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-REL-02 && cmake --build build/tasks/M30-REL-02 --target sim_relations sim_relations_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-REL-02 -R relations --output-on-failure"
+acceptance:
+  - "Talk/Help повышают мнение, Argument/Fight понижают; clamp -100..100"
+  - "intensity масштабирует дельту, нулевая интенсивность не меняет граф"
+  - "память: одна запись на (a,other), weight/tick обновляются, decay_memory уменьшает"
+  - "tier пересчитывается от мнения, не ломает degree/edge_count"
+  - "100k соцсобытий <20 мс Debug"
+report: "AGENTS.md §10"

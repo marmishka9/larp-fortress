@@ -1,0 +1,22 @@
+id: M30-JOBS-02
+owner: coder
+milestone: M30
+title: "Работы: захват и освобождение задач жителями"
+goal: "JobBoard: claim/release с владельцем, истечение захвата, выдача следующей работы по приоритету; без двойного назначения."
+zone:
+  - "src/sim/jobs/**"
+  - "tests/sim/jobs/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M4-JOBS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-JOBS-02 && cmake --build build/tasks/M30-JOBS-02 --target sim_jobs sim_jobs_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-JOBS-02 -R jobs --output-on-failure"
+acceptance:
+  - "claim(id, entity) эксклюзивен: второй claim другим жителем false"
+  - "release снимает владельца, работа снова доступна"
+  - "истечение захвата по таймауту возвращает работу в очередь"
+  - "next_for(entity, mask) отдаёт работу по приоритету и фильтру"
+  - "10k захватов <2 мс Debug, старые тесты зелёные"
+report: "AGENTS.md §10"

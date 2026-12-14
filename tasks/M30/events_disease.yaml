@@ -1,0 +1,22 @@
+id: M30-EVENTS-02
+owner: coder
+milestone: M30
+title: "События: вспышка болезни и порча урожая"
+goal: "ColonyEventKind: DiseaseOutbreak и CropBlight с эффектами (здоровье/еда/вода), генерация по условиям и решения игрока; тесты."
+zone:
+  - "src/sim/colony_events/**"
+  - "tests/sim/colony_events/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M8-EVENTS-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-EVENTS-02 && cmake --build build/tasks/M30-EVENTS-02 --target sim_colony_events sim_colony_events_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-EVENTS-02 -R colony_events --output-on-failure"
+acceptance:
+  - "DiseaseOutbreak снижает здоровье/настроение, лечение стоит воду"
+  - "CropBlight уничтожает часть еды/грядок, отказ даёт больший урон"
+  - "новые виды не меняют номера существующих kind/reason"
+  - "генератор выбирает события по условиям, детерминирован при том же Rng"
+  - "10k resolve_event <5 мс Debug"
+report: "AGENTS.md §10"

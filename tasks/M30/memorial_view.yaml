@@ -1,0 +1,22 @@
+id: M30-MEM-02
+owner: coder
+milestone: M30
+title: "Могилы: сводки и хронология колонии"
+goal: "MemorialSystem: поиск по погибшему, сортировка по году/имени, счётчики по причинам, сводка колонии без аллокаций в горячем пути."
+zone:
+  - "src/sim/memorial/**"
+  - "tests/sim/memorial/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M5-MEMORIAL-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-MEM-02 && cmake --build build/tasks/M30-MEM-02 --target sim_memorial sim_memorial_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-MEM-02 -R memorial --output-on-failure"
+acceptance:
+  - "find_grave(EntityId) возвращает GraveId или kNoGrave"
+  - "sorted_by_year/sorted_by_name детерминированы и не меняют graves()"
+  - "count_by_cause заполняет 6 слотов и сумма == size()"
+  - "summary() отдаёт size/capacity/oldest/newest год без аллокаций"
+  - "65535 могил: сводка <2 мс Debug"
+report: "AGENTS.md §10"

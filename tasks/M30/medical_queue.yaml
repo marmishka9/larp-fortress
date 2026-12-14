@@ -1,0 +1,22 @@
+id: M30-MED-02
+owner: coder
+milestone: M30
+title: "Медицина: очередь лечения и навык врача"
+goal: "TreatmentQueue: приём раненых по триажу, время лечения от навыка, применение ухода по тикам, отмена при исчезновении пациента."
+zone:
+  - "src/entities/medical/**"
+  - "tests/entities/medical/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: ["M7-MED-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-MED-02 && cmake --build build/tasks/M30-MED-02 --target entities_medical entities_medical_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-MED-02 -R medical --output-on-failure"
+acceptance:
+  - "enqueue учитывает TriagePriority и не дублирует пациента"
+  - "tick продвигает прогресс, при завершении применяет CareKind к ране"
+  - "навык врача 0..1 сокращает время лечения в заданных границах"
+  - "cancel/удалённый пациент освобождает слот"
+  - "1000 раненых: очередь тикает <1 мс Debug"
+report: "AGENTS.md §10"

@@ -1,0 +1,22 @@
+id: M30-ZONES-02
+owner: coder
+milestone: M30
+title: "Складские зоны: учёт и резервы"
+goal: "StockpileZoneRegistry: резервирование единиц под переноску, снятие резерва, свободная вместимость с учётом резервов; без переполнения."
+zone:
+  - "src/world/zones/**"
+  - "tests/world/zones/**"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M4-ZONES-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M30-ZONES-02 && cmake --build build/tasks/M30-ZONES-02 --target world_zones world_zones_tests -j 2"
+  test: "ctest --test-dir build/tasks/M30-ZONES-02 -R zones --output-on-failure"
+acceptance:
+  - "reserve(zone, qty) уменьшает свободную вместимость и создаёт резерв"
+  - "release(zone, qty) возвращает ровно зарезервированное, не ниже нуля"
+  - "commit(zone, qty) переносит резерв в stored"
+  - "reserve сверх свободного места возвращает false и не меняет stored"
+  - "10k операций <2 мс Debug, старые тесты зелёные"
+report: "AGENTS.md §10"
