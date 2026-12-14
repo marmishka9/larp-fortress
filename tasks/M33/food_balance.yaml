@@ -1,0 +1,23 @@
+id: M33-BAL-01
+owner: integrator
+milestone: M33
+title: "Баланс еды/воды: убрать бесплатный подвоз и считать производство"
+goal: "Еда и вода не растут от населения: базовый подвоз + фермы; расход только через приём; счётчики sc_food_produced/sc_food_eaten; 30-дневная проверка выживания."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M32-INT-03", "M31-INT-01"]
+parallel_safe: false
+reason: "та же зона src/main.cpp; идёт после интеграций M32"
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "в дневной ветке нет +fed_pop; еда = base + урожай ферм, вода = base + колодцы/дождь (если есть)"
+  - "каждый приём пищи списывает ровно 1 еду; счётчики produced/eaten в sc_*"
+  - "за 30 игровых дней (36000 тиков) население не вымирает при 20 жителях и 90 грядках"
+  - "голод/жажда возможны при пустом складе; event_log пишет голод"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
