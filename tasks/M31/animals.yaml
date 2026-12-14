@@ -1,0 +1,23 @@
+id: M31-ANIMALS-01
+owner: coder
+milestone: M31
+title: "Животные: приручение, кормление и охрана"
+goal: "Новый модуль src/sim/animals: дикие/домашние животные, приручение кормлением, голод/здоровье, охрана двора от хищников."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+  - "include/contracts/entities.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M31-ANIMALS-01 && cmake --build build/tasks/M31-ANIMALS-01 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M31-ANIMALS-01 -R animals --output-on-failure"
+acceptance:
+  - "AnimalSystem добавляет животных, ведёт hunger/health/tameness"
+  - "feed повышает tameness; порог делает животное домашним один раз"
+  - "голодное животное теряет здоровье и может погибнуть"
+  - "домашняя собака-охранник выдаёт alert на ближайшего хищника в радиусе"
+  - "1000 животных tick_day <2 мс Debug, детерминизм"
+report: "AGENTS.md §10"

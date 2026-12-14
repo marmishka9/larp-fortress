@@ -1,0 +1,22 @@
+id: M31-CULTURE-01
+owner: coder
+milestone: M31
+title: "Культура: храмы, таверны, искусство и праздники"
+goal: "Новый модуль src/sim/culture: места культуры, вклад в настроение/социалку, редкие праздники и ценность искусства."
+zone:
+  - "src/sim/culture/**"
+  - "tests/sim/culture/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M31-CULTURE-01 && cmake --build build/tasks/M31-CULTURE-01 --target sim_culture sim_culture_tests -j 2"
+  test: "ctest --test-dir build/tasks/M31-CULTURE-01 -R culture --output-on-failure"
+acceptance:
+  - "add_venue(kind, quality) для shrine/tavern/art; quality клампится"
+  - "daily_bonus даёт mood/социалку по числу и качеству мест, без стеков сверх лимита"
+  - "праздник назначается детерминированно и даёт разовый бонус, не чаще порога"
+  - "art_value считается от качества/редкости, без глобального состояния"
+  - "1000 мест × 1000 дней <5 мс Debug, тесты границ"
+report: "AGENTS.md §10"
