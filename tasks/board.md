@@ -284,7 +284,7 @@ WIP: один агент — одна задача. Батч — не больш
 |---|---|---|---|---|
 | M29-AUDIO-02 | ObjectDB leak, громкость/mute | done | m29 | `godot/audio/**`, `godot/ui/main.gd` |
 | M29-UI-02 | Панель хозяйства J | done | m29 | `godot/ui/**` |
-| M29-MOD-02 | Пример мода crops | in_progress | m29 | `src/modding/**`, `mods/**` |
+| M29-MOD-02 | Пример мода crops | done | m29 | `src/modding/**`, `mods/**` |
 | M29-WEATHER-02 | Влажность и множитель роста | done | m29 | `src/world/weather/**` |
 | M29-RENDER-03 | Фоны воды, CP437-глифы | done | m29 | `src/render/glyph/**` |
 | M29-JUSTICE-02 | Нападения и приговоры | done | m29 | `src/sim/justice/**` |
@@ -295,20 +295,20 @@ WIP: один агент — одна задача. Батч — не больш
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
 | M30-JOBS-02 | Захват/освобождение работ | done | m30 | `src/sim/jobs/**` |
-| M30-REL-02 | Соцсобытия и забывание | in_progress | m30 | `src/sim/relations/**` |
+| M30-REL-02 | Соцсобытия и забывание | done | m30 | `src/sim/relations/**` |
 | M30-MEM-02 | Сводки и хронология могил | done | m30 | `src/sim/memorial/**` |
-| M30-MED-02 | Очередь лечения | in_progress | m30 | `src/entities/medical/**` |
-| M30-ZONES-02 | Резервы складских зон | in_progress | m30 | `src/world/zones/**` |
+| M30-MED-02 | Очередь лечения | done | m30 | `src/entities/medical/**` |
+| M30-ZONES-02 | Резервы складских зон | done | m30 | `src/world/zones/**` |
 | M30-EVENTS-02 | Болезнь и порча урожая | done | m30 | `src/sim/colony_events/**` |
-| M30-SKILLS-02 | Обучение и ржавчина | in_progress | m30 | `src/sim/skills/**` |
-| M30-MOOD-02 | Затухание мыслей | in_progress | m30 | `src/sim/mood/**` |
-| M30-MARKET-02 | История цен и объёмов | in_progress | m30 | `src/economy/market/**` |
+| M30-SKILLS-02 | Обучение и ржавчина | done | m30 | `src/sim/skills/**` |
+| M30-MOOD-02 | Затухание мыслей | done | m30 | `src/sim/mood/**` |
+| M30-MARKET-02 | История цен и объёмов | done | m30 | `src/economy/market/**` |
 
 ## M31 — животные, культура, фермы в витрине
 
 | ID | Задача | Статус | Батч | Зона |
 |---|---|---|---|---|
-| M31-ANIMALS-01 | Приручение и охрана животных | in_progress | m31 | `src/sim/animals/**` |
-| M31-CULTURE-01 | Храмы, таверны, праздники | in_progress | m31 | `src/sim/culture/**` |
-| M31-INT-01 | Культуры в витрине, save v8 | in_progress | m31 | `src/main.cpp`, `CMakeLists.txt` |
-| M31-CONTENT-02 | Локализация болезней/порчи | in_progress | m31 | `locales/**` |
+| M31-ANIMALS-01 | Приручение и охрана животных | done | m31 | `src/sim/animals/**` |
+| M31-CULTURE-01 | Храмы, таверны, праздники | done | m31 | `src/sim/culture/**` |
+| M31-INT-01 | Культуры в витрине, save v8 | done | m31 | `src/main.cpp`, `CMakeLists.txt` |
+| M31-CONTENT-02 | Локализация болезней/порчи | done | m31 | `locales/**` |
