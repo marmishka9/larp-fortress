@@ -271,9 +271,13 @@ TEST_CASE("sim_culture: quality and upkeep are clamped at the boundaries", "[sim
 TEST_CASE("sim_culture: 1000 venues over 1000 days stay under 5 ms", "[sim_culture][perf]") {
   constexpr std::uint32_t kVenues = 1000;
   constexpr std::uint32_t kDays = 1000;
-  // 1000 мест × 1000 дней — дневной бюджет. Под параллельным CI лучший из
-  // нескольких прогонов; 8 мс Debug оставляет запас, Release жёстче.
+  // 1000 мест × 1000 дней — дневной бюджет. Под ASan всё в разы дороже,
+  // поэтому бюджет санитайзера отдельный; Debug — 8 мс с запасом на CI.
+#if defined(ASAN_ENABLED)
+  constexpr double kBudgetMs = 20.0;
+#else
   constexpr double kBudgetMs = 8.0;
+#endif
 
   nd::CultureSystem culture;
   for (std::uint32_t i = 0; i < kVenues; ++i) {
@@ -606,12 +610,16 @@ TEST_CASE("sim_culture: capacity is configurable without changing add_venue", "[
   REQUIRE_FALSE(culture.set_capacity(9999, 8));
 }
 
-TEST_CASE("sim_culture: all 1000 venues x 1000 days stay under 5 ms", "[sim_culture][perf]") {
+TEST_CASE("sim_culture: all 1000 venues x 1000 days stay under budget", "[sim_culture][perf]") {
   constexpr std::uint32_t kVenues = 1000;
   constexpr std::uint32_t kDays = 1000;
-  // 1000 мест × 1000 дней — дневной бюджет. Под параллельным CI лучший из
-  // нескольких прогонов; 8 мс Debug оставляет запас, Release жёстче.
+  // 1000 мест × 1000 дней — дневной бюджет. Под ASan всё в разы дороже,
+  // поэтому бюджет санитайзера отдельный; Debug — 8 мс с запасом на CI.
+#if defined(ASAN_ENABLED)
+  constexpr double kBudgetMs = 20.0;
+#else
   constexpr double kBudgetMs = 8.0;
+#endif
 
   nd::CultureSystem culture(test_tuning()); // max_mood_bonus == 20
   std::vector<std::uint32_t> visitors(kVenues);
