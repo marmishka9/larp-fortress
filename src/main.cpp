@@ -165,6 +165,24 @@
 //   * v1–v10 читаются прежними ветками: дел и сроков в них нет,
 //     reset_justice_systems() уже обнулил правосудие.
 //
+// M36-SAVE-08: sidecar v12 сохраняет память социальных событий графа.
+//   * Блок: u32 count + count × {u32 a_index, u32 b_index, i16 weight, Tick
+//     tick, u8 event}. a/b — позиции в worker_ids_/residents_ 1:1 (после load
+//     сущности создаются заново), event — SocialEvent (0..3), weight 1..100,
+//     tick — метка события. Пишутся только воспоминания о других жителях
+//     (index_of != -1) с весом 1..100; записи сортируются по (a, b), поэтому
+//     файл байт-детерминирован независимо от порядка вытеснения в графе.
+//     Потолок — kDemoStateMaxRelationMemories (100000).
+//   * При load индексы/вес/событие валидируются (count <= 100000, индексы <
+//     населения, a != b, weight 1..100, event < SocialEvent::Count), иначе
+//     reject всего sidecar. Память применяется после setup_work()/
+//     apply_saved_justice(), когда worker_ids_ готовы: для каждой записи
+//     relations_.record_memory(worker_ids_[a], worker_ids_[b], event, tick,
+//     weight). sc_relationship_memories_ пересчитывается от графа.
+//   * v1–v11 читаются прежними ветками: блока памяти в них нет, после load
+//     воспоминаний пусто, а рёбра/семьи/животные/дела восстанавливаются как
+//     раньше.
+//
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
 //     фиксированный base (вода): kFoodPerDayBase/kWaterPerDayBase больше не
@@ -385,6 +403,14 @@ constexpr std::uint32_t kDemoStateMaxParts = 1024;
 // после v10 и читаются только для v11: файлы v1–v10 восстанавливают правосудие
 // прежней веткой (reset_justice_systems() — дел и сроков нет).
 constexpr std::uint32_t kDemoStateVersionJustice = 11;
+// M36-SAVE-08: v12 дописывает память социальных событий (a/b — индексы
+// жителей, weight 1..100, tick, событие). Блок идёт после v11 и читается
+// только для v12: файлы v1–v11 восстанавливают граф без воспоминаний.
+constexpr std::uint32_t kDemoStateVersionMemories = 12;
+// Потолок памяти в файле: у жителя не больше kMaxMemoriesPerEntity (8)
+// записей, 100000 покрывает граф на 1000 жителей с запасом и не даёт битому
+// count съесть память.
+constexpr std::uint32_t kDemoStateMaxRelationMemories = 100000;
 // Потолок дел в файле: журнал за сессию может вырасти, но для расследования
 // достаточно 2048 последних дел; излишек обрезается (пишутся последние).
 constexpr std::uint32_t kDemoStateMaxJusticeCases = 2048;
@@ -556,6 +582,18 @@ struct SavedJusticeCase {
   std::int32_t victim_index = kSavedNoResident;
   std::vector<std::int32_t> witnesses;
   std::vector<DefId> evidence;
+};
+
+// M36-SAVE-08: воспоминание о социальном событии из sidecar v12. Индексы
+// a/b — позиции в residents_/worker_ids_ (после load сущности создаются
+// заново), event — SocialEvent (0..3), weight — 1..100, tick — метка события.
+// Формат детерминирован: записи сортируются по (a, b).
+struct SavedMemory {
+  std::uint32_t a = 0;
+  std::uint32_t b = 0;
+  std::int16_t weight = 0;
+  Tick tick = 0;
+  std::uint8_t event = 0;
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -1478,6 +1516,10 @@ private:
   std::vector<SavedJusticeCase> loaded_cases_;
   bool loaded_prison_valid_ = false;
   std::vector<Tick> loaded_prison_until_;
+  // M36-SAVE-08: память социальных событий из v12. Для v1–v11 valid остаётся
+  // false: воспоминаний в файле нет, после load граф содержит только рёбра v9.
+  bool loaded_memories_valid_ = false;
+  std::vector<SavedMemory> loaded_memories_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -5743,6 +5785,26 @@ bool NeonDepths::load(godot::String path) {
       (void)relations_.add(worker_ids_[edge.a], worker_ids_[edge.b], edge.opinion, edge.flags);
     }
   }
+  // M36-SAVE-08: память социальных событий из v12 применяется последней, когда
+  // worker_ids_ готовы (setup_work) и рёбра уже восстановлены. record_memory
+  // зажимает вес в 1..100 и обновляет запись о том же участнике, поэтому
+  // несколько воспоминаний об одном жителе безопасны. Для v1–v11 valid=false:
+  // блока нет, граф остаётся без памяти.
+  if (loaded_state_version_ >= kDemoStateVersionMemories && loaded_memories_valid_) {
+    for (const SavedMemory& memory : loaded_memories_) {
+      if (memory.a >= worker_ids_.size() || memory.b >= worker_ids_.size()) {
+        continue;
+      }
+      const EntityId a = worker_ids_[memory.a];
+      const EntityId b = worker_ids_[memory.b];
+      if (a == kNoEntity || b == kNoEntity || a == b) {
+        continue;
+      }
+      (void)relations_.record_memory(a, b, static_cast<SocialEvent>(memory.event), memory.tick,
+                                     static_cast<int>(memory.weight));
+    }
+  }
+  sc_relationship_memories_ = static_cast<std::int64_t>(relations_.memory_entries());
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -5757,10 +5819,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 11: блоки v2–v10 остаются на своих местах байт-в-байт, v11 дописан в
-  // конец файла (дела правосудия и сроки тюрьмы). Поэтому старый загрузчик тоже
-  // читается нами (см. load_demo_state), а новый разбирает v1..v11 ветками.
-  std::uint32_t version = kDemoStateVersionJustice;
+  // Версия 12: блоки v2–v11 остаются на своих местах байт-в-байт, v12 дописан в
+  // конец файла (память социальных событий). Поэтому старый загрузчик тоже
+  // читается нами (см. load_demo_state), а новый разбирает v1..v12 ветками.
+  std::uint32_t version = kDemoStateVersionMemories;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -6241,6 +6303,66 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     const Tick until = i < prison_until_.size() ? prison_until_[i] : 0;
     put(&until, sizeof(until));
   }
+
+  // --- v12: память социальных событий --------------------------------------
+  // Перебираем worker_ids_ (индексы residents_ 1:1) и для каждого жителя берём
+  // relations_.memories(id)/memory_count(id). Пишем только воспоминания о
+  // других жителях (index_of != -1) с весом 1..100 (0 — «забыто» и не
+  // хранится), событие < SocialEvent::Count. Записи сортируются по (a, b):
+  // порядок вытеснения/обновления в графе не влияет на байты файла. Излишек
+  // сверх kDemoStateMaxRelationMemories обрезается (у жителя <= 8 записей).
+  std::vector<SavedMemory> memories;
+  memories.reserve(
+      std::min<std::size_t>(relations_.memory_entries(), kDemoStateMaxRelationMemories));
+  for (std::size_t i = 0; i < worker_ids_.size() && memories.size() < kDemoStateMaxRelationMemories;
+       ++i) {
+    const EntityId from = worker_ids_[i];
+    if (from == kNoEntity) {
+      continue;
+    }
+    const std::size_t memory_count = relations_.memory_count(from);
+    const RelationMemory* entries = relations_.memories(from);
+    if (entries == nullptr) {
+      continue;
+    }
+    for (std::size_t m = 0; m < memory_count && memories.size() < kDemoStateMaxRelationMemories;
+         ++m) {
+      const RelationMemory& memory = entries[m];
+      const std::uint32_t to = index_of(memory.other);
+      if (to == 0xFFFFFFFFu || to == static_cast<std::uint32_t>(i)) {
+        continue; // память о сущности вне жителей или о себе граф не держит
+      }
+      if (memory.weight < 1 || memory.weight > kMaxMemoryWeight) {
+        continue; // weight 0 — «забыто», вне 1..100 — не пишем
+      }
+      const std::uint8_t event = static_cast<std::uint8_t>(memory.event);
+      if (event >= static_cast<std::uint8_t>(SocialEvent::Count)) {
+        continue; // неизвестное событие
+      }
+      SavedMemory saved;
+      saved.a = static_cast<std::uint32_t>(i);
+      saved.b = to;
+      saved.weight = memory.weight;
+      saved.tick = memory.tick;
+      saved.event = event;
+      memories.push_back(saved);
+    }
+  }
+  std::sort(memories.begin(), memories.end(), [](const SavedMemory& lhs, const SavedMemory& rhs) {
+    if (lhs.a != rhs.a) {
+      return lhs.a < rhs.a;
+    }
+    return lhs.b < rhs.b;
+  });
+  const std::uint32_t memory_count_out = static_cast<std::uint32_t>(memories.size());
+  put(&memory_count_out, sizeof(memory_count_out));
+  for (const SavedMemory& memory : memories) {
+    put(&memory.a, sizeof(memory.a));
+    put(&memory.b, sizeof(memory.b));
+    put(&memory.weight, sizeof(memory.weight));
+    put(&memory.tick, sizeof(memory.tick));
+    put(&memory.event, sizeof(memory.event));
+  }
   return out.good();
 }
 
@@ -6296,11 +6418,16 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_cases_.clear();
   loaded_prison_valid_ = false;
   loaded_prison_until_.clear();
+  // M36-SAVE-08: память v12 по умолчанию пуста; ниже её перезапишет блок v12
+  // (для v1–v11 он остаётся пустым).
+  loaded_memories_valid_ = false;
+  loaded_memories_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
-      version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice) {
+      version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice &&
+      version != kDemoStateVersionMemories) {
     return false;
   }
   loaded_state_version_ = version;
@@ -6977,6 +7104,45 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
   loaded_justice_valid_ = true;
   loaded_prison_valid_ = true;
+
+  // v11 и старше: блока памяти в файле нет — воспоминаний нет, граф после
+  // load содержит только рёбра v9.
+  if (loaded_state_version_ < kDemoStateVersionMemories) {
+    loaded_memories_valid_ = false;
+    return in.good();
+  }
+  // --- v12: память социальных событий --------------------------------------
+  // Формат: u32 count + count × {u32 a, u32 b, i16 weight, Tick tick, u8 event}.
+  // Проверки: count <= 100000, индексы < residents_count, a != b, weight 1..100,
+  // event < SocialEvent::Count. Любой мусор — reject всего sidecar, как у
+  // v7–v11: после load память применяется через record_memory, и невалидная
+  // запись молча потерялась бы.
+  std::uint32_t memory_count = 0;
+  get(&memory_count, sizeof(memory_count));
+  if (memory_count > kDemoStateMaxRelationMemories) {
+    return false; // битый файл: воспоминаний больше, чем витрина сохраняет
+  }
+  loaded_memories_.clear();
+  loaded_memories_.reserve(memory_count);
+  for (std::uint32_t i = 0; i < memory_count; ++i) {
+    SavedMemory memory;
+    get(&memory.a, sizeof(memory.a));
+    get(&memory.b, sizeof(memory.b));
+    get(&memory.weight, sizeof(memory.weight));
+    get(&memory.tick, sizeof(memory.tick));
+    get(&memory.event, sizeof(memory.event));
+    if (memory.a >= residents_count || memory.b >= residents_count || memory.a == memory.b) {
+      return false; // индекс вне жителей или память о себе
+    }
+    if (memory.weight < 1 || memory.weight > kMaxMemoryWeight) {
+      return false; // вес вне 1..100
+    }
+    if (memory.event >= static_cast<std::uint8_t>(SocialEvent::Count)) {
+      return false; // неизвестное социальное событие
+    }
+    loaded_memories_.push_back(memory);
+  }
+  loaded_memories_valid_ = true;
   return in.good();
 }
 
