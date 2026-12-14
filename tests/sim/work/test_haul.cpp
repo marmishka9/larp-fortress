@@ -193,3 +193,40 @@ TEST_CASE("sim_work: machine demand expansion uses pending_inputs", "[sim_work]"
   REQUIRE(haul.queue_machine_demands(machine, source) == 0);
   REQUIRE(source.count_of(10) == 1);
 }
+
+TEST_CASE("sim_work: cancelling an early haul keeps later jobs indexed after swap-remove",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 10, 8, 4);
+
+  nd::work::Stockpile source(tile(1, 1, 0));
+  nd::work::Stockpile dest(tile(6, 1, 0));
+  REQUIRE(source.add(item(10, 2)));
+
+  nd::JobBoard board;
+  nd::work::HaulSystem haul(world, board);
+  REQUIRE(haul.add_worker(worker(1), tile(1, 1, 0)));
+
+  const JobId first = haul.queue(source, dest, 10, 1);
+  const JobId second = haul.queue(source, dest, 10, 1);
+  REQUIRE(first != 0);
+  REQUIRE(second != 0);
+  REQUIRE(first != second);
+
+  // Отмена первой записи делает swap-remove: вторая переезжает в её слот.
+  // Линейный поиск это переживал, но индекс HaulSystem должен обновиться,
+  // иначе работа «теряется» — job()/assign/tick её не находят.
+  REQUIRE(haul.cancel(first));
+  REQUIRE(haul.job(first) == nullptr);
+  REQUIRE(haul.job(second) != nullptr);
+  REQUIRE(board.get(first) == nullptr);
+  REQUIRE(board.get(second) != nullptr);
+
+  run_ticks(haul, board, second, 40);
+
+  REQUIRE(board.get(second) == nullptr);
+  REQUIRE(haul.job(second) == nullptr);
+  REQUIRE(dest.count_of(10) == 1);
+  REQUIRE(source.count_of(10) == 1); // второй предмет остался в источнике
+  REQUIRE(haul.completed_count() == 1);
+}

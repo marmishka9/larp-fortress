@@ -8,6 +8,8 @@
 add_executable(sim_work_tests
     test_work.cpp
     test_haul.cpp
+    test_farm.cpp
+    test_stuck.cpp
     test_perf.cpp)
 
 # Заголовки зоны (work_types/work_system/haul_system/construction/stockpile)

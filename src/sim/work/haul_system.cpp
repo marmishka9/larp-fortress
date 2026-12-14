@@ -1,8 +1,13 @@
-// src/sim/work/haul_system.cpp — переноска предметов (M4-WORK-01).
+// src/sim/work/haul_system.cpp — переноска предметов (M4-WORK-01, M46-WORK-01).
 //
 // Устройство:
 //   * `jobs` — плотный массив HaulJob; удаление swap-remove.
 //   * `workers` — жители, которых отдаёт AI (M5-AI); один житель — одна работа.
+//   * JobId/EntityId ищутся через `detail::IdIndex` (id_index.hpp) за O(1) в
+//     среднем. До M46-WORK-01 здесь был линейный поиск: tick() с N работами и
+//     M рабочими стоил O(N·M) на вызов, что для 1000×1000 — ~1M сравнений за
+//     тик и прямое нарушение docs/PERFORMANCE.md §10. Индекс переживает
+//     swap-remove: erase_job/erase_worker переносят слот последнего элемента.
 //   * `open_jobs` — переиспользуемый буфер JobBoard::query.
 //   * Один рейс несёт ровно один предмет (ItemStack::count == 1). Это делает
 //     поток «1 предмет/ход» явным и не даёт телепортировать пачку.
@@ -17,6 +22,7 @@
 #include <utility>
 #include <vector>
 
+#include "id_index.hpp"
 #include "job_board.hpp"
 #include "stockpile.hpp"
 
@@ -34,43 +40,29 @@ struct HaulSystem::Impl {
   JobBoard* board = nullptr;
   std::vector<HaulJob> jobs;
   std::vector<WorkerState> workers;
+  detail::IdIndex job_slots;    // JobId -> индекс в jobs
+  detail::IdIndex worker_slots; // EntityId (uint32) -> индекс в workers
   std::vector<JobId> open_jobs;
   std::size_t completed = 0;
 
   HaulJob* find(JobId id) noexcept {
-    for (HaulJob& job : jobs) {
-      if (job.job == id) {
-        return &job;
-      }
-    }
-    return nullptr;
+    const std::size_t index = index_of(id);
+    return index == kNoIndex ? nullptr : &jobs[index];
   }
 
   const HaulJob* find(JobId id) const noexcept {
-    for (const HaulJob& job : jobs) {
-      if (job.job == id) {
-        return &job;
-      }
-    }
-    return nullptr;
+    const std::size_t index = index_of(id);
+    return index == kNoIndex ? nullptr : &jobs[index];
   }
 
   std::size_t index_of(JobId id) const noexcept {
-    for (std::size_t i = 0; i < jobs.size(); ++i) {
-      if (jobs[i].job == id) {
-        return i;
-      }
-    }
-    return kNoIndex;
+    const std::uint32_t slot = job_slots.find(id);
+    return slot == detail::kNoSlot ? kNoIndex : static_cast<std::size_t>(slot);
   }
 
   std::size_t worker_index(EntityId id) const noexcept {
-    for (std::size_t i = 0; i < workers.size(); ++i) {
-      if (workers[i].id == id) {
-        return i;
-      }
-    }
-    return kNoIndex;
+    const std::uint32_t slot = worker_slots.find(detail::worker_key(id));
+    return slot == detail::kNoSlot ? kNoIndex : static_cast<std::size_t>(slot);
   }
 
   WorkerState* worker(EntityId id) noexcept {
@@ -78,18 +70,24 @@ struct HaulSystem::Impl {
     return index == kNoIndex ? nullptr : &workers[index];
   }
 
+  // swap-remove с переносом слота последней записи — иначе её JobId указывал бы
+  // на stale позицию и поиск в tick() промахивался.
   void erase_job(std::size_t index) noexcept {
     const std::size_t last = jobs.size() - 1;
+    job_slots.erase(jobs[index].job);
     if (index != last) {
       jobs[index] = jobs[last];
+      job_slots.update(jobs[index].job, static_cast<std::uint32_t>(index));
     }
     jobs.pop_back();
   }
 
   void erase_worker(std::size_t index) noexcept {
     const std::size_t last = workers.size() - 1;
+    worker_slots.erase(detail::worker_key(workers[index].id));
     if (index != last) {
       workers[index] = workers[last];
+      worker_slots.update(detail::worker_key(workers[index].id), static_cast<std::uint32_t>(index));
     }
     workers.pop_back();
   }
@@ -114,7 +112,9 @@ struct HaulSystem::Impl {
     if (priority != 3) {
       jobs_detail::set_priority(*board, job.job, priority);
     }
+    const std::uint32_t slot = static_cast<std::uint32_t>(jobs.size());
     jobs.push_back(job);
+    job_slots.assign(job.job, slot);
     return job.job;
   }
 };
@@ -192,12 +192,16 @@ bool HaulSystem::cancel(JobId id) {
     job.source->add(job.carried);
     job.carried = ItemStack{};
   }
-  impl_->board->cancel(id);
-  for (WorkerState& worker : impl_->workers) {
-    if (worker.job == id) {
-      worker.job = 0;
+  // Исполнитель известен из записи: O(1), без скана всех рабочих.
+  if (job.assignee != kNoEntity) {
+    WorkerState* assigned = impl_->worker(job.assignee);
+    if (assigned != nullptr && assigned->job == id) {
+      assigned->job = 0;
+      assigned->stuck_ticks = 0;
     }
   }
+  impl_->board->cancel(id);
+  job.assignee = kNoEntity;
   job.phase = HaulJob::Phase::Cancelled;
   impl_->erase_job(index);
   return true;
@@ -221,7 +225,9 @@ bool HaulSystem::add_worker(EntityId id, Vec3i pos) {
   WorkerState worker;
   worker.id = id;
   worker.pos = pos;
+  const std::uint32_t slot = static_cast<std::uint32_t>(impl_->workers.size());
   impl_->workers.push_back(worker);
+  impl_->worker_slots.assign(detail::worker_key(id), slot);
   return true;
 }
 

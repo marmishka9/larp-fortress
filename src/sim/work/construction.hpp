@@ -36,6 +36,12 @@ bool place_tile(World& world, Vec3i target, const BuildSpec& spec);
 // снимает kTileFlagPlayerBuilt. false — вне мира.
 bool clear_tile(World& world, Vec3i target);
 
+// Сбор урожая (M46-WORK-01): грядка не сносится, а остаётся возделанным полом.
+// Тайл становится kTileTypeFloor с material = 0 и снятыми флагами — после
+// сбора повторно farm-назначение на него не создаётся (материала культуры
+// больше нет), но место под следующую посадку сохраняется.
+bool harvest_tile(World& world, Vec3i target);
+
 class ConstructionSystem {
 public:
   ConstructionSystem() = default;

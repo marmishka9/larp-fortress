@@ -25,6 +25,8 @@
 #include <cstdio>
 #include <vector>
 
+#include "haul_system.hpp"
+#include "stockpile.hpp"
 #include "work_system.hpp"
 
 #if defined(NEON_TESTS_USE_CATCH2)
@@ -156,5 +158,68 @@ TEST_CASE("sim_work: 1000 jobs x 1000 workers stay indexed and within budget", "
   std::printf("sim_work scale perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu jobs x %zu "
               "workers)\n",
               p95, samples[samples.size() / 2], kWorkers, kWorkers);
+  REQUIRE(p95 < kBudgetMsPerTick);
+}
+
+TEST_CASE("sim_work: 512 haul trips x 512 workers stay indexed and within budget",
+          "[sim_work][perf]") {
+  // M46-WORK-01: HaulSystem ищет JobId/EntityId через detail::IdIndex. До этого
+  // tick() был O(N·M): на 512×512 это ~260k сравнений дважды за тик только на
+  // поиск, и это прямо нарушало docs/PERFORMANCE.md §10 (O(n²)/линейный поиск
+  // в горячем пути). Бюджет — тот же порядок, что у сценариев WorkSystem.
+  constexpr std::size_t kTrips = 512;
+  constexpr std::size_t kTicks = 12;
+#if defined(NDEBUG)
+  constexpr double kBudgetMsPerTick = 3.0;
+#else
+  constexpr double kBudgetMsPerTick = 6.0;
+#endif
+
+  nd::World world;
+  world.size = tile(8, 8, 4);
+  world.at(tile(0, 0, 0)).type = nd::work::kTileTypeEmpty;
+
+  nd::work::Stockpile source(tile(1, 1, 0));
+  nd::work::Stockpile dest(tile(4, 1, 0));
+  nd::ItemStack stack;
+  stack.def = 10;
+  stack.count = 255;
+  REQUIRE(source.add(stack));
+  REQUIRE(source.add(stack));
+  stack.count = 2;
+  REQUIRE(source.add(stack));
+  REQUIRE(source.count_of(10) == kTrips);
+
+  nd::JobBoard board;
+  nd::work::HaulSystem haul(world, board);
+  for (std::size_t i = 0; i < kTrips; ++i) {
+    REQUIRE(haul.add_worker(worker(static_cast<std::uint32_t>(i + 1)), tile(1, 1, 0)));
+  }
+  for (std::size_t i = 0; i < kTrips; ++i) {
+    REQUIRE(haul.queue(source, dest, 10, 1) != 0);
+  }
+  REQUIRE(haul.job_count() == kTrips);
+
+  std::vector<double> samples;
+  samples.reserve(kTicks);
+  for (std::size_t tick = 0; tick < kTicks; ++tick) {
+    const auto start = std::chrono::steady_clock::now();
+    haul.tick();
+    const auto end = std::chrono::steady_clock::now();
+    samples.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+  }
+
+  REQUIRE(haul.completed_count() == kTrips);
+  REQUIRE(haul.job_count() == 0);
+  REQUIRE(haul.worker_count() == kTrips);
+  REQUIRE(source.count_of(10) == 0);
+  REQUIRE(dest.count_of(10) == kTrips);
+
+  std::sort(samples.begin(), samples.end());
+  const std::size_t p95_index = (samples.size() * 95u) / 100u;
+  const double p95 = samples[p95_index];
+  std::printf("sim_work haul perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu trips x %zu "
+              "workers)\n",
+              p95, samples[samples.size() / 2], kTrips, kTrips);
   REQUIRE(p95 < kBudgetMsPerTick);
 }

@@ -9,7 +9,10 @@
 // Здесь живут:
 //   * designation kind/state — «назначение» игрока поверх контрактной работы;
 //   * BuildSpec — что именно строить/сносить и из чего;
-//   * WorkerState + движение по тайлам без телепортации.
+//   * WorkerState + движение по тайлам без телепортации;
+//   * M46-WORK-01: Farm-назначение (сбор урожая) и причина Blocked
+//     (материалы vs недостижимость), чтобы недостижимую работу не
+//     перераздавали бесконечно.
 //
 // Идентификаторы типов тайлов продублированы из src/world/path/path_cost.hpp:
 // include/contracts/world.hpp пока не фиксирует числовые значения `Tile::type`
@@ -58,12 +61,20 @@ inline constexpr std::uint32_t kDefaultDigWork = 8;
 inline constexpr std::uint32_t kDefaultChopWork = 12;
 inline constexpr std::uint32_t kDefaultBuildWork = 16;
 inline constexpr std::uint32_t kDefaultRemoveWork = 8;
+inline constexpr std::uint32_t kDefaultFarmWork = 10;
+
+// Сколько тиков подряд рабочий может не сдвинуться к цели, прежде чем работа
+// вернётся в пул как Blocked/Unreachable. 0 — таймаут выключен. Значение —
+// компромисс: 64 тика на 2 Гц это 32 игровые секунды простоя, достаточно,
+// чтобы не списывать работу из-за случайного соседа, но не «вечно».
+inline constexpr std::uint32_t kDefaultStuckTicks = 64;
 
 enum class DesignationKind : std::uint8_t {
   Dig = 0,
   Chop = 1,
   Build = 2,
   Remove = 3,
+  Farm = 4, // собрать урожай с грядки (Floor + material != 0)
 };
 
 enum class DesignationState : std::uint8_t {
@@ -72,6 +83,17 @@ enum class DesignationState : std::uint8_t {
   Blocked = 2,  // не хватает материалов или цель недоступна; ждёт изменения
   Done = 3,     // завершено; запись живёт только до конца tick()
   Cancelled = 4 // отменено; запись живёт только до конца tick()
+};
+
+// Почему назначение в Blocked. Нужен, чтобы:
+//   * повторная разблокировка Build по материалам не снимала блок
+//     «недостижимо» каждые несколько тиков (иначе рабочий бесконечно
+//     назначается на ту же отрезанную цель);
+//   * `WorkSystem::retry()` знал, что проверять перед возвратом в очередь.
+enum class BlockReason : std::uint8_t {
+  None = 0,
+  Materials = 1,   // не хватает цены постройки или мир изменился под работой
+  Unreachable = 2, // рабочий не смог подойти к цели за stuck-timeout
 };
 
 // Стоимость/результат постройки или сноса.
@@ -112,9 +134,10 @@ struct Designation {
   std::uint32_t work_done = 0;
   EntityId assignee = kNoEntity;
   DesignationState state = DesignationState::Queued;
-  bool reserved = false;      // материалы постройки уже списаны со склада
-  std::uint16_t material = 0; // материал результата до очистки тайла
-  DefId item = kInvalidDef;   // предмет результата (0 = нет)
+  BlockReason blocked = BlockReason::None; // причина Blocked (0 для остальных)
+  bool reserved = false;                   // материалы постройки уже списаны со склада
+  std::uint16_t material = 0;              // материал результата до очистки тайла
+  DefId item = kInvalidDef;                // предмет результата (0 = нет)
 };
 
 // Состояние жителя, привязанного к системе работ. Живёт в системе, а не в ECS:
@@ -123,6 +146,7 @@ struct WorkerState {
   EntityId id = kNoEntity;
   Vec3i pos{};
   JobId job = 0;
+  std::uint32_t stuck_ticks = 0; // тиков подряд без смещения к цели
 };
 
 // --- маленькие пространственные утилиты ------------------------------------
@@ -214,6 +238,8 @@ inline JobKind job_kind_of(DesignationKind kind) noexcept {
     return JobKind::Build;
   case DesignationKind::Remove:
     return JobKind::Deconstruct;
+  case DesignationKind::Farm:
+    return JobKind::Farm;
   }
   return JobKind::Count;
 }
@@ -228,6 +254,8 @@ inline std::uint32_t designation_work_total(DesignationKind kind) noexcept {
     return kDefaultBuildWork;
   case DesignationKind::Remove:
     return kDefaultRemoveWork;
+  case DesignationKind::Farm:
+    return kDefaultFarmWork;
   }
   return kDefaultDigWork;
 }
