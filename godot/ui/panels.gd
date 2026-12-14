@@ -4,7 +4,7 @@ extends Control
 ## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
 ## правосудие (L), животные (P), культура (I), справка (?/H), M8-UI-02 /
 ## M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09 /
-## M32-UI-05 / M33-UI-06.
+## M32-UI-05 / M33-UI-06 / M34-UI-07.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
@@ -682,7 +682,7 @@ func _text_household(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-## Панель L: правосудие — дела, приговоры, заключённые и изгнанные.
+## Панель L: правосудие — дела, приговоры, убийства, заключённые и изгнанные.
 ## Все ключи необязательны: до мержа sim/main они показываются прочерком.
 func _text_justice(status: Dictionary) -> String:
 	var lines := PackedStringArray()
@@ -690,18 +690,22 @@ func _text_justice(status: Dictionary) -> String:
 	lines.append(RULE)
 	lines.append("  дела        %s" % _num_text(status, "sc_justice_cases", 0))
 	lines.append("  приговоры   %s" % _num_text(status, "sc_verdicts", 0))
+	lines.append("  убийства    %s" % _num_text(status, "sc_murders", 0))
 	lines.append("  заключённые %s" % _num_text(status, "sc_prisoners", 0))
 	lines.append("  изгнаны     %s" % _num_text(status, "sc_exiled", 0))
 	return "\n".join(lines)
 
 
-## Панель P: животные — живые, приручённые и число успешных атак за сессию.
+## Панель P: животные — живые, приручённые, продукция (молоко/яйца) и число
+## успешных атак за сессию.
 func _text_animals(status: Dictionary) -> String:
 	var lines := PackedStringArray()
 	lines.append("ЖИВОТНЫЕ [P] · Esc закрыть")
 	lines.append(RULE)
 	lines.append("  всего      %s" % _num_text(status, "sc_animals", 0))
 	lines.append("  приручено  %s" % _num_text(status, "sc_tamed", 0))
+	lines.append("  молоко     %s" % _num_text(status, "sc_milk", 0))
+	lines.append("  яйца       %s" % _num_text(status, "sc_eggs", 0))
 	lines.append("  атак       %s" % _num_text(status, "sc_animal_attacks", 0))
 	return "\n".join(lines)
 
