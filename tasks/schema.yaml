@@ -84,6 +84,25 @@ properties:
   report:
     type: string
     const: "AGENTS.md §10"
+  critic:
+    type: object
+    additionalProperties: false
+    description: >-
+      Мандат критика по задаче. Поле необязательное: его отсутствие трактуется
+      как {required: true} — задача не закрывается без вердикта `critic` по её
+      диффу (блоки `code` и `design`), см. AGENTS.md §4 и §6.
+    properties:
+      required:
+        type: boolean
+        default: true
+        description: "Нужен вердикт critic по диффу задачи для закрытия"
+      verdict:
+        type: string
+        enum: ["approve", "needs work", "pending"]
+        description: "Итоговый вердикт critic; pending — ещё не вынесен"
+      report:
+        type: string
+        description: "Путь или ссылка на отчёт critic по этой задаче"
 allOf:
   - if:
       properties:
