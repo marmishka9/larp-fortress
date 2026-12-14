@@ -12,8 +12,8 @@ if [[ "$branch" != "main" ]]; then
   echo "publish: only main is published (current: $branch)" >&2
   exit 1
 fi
-if [[ -n "$(git status --porcelain)" ]]; then
-  echo "publish: working tree is dirty; commit or stash first" >&2
+if [[ "${PUBLISH_ALLOW_DIRTY:-0}" != "1" && -n "$(git status --porcelain)" ]]; then
+  echo "publish: working tree is dirty; commit or stash first (or PUBLISH_ALLOW_DIRTY=1)" >&2
   exit 1
 fi
 if [[ -z "$(git remote get-url origin 2>/dev/null || true)" ]]; then
