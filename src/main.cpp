@@ -3937,6 +3937,10 @@ void NeonDepths::step_raiders() {
   }
   const int cx = static_cast<int>(world_.size.x) / 2;
   const int cy = static_cast<int>(world_.size.y) / 2;
+  // M39-RAID-01: цель — ближайший живой житель в радиусе агра, иначе центр
+  // колонии. Центр фиксирован, поэтому вдалеке цель не «дрожит» вслед за
+  // работой жителей и рейдер не разворачивается на каждом тике.
+  constexpr int kRaidAggroTiles = 12;
   // M37-FIX-01: рейдер не входит в стену. Дверь в витрине тоже блокирует шаг:
   // у kTileTypeDoor нет открытого/закрытого состояния, а step_residents()
   // пускает жителей только на пол/пустоту, поэтому «проходимой» дверь была бы
@@ -3949,30 +3953,112 @@ void NeonDepths::step_raiders() {
     const std::uint8_t type = world_.at(candidate).type;
     return type == kTileTypeWall || type == kTileTypeDoor;
   };
+  const auto abs_int = [](int value) { return value < 0 ? -value : value; };
   for (std::size_t i = 0; i < raiders_.size(); ++i) {
     if ((clock_.tick + i) % 8u != 0u) {
       continue;
     }
     Vec3i& pos = raiders_[i].pos;
-    // Оси двигаются независимо: упёрся в стену по x — продолжает подход по y,
-    // поэтому стена не «замораживает» рейдера в углу навсегда.
-    Vec3i next = pos;
-    if (pos.x < cx) {
-      ++next.x;
-    } else if (pos.x > cx) {
-      --next.x;
+    Vec3i target{static_cast<std::int16_t>(cx), static_cast<std::int16_t>(cy), pos.z};
+    int best_resident_distance = kRaidAggroTiles + 1;
+    for (std::size_t j = 0; j < residents_.size(); ++j) {
+      if (j < resident_vitals_.size() && resident_vitals_[j].dead) {
+        continue;
+      }
+      const int distance = chebyshev_distance(pos, residents_[j].pos);
+      if (distance < best_resident_distance) {
+        best_resident_distance = distance;
+        target = residents_[j].pos;
+        target.z = pos.z; // высота рейдера не меняется
+      }
     }
-    if (!blocked(next)) {
-      pos.x = next.x;
+    const int current = chebyshev_distance(pos, target);
+    const int dx = static_cast<int>(target.x) - static_cast<int>(pos.x);
+    const int dy = static_cast<int>(target.y) - static_cast<int>(pos.y);
+    const int dir_x = dx > 0 ? 1 : (dx < 0 ? -1 : 0);
+    const int dir_y = dy > 0 ? 1 : (dy < 0 ? -1 : 0);
+    const bool x_dominant = abs_int(dx) >= abs_int(dy);
+
+    // Четыре соседних тайла в детерминированном порядке: сначала оси к цели,
+    // затем противоположные. Стена/дверь/край мира отбрасываются.
+    Vec3i candidates[4];
+    int candidate_count = 0;
+    const auto add_candidate = [&](int step_x, int step_y) {
+      if (step_x == 0 && step_y == 0) {
+        return;
+      }
+      const Vec3i candidate{static_cast<std::int16_t>(pos.x + step_x),
+                            static_cast<std::int16_t>(pos.y + step_y), pos.z};
+      if (blocked(candidate)) {
+        return;
+      }
+      for (int k = 0; k < candidate_count; ++k) {
+        if (candidates[k].x == candidate.x && candidates[k].y == candidate.y) {
+          return;
+        }
+      }
+      candidates[candidate_count++] = candidate;
+    };
+    add_candidate(dir_x, 0);
+    add_candidate(0, dir_y);
+    add_candidate(-dir_x, 0);
+    add_candidate(0, -dir_y);
+
+    // Сначала ищем строгое уменьшение дистанции; если его нет — разрешаем
+    // равнодистанционный обход. Шаг, увеличивающий дистанцию, запрещён.
+    int best_distance = current + 1;
+    for (int k = 0; k < candidate_count; ++k) {
+      const int distance = chebyshev_distance(candidates[k], target);
+      if (distance <= current && distance < best_distance) {
+        best_distance = distance;
+      }
     }
-    next = pos;
-    if (pos.y < cy) {
-      ++next.y;
-    } else if (pos.y > cy) {
-      --next.y;
+    if (best_distance > current) {
+      continue; // все ходы ухудшают позицию — рейдер стоит
     }
-    if (!blocked(next)) {
-      pos.y = next.y;
+
+    // Tie-break (детерминированный): доминирующая ось к цели, затем большее
+    // отклонение по младшей оси (продолжение обхода, а не возврат), затем
+    // меньшие y и x. Рост отклонения по младшей оси и есть защита от
+    // осцилляции: рейдер обходит препятствие в одну сторону, пока главная ось
+    // не освободится, и лишь потом выравнивается.
+    Vec3i best = pos;
+    bool have_best = false;
+    bool best_dominant_toward = false;
+    int best_minor_delta = 0;
+    for (int k = 0; k < candidate_count; ++k) {
+      const Vec3i& candidate = candidates[k];
+      if (chebyshev_distance(candidate, target) != best_distance) {
+        continue;
+      }
+      const int step_x = static_cast<int>(candidate.x) - static_cast<int>(pos.x);
+      const int step_y = static_cast<int>(candidate.y) - static_cast<int>(pos.y);
+      const bool dominant_toward =
+          x_dominant ? (dir_x != 0 && step_x == dir_x) : (dir_y != 0 && step_y == dir_y);
+      const int minor_delta =
+          x_dominant ? abs_int(static_cast<int>(candidate.y) - static_cast<int>(target.y))
+                     : abs_int(static_cast<int>(candidate.x) - static_cast<int>(target.x));
+      bool better = false;
+      if (!have_best) {
+        better = true;
+      } else if (dominant_toward != best_dominant_toward) {
+        better = dominant_toward;
+      } else if (minor_delta != best_minor_delta) {
+        better = minor_delta > best_minor_delta;
+      } else if (candidate.y != best.y) {
+        better = candidate.y < best.y;
+      } else if (candidate.x != best.x) {
+        better = candidate.x < best.x;
+      }
+      if (better) {
+        best = candidate;
+        have_best = true;
+        best_dominant_toward = dominant_toward;
+        best_minor_delta = minor_delta;
+      }
+    }
+    if (have_best) {
+      pos = best;
     }
   }
 }
