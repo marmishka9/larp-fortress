@@ -2472,6 +2472,20 @@ void NeonDepths::step_disputes() {
   const EntityId victim_id = worker_ids_[victim];
   (void)relations_.adjust_opinion(actor_id, victim_id, -10);
   (void)relations_.adjust_opinion(victim_id, actor_id, -6);
+  // Флаги повторяют политику Fight: дружба снимается, вражда/обида ставится
+  // по текущему мнению. Без этого ссора меняла бы только число, а UI/AI
+  // продолжали бы видеть «друга».
+  const auto refresh_dispute_flags = [this](EntityId from, EntityId to) {
+    (void)relations_.clear_flags(from, to, relation_flags::kFriend);
+    const int opinion = relations_.opinion(from, to);
+    if (opinion <= kGrudgeOpinion) {
+      (void)relations_.add_flags(from, to, relation_flags::kGrudge);
+    } else if (opinion <= kRivalOpinion) {
+      (void)relations_.add_flags(from, to, relation_flags::kRival);
+    }
+  };
+  refresh_dispute_flags(actor_id, victim_id);
+  refresh_dispute_flags(victim_id, actor_id);
   (void)relations_.record_memory(actor_id, victim_id, SocialEvent::Fight, clock_.tick, 70);
   (void)relations_.record_memory(victim_id, actor_id, SocialEvent::Fight, clock_.tick, 40);
 }
@@ -7574,6 +7588,9 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // не применил бы запись, и кулдаун разошёлся бы с файлом.
   std::uint32_t care_count = 0;
   get(&care_count, sizeof(care_count));
+  if (care_count != animal_count) {
+    return false; // блок кулдаунов разошёлся с блоком животных
+  }
   if (care_count > kDemoStateMaxFauna) {
     return false; // битый файл: записей больше, чем животных в v10-блоке
   }
