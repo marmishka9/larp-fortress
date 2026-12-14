@@ -11,7 +11,8 @@
 # Тест:     ctest --test-dir build/tasks/M10-MOD-03 -R modding --output-on-failure
 
 add_executable(modding_tests hot_reload/test_hot_reload.cpp
-                             example/test_example_mod.cpp)
+                             example/test_example_mod.cpp
+                             example/test_example_events.cpp)
 
 target_include_directories(
     modding_tests
@@ -25,12 +26,14 @@ target_include_directories(
 # приходят транзитивно (modding_mods линкует data_registry/data_tags).
 target_link_libraries(modding_tests PRIVATE modding_lua modding_mods)
 
-# NEON_EXAMPLE_MOD_ROOT/NEON_BASE_DATA_ROOT — пример мода и база data/ для
-# M29-MOD-02: тест копирует пример во временный каталог, репозиторий не меняя.
+# NEON_EXAMPLE_MOD_ROOT/NEON_EXAMPLE_EVENTS_ROOT/NEON_BASE_DATA_ROOT — примеры
+# модов и база data/ для M29-MOD-02/M41-MODDING-03: тесты копируют примеры во
+# временный каталог, репозиторий не меняя.
 target_compile_definitions(
     modding_tests
     PRIVATE NEON_MODS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/hot_reload/fixtures"
             NEON_EXAMPLE_MOD_ROOT="${PROJECT_SOURCE_DIR}/mods/example_crops"
+            NEON_EXAMPLE_EVENTS_ROOT="${PROJECT_SOURCE_DIR}/mods/example_events"
             NEON_BASE_DATA_ROOT="${PROJECT_SOURCE_DIR}/data")
 
 if(NEON_TESTS_USE_CATCH2)

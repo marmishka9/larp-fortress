@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:mod_signal_flare",
+  "name_key": "recipe.mod_signal_flare",
+  "desc_key": "recipe.mod_signal_flare.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:electronics", "count": 1 },
+    { "kind": "item", "def": "item:cable", "count": 2 },
+    { "kind": "item", "def": "item:battery", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:mod_signal_flare", "count": 1 }
+  ],
+  "work_seconds": 60,
+  "power_w": 50,
+  "skill": "skill:electronics",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:signal"]
+}

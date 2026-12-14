@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:mod_signal_flare",
+  "name_key": "item.mod_signal_flare",
+  "desc_key": "item.mod_signal_flare.desc",
+  "category": "misc",
+  "mass_kg": 0.35,
+  "volume_l": 0.4,
+  "stack_max": 10,
+  "tags": ["tag:signal", "tag:tool", "tag:modded"]
+}
