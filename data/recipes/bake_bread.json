@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:bake_bread",
+  "name_key": "recipe.bake_bread",
+  "desc_key": "recipe.bake_bread.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:wheat", "count": 3 },
+    { "kind": "fluid", "def": "fluid:water", "count": 1 },
+    { "kind": "material", "def": "material:salt", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:bread", "count": 2 }
+  ],
+  "heat_required_k": 473,
+  "work_seconds": 1200,
+  "power_w": 200,
+  "skill": "skill:cooking",
+  "skill_level": 1,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

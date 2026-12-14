@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:vegetable_stew",
+  "name_key": "item.vegetable_stew",
+  "desc_key": "item.vegetable_stew.desc",
+  "category": "food",
+  "mass_kg": 0.55,
+  "volume_l": 0.6,
+  "stack_max": 10,
+  "tags": ["tag:food", "tag:cooked", "tag:plant"],
+  "food": {
+    "calories_kcal": 200,
+    "water_ml": 320,
+    "spoilage_s": 172800
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:make_seed_packet",
+  "name_key": "recipe.make_seed_packet",
+  "desc_key": "recipe.make_seed_packet.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:wheat", "count": 2 },
+    { "kind": "item", "def": "item:vegetables", "count": 1 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:seeds", "count": 4 }
+  ],
+  "work_seconds": 600,
+  "power_w": 50,
+  "skill": "skill:farming",
+  "skill_level": 1,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:farm"]
+}

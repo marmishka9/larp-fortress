@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:vegetables",
+  "name_key": "item.vegetables",
+  "desc_key": "item.vegetables.desc",
+  "category": "food",
+  "mass_kg": 0.25,
+  "volume_l": 0.4,
+  "stack_max": 30,
+  "tags": ["tag:food", "tag:raw", "tag:plant", "tag:crop"],
+  "food": {
+    "calories_kcal": 80,
+    "water_ml": 180,
+    "spoilage_s": 1209600
+  }
+}

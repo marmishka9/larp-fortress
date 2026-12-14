@@ -5,7 +5,7 @@
 // через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt).
 //
 // Покрытие:
-//   * реальный data/**: 302 дефа, 0 unresolved; warnings/orphans пусты;
+//   * реальный data/**: 312 дефов, 0 unresolved; warnings/orphans пусты;
 //     полный конвейер укладывается в перф-бюджет (250 мс Debug);
 //   * висячая ссылка -> error с кодом, файлом и полем (через loader warnings);
 //   * недостижимый предмет -> warning/orphan с кодом unreachable-item; item с
@@ -116,7 +116,7 @@ void print_report(const char* label, const ValidationReport& report) {
 
 } // namespace
 
-TEST_CASE("data_validate: shipped data/** has 302 defs, no unresolved refs, under 250 ms",
+TEST_CASE("data_validate: shipped data/** has 312 defs, no unresolved refs, under 250 ms",
           "[data_validate]") {
   const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
   const ValidationReport report = validate_data(shipped_data());
@@ -126,7 +126,7 @@ TEST_CASE("data_validate: shipped data/** has 302 defs, no unresolved refs, unde
 
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked == 302u);
+  CHECK(report.defs_checked == 312u);
   CHECK(report.orphans.empty());
   CHECK(report.warnings.empty());
   // Бюджет M2-VAL-02: полный конвейер 302 дефов в Debug < 250 мс.
@@ -135,7 +135,7 @@ TEST_CASE("data_validate: shipped data/** has 302 defs, no unresolved refs, unde
   CHECK(report.elapsed_ms < 250.0);
 
   const std::string summary = report.format_summary();
-  CHECK(summary.find("defs: 302") != std::string::npos);
+  CHECK(summary.find("defs: 312") != std::string::npos);
   CHECK(summary.find("errors: 0") != std::string::npos);
   CHECK(summary.find("warnings: 0") != std::string::npos);
   CHECK(report.categories().empty());

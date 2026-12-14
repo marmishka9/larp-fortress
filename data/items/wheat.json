@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:wheat",
+  "name_key": "item.wheat",
+  "desc_key": "item.wheat.desc",
+  "category": "food",
+  "mass_kg": 0.035,
+  "volume_l": 0.05,
+  "stack_max": 200,
+  "tags": ["tag:food", "tag:raw", "tag:plant", "tag:crop"],
+  "food": {
+    "calories_kcal": 130,
+    "water_ml": 12,
+    "spoilage_s": 15552000
+  }
+}

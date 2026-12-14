@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:bread",
+  "name_key": "item.bread",
+  "desc_key": "item.bread.desc",
+  "category": "food",
+  "mass_kg": 0.4,
+  "volume_l": 0.5,
+  "stack_max": 20,
+  "tags": ["tag:food", "tag:cooked", "tag:grain"],
+  "food": {
+    "calories_kcal": 240,
+    "water_ml": 35,
+    "spoilage_s": 259200
+  }
+}
