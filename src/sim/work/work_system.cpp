@@ -2,9 +2,14 @@
 //
 // Устройство:
 //   * `designations` — плотный массив; удаление swap-remove последним. Порядок
-//     не важен: поиск идёт по JobId линейно (очередь назначений мала, а
-//     стабильный порядок для UI не требуется).
+//     не важен: JobId -> слот ищется через `IdIndex` за O(1) в среднем, а
+//     стабильный порядок для UI не требуется.
 //   * `workers` — плотный массив жителей; один житель — одна работа.
+//     EntityId -> слот ищется так же через `IdIndex`.
+//   * `IdIndex` — компактная хеш-таблица открытой адресации (без
+//     std::unordered_map: docs/PERFORMANCE.md §4 запрещает std-хеш в горячем
+//     пути). Индексы переживают swap-remove: erase_designation/erase_worker
+//     переносят слот последнего элемента.
 //   * `open_jobs` — переиспользуемый буфер JobBoard::query, чтобы не
 //     аллоцировать каждый тик.
 //   * Материалы Build списываются при постановке (или при разблокировке) и
@@ -27,6 +32,165 @@ namespace work {
 namespace {
 
 constexpr std::size_t kNoIndex = static_cast<std::size_t>(-1);
+constexpr std::uint32_t kNoSlot = 0xFFFFFFFFu;
+
+// Состояние ячейки IdIndex. Ключи 0 и 0xFFFFFFFF — валидные значения JobId и
+// EntityId, поэтому пустая/мёртвая ячейка различается отдельным байтом, а не
+// sentinel-ключом.
+constexpr std::uint8_t kSlotEmpty = 0;
+constexpr std::uint8_t kSlotLive = 1;
+constexpr std::uint8_t kSlotTombstone = 2;
+
+// splitmix64-финализатор: id выдаются почти подряд, сырой id как хеш дал бы
+// кластеризацию.
+std::uint32_t mix_key(std::uint32_t key) noexcept {
+  std::uint64_t x = static_cast<std::uint64_t>(key) + 0x9E3779B97F4A7C15ull;
+  x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+  x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+  return static_cast<std::uint32_t>(x ^ (x >> 31));
+}
+
+std::uint32_t worker_key(EntityId id) noexcept {
+  return static_cast<std::uint32_t>(id);
+}
+
+// uint32 key -> слот в плотном массиве. Открытая адресация с линейным
+// пробированием и tombstone-удалением; ёмкость — степень двойки, загрузка
+// держится ниже 75%. Поиск не аллоцирует, поэтому пригоден для tick().
+class IdIndex {
+public:
+  std::uint32_t find(std::uint32_t key) const noexcept {
+    if (states_.empty()) {
+      return kNoSlot;
+    }
+    const std::size_t mask = states_.size() - 1;
+    std::size_t i = static_cast<std::size_t>(mix_key(key)) & mask;
+    for (;;) {
+      const std::uint8_t state = states_[i];
+      if (state == kSlotEmpty) {
+        return kNoSlot;
+      }
+      if (state == kSlotLive && keys_[i] == key) {
+        return slots_[i];
+      }
+      i = (i + 1) & mask;
+    }
+  }
+
+  // Вставляет ключ или обновляет слот существующего ключа.
+  void assign(std::uint32_t key, std::uint32_t slot) {
+    if (states_.empty()) {
+      rehash(16);
+    } else if ((live_ + dead_ + 1) * 4 >= states_.size() * 3) {
+      // При большом числе могил пересобираемся в тот же размер: это дешевле
+      // удвоения и снимает накопление tombstone.
+      rehash(dead_ > live_ ? states_.size() : states_.size() * 2);
+    }
+    assign_current(key, slot);
+  }
+
+  // Обновляет слот заведомо существующего ключа без вставки и реаллокации:
+  // нужен swap-remove внутри tick(), где аллокации недопустимы.
+  void update(std::uint32_t key, std::uint32_t slot) noexcept {
+    if (states_.empty()) {
+      return;
+    }
+    const std::size_t mask = states_.size() - 1;
+    std::size_t i = static_cast<std::size_t>(mix_key(key)) & mask;
+    for (;;) {
+      const std::uint8_t state = states_[i];
+      if (state == kSlotEmpty) {
+        return;
+      }
+      if (state == kSlotLive && keys_[i] == key) {
+        slots_[i] = slot;
+        return;
+      }
+      i = (i + 1) & mask;
+    }
+  }
+
+  void erase(std::uint32_t key) noexcept {
+    if (states_.empty()) {
+      return;
+    }
+    const std::size_t mask = states_.size() - 1;
+    std::size_t i = static_cast<std::size_t>(mix_key(key)) & mask;
+    for (;;) {
+      const std::uint8_t state = states_[i];
+      if (state == kSlotEmpty) {
+        return;
+      }
+      if (state == kSlotLive && keys_[i] == key) {
+        states_[i] = kSlotTombstone;
+        --live_;
+        ++dead_;
+        return;
+      }
+      i = (i + 1) & mask;
+    }
+  }
+
+private:
+  void assign_current(std::uint32_t key, std::uint32_t slot) noexcept {
+    const std::size_t mask = states_.size() - 1;
+    std::size_t i = static_cast<std::size_t>(mix_key(key)) & mask;
+    std::size_t first_tombstone = kNoIndex;
+    for (;;) {
+      const std::uint8_t state = states_[i];
+      if (state == kSlotLive && keys_[i] == key) {
+        slots_[i] = slot;
+        return;
+      }
+      if (state == kSlotTombstone) {
+        if (first_tombstone == kNoIndex) {
+          first_tombstone = i;
+        }
+      } else if (state == kSlotEmpty) {
+        if (first_tombstone != kNoIndex) {
+          i = first_tombstone;
+          --dead_;
+        }
+        keys_[i] = key;
+        slots_[i] = slot;
+        states_[i] = kSlotLive;
+        ++live_;
+        return;
+      }
+      i = (i + 1) & mask;
+    }
+  }
+
+  void rehash(std::size_t capacity) {
+    std::vector<std::uint32_t> keys(capacity, 0);
+    std::vector<std::uint32_t> slots(capacity, kNoSlot);
+    std::vector<std::uint8_t> states(capacity, kSlotEmpty);
+    const std::size_t mask = capacity - 1;
+    for (std::size_t i = 0; i < states_.size(); ++i) {
+      if (states_[i] != kSlotLive) {
+        continue;
+      }
+      const std::uint32_t key = keys_[i];
+      std::size_t j = static_cast<std::size_t>(mix_key(key)) & mask;
+      while (states[j] != kSlotEmpty) {
+        j = (j + 1) & mask;
+      }
+      keys[j] = key;
+      slots[j] = slots_[i];
+      states[j] = kSlotLive;
+    }
+    keys_.swap(keys);
+    slots_.swap(slots);
+    states_.swap(states);
+    dead_ = 0;
+  }
+
+  std::vector<std::uint32_t> keys_;
+  std::vector<std::uint32_t> slots_;
+  std::vector<std::uint8_t> states_;
+  std::size_t live_ = 0;
+  std::size_t dead_ = 0;
+};
 
 static_assert(kMaxCompletions > 0, "completion ring buffer must have capacity");
 
@@ -38,6 +202,8 @@ struct WorkSystem::Impl {
   ConstructionSystem* construction = nullptr;
   std::vector<Designation> designations;
   std::vector<WorkerState> workers;
+  IdIndex designation_slots; // JobId -> индекс в designations
+  IdIndex worker_slots;      // EntityId (uint32) -> индекс в workers
   std::vector<JobId> open_jobs;
   std::size_t completed = 0;
   DefId chop_item = kInvalidDef;
@@ -69,39 +235,23 @@ struct WorkSystem::Impl {
   }
 
   Designation* find(JobId id) noexcept {
-    for (Designation& d : designations) {
-      if (d.job == id) {
-        return &d;
-      }
-    }
-    return nullptr;
+    const std::size_t index = index_of(id);
+    return index == kNoIndex ? nullptr : &designations[index];
   }
 
   const Designation* find(JobId id) const noexcept {
-    for (const Designation& d : designations) {
-      if (d.job == id) {
-        return &d;
-      }
-    }
-    return nullptr;
+    const std::size_t index = index_of(id);
+    return index == kNoIndex ? nullptr : &designations[index];
   }
 
   std::size_t index_of(JobId id) const noexcept {
-    for (std::size_t i = 0; i < designations.size(); ++i) {
-      if (designations[i].job == id) {
-        return i;
-      }
-    }
-    return kNoIndex;
+    const std::uint32_t slot = designation_slots.find(id);
+    return slot == kNoSlot ? kNoIndex : static_cast<std::size_t>(slot);
   }
 
   std::size_t worker_index(EntityId id) const noexcept {
-    for (std::size_t i = 0; i < workers.size(); ++i) {
-      if (workers[i].id == id) {
-        return i;
-      }
-    }
-    return kNoIndex;
+    const std::uint32_t slot = worker_slots.find(worker_key(id));
+    return slot == kNoSlot ? kNoIndex : static_cast<std::size_t>(slot);
   }
 
   WorkerState* worker(EntityId id) noexcept {
@@ -109,18 +259,24 @@ struct WorkSystem::Impl {
     return index == kNoIndex ? nullptr : &workers[index];
   }
 
+  // swap-remove должен перенести слот последнего элемента в индекс удалённого,
+  // иначе JobId/EntityId последнего указывал бы на stale позицию.
   void erase_designation(std::size_t index) noexcept {
     const std::size_t last = designations.size() - 1;
+    designation_slots.erase(designations[index].job);
     if (index != last) {
       designations[index] = designations[last];
+      designation_slots.update(designations[index].job, static_cast<std::uint32_t>(index));
     }
     designations.pop_back();
   }
 
   void erase_worker(std::size_t index) noexcept {
     const std::size_t last = workers.size() - 1;
+    worker_slots.erase(worker_key(workers[index].id));
     if (index != last) {
       workers[index] = workers[last];
+      worker_slots.update(worker_key(workers[index].id), static_cast<std::uint32_t>(index));
     }
     workers.pop_back();
   }
@@ -204,7 +360,9 @@ struct WorkSystem::Impl {
     if (priority != 3) {
       jobs_detail::set_priority(*board, designation.job, priority);
     }
+    const std::uint32_t slot = static_cast<std::uint32_t>(designations.size());
     designations.push_back(designation);
+    designation_slots.assign(designation.job, slot);
     return designation.job;
   }
 };
@@ -324,7 +482,9 @@ bool WorkSystem::add_worker(EntityId id, Vec3i pos) {
   WorkerState worker;
   worker.id = id;
   worker.pos = pos;
+  const std::uint32_t slot = static_cast<std::uint32_t>(impl_->workers.size());
   impl_->workers.push_back(worker);
+  impl_->worker_slots.assign(worker_key(id), slot);
   return true;
 }
 

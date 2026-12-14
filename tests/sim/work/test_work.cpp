@@ -456,6 +456,72 @@ TEST_CASE("sim_work: natural wall is removed without refund", "[sim_work]") {
   REQUIRE(store.count_of(7) == 0); // камень из природной стены не возвращается
 }
 
+TEST_CASE("sim_work: removing a worker keeps remaining ids indexed and releases its job",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(2, 2, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  REQUIRE(system.add_worker(worker(1), tile(1, 1, 0)));
+  REQUIRE(system.add_worker(worker(2), tile(4, 4, 0)));
+  REQUIRE(system.add_worker(worker(3), tile(6, 6, 0)));
+
+  const JobId id = system.add_dig(target, 3, 1);
+  REQUIRE(id != 0);
+  REQUIRE(system.assign(id, worker(2)));
+  REQUIRE(system.worker(worker(2))->job == id);
+
+  // Удаление среднего воркера — swap-remove последнего в его слот. Оба
+  // оставшихся id должны находиться, а снятая работа — вернуться в пул.
+  REQUIRE(system.remove_worker(worker(2)));
+  REQUIRE(system.worker_count() == 2);
+  REQUIRE(system.worker(worker(2)) == nullptr);
+  REQUIRE(system.worker(worker(1)) != nullptr);
+  REQUIRE(system.worker(worker(3)) != nullptr);
+  REQUIRE(board.get(id) != nullptr);
+  REQUIRE(board.get(id)->assignee == nd::kNoEntity);
+
+  // Работа снова раздаётся свободному воркеру и завершается.
+  system.tick();
+  REQUIRE(system.worker(worker(1))->job == id);
+  system.tick();
+  REQUIRE(board.get(id) == nullptr);
+  REQUIRE(system.designation(id) == nullptr);
+  REQUIRE(system.completed_count() == 1);
+
+  // Удаление последнего элемента (index == last) тоже не ломает lookup.
+  REQUIRE(system.remove_worker(worker(3)));
+  REQUIRE(system.worker_count() == 1);
+  REQUIRE(system.worker(worker(3)) == nullptr);
+  REQUIRE(system.worker(worker(1)) != nullptr);
+}
+
+TEST_CASE("sim_work: cancelling a designation keeps the swapped one indexed", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i first_target = tile(2, 2, 0);
+  const Vec3i second_target = tile(5, 5, 0);
+  world.at(first_target).type = nd::work::kTileTypeFloor;
+  world.at(second_target).type = nd::work::kTileTypeFloor;
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  const JobId first = system.add_dig(first_target, 3, 1);
+  const JobId second = system.add_dig(second_target, 3, 1);
+  REQUIRE(first != 0);
+  REQUIRE(second != 0);
+
+  REQUIRE(system.cancel(first));
+  REQUIRE(system.designation(first) == nullptr);
+  REQUIRE(system.designation(second) != nullptr);
+  REQUIRE(system.job_count() == 1);
+  REQUIRE(board.get(first) == nullptr);
+  REQUIRE(board.get(second) != nullptr);
+}
+
 TEST_CASE("sim_work: remove workflow on a natural wall gives no stone", "[sim_work]") {
   nd::World world;
   make_world(world, 8, 8, 4);
