@@ -1,0 +1,21 @@
+id: M38-TRADE-01
+owner: integrator
+milestone: M38
+title: "Торговля: караваны привозят еду/камень"
+goal: "main: события Arrived/Trading добавляют еду/камень и пишут журнал; Robbed отнимает запас; sc_caravans/sc_trade_food/sc_trade_stone."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/economy.hpp"
+depends_on: ["M37-FIX-03"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "после trade_system_.advance_day события Arrived/Trading дают +food/+stone (cap) и строку в event_log"
+  - "Robbed уменьшает food/stone и пишет журнал; повторная обработка одного события невозможна (индекс last_event)"
+  - "sc_caravans/sc_trade_food/sc_trade_stone в статусе; save v13 не ломается"
+  - "CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"
