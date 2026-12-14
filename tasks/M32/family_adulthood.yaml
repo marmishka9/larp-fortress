@@ -1,0 +1,22 @@
+id: M32-FAM-04
+owner: coder
+milestone: M32
+title: "Семьи: взрослые дети выходят из детей и дают второе поколение"
+goal: "После adult_age_days ребёнок становится взрослым: is_child=false, form_pairs его допускает, tick_day больше не растит; лимит детей по населению."
+zone:
+  - "src/sim/family/**"
+  - "tests/sim/family/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M31-FAM-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M32-FAM-04 && cmake --build build/tasks/M32-FAM-04 --target sim_family sim_family_tests -j 2"
+  test: "ctest --test-dir build/tasks/M32-FAM-04 -R family --output-on-failure"
+acceptance:
+  - "Child получает признак adult (или отдельное поле) при age_days >= tuning.adult_age_days"
+  - "is_child(adult)=false, form_pairs допускает взрослого, tick_day больше не добавляет ему возраст/навыки"
+  - "история ребёнка сохраняется (age_days, родители), adult переживает save/restore"
+  - "FamilyTuning.max_children ограничивает роды; при лимите роды не регистрируются"
+  - "старые тесты и перф зелёные"
+report: "AGENTS.md §10"

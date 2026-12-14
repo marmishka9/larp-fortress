@@ -1,0 +1,21 @@
+id: M32-PERF-02
+owner: tester
+milestone: M32
+title: "Перф: 1000 отдельных тел и социальных связей"
+goal: "Сделать перф-сценарий честным: Body на каждого жителя, RelationsGraph и decay, без одного общего тела; обновить бюджеты и отчёт."
+zone:
+  - "tests/perf/**"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/sim.hpp"
+depends_on: ["M28-PERF-01", "M30-REL-02"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target perf -j 2"
+  test: "ctest --test-dir build/debug -R perf_1000 --output-on-failure"
+acceptance:
+  - "у каждого из 1000 жителей свой Body/Health с 4 ранами; общий body удалён"
+  - "сценарий включает relations_.add/decay и mood/skills/medical"
+  - "p95 измеряется и печатается; бюджет Debug <=5 мс (или обоснован новый)"
+  - "память не растёт между прогонами; тест остаётся в CTest perf_1000"
+report: "AGENTS.md §10"
