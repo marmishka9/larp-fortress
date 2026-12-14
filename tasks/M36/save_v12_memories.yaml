@@ -1,0 +1,21 @@
+id: M36-SAVE-08
+owner: integrator
+milestone: M36
+title: "Save v12: память социальных событий"
+goal: "Sidecar v12 сохраняет RelationMemory (a,b,weight,tick,event) и восстанавливает граф после load; v1–v11 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M36-INT-01", "M34-SAVE-07"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v12 пишет до 100000 воспоминаний: индексы жителей, weight 1..100, tick, event"
+  - "load v12 восстанавливает memory_entries и memories(a) через record_memory"
+  - "v1–v11 читаются: память пустая, рёбра/семьи/животные/дела как раньше"
+  - "CTest 81/81, headless 0 ERROR, save байт-детерминирован"
+report: "AGENTS.md §10"
