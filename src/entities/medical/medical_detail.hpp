@@ -33,6 +33,21 @@ inline std::uint32_t function_bit(BodyFunction function) noexcept {
   return static_cast<std::uint32_t>(function);
 }
 
+// Доля `metres` от размера части (0..1). Без части или размера — 0. Повторяет
+// body_factory::fraction_of_part, чтобы риск шрама совпадал с body-зоной.
+inline float fraction_of_part(const BodyPart* part, float metres) noexcept {
+  if (part == nullptr || !(part->size > 0.0f) || !(metres > 0.0f)) {
+    return 0.0f;
+  }
+  return clamp01(metres / part->size);
+}
+
+// true, если слой структурный: последний живой слой части (кость в v0.1).
+inline bool structural_layer(const BodyPart* part, std::uint8_t layer) noexcept {
+  return part != nullptr && part->tissue_count > 0 && layer != kNoTissueLayer &&
+         static_cast<std::uint32_t>(layer) + 1 >= part->tissue_count;
+}
+
 // Поиск части по BodyPart::id. Линейный: план человека — десятки частей, а
 // карты id->index в контракте нет. nullptr — части нет.
 inline const BodyPart* find_part(const Body& body, BodyPartId id) noexcept {

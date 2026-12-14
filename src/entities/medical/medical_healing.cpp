@@ -1,11 +1,14 @@
 #include "medical_system.hpp"
 
+#include <algorithm>
+
 #include "medical_detail.hpp"
 
 namespace nd::medical {
 
 HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) const {
   HealingReport report;
+  report.temperature_dk = health.temperature_dk;
   if (dt > 0.0f) {
     // Всё, что не зависит от раны, считается один раз: тик — горячий путь
     // (1000 тел × 8 ран), лишние clamp01/функции на рану не нужны.
@@ -19,6 +22,7 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
 
     float total_bleeding = 0.0f;
     float total_pain = 0.0f;
+    float worst_infection = 0.0f;
     for (Wound& wound : health.wounds) {
       if (wound.bleeding > 0.0f) {
         wound.bleeding *= clot_keep;
@@ -53,16 +57,58 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
       }
 
       // Без лечения infection растёт; грязь тела ускоряет рост.
-      if (wound.infection > 0.0f && wound.infection < 1.0f) {
-        const float grown = wound.infection + growth_step;
-        wound.infection = grown < 1.0f ? grown : 1.0f;
-        ++report.infections_grew;
+      if (wound.infection > 0.0f) {
+        ++report.infected_wounds;
+        if (wound.infection < 1.0f) {
+          const float grown = wound.infection + growth_step;
+          wound.infection = grown < 1.0f ? grown : 1.0f;
+          ++report.infections_grew;
+        }
+      }
+      if (wound.infection > worst_infection) {
+        worst_infection = wound.infection;
       }
       if (wound.pain > 0.0f) {
         wound.pain *= pain_keep;
       }
       total_pain += wound.pain;
     }
+
+    // Лихорадка (M46-MED-01): infection толкает температуру к fever_target_dk,
+    // а спад infection возвращает её к норме. Медицина никогда не греет
+    // остывшее тело: без лихорадки target не выше текущей температуры.
+    const float fever_threshold = detail::clamp01(params_.fever_infection_threshold);
+    std::uint16_t target = kBodyTemperatureDk;
+    if (worst_infection > fever_threshold) {
+      const float span = 1.0f - fever_threshold;
+      const float t =
+          span > 0.0f ? detail::clamp01((worst_infection - fever_threshold) / span) : 1.0f;
+      const float normal = static_cast<float>(kBodyTemperatureDk);
+      const float fever_span = static_cast<float>(params_.fever_target_dk) - normal;
+      const float fever = normal + t * (fever_span > 0.0f ? fever_span : 0.0f);
+      target = static_cast<std::uint16_t>(fever);
+    } else if (health.temperature_dk < kBodyTemperatureDk) {
+      target = health.temperature_dk;
+    }
+
+    if (health.temperature_dk < target) {
+      const int diff = static_cast<int>(target) - static_cast<int>(health.temperature_dk);
+      const float step_f = params_.fever_rise_per_s * dt;
+      int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
+      if (step < 1) {
+        step = 1; // dK на тик: uint16-температура не хранит дробный шаг
+      }
+      health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk + step);
+    } else if (health.temperature_dk > target) {
+      const int diff = static_cast<int>(health.temperature_dk) - static_cast<int>(target);
+      const float step_f = params_.fever_fall_per_s * dt;
+      int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
+      if (step < 1) {
+        step = 1;
+      }
+      health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk - step);
+    }
+    report.feverish = health.temperature_dk > kBodyTemperatureDk;
 
     if (params_.advance_blood_loss && total_bleeding > 0.0f && health.blood > 0.0f) {
       const float loss = total_bleeding * dt;
@@ -77,6 +123,7 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
     health.pain = total_pain < 1.0f ? total_pain : 1.0f;
   }
 
+  report.temperature_dk = health.temperature_dk;
   report.cause = death_cause(body, health);
   report.dead = report.cause != DeathCause::None;
   return report;

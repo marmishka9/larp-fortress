@@ -38,9 +38,23 @@
 //     ране отклоняется (NoShard); stop_internal_bleeding ушивает сосуд
 //     артериальной раны: снимает флаг arterial и оставляет малую долю
 //     кровотечения;
+//   * лекарства (M46-MED-01): administer() даёт системный эффект на всё тело —
+//     обезболивающее снимает боль, антибиотик подавляет infection всех ран,
+//     стимулятор поднимает сознание и снимает шок/симптомы. Эффект мгновенный:
+//     фармакокинетики (полураспада дозы) в контрактном Health нет;
+//   * дебридемент (M46-MED-01): debride() иссекает некротизированные и рваные
+//     ткани — снижает infection и боль, слегка возобновляет кровотечение и
+//     делает неструктурную рану мельче/уже, чтобы она закрылась без шрама;
+//   * ампутация (M46-MED-01): amputate() добавляет severed-рану на часть;
+//     функции части и потомков пропадают через part_severed, а смерть от
+//     жизненно важной части считает death_cause();
+//   * риск шрама (M46-MED-01): scar_risk() повторяет пороги
+//     entities::body::ScarRules по контрактным полям. Сам Scar принадлежит
+//     body-зоне; medical только предсказывает последствие и умеет его избежать
+//     дебридементом;
 //   * естественное заживление в tick(): свёртывание bleeding, уменьшение
-//     size/depth, затухание боли, рост infection (грязь ускоряет); severed-рана
-//     не заживает;
+//     size/depth, затухание боли, рост infection (грязь ускоряет), лихорадка
+//     от infection; severed-рана не заживает;
 //   * смерть: BloodLoss / Shock / Sepsis / VitalOrgan / Brain. Флага «мёртв» в
 //     контрактном Health нет, поэтому смерть — это death_cause()/is_dead(),
 //     вычисляемые от Body+Health, как и в entities::body.
@@ -112,6 +126,42 @@ enum class SurgeryReject : std::uint8_t {
   Severed = 3,            // часть отделена, оперировать нечего
   NoShard = 4,            // в ране нет осколка
   NoInternalBleeding = 5, // нет артериального кровотечения
+  NothingToDo = 6,        // дебридемент не нужен: чисто и шрам уже не грозит
+  WoundLimit = 7,         // Health::wounds достиг MedicalParams::max_wounds
+};
+
+// Системное лекарство (M46-MED-01). Одна доза действует мгновенно на всё тело:
+// в контрактном Health нет ни концентрации, ни таймера дозы, поэтому модель —
+// разовое вмешательство, а не фармакокинетика.
+enum class MedicationKind : std::uint8_t {
+  Painkiller = 0, // обезболивающее: снимает боль тела и ран
+  Antibiotic = 1, // антибиотик: подавляет infection всех ран
+  Stimulant = 2,  // стимулятор: сознание вверх, шок/симптомы вниз
+};
+
+// Результат дозы лекарства.
+struct MedicationOutcome {
+  bool applied = false;
+  CareReject reject = CareReject::None;
+  MedicationKind kind = MedicationKind::Painkiller;
+  float pain_before = 0.0f;
+  float pain_after = 0.0f;
+  float infection_before = 0.0f; // худшая infection среди ран
+  float infection_after = 0.0f;
+  float consciousness_before = 0.0f;
+  float consciousness_after = 0.0f;
+  std::uint32_t wounds_affected = 0;
+};
+
+// Предсказание шрама: повторяет пороги body::ScarRules по контрактным
+// depth/size/tissue_layer. Сам Scar создаёт body-зона при закрытии раны;
+// medical использует оценку, чтобы предложить дебридемент и не дать ране
+// закрыться слишком глубокой.
+struct ScarRisk {
+  bool likely = false;   // рана оставит постоянный шрам
+  float severity = 0.0f; // ожидаемая тяжесть 0..1
+  std::uint8_t tissue_layer = kNoTissueLayer;
+  bool structural = false; // рана дошла до структурного (последнего) слоя
 };
 
 // Результат триажа. Чистый снимок, без ссылок на Health.
@@ -146,11 +196,14 @@ struct SurgeryOutcome {
 
 // Что сделал один тик медицинской системы.
 struct HealingReport {
-  std::uint32_t wounds_healed = 0;   // у скольких ран уменьшились size/depth
-  std::uint32_t wounds_clotted = 0;  // у скольких упало bleeding
-  std::uint32_t wounds_closed = 0;   // раны, закрывшиеся в этом тике
-  std::uint32_t infections_grew = 0; // раны, где infection вырос
-  float blood_lost = 0.0f;           // доля объёма крови, потерянная за тик
+  std::uint32_t wounds_healed = 0;                   // у скольких ран уменьшились size/depth
+  std::uint32_t wounds_clotted = 0;                  // у скольких упало bleeding
+  std::uint32_t wounds_closed = 0;                   // раны, закрывшиеся в этом тике
+  std::uint32_t infections_grew = 0;                 // раны, где infection вырос
+  std::uint32_t infected_wounds = 0;                 // раны с infection > 0
+  float blood_lost = 0.0f;                           // доля объёма крови, потерянная за тик
+  std::uint16_t temperature_dk = kBodyTemperatureDk; // температура после тика
+  bool feverish = false;                             // лихорадка выше нормы
   bool dead = false;
   DeathCause cause = DeathCause::None;
 };
@@ -164,7 +217,8 @@ struct MedicalParams {
   float triage_delayed_bleeding = 0.0005f; // медленная, но реальная утечка
   float triage_delayed_infection = 0.4f;
   float triage_delayed_pain = 0.5f;
-  float triage_expectant_blood = 0.3f; // ниже порога смерти и всё ещё течёт
+  std::uint16_t triage_delayed_fever_dk = 3110; // 37.9 °C: лихорадка — Delayed
+  float triage_expectant_blood = 0.3f;          // ниже порога смерти и всё ещё течёт
   float triage_expectant_shock = 0.95f;
 
   // --- остановка кровотечения ---------------------------------------------
@@ -179,6 +233,14 @@ struct MedicalParams {
   float antiseptic_efficacy = 0.7f;       // доля снятой infection при grime == 0
   float antiseptic_min_infection = 0.01f; // ниже лечить нечего
 
+  // --- лекарства (M46-MED-01) ---------------------------------------------
+  float painkiller_relief = 0.6f;             // доля снятой боли тела и ран
+  float antibiotic_relief = 0.45f;            // доля снятой infection всех ран
+  float antibiotic_min_infection = 0.01f;     // ниже антибиотик не нужен
+  float stimulant_shock_relief = 0.35f;       // доля снятого шока
+  float stimulant_symptom_relief = 0.5f;      // доля снятых dizziness/nausea
+  float stimulant_consciousness_gain = 0.15f; // прибавка сознания за дозу
+
   // --- операции ------------------------------------------------------------
   float shard_depth_fraction = 0.35f;            // depth/size части — осколок в глубине
   float shard_bleeding_removed = 0.5f;           // доля bleeding, ушедшая с осколком
@@ -187,6 +249,24 @@ struct MedicalParams {
   float surgery_infection_relief = 0.2f;
   float surgery_pain_relief = 0.85f; // снятое давление осколка
 
+  // --- дебридемент (M46-MED-01) -------------------------------------------
+  float debride_infection_relief = 0.6f; // доля снятой infection
+  float debride_pain_relief = 0.3f;      // снятая боль иссечённых тканей
+  float debride_bleeding_add = 0.001f;   // свежая рана после иссечения
+  float debride_min_infection = 0.02f;   // ниже — решает только риск шрама
+  float debride_depth_scale = 0.8f;      // доля порога шрама, до которой иссекаем
+  float debride_size_scale = 0.8f;
+
+  // --- ампутация (M46-MED-01) ---------------------------------------------
+  float amputation_pain = 0.7f; // боль новой severed-раны
+  std::size_t max_wounds = 64;  // предел Health::wounds для ампутации
+
+  // --- риск шрама (M46-MED-01): пороги body::ScarRules ---------------------
+  float scar_depth_fraction = 0.5f;  // depth/size части — шрам
+  float scar_size_fraction = 0.25f;  // size/size части — шрам
+  float scar_severity_floor = 0.35f; // минимальная тяжесть шрама
+  float scar_min_severity = 0.05f;   // ниже — шрам не создаётся
+
   // --- естественное заживление (на секунду) --------------------------------
   float natural_clot_per_s = 0.02f;
   float heal_size_m_per_s = 1.0e-5f;
@@ -194,6 +274,12 @@ struct MedicalParams {
   float pain_recovery_per_s = 0.005f;
   float infection_growth_per_s = 4.0e-5f;
   float closed_wound_size_m = 1.0e-5f;
+
+  // --- лихорадка от infection (M46-MED-01) ---------------------------------
+  float fever_infection_threshold = 0.25f; // ниже infection лихорадки нет
+  std::uint16_t fever_target_dk = 3120;    // 38.9 °C при infection 1.0
+  float fever_rise_per_s = 20.0f;          // deci-kelvin в секунду
+  float fever_fall_per_s = 5.0f;
 
   // --- смерть --------------------------------------------------------------
   float blood_death_threshold = 0.35f;
@@ -237,12 +323,22 @@ public:
   // Антисептик на одну рану: снижает infection. Грязь тела ослабляет эффект.
   TreatmentOutcome antiseptic(Health& health, std::size_t wound_index) const;
 
+  // Одна доза системного лекарства на всё тело. Эффект мгновенный, потому что
+  // в контрактном Health нет концентрации/таймера дозы. NothingToDo, если
+  // воздействовать не на что.
+  MedicationOutcome administer(Health& health, MedicationKind kind) const;
+
   // true, если рана глубокая и огнестрельная/взрывная/колотая: в тканях
   // остался осколок. Часть ищется в Body по Wound::part.
   bool has_embedded_shard(const Body& body, const Wound& wound) const;
 
   // true, если рана открыла артерию и всё ещё течёт (кандидат на операцию).
   bool is_internal_bleeding(const Wound& wound) const;
+
+  // Предсказание постоянного шрама при закрытии раны. Пороги повторяют
+  // body::ScarRules (структурный слой, доли depth/size от размера части), но
+  // запись Scar остаётся у body-зоны.
+  ScarRisk scar_risk(const Body& body, const Wound& wound) const;
 
   // Извлечение осколка. Глубина раны уходит ниже порога осколка, повторная
   // операция на той же ране отклоняется (NoShard).
@@ -252,6 +348,17 @@ public:
   // от текущего кровотечения.
   SurgeryOutcome stop_internal_bleeding(const Body& body, Health& health,
                                         std::size_t wound_index) const;
+
+  // Дебридемент: иссечение некротизированных/рваных тканей. Снижает infection
+  // и боль, слегка возобновляет кровотечение. Неструктурную рану делает
+  // мельче/уже порогов шрама, поэтому она закрывается без Scar; структурную
+  // (перелом) от шрама не спасает. NothingToDo, если чисто и шрам не грозит.
+  SurgeryOutcome debride(const Body& body, Health& health, std::size_t wound_index) const;
+
+  // Ампутация части: добавляет severed-рану (часть и потомки теряют функции).
+  // Смерть от жизненно важной части вычисляет death_cause(). Часть уже
+  // отделена -> Severed; wound-limit -> WoundLimit.
+  SurgeryOutcome amputate(const Body& body, Health& health, BodyPartId part, Tick now = 0) const;
 
   // Один медицинский проход времени dt (обычно 1/20 с): свёртывание,
   // заживление, инфекция, боль, кровопотеря, смерть.

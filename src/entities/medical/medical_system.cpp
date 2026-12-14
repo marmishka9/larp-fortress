@@ -10,6 +10,18 @@ namespace {
 using detail::clamp01;
 using detail::find_part;
 
+// Худшая infection среди ран: системные решения (антибиотик, лихорадка,
+// сепсис) смотрят на максимум, а не на сумму.
+float worst_infection(const Health& health) noexcept {
+  float worst = 0.0f;
+  for (const Wound& wound : health.wounds) {
+    if (wound.infection > worst) {
+      worst = wound.infection;
+    }
+  }
+  return worst;
+}
+
 // Общий проход ухода за кровотечением: bandage и pressure_dressing отличаются
 // только долями закрытия. Боль повязка не снимает (обезболивание — отдельная
 // механика, в контракте его нет).
@@ -96,7 +108,8 @@ TriageResult MedicalSystem::triage(const Body& body, const Health& health) const
     out.priority = TriagePriority::Immediate;
   } else if (total_bleeding >= params_.triage_delayed_bleeding ||
              worst_infection >= params_.triage_delayed_infection ||
-             health.pain >= params_.triage_delayed_pain || any_severed) {
+             health.pain >= params_.triage_delayed_pain ||
+             health.temperature_dk >= params_.triage_delayed_fever_dk || any_severed) {
     out.priority = TriagePriority::Delayed;
   } else {
     out.priority = TriagePriority::Minimal;
@@ -166,6 +179,118 @@ TreatmentOutcome MedicalSystem::antiseptic(Health& health, std::size_t wound_ind
   out.wounds_treated = 1;
   out.after = wound.infection;
   return out;
+}
+
+MedicationOutcome MedicalSystem::administer(Health& health, MedicationKind kind) const {
+  MedicationOutcome out;
+  out.kind = kind;
+
+  switch (kind) {
+  case MedicationKind::Painkiller: {
+    const float keep = 1.0f - clamp01(params_.painkiller_relief);
+    out.pain_before = health.pain;
+    std::uint32_t affected = 0;
+    for (Wound& wound : health.wounds) {
+      if (wound.pain > 0.0f) {
+        wound.pain = clamp01(wound.pain * keep);
+        ++affected;
+      }
+    }
+    const bool had_pain = health.pain > 0.0f || affected > 0;
+    if (!had_pain) {
+      out.reject = CareReject::NothingToDo;
+      out.pain_after = health.pain;
+      return out;
+    }
+    health.pain = clamp01(health.pain * keep);
+    out.pain_after = health.pain;
+    out.wounds_affected = affected;
+    out.applied = true;
+    return out;
+  }
+
+  case MedicationKind::Antibiotic: {
+    const float before = worst_infection(health);
+    out.infection_before = before;
+    const float effectiveness =
+        clamp01(params_.antibiotic_relief) * (1.0f - 0.5f * clamp01(health.grime));
+    std::uint32_t affected = 0;
+    for (Wound& wound : health.wounds) {
+      if (wound.infection > params_.antibiotic_min_infection) {
+        wound.infection = clamp01(wound.infection * (1.0f - effectiveness));
+        ++affected;
+      }
+    }
+    if (affected == 0) {
+      out.reject = CareReject::NothingToDo;
+      out.infection_after = before;
+      return out;
+    }
+    out.infection_after = worst_infection(health);
+    out.wounds_affected = affected;
+    out.applied = true;
+    return out;
+  }
+
+  case MedicationKind::Stimulant: {
+    out.consciousness_before = health.consciousness;
+    bool changed = false;
+    if (health.shock > 0.0f) {
+      health.shock = clamp01(health.shock * (1.0f - clamp01(params_.stimulant_shock_relief)));
+      changed = true;
+    }
+    const float symptom_keep = 1.0f - clamp01(params_.stimulant_symptom_relief);
+    if (health.dizziness > 0.0f) {
+      health.dizziness = clamp01(health.dizziness * symptom_keep);
+      changed = true;
+    }
+    if (health.nausea > 0.0f) {
+      health.nausea = clamp01(health.nausea * symptom_keep);
+      changed = true;
+    }
+    if (health.consciousness < 1.0f) {
+      health.consciousness =
+          clamp01(health.consciousness + clamp01(params_.stimulant_consciousness_gain));
+      changed = true;
+    }
+    out.consciousness_after = health.consciousness;
+    if (!changed) {
+      out.reject = CareReject::NothingToDo;
+      return out;
+    }
+    out.applied = true;
+    return out;
+  }
+  }
+  out.reject = CareReject::NothingToDo;
+  return out;
+}
+
+ScarRisk MedicalSystem::scar_risk(const Body& body, const Wound& wound) const {
+  ScarRisk risk;
+  risk.tissue_layer = wound.tissue_layer;
+  if (wound.severed) {
+    return risk; // отделённой части шрам не нужен: её уже нет
+  }
+  const BodyPart* part = find_part(body, wound.part);
+  if (part == nullptr) {
+    return risk;
+  }
+
+  risk.structural = detail::structural_layer(part, wound.tissue_layer);
+  const float depth = detail::fraction_of_part(part, wound.depth);
+  const float size = detail::fraction_of_part(part, wound.size);
+
+  const float floor = clamp01(params_.scar_severity_floor);
+  risk.severity = clamp01(floor + (1.0f - floor) * 0.5f * (depth + size));
+  risk.likely =
+      risk.structural || depth >= params_.scar_depth_fraction || size >= params_.scar_size_fraction;
+  // body::HealthSystem пропускает шрам ниже min_severity даже при глубокой
+  // ране, поэтому pre‑оценка обязана вести себя так же.
+  if (risk.severity < params_.scar_min_severity) {
+    risk.likely = false;
+  }
+  return risk;
 }
 
 bool MedicalSystem::has_embedded_shard(const Body& body, const Wound& wound) const {
@@ -256,6 +381,112 @@ SurgeryOutcome MedicalSystem::stop_internal_bleeding(const Body& body, Health& h
   out.cleared_arterial = true;
   out.bleeding_after = wound.bleeding;
   out.depth_after = wound.depth;
+  out.performed = true;
+  return out;
+}
+
+SurgeryOutcome MedicalSystem::debride(const Body& body, Health& health,
+                                      std::size_t wound_index) const {
+  SurgeryOutcome out;
+  if (wound_index >= health.wounds.size()) {
+    out.reject = SurgeryReject::BadIndex;
+    return out;
+  }
+  out.wound_index = wound_index;
+  Wound& wound = health.wounds[wound_index];
+  const BodyPart* part = find_part(body, wound.part);
+  if (part == nullptr) {
+    out.reject = SurgeryReject::NoPart;
+    return out;
+  }
+  if (wound.severed) {
+    out.reject = SurgeryReject::Severed;
+    return out;
+  }
+
+  const ScarRisk risk = scar_risk(body, wound);
+  const bool infected = wound.infection > params_.debride_min_infection;
+  // Структурную рану (перелом) дебридемент от шрама не спасает: если чисто,
+  // оперировать нечего. Неструктурную — оперируем, пока шрам ещё грозит.
+  if (!infected && !(risk.likely && !risk.structural)) {
+    out.reject = SurgeryReject::NothingToDo;
+    return out;
+  }
+
+  out.bleeding_before = wound.bleeding;
+  out.depth_before = wound.depth;
+  wound.infection = clamp01(wound.infection * (1.0f - clamp01(params_.debride_infection_relief)));
+  wound.pain = clamp01(wound.pain * (1.0f - clamp01(params_.debride_pain_relief)));
+  wound.bleeding = clamp01(wound.bleeding + clamp01(params_.debride_bleeding_add));
+
+  if (!risk.structural) {
+    const float size = part->size > 0.0f ? part->size : 1.0f;
+    const float depth_cap =
+        size * clamp01(params_.scar_depth_fraction) * clamp01(params_.debride_depth_scale);
+    const float size_cap =
+        size * clamp01(params_.scar_size_fraction) * clamp01(params_.debride_size_scale);
+    if (wound.depth > depth_cap) {
+      wound.depth = depth_cap;
+    }
+    if (wound.size > size_cap) {
+      wound.size = size_cap;
+    }
+  }
+
+  out.bleeding_after = wound.bleeding;
+  out.depth_after = wound.depth;
+  out.performed = true;
+  return out;
+}
+
+SurgeryOutcome MedicalSystem::amputate(const Body& body, Health& health, BodyPartId part,
+                                       Tick now) const {
+  SurgeryOutcome out;
+  const BodyPart* found = find_part(body, part);
+  if (found == nullptr) {
+    out.reject = SurgeryReject::NoPart;
+    return out;
+  }
+  if (detail::part_severed(health, part)) {
+    out.reject = SurgeryReject::Severed;
+    return out;
+  }
+  if (health.wounds.size() >= params_.max_wounds) {
+    out.reject = SurgeryReject::WoundLimit;
+    return out;
+  }
+
+  // Сосуды культурной культи перевязаны: старые раны части больше не текут.
+  for (Wound& wound : health.wounds) {
+    if (wound.part != part) {
+      continue;
+    }
+    if (wound.arterial) {
+      out.cleared_arterial = true;
+    }
+    wound.bleeding = 0.0f;
+    wound.arterial = false;
+  }
+
+  Wound amputated;
+  amputated.type = WoundType::Cut;
+  amputated.part = part;
+  amputated.depth = found->size;
+  amputated.size = found->size;
+  amputated.bleeding = 0.0f;
+  amputated.pain = clamp01(params_.amputation_pain);
+  amputated.infection = 0.0f;
+  amputated.created_tick = now;
+  amputated.tissue_layer =
+      found->tissue_count > 0 ? static_cast<std::uint8_t>(found->tissue_count - 1) : kNoTissueLayer;
+  amputated.severed = true;
+  amputated.arterial = false;
+  amputated.nerve_damage = 1.0f;
+
+  out.wound_index = health.wounds.size();
+  health.wounds.push_back(amputated);
+  out.depth_before = 0.0f;
+  out.depth_after = found->size;
   out.performed = true;
   return out;
 }

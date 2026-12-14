@@ -28,12 +28,17 @@
 //   * tick() пересчитывает duration под doctor_skill01 с сохранением доли
 //     прогресса и уменьшает progress на dt_seconds;
 //   * при завершении CareKind применяется существующим MedicalSystem
-//     (bandage / pressure_dressing / tourniquet / antiseptic), задача
-//     удаляется.
+//     (bandage / pressure_dressing / tourniquet / antiseptic / debride /
+//     amputate), задача удаляется;
+//   * M46-MED-01: suggest_care() подбирает уход по состоянию раны, а
+//     suggest_care(Body&, Wound&) повышает его до дебридемента, если рана
+//     иначе оставит шрам; enqueue_best() сам берёт самую срочную рану пациента
+//     и приоритет из triage(); reprioritize() пересортировывает активные
+//     задачи, когда состояние раненого изменилось.
 //
 // Глобального состояния нет: все данные и MedicalSystem живут в экземпляре
 // TreatmentQueue. Очередь не аллоцирует в tick() после того, как задачи уже
-// добавлены (массивы по приоритету растут только в enqueue()).
+// добавлены (массивы по приоритету растут только в enqueue()/reprioritize()).
 // ---------------------------------------------------------------------------
 
 #include <array>
@@ -53,6 +58,8 @@ enum class CareKind : std::uint8_t {
   PressureDressing = 1, // давящая повязка: сильнее бинта
   Tourniquet = 2,       // жгут: обнуляет bleeding частей раны, добавляет боль
   Antiseptic = 3,       // антисептик: снижает infection раны
+  Debride = 4,          // дебридемент: infection/боль вниз, размеры ниже порога шрама
+  Amputation = 5,       // ампутация части раны: severed-рана, функции теряются
 };
 
 // Задача лечения. Не владеет Body/Health: это заимствованные указатели,
@@ -90,6 +97,16 @@ public:
   // Убрать пациента из очереди. true, если он там был. Уход не применяется.
   bool cancel(EntityId patient);
 
+  // Поставить в очередь самую срочную (по triage) рану пациента и подобрать
+  // уход. false, если ставить нечего (нет Body/Health, нет ран, нужен только
+  // уход за уже закрытой раной). Приоритет берётся из MedicalSystem::triage.
+  bool enqueue_best(EntityId patient, Body* body, Health* health, Tick queued = 0);
+
+  // Пересортировать активные задачи по свежему triage их Health. Задачи,
+  // которым уход всё ещё нужен, сохраняются; порядок внутри приоритета
+  // стабилен. Возвращает число задач, сменивших приоритет.
+  std::size_t reprioritize();
+
   // Продвинуть голову очереди на dt_seconds. true, если хотя бы одна задача
   // завершилась и уход был применён. Остаток dt переносится на следующую
   // задачу, поэтому большой dt может завершить несколько задач за вызов.
@@ -114,6 +131,14 @@ public:
 
   // Итоговая длительность при заданном навыке: base * skill_multiplier().
   static float duration_for(CareKind care, const Wound& wound, float skill01) noexcept;
+
+  // Уход по одной ране без Body: кровотечение -> бинт/давление (артерия),
+  // иначе infection -> антисептик, иначе бинт как безопасный минимум.
+  CareKind suggest_care(const Wound& wound) const noexcept;
+
+  // То же, но с Body: если рана оставит шрам, предлагается дебридемент
+  // (кроме случая, когда рана уже чистая и структурная — тогда Antiseptic).
+  CareKind suggest_care(const Body& body, const Wound& wound) const;
 
 private:
   static constexpr std::size_t kPriorityBuckets = 4;

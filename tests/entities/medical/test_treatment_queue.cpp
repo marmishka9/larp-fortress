@@ -260,6 +260,135 @@ TEST_CASE("treatment queue: completion applies each CareKind", "[entities][medic
     drain(queue, p);
     CHECK(health.wounds[0].infection < 0.2f);
   }
+
+  {
+    TreatmentQueue queue;
+    nd::Health health;
+    nd::Wound deep = make_wound(0.0f, 0.3f);
+    deep.depth = 0.3f;
+    deep.size = 0.01f;
+    deep.tissue_layer = 0;
+    health.wounds.push_back(deep);
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Debride, 0));
+    drain(queue, p);
+    CHECK(health.wounds[0].infection < 0.3f);
+    CHECK(health.wounds[0].depth < 0.3f);
+  }
+
+  {
+    TreatmentQueue queue;
+    nd::Health health = wounded(0.0f);
+    health.wounds[0].part = 4;
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Amputation, 0));
+    drain(queue, p);
+    REQUIRE(health.wounds.size() == 2);
+    CHECK(health.wounds[1].severed);
+    CHECK(health.wounds[1].part == 4);
+  }
+}
+
+TEST_CASE("treatment queue: care suggestions follow wound state", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+
+  const nd::Wound bleeding = make_wound(0.01f);
+  CHECK(queue.suggest_care(bleeding) == CareKind::Bandage);
+
+  nd::Wound arterial = bleeding;
+  arterial.arterial = true;
+  CHECK(queue.suggest_care(arterial) == CareKind::PressureDressing);
+
+  const nd::Wound infected = make_wound(0.0f, 0.2f);
+  CHECK(queue.suggest_care(infected) == CareKind::Antiseptic);
+
+  nd::Wound clean = make_wound(0.0f);
+  clean.pain = 0.0f;
+  CHECK(queue.suggest_care(clean) == CareKind::Bandage);
+
+  nd::Wound stump = make_wound(0.0f, 0.1f);
+  stump.severed = true;
+  CHECK(queue.suggest_care(stump) == CareKind::Antiseptic);
+
+  // Без Body шрам не виден: очередь предлагает только уход по видимым полям.
+  nd::Wound deep = make_wound(0.0f);
+  deep.depth = 0.3f;
+  deep.size = 0.01f;
+  deep.tissue_layer = 0;
+  CHECK(queue.suggest_care(deep) == CareKind::Bandage);
+  CHECK(queue.suggest_care(body, deep) == CareKind::Debride);
+}
+
+TEST_CASE("treatment queue: enqueue_best picks the urgent wound", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+  const nd::EntityId p = entity(5);
+
+  nd::Health health;
+  nd::Wound light = make_wound(1.0e-4f);
+  light.pain = 0.1f;
+  nd::Wound arterial = make_wound(0.005f);
+  arterial.part = 4;
+  arterial.arterial = true;
+  health.wounds.push_back(light);
+  health.wounds.push_back(arterial);
+
+  REQUIRE(queue.enqueue_best(p, &body, &health, 9));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->patient == p);
+  CHECK(queue.peek()->wound == 1);
+  CHECK(queue.peek()->care == CareKind::PressureDressing);
+  CHECK(queue.peek()->priority == TriagePriority::Immediate);
+  CHECK(queue.peek()->queued == 9);
+
+  // Повторный enqueue_best для активного пациента отклоняется.
+  CHECK_FALSE(queue.enqueue_best(p, &body, &health));
+  CHECK(queue.cancel(p));
+
+  // Чистой поверхностной ране уход не нужен.
+  nd::Health clean;
+  nd::Wound surface = make_wound(0.0f);
+  surface.pain = 0.0f;
+  clean.wounds.push_back(surface);
+  CHECK_FALSE(queue.enqueue_best(entity(6), &body, &clean));
+
+  // Чистая глубокая рана: без крови и инфекции, но грозит шрамом.
+  nd::Health scarred;
+  nd::Wound deep = make_wound(0.0f);
+  deep.depth = 0.3f;
+  deep.size = 0.01f;
+  deep.tissue_layer = 0;
+  deep.pain = 0.0f;
+  scarred.wounds.push_back(deep);
+  CHECK(queue.enqueue_best(entity(7), &body, &scarred));
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->care == CareKind::Debride);
+  CHECK(queue.peek()->priority == TriagePriority::Minimal);
+}
+
+TEST_CASE("treatment queue: reprioritize follows triage changes", "[entities][medical]") {
+  nd::Body body = make_body();
+  TreatmentQueue queue;
+  nd::Health health = wounded(0.001f); // Delayed: медленная утечка
+  const nd::EntityId p = entity(8);
+
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  CHECK(queue.reprioritize() == 0);
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->priority == TriagePriority::Delayed);
+
+  health.blood = 0.7f; // ниже triage_immediate_blood
+  CHECK(queue.reprioritize() == 1);
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->priority == TriagePriority::Immediate);
+
+  health.blood = 1.0f;
+  health.wounds[0].bleeding = 0.0f;
+  health.wounds[0].pain = 0.1f;
+  CHECK(queue.reprioritize() == 1);
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(queue.peek()->priority == TriagePriority::Minimal);
+  CHECK(queue.active(p));
+  CHECK(queue.size() == 1);
 }
 
 TEST_CASE("treatment queue: doctor skill shortens treatment", "[entities][medical]") {

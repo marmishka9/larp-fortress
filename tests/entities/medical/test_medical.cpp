@@ -581,3 +581,249 @@ TEST_CASE("medical: identical inputs give identical results", "[entities][medica
   CHECK(left.blood == right.blood);
   CHECK(left.pain == right.pain);
 }
+
+TEST_CASE("medical: medications relieve pain, infection and shock", "[entities][medical]") {
+  const nd::medical::MedicalSystem system;
+
+  {
+    nd::Health health;
+    health.pain = 0.8f;
+    health.wounds.push_back(make_wound(4, nd::WoundType::Cut, 0.004f, 0.01f, 0.01f, 0.0f));
+    const nd::medical::MedicationOutcome out =
+        system.administer(health, nd::medical::MedicationKind::Painkiller);
+    REQUIRE(out.applied);
+    CHECK(out.reject == nd::medical::CareReject::None);
+    CHECK(out.kind == nd::medical::MedicationKind::Painkiller);
+    CHECK(out.pain_before == 0.8f);
+    CHECK(out.pain_after < out.pain_before);
+    CHECK(health.wounds[0].pain < 0.4f);
+    CHECK(out.wounds_affected == 1);
+  }
+
+  {
+    // Без боли обезболивающее не нужно.
+    nd::Health health;
+    health.wounds.push_back(make_wound(4, nd::WoundType::Cut, 0.004f, 0.01f, 0.0f, 0.0f));
+    health.wounds[0].pain = 0.0f;
+    const nd::medical::MedicationOutcome out =
+        system.administer(health, nd::medical::MedicationKind::Painkiller);
+    CHECK_FALSE(out.applied);
+    CHECK(out.reject == nd::medical::CareReject::NothingToDo);
+  }
+
+  {
+    nd::Health health;
+    health.wounds.push_back(make_wound(4, nd::WoundType::Cut, 0.004f, 0.01f, 0.0f, 0.2f));
+    health.wounds.push_back(make_wound(6, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.6f));
+    const nd::medical::MedicationOutcome out =
+        system.administer(health, nd::medical::MedicationKind::Antibiotic);
+    REQUIRE(out.applied);
+    CHECK(out.infection_before == 0.6f);
+    CHECK(out.wounds_affected == 2);
+    CHECK(health.wounds[0].infection < 0.2f);
+    CHECK(health.wounds[1].infection < 0.6f);
+    CHECK(out.infection_after == health.wounds[1].infection);
+  }
+
+  {
+    // Грязь тела ослабляет антибиотик так же, как антисептик.
+    nd::Health clean;
+    clean.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.4f));
+    nd::Health dirty = clean;
+    dirty.grime = 1.0f;
+    const nd::medical::MedicationOutcome clean_out =
+        system.administer(clean, nd::medical::MedicationKind::Antibiotic);
+    const nd::medical::MedicationOutcome dirty_out =
+        system.administer(dirty, nd::medical::MedicationKind::Antibiotic);
+    REQUIRE(clean_out.applied);
+    REQUIRE(dirty_out.applied);
+    CHECK(clean.wounds[0].infection < dirty.wounds[0].infection);
+  }
+
+  {
+    nd::Health clean;
+    clean.wounds.push_back(make_wound(4, nd::WoundType::Cut, 0.004f, 0.01f, 0.0f, 0.0f));
+    const nd::medical::MedicationOutcome out =
+        system.administer(clean, nd::medical::MedicationKind::Antibiotic);
+    CHECK_FALSE(out.applied);
+    CHECK(out.reject == nd::medical::CareReject::NothingToDo);
+  }
+
+  {
+    nd::Health health;
+    health.shock = 0.8f;
+    health.dizziness = 0.5f;
+    health.nausea = 0.4f;
+    health.consciousness = 0.5f;
+    const nd::medical::MedicationOutcome out =
+        system.administer(health, nd::medical::MedicationKind::Stimulant);
+    REQUIRE(out.applied);
+    CHECK(out.consciousness_before == 0.5f);
+    CHECK(health.shock < 0.8f);
+    CHECK(health.shock > 0.5f);
+    CHECK(health.dizziness < 0.5f);
+    CHECK(health.nausea < 0.4f);
+    CHECK(health.consciousness > out.consciousness_before);
+  }
+
+  {
+    nd::Health full;
+    const nd::medical::MedicationOutcome out =
+        system.administer(full, nd::medical::MedicationKind::Stimulant);
+    CHECK_FALSE(out.applied);
+    CHECK(out.reject == nd::medical::CareReject::NothingToDo);
+  }
+}
+
+TEST_CASE("medical: fever rises with infection and subsides", "[entities][medical]") {
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+
+  nd::Health health;
+  health.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.4f));
+  REQUIRE(health.temperature_dk == nd::kBodyTemperatureDk);
+
+  bool feverish = false;
+  for (int i = 0; i < 40; ++i) {
+    feverish = system.tick(body, health, kTickSeconds).feverish || feverish;
+  }
+  CHECK(feverish);
+  CHECK(health.temperature_dk > nd::kBodyTemperatureDk);
+  CHECK(health.temperature_dk <= system.params().fever_target_dk);
+  // Лихорадка поднимает раненого до Delayed, даже если кровотечения нет.
+  CHECK(system.triage(body, health).priority == nd::medical::TriagePriority::Delayed);
+
+  // Инфекция ушла -> температура возвращается к норме.
+  health.wounds[0].infection = 0.0f;
+  for (int i = 0; i < 100; ++i) {
+    system.tick(body, health, kTickSeconds);
+  }
+  CHECK(health.temperature_dk == nd::kBodyTemperatureDk);
+
+  // Медицина не греет остывшее тело: без инфекции температура ниже нормы
+  // остаётся делом термальной системы.
+  nd::Health cold;
+  cold.temperature_dk = 3000;
+  system.tick(body, cold, kTickSeconds);
+  CHECK(cold.temperature_dk == 3000);
+
+  // Нормальная температура сама по себе не делает раненого Delayed.
+  const nd::Health healthy;
+  CHECK(system.triage(body, healthy).priority == nd::medical::TriagePriority::Minimal);
+}
+
+TEST_CASE("medical: scar risk and debridement prevent scars", "[entities][medical]") {
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+
+  {
+    const nd::Wound shallow = make_wound(1, nd::WoundType::Cut, 0.05f, 0.002f, 0.0f, 0.0f);
+    CHECK_FALSE(system.scar_risk(body, shallow).likely);
+
+    const nd::Wound deep = make_wound(1, nd::WoundType::Cut, 0.225f, 0.01f, 0.0f, 0.0f);
+    const nd::medical::ScarRisk risk = system.scar_risk(body, deep);
+    CHECK(risk.likely);
+    CHECK_FALSE(risk.structural);
+    CHECK(risk.severity > system.params().scar_severity_floor);
+    CHECK(risk.severity <= 1.0f);
+
+    nd::Wound fracture = make_wound(1, nd::WoundType::Blunt, 0.05f, 0.01f, 0.0f, 0.0f);
+    fracture.tissue_layer = 2; // последний слой части (кость)
+    const nd::medical::ScarRisk structural = system.scar_risk(body, fracture);
+    CHECK(structural.structural);
+    CHECK(structural.likely);
+
+    const nd::Wound severed =
+        make_wound(4, nd::WoundType::Cut, 0.02f, 0.01f, 0.0f, 0.0f, false, true);
+    CHECK_FALSE(system.scar_risk(body, severed).likely);
+
+    const nd::Wound unknown = make_wound(99, nd::WoundType::Cut, 0.2f, 0.01f, 0.0f, 0.0f);
+    CHECK_FALSE(system.scar_risk(body, unknown).likely);
+  }
+
+  {
+    nd::Health health;
+    health.wounds.push_back(make_wound(1, nd::WoundType::Stab, 0.225f, 0.05f, 0.01f, 0.3f));
+    REQUIRE(system.scar_risk(body, health.wounds[0]).likely);
+
+    const nd::medical::SurgeryOutcome out = system.debride(body, health, 0);
+    REQUIRE(out.performed);
+    CHECK(out.reject == nd::medical::SurgeryReject::None);
+    CHECK(health.wounds[0].infection < 0.3f);
+    CHECK(health.wounds[0].bleeding > 0.01f);
+    CHECK(out.depth_after < out.depth_before);
+    CHECK_FALSE(system.scar_risk(body, health.wounds[0]).likely);
+  }
+
+  {
+    nd::Health clean;
+    clean.wounds.push_back(make_wound(1, nd::WoundType::Cut, 0.05f, 0.002f, 0.0f, 0.0f));
+    CHECK(system.debride(body, clean, 0).reject == nd::medical::SurgeryReject::NothingToDo);
+
+    nd::Health fracture;
+    fracture.wounds.push_back(make_wound(1, nd::WoundType::Blunt, 0.05f, 0.01f, 0.0f, 0.0f));
+    fracture.wounds[0].tissue_layer = 2;
+    CHECK(system.debride(body, fracture, 0).reject == nd::medical::SurgeryReject::NothingToDo);
+
+    // Перелом дебридемент не «лечит»: шрам остаётся, но инфекция уходит.
+    fracture.wounds[0].infection = 0.4f;
+    const nd::medical::SurgeryOutcome out = system.debride(body, fracture, 0);
+    REQUIRE(out.performed);
+    CHECK(fracture.wounds[0].infection < 0.4f);
+    CHECK(system.scar_risk(body, fracture.wounds[0]).likely);
+
+    CHECK(system.debride(body, fracture, 9).reject == nd::medical::SurgeryReject::BadIndex);
+
+    nd::Health unknown;
+    unknown.wounds.push_back(make_wound(99, nd::WoundType::Cut, 0.01f, 0.01f, 0.0f, 0.3f));
+    CHECK(system.debride(body, unknown, 0).reject == nd::medical::SurgeryReject::NoPart);
+
+    nd::Health severed;
+    severed.wounds.push_back(
+        make_wound(1, nd::WoundType::Cut, 0.01f, 0.01f, 0.0f, 0.0f, false, true));
+    CHECK(system.debride(body, severed, 0).reject == nd::medical::SurgeryReject::Severed);
+  }
+}
+
+TEST_CASE("medical: amputation severs parts and can be lethal", "[entities][medical]") {
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+
+  {
+    nd::Health health;
+    health.wounds.push_back(make_wound(4, nd::WoundType::Cut, 0.004f, 0.01f, 0.01f, 0.0f, true));
+    const nd::medical::SurgeryOutcome out = system.amputate(body, health, 4, 77);
+    REQUIRE(out.performed);
+    CHECK(out.reject == nd::medical::SurgeryReject::None);
+    CHECK(out.cleared_arterial);
+    CHECK(health.wounds[0].bleeding == 0.0f);
+    CHECK_FALSE(health.wounds[0].arterial);
+    REQUIRE(health.wounds.size() == 2);
+    CHECK(health.wounds[1].severed);
+    CHECK(health.wounds[1].part == 4);
+    CHECK(health.wounds[1].created_tick == 77);
+    CHECK(health.wounds[1].bleeding == 0.0f);
+    CHECK(health.wounds[1].tissue_layer == 2); // последний слой части из 3
+    CHECK_FALSE(system.is_dead(body, health));
+
+    CHECK(system.amputate(body, health, 4).reject == nd::medical::SurgeryReject::Severed);
+    CHECK(system.amputate(body, health, 99).reject == nd::medical::SurgeryReject::NoPart);
+  }
+
+  {
+    // Отделение головы (vital + Speech) — смерть от повреждения мозга.
+    nd::Health health;
+    const nd::medical::SurgeryOutcome out = system.amputate(body, health, 2, 1);
+    REQUIRE(out.performed);
+    CHECK(system.death_cause(body, health) == nd::medical::DeathCause::Brain);
+  }
+
+  {
+    nd::medical::MedicalParams params;
+    params.max_wounds = 1;
+    const nd::medical::MedicalSystem limited(params);
+    nd::Health health;
+    health.wounds.push_back(make_wound(6, nd::WoundType::Cut, 0.004f, 0.01f, 0.0f, 0.0f));
+    CHECK(limited.amputate(body, health, 5).reject == nd::medical::SurgeryReject::WoundLimit);
+  }
+}

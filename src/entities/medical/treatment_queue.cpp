@@ -1,5 +1,8 @@
 #include "treatment_queue.hpp"
 
+#include <algorithm>
+#include <utility>
+
 #include "medical_detail.hpp"
 
 namespace nd::medical {
@@ -11,6 +14,8 @@ constexpr float kBandageBaseSeconds = 4.0f;
 constexpr float kPressureBaseSeconds = 7.0f;
 constexpr float kTourniquetBaseSeconds = 2.0f;
 constexpr float kAntisepticBaseSeconds = 5.0f;
+constexpr float kDebrideBaseSeconds = 9.0f;
+constexpr float kAmputationBaseSeconds = 12.0f;
 
 // Кровотечение 0.02 (2 % объёма крови в секунду) считаем «тяжёлым»: фактор
 // раны упирается в верхнюю границу. Меньшие раны лечатся быстрее.
@@ -58,12 +63,42 @@ float TreatmentQueue::base_duration(CareKind care, const Wound& wound) noexcept 
     return kTourniquetBaseSeconds * bleeding_factor(wound);
   case CareKind::Antiseptic:
     return kAntisepticBaseSeconds * infection_factor(wound);
+  case CareKind::Debride:
+    return kDebrideBaseSeconds * infection_factor(wound);
+  case CareKind::Amputation:
+    return kAmputationBaseSeconds * bleeding_factor(wound);
   }
   return kBandageBaseSeconds;
 }
 
 float TreatmentQueue::duration_for(CareKind care, const Wound& wound, float skill01) noexcept {
   return base_duration(care, wound) * skill_multiplier(skill01);
+}
+
+CareKind TreatmentQueue::suggest_care(const Wound& wound) const noexcept {
+  const MedicalParams& params = system_.params();
+  if (wound.severed) {
+    return CareKind::Antiseptic; // культя: остаётся только чистота
+  }
+  if (wound.bleeding > params.min_bleeding) {
+    return wound.arterial ? CareKind::PressureDressing : CareKind::Bandage;
+  }
+  if (wound.infection > params.antiseptic_min_infection) {
+    return CareKind::Antiseptic;
+  }
+  return CareKind::Bandage;
+}
+
+CareKind TreatmentQueue::suggest_care(const Body& body, const Wound& wound) const {
+  const CareKind care = suggest_care(wound);
+  if (wound.severed || wound.bleeding > system_.params().min_bleeding) {
+    return care; // сначала останавливаем кровь, шрам подождёт
+  }
+  const ScarRisk risk = system_.scar_risk(body, wound);
+  if (risk.likely && !risk.structural) {
+    return CareKind::Debride; // рана заживёт шрамом, если не иссечь её
+  }
+  return care;
 }
 
 bool TreatmentQueue::enqueue(EntityId patient, Body* body, Health* health, TriagePriority priority,
@@ -94,6 +129,49 @@ bool TreatmentQueue::enqueue(EntityId patient, Body* body, Health* health, Triag
   return true;
 }
 
+bool TreatmentQueue::enqueue_best(EntityId patient, Body* body, Health* health, Tick queued) {
+  if (patient == kNoEntity || body == nullptr || health == nullptr) {
+    return false;
+  }
+  const MedicalParams& params = system_.params();
+
+  // Самая срочная рана, которой реально нужен уход. Боль сама по себе уходом
+  // не снимается (это administer(Painkiller)), поэтому её не считаем поводом.
+  std::size_t best = kNoWoundIndex;
+  float best_score = 0.0f;
+  for (std::size_t i = 0; i < health->wounds.size(); ++i) {
+    const Wound& wound = health->wounds[i];
+    if (wound.severed) {
+      continue;
+    }
+    const ScarRisk risk = system_.scar_risk(*body, wound);
+    const bool needs = wound.bleeding > params.min_bleeding ||
+                       wound.infection > params.antiseptic_min_infection || risk.likely;
+    if (!needs) {
+      continue;
+    }
+    float score = wound.bleeding / std::max(params.triage_immediate_bleeding, 1.0e-6f);
+    score += 1.5f * wound.infection + 0.5f * wound.pain;
+    if (wound.arterial) {
+      score += 1.0f;
+    }
+    if (risk.likely) {
+      score += 0.25f; // шрам — тоже повод не откладывать
+    }
+    if (score > best_score) {
+      best_score = score;
+      best = i;
+    }
+  }
+  if (best == kNoWoundIndex) {
+    return false;
+  }
+
+  const TriagePriority priority = system_.triage(*body, *health).priority;
+  const CareKind care = suggest_care(*body, health->wounds[best]);
+  return enqueue(patient, body, health, priority, care, best, queued);
+}
+
 bool TreatmentQueue::cancel(EntityId patient) {
   for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
     std::vector<TreatmentTask>& bucket = buckets_[b];
@@ -107,6 +185,30 @@ bool TreatmentQueue::cancel(EntityId patient) {
     }
   }
   return false;
+}
+
+std::size_t TreatmentQueue::reprioritize() {
+  std::array<std::vector<TreatmentTask>, kPriorityBuckets> next;
+  std::size_t moved = 0;
+  for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
+    std::vector<TreatmentTask>& bucket = buckets_[b];
+    for (std::size_t i = heads_[b]; i < bucket.size(); ++i) {
+      TreatmentTask task = bucket[i];
+      if (task.body != nullptr && task.health != nullptr) {
+        const TriagePriority fresh = system_.triage(*task.body, *task.health).priority;
+        if (fresh != task.priority) {
+          task.priority = fresh;
+          ++moved;
+        }
+      }
+      next[static_cast<std::size_t>(priority_rank(task.priority))].push_back(std::move(task));
+    }
+  }
+  for (std::size_t b = 0; b < kPriorityBuckets; ++b) {
+    buckets_[b] = std::move(next[b]);
+    heads_[b] = 0;
+  }
+  return moved;
 }
 
 bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01) {
@@ -233,6 +335,12 @@ void TreatmentQueue::apply(const TreatmentTask& task) {
     break;
   case CareKind::Antiseptic:
     system_.antiseptic(health, task.wound);
+    break;
+  case CareKind::Debride:
+    system_.debride(*task.body, health, task.wound);
+    break;
+  case CareKind::Amputation:
+    system_.amputate(*task.body, health, health.wounds[task.wound].part, task.queued);
     break;
   }
 }
