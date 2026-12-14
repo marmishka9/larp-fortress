@@ -1,0 +1,22 @@
+id: M41-MODDING-03
+owner: coder
+milestone: M41
+title: "Моды: второй пример (событие + предмет)"
+goal: "mods/example_events: новый предмет/рецепт и Lua-хук события; загрузка base+2 мода без дублей, hot reload."
+zone:
+  - "src/modding/**"
+  - "mods/**"
+  - "tests/modding/**"
+contracts:
+  - "include/contracts/modding.hpp"
+depends_on: ["M29-MOD-02"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-MODDING-03 && cmake --build build/tasks/M41-MODDING-03 --target modding modding_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-MODDING-03 -R modding --output-on-failure"
+acceptance:
+  - "mods/example_events с manifest/scripts/data (новый item/recipe)"
+  - "load_with_base(base, example_crops, example_events) даёт +N дефов без дублей"
+  - "hot reload одного мода не ломает второй"
+  - "тесты modding 3/3+ зелёные"
+report: "AGENTS.md §10"

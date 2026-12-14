@@ -1,0 +1,21 @@
+id: M41-ML-02
+owner: coder
+milestone: M41
+title: "ML: конфиг HTTP-клиента и offline fallback"
+goal: "MlConfig: валидация base_url/модели/задачи; DialogueService при выключенном/битом ML всегда fallback; тесты без сети."
+zone:
+  - "src/ml/**"
+  - "tests/ml/**"
+contracts:
+  - "include/contracts/ml.hpp"
+depends_on: ["M10-ML-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M41-ML-02 && cmake --build build/tasks/M41-ML-02 --target ml_dialogue ml_dialogue_tests -j 2"
+  test: "ctest --test-dir build/tasks/M41-ML-02 -R ml --output-on-failure"
+acceptance:
+  - "MlConfig::valid()/normalize() проверяет base_url/модель/задачу, пустой URL = ML off"
+  - "DialogueService с off/битым конфигом возвращает Fallback, не делает сетевых вызовов"
+  - "HttpMlClient не блокирует и возвращает ошибку без сети (тест с localhost/недоступным портом)"
+  - "старые ml-тесты зелёные"
+report: "AGENTS.md §10"

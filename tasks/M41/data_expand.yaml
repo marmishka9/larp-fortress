@@ -1,0 +1,23 @@
+id: M41-DATA-01
+owner: content
+milestone: M41
+title: "Контент: еда, инструменты, растения"
+goal: "Добавить 5 items (2 еды, инструмент, семена, материал), 2 plant, 2 recipe и ru/en; схемы/данные валидны."
+zone:
+  - "data/items/**"
+  - "data/plants/**"
+  - "data/recipes/**"
+  - "locales/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M28-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh && PATH=\"$TMPDIR/nd-venv/bin:$PATH\" python3 scripts/validate-schemas.py"
+acceptance:
+  - "5 новых item-дефов по схемам"
+  - "2 plant с growths/seeds/byproducts"
+  - "2 recipe с inputs/outputs"
+  - "ru/en паритет, validate-data ok, validate-schemas ok"
+report: "AGENTS.md §10"
