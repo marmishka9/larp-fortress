@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "id": "recipe:cut_straw_fiber",
+  "name_key": "recipe.cut_straw_fiber",
+  "desc_key": "recipe.cut_straw_fiber.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:straw", "count": 3 }
+  ],
+  "outputs": [
+    { "kind": "material", "def": "material:fiber", "count": 2 }
+  ],
+  "work_seconds": 60,
+  "power_w": 50,
+  "skill": "skill:farming",
+  "skill_level": 1,
+  "tools": ["tool:sickle"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:farm"]
+}

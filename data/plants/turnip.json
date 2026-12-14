@@ -14,7 +14,7 @@
   ],
   "byproducts": [
     { "kind": "item", "def": "item:turnip", "count": 3 },
-    { "kind": "item", "def": "item:turnip_seeds", "count": 1 },
+    { "kind": "item", "def": "item:turnip_seeds", "count": 3 },
     { "kind": "material", "def": "material:fiber", "count": 1 }
   ],
   "tags": ["tag:crop", "tag:food", "tag:farm", "tag:root"]
