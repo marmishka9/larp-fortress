@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "id": "event:spring_flood",
+  "name_key": "event.spring_flood",
+  "desc_key": "event.spring_flood.desc",
+  "category": "regional",
+  "weight": 3,
+  "cooldown_days": 45,
+  "tags": ["tag:weather", "tag:flood", "tag:seasonal"]
+}

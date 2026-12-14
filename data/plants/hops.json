@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:hops",
+  "name_key": "plant.hops",
+  "desc_key": "plant.hops.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 172800 },
+    { "stage": 2, "grow_ticks": 604800, "item": "item:hops" }
+  ],
+  "seasons": ["summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:hops", "count": 2 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:crop", "tag:herb", "tag:brew"]
+}

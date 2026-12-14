@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "item:ale",
+  "name_key": "item.ale",
+  "desc_key": "item.ale.desc",
+  "category": "drink",
+  "mass_kg": 0.5,
+  "volume_l": 0.5,
+  "stack_max": 8,
+  "color": "#b8762f",
+  "tags": ["tag:drink", "tag:alcohol", "tag:brew"],
+  "food": {
+    "calories_kcal": 180,
+    "water_ml": 420,
+    "spoilage_s": 1209600
+  }
+}

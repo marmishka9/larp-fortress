@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:brew_ale",
+  "name_key": "recipe.brew_ale",
+  "desc_key": "recipe.brew_ale.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:grain", "count": 2 },
+    { "kind": "item", "def": "item:hops", "count": 1 },
+    { "kind": "fluid", "def": "fluid:water", "count": 4 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:ale", "count": 2 }
+  ],
+  "heat_required_k": 350,
+  "work_seconds": 1200,
+  "power_w": 200,
+  "skill": "skill:brewing",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food", "tag:drink"]
+}

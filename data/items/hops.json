@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "item:hops",
+  "name_key": "item.hops",
+  "desc_key": "item.hops.desc",
+  "category": "misc",
+  "mass_kg": 0.05,
+  "volume_l": 0.15,
+  "stack_max": 50,
+  "color": "#7f9a4a",
+  "tags": ["tag:plant", "tag:raw", "tag:brew"]
+}
