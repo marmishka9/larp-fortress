@@ -86,11 +86,32 @@
 //     daily_bonus к Mood::mood (clamp -100..100) и Needs::social всех живых
 //     и пробует maybe_festival (Rng culture_rng_); праздник пишется в
 //     event_log и считается в sc_festivals.
-//   * Ни AnimalSystem, ни CultureSystem в sidecar не входят: после load()
-//     оба состояния сбрасываются и пересоздаются детерминированно от мира и
-//     resident[0] (формат v9 не менялся, старые сейвы читаются как раньше).
-//     WildAnimal (дикая фауна) и домашние Animal — разные типы: витрина
-//     рисует и тех, и других, но системы у них независимые.
+//   * В sidecar v9 ни AnimalSystem, ни CultureSystem не входили: после load()
+//     оба состояния сбрасывались и пересоздавались детерминированно от мира и
+//     resident[0] (с версии v10 они сохраняются, см. ниже). WildAnimal (дикая
+//     фауна) и домашние Animal — разные типы: витрина рисует и тех, и других,
+//     но системы у них независимые.
+//
+// M33-SAVE-06: sidecar v10 сохраняет домашних животных и места культуры.
+//   * Блок животных: u32 count + count × {u32 raw id, u8 kind, u8 role,
+//     f32 health01, f32 hunger01, f32 tameness01, u8 flags (1 tame, 2 guarding),
+//     Vec3i pos}. Записи сортируются по сырому id, поэтому файл байт-
+//     детерминирован.
+//   * Блок культуры: u32 count + count × {u8 kind, f32 quality01, f32 upkeep,
+//     u8 active, Vec3i pos}, отсортированный по (kind, pos). id мест не
+//     пишутся: при load add_venue() выдаёт их по порядку файла, и active=false
+//     применяется к выданному id, а не к индексу вектора.
+//   * При load v10 блоки читаются после v9 и применяются поверх
+//     setup_tamed_animals()/setup_culture(): AnimalSystem::clear() сохраняет
+//     параметры, поэтому животные восстанавливаются с теми же id/видом/ролью/
+//     долями/флагами. Проверки на мусор: count <= 64, kind/role < Count
+//     (у AnimalRole Count нет — граница Wild+1), доли 0..1, flags <= 3, kind
+//     места < VenueKind::Count, quality01 0..1, upkeep >= 0, active 0/1, все
+//     позиции внутри мира. sc_animals_/sc_tamed_ и sc_culture_bonus_ — кеши:
+//     они пересчитываются от восстановленного состояния (bonus — чистая
+//     функция мест и населения), а не пишутся в файл.
+//   * Файлы v1–v9 читаются прежними ветками: животные и культура в них
+//     отсутствуют и пересоздаются детерминированно, формат не ломается.
 //
 // M33-BAL-01: у бесплатного «подвоза за жителя» больше нет места.
 //   * дневная ветка даёт только фиксированный base + урожай грядок (еда) и
@@ -267,6 +288,18 @@ constexpr std::uint32_t kDemoStateVersionCrops = 8;
 // опыт фокуса, флаги смерти родителей). Блоки идут после v8 и читаются только
 // для v9: файлы v1–v8 восстанавливаются прежними ветками (отношения пустые).
 constexpr std::uint32_t kDemoStateVersionRelations = 9;
+// M33-SAVE-06: v10 дописывает домашних животных (id, вид, роль, доли, флаги
+// tame/guarding, позиция) и места культуры (вид, качество, содержание, active,
+// позиция). Оба блока идут после v9 и читаются только для v10: файлы v1–v9
+// восстанавливают эти системы прежними ветками (setup_tamed_animals/
+// setup_culture), поэтому старый сейв читается как раньше.
+constexpr std::uint32_t kDemoStateVersionFaunaCulture = 10;
+// Потолки блоков: витрина держит 6 домашних зверей и 3 места культуры; 64 —
+// заведомо большой, но безопасный предел, чтобы битый count не съел память.
+constexpr std::uint32_t kDemoStateMaxFauna = 64;
+constexpr std::uint32_t kDemoStateMaxVenues = 64;
+// У AnimalRole нет члена Count (Livestock/Guard/Wild): граница ролей — Wild+1.
+constexpr std::uint8_t kAnimalRoleCount = static_cast<std::uint8_t>(AnimalRole::Wild) + 1u;
 constexpr std::uint32_t kDemoStateMaxRelations = 200000;
 // M32-SAVE-05: защита от мусора в треках навыков ребёнка. Реальный опыт
 // насыщается на пороге 20 уровня (100 * 20 * 21 / 2 = 21000), так что 10M —
@@ -384,6 +417,31 @@ struct SavedRelation {
   std::uint32_t b = 0;
   std::int16_t opinion = 0;
   std::uint8_t flags = 0;
+};
+
+// M33-SAVE-06: домашнее животное из sidecar v10. id — сырой EntityId: витрина
+// раздаёт их из фиксированного диапазона 0x70000000 и после load не
+// пересоздаёт сущности, поэтому id восстанавливается как есть. flags: 1 — tame,
+// 2 — guarding.
+struct SavedAnimal {
+  std::uint32_t id = 0;
+  std::uint8_t kind = 0;
+  std::uint8_t role = 0;
+  float health01 = 1.0f;
+  float hunger01 = 0.0f;
+  float tameness01 = 0.0f;
+  std::uint8_t flags = 0;
+  Vec3i pos{};
+};
+
+// M33-SAVE-06: место культуры из sidecar v10. id не пишется: add_venue()
+// выдаёт его по порядку файла, active применяется к выданному id.
+struct SavedVenue {
+  std::uint8_t kind = 0;
+  float quality01 = 0.0f;
+  float upkeep = 0.0f;
+  std::uint8_t active = 1;
+  Vec3i pos{};
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -1083,6 +1141,8 @@ private:
   void step_tamed_guards();
   void setup_culture();
   void tick_culture();
+  // M33-SAVE-06: применить записи v10 поверх setup_tamed_animals()/setup_culture().
+  void apply_saved_fauna_culture();
   Vec3i find_showcase_spot(Vec3i near, int max_radius) const;
   // M11-INT-06: приток мигрантов и последствия потребностей.
   void step_migration();
@@ -1188,9 +1248,9 @@ private:
   std::int64_t sc_animal_attacks_ = 0; // успешные укусы за сессию
 
   // --- M32-INT-03: домашние животные и культура ---------------------------
-  // Обе системы живут только в сессии: в sidecar v9 их нет. После load()
-  // setup_tamed_animals()/setup_culture() пересоздают их детерминированно от
-  // мира и resident[0], поэтому формат сейва не менялся.
+  // M33-SAVE-06: обе системы входят в sidecar v10 (id/вид/роль/доли/флаги и
+  // позиции). Для v1–v9 блоков нет: setup_tamed_animals()/setup_culture()
+  // пересоздают их детерминированно от мира и resident[0], как раньше.
   AnimalSystem tamed_animals_{};  // 2 козы, 2 курицы, 2 собаки-охранника
   CultureSystem culture_{};       // храм, таверна, искусство
   Rng culture_rng_{kDefaultSeed}; // сид праздников из seed_ в setup_culture()
@@ -1263,6 +1323,11 @@ private:
   // после load остаётся пустым, а не засевается симпатиями setup_family()).
   bool loaded_relations_valid_ = false;
   std::vector<SavedRelation> loaded_relations_;
+  // M33-SAVE-06: домашние животные и места культуры из v10. Для v1–v9 блоков
+  // нет — valid остаётся false, и после load действуют setup_*.
+  bool loaded_fauna_valid_ = false;
+  std::vector<SavedAnimal> loaded_animals_;
+  std::vector<SavedVenue> loaded_venues_;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -3438,7 +3503,8 @@ Vec3i NeonDepths::find_showcase_spot(Vec3i near, int max_radius) const {
 // 2 курицы — скот, 2 собаки — охрана (guarding = true). tame = false,
 // tameness01 = 0.1: приручение даёт только кормление в дневной ветке.
 // id — отдельный диапазон 0x70000000, чтобы не путать с волками/рейдерами в
-// делах правосудия. В sidecar не входят (пересоздаются после load).
+// делах правосудия. M33-SAVE-06: состояние входит в sidecar v10; для v1–v9
+// функция пересоздаёт зверей заново после load.
 void NeonDepths::setup_tamed_animals() {
   tamed_animals_.clear();
   // Домашние звери едят раз в день: 0.25 голода/сутки и порция корма 1.0
@@ -3576,7 +3642,7 @@ void NeonDepths::step_tamed_guards() {
 
 // Три места культуры у центра: храм, таверна и искусство на проходимых
 // тайлах. quality01 — 0.8..0.9 по задаче; бонус дня считается CultureSystem.
-// В sidecar не входят: после load пересоздаются заново.
+// M33-SAVE-06: места входят в sidecar v10; для v1–v9 создаются заново.
 void NeonDepths::setup_culture() {
   culture_.clear();
   culture_rng_ = Rng{seed_ ^ 0xC0FFEE1234ull};
@@ -3606,6 +3672,66 @@ void NeonDepths::setup_culture() {
         kShowcaseSpotRadius);
     (void)culture_.add_venue(spec.kind, spec.quality01, pos);
   }
+}
+
+// M33-SAVE-06: применить блоки v10 поверх свежесозданных setup_tamed_animals()/
+// setup_culture(). clear() у AnimalSystem сохраняет AnimalParams (их выставил
+// setup_tamed_animals), поэтому звери восстанавливаются с теми же id/видом/
+// ролью/долями/позицией; tame/guarding возвращаются из флагов файла (add()
+// мог поднять tame по достигнутому tameness01). Места культуры создаются
+// add_venue в порядке файла: id выдаются 0..n-1, поэтому active=false
+// применяется к id, который вернул add_venue. sc_animals_/sc_tamed_ и
+// sc_culture_bonus_ — производные кеши: пересчитываются от восстановленного
+// состояния, в файл не пишутся.
+void NeonDepths::apply_saved_fauna_culture() {
+  tamed_animals_.clear();
+  for (const SavedAnimal& saved : loaded_animals_) {
+    Animal animal;
+    animal.id = static_cast<EntityId>(saved.id);
+    animal.kind = static_cast<AnimalKind>(saved.kind);
+    animal.role = static_cast<AnimalRole>(saved.role);
+    animal.health01 = saved.health01;
+    animal.hunger01 = saved.hunger01;
+    animal.tameness01 = saved.tameness01;
+    animal.tame = (saved.flags & 1u) != 0u;
+    animal.guarding = (saved.flags & 2u) != 0u;
+    animal.pos = saved.pos;
+    if (!tamed_animals_.add(animal)) {
+      continue; // load_demo_state отсекает дубли id, сюда мусор не доходит
+    }
+    // add() поднимает tame, если tameness01 достиг порога: сохранённый флаг —
+    // источник истины, поэтому возвращаем ровно то, что было в файле.
+    if (Animal* restored = tamed_animals_.find(animal.id)) {
+      restored->tame = animal.tame;
+      restored->guarding = animal.guarding;
+    }
+  }
+  sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
+  std::int64_t tamed = 0;
+  for (const Animal& animal : tamed_animals_.animals()) {
+    if (animal.tame) {
+      ++tamed;
+    }
+  }
+  sc_tamed_ = tamed;
+
+  culture_.clear();
+  std::vector<VenueId> venue_ids;
+  venue_ids.reserve(loaded_venues_.size());
+  for (const SavedVenue& saved : loaded_venues_) {
+    venue_ids.push_back(culture_.add_venue(static_cast<VenueKind>(saved.kind), saved.quality01,
+                                           saved.pos, saved.upkeep));
+  }
+  for (std::size_t i = 0; i < loaded_venues_.size(); ++i) {
+    if (loaded_venues_[i].active == 0u && venue_ids[i] != kNoVenue) {
+      (void)culture_.set_active(venue_ids[i], false);
+    }
+  }
+  // Дневной бонус — чистая функция мест и населения; кеш восстанавливается,
+  // чтобы get_status сразу после load показывал то же число, что до save
+  // (сами дельты уже применены к жителям и лежат в sidecar).
+  const CultureBonus bonus = culture_.daily_bonus(static_cast<std::uint32_t>(residents_.size()));
+  sc_culture_bonus_ = static_cast<double>(bonus.mood_delta);
 }
 
 // Игровые сутки культуры: daily_bonus (настроение + общение) всем живым и
@@ -4956,7 +5082,7 @@ bool NeonDepths::load(godot::String path) {
     setup_industry();
     // M11-INT-05: животные в sidecar не входят — ставим их заново от seed.
     place_animals();
-    // M32-INT-03: домашние животные и культура тоже не в sidecar — заново.
+    // M32-INT-03: домашние животные и культура создаются заново (sidecar нет).
     setup_tamed_animals();
     setup_culture();
     if (state_present) {
@@ -5017,10 +5143,15 @@ bool NeonDepths::load(godot::String path) {
   // M11-INT-05: состав фауны и позиции детерминированы от seed и мира, поэтому
   // sidecar формат не расширяем — животные пересоздаются после load.
   place_animals();
-  // M32-INT-03: домашние животные и места культуры в sidecar не входят:
-  // пересоздаются от загруженного мира и resident[0], формат v9 не менялся.
+  // M32-INT-03: домашние животные и места культуры создаются детерминированно
+  // от загруженного мира и resident[0]. M33-SAVE-06: для v10 их заменяют
+  // записи файла (apply_saved_fauna_culture), для v1–v9 эти setup_* и есть
+  // восстановление — в старом формате систем не было.
   setup_tamed_animals();
   setup_culture();
+  if (loaded_state_version_ >= kDemoStateVersionFaunaCulture && loaded_fauna_valid_) {
+    apply_saved_fauna_culture();
+  }
   // M16-INT-01: склад из v4 восстанавливаем точно; для v1–v3 — стартовые 300/100.
   if (loaded_stock_valid_) {
     stockpile_.clear();
@@ -5181,10 +5312,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 9: блоки v2–v8 остаются на своих местах байт-в-байт, v9 дописан в
+  // Версия 10: блоки v2–v9 остаются на своих местах байт-в-байт, v10 дописан в
   // конец файла. Поэтому старый загрузчик тоже читается нами (см.
-  // load_demo_state), а новый разбирает v1..v9 последовательными ветками.
-  std::uint32_t version = kDemoStateVersionRelations;
+  // load_demo_state), а новый разбирает v1..v10 последовательными ветками.
+  std::uint32_t version = kDemoStateVersionFaunaCulture;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -5518,6 +5649,72 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
       put(&child.xp[i], sizeof(child.xp[i]));
     }
   }
+
+  // --- v10: домашние животные и места культуры -----------------------------
+  // Записи сортируются (животные по сырому id, места по (kind, pos)): порядок
+  // вектора систем зависит от истории мутаций, а файл должен быть байт-
+  // детерминирован. Формат животного: u32 id, u8 kind, u8 role, f32 health01,
+  // f32 hunger01, f32 tameness01, u8 flags (1 tame | 2 guarding), Vec3i pos.
+  // Формат места: u8 kind, f32 quality01, f32 upkeep, u8 active, Vec3i pos.
+  // Излишек сверх kDemoStateMaxFauna/kDemoStateMaxVenues обрезается.
+  std::vector<const Animal*> animal_rows;
+  animal_rows.reserve(tamed_animals_.size());
+  for (const Animal& animal : tamed_animals_.animals()) {
+    animal_rows.push_back(&animal);
+  }
+  std::sort(animal_rows.begin(), animal_rows.end(), [](const Animal* lhs, const Animal* rhs) {
+    return animal_raw_id(lhs->id) < animal_raw_id(rhs->id);
+  });
+  const std::uint32_t animal_rows_count =
+      std::min<std::uint32_t>(static_cast<std::uint32_t>(animal_rows.size()), kDemoStateMaxFauna);
+  put(&animal_rows_count, sizeof(animal_rows_count));
+  for (std::uint32_t i = 0; i < animal_rows_count; ++i) {
+    const Animal& animal = *animal_rows[i];
+    const std::uint32_t raw_id = animal_raw_id(animal.id);
+    const std::uint8_t kind = static_cast<std::uint8_t>(animal.kind);
+    const std::uint8_t role = static_cast<std::uint8_t>(animal.role);
+    const std::uint8_t flags =
+        static_cast<std::uint8_t>((animal.tame ? 1u : 0u) | (animal.guarding ? 2u : 0u));
+    put(&raw_id, sizeof(raw_id));
+    put(&kind, sizeof(kind));
+    put(&role, sizeof(role));
+    put(&animal.health01, sizeof(animal.health01));
+    put(&animal.hunger01, sizeof(animal.hunger01));
+    put(&animal.tameness01, sizeof(animal.tameness01));
+    put(&flags, sizeof(flags));
+    put(&animal.pos, sizeof(animal.pos));
+  }
+
+  std::vector<const Venue*> venue_rows;
+  venue_rows.reserve(culture_.venue_count());
+  for (const Venue& venue : culture_.venues()) {
+    venue_rows.push_back(&venue);
+  }
+  std::sort(venue_rows.begin(), venue_rows.end(), [](const Venue* lhs, const Venue* rhs) {
+    if (lhs->kind != rhs->kind) {
+      return static_cast<std::uint8_t>(lhs->kind) < static_cast<std::uint8_t>(rhs->kind);
+    }
+    if (lhs->pos.x != rhs->pos.x) {
+      return lhs->pos.x < rhs->pos.x;
+    }
+    if (lhs->pos.y != rhs->pos.y) {
+      return lhs->pos.y < rhs->pos.y;
+    }
+    return lhs->pos.z < rhs->pos.z;
+  });
+  const std::uint32_t venue_rows_count =
+      std::min<std::uint32_t>(static_cast<std::uint32_t>(venue_rows.size()), kDemoStateMaxVenues);
+  put(&venue_rows_count, sizeof(venue_rows_count));
+  for (std::uint32_t i = 0; i < venue_rows_count; ++i) {
+    const Venue& venue = *venue_rows[i];
+    const std::uint8_t kind = static_cast<std::uint8_t>(venue.kind);
+    const std::uint8_t active = venue.active ? 1u : 0u;
+    put(&kind, sizeof(kind));
+    put(&venue.quality01, sizeof(venue.quality01));
+    put(&venue.upkeep, sizeof(venue.upkeep));
+    put(&active, sizeof(active));
+    put(&venue.pos, sizeof(venue.pos));
+  }
   return out.good();
 }
 
@@ -5562,10 +5759,16 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // M32-SAVE-05: рёбра v9 по умолчанию пусты; ниже их перезапишет блок v9.
   loaded_relations_valid_ = false;
   loaded_relations_.clear();
+  // M33-SAVE-06: животные и культура v10 по умолчанию пусты; ниже их
+  // перезапишет блок v10 (для v1–v9 он остаётся пустым).
+  loaded_fauna_valid_ = false;
+  loaded_animals_.clear();
+  loaded_venues_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
-      version != kDemoStateVersionCrops && version != kDemoStateVersionRelations) {
+      version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
+      version != kDemoStateVersionFaunaCulture) {
     return false;
   }
   loaded_state_version_ = version;
@@ -6071,6 +6274,97 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
       return false; // мусорный возраст ребёнка
     }
   }
+
+  // v9 и старше: блока животных/культуры в файле нет — после load системы
+  // пересоздаются setup_tamed_animals()/setup_culture().
+  if (loaded_state_version_ < kDemoStateVersionFaunaCulture) {
+    loaded_fauna_valid_ = false;
+    return in.good();
+  }
+  // --- v10: домашние животные и места культуры -----------------------------
+  // Животные: count <= 64, kind < AnimalKind::Count, role < 3 (Wild+1), доли
+  // 0..1 (NaN тоже отсекается: сравнение с NaN ложно), flags <= 3, позиция в
+  // границах мира. id — сырой u32, дубликат — битый файл (add() молча отверг
+  // бы второго зверя, и счётчик разошёлся бы с файлом).
+  constexpr std::uint8_t kVenueKindCount = static_cast<std::uint8_t>(VenueKind::Count);
+  std::uint32_t animal_count = 0;
+  get(&animal_count, sizeof(animal_count));
+  if (animal_count > kDemoStateMaxFauna) {
+    return false; // битый файл: зверей больше, чем витрина сохраняет
+  }
+  loaded_animals_.clear();
+  loaded_animals_.reserve(animal_count);
+  std::unordered_set<std::uint32_t> animal_ids;
+  animal_ids.reserve(animal_count);
+  for (std::uint32_t i = 0; i < animal_count; ++i) {
+    SavedAnimal animal;
+    get(&animal.id, sizeof(animal.id));
+    get(&animal.kind, sizeof(animal.kind));
+    get(&animal.role, sizeof(animal.role));
+    get(&animal.health01, sizeof(animal.health01));
+    get(&animal.hunger01, sizeof(animal.hunger01));
+    get(&animal.tameness01, sizeof(animal.tameness01));
+    get(&animal.flags, sizeof(animal.flags));
+    get(&animal.pos, sizeof(animal.pos));
+    if (animal.id == static_cast<std::uint32_t>(kNoEntity)) {
+      return false; // kNoEntity — не животное, add() тоже отверг бы
+    }
+    if (animal.kind >= static_cast<std::uint8_t>(AnimalKind::Count) ||
+        animal.role >= kAnimalRoleCount) {
+      return false; // неизвестный вид/роль
+    }
+    if (!(animal.health01 >= 0.0f && animal.health01 <= 1.0f) ||
+        !(animal.hunger01 >= 0.0f && animal.hunger01 <= 1.0f) ||
+        !(animal.tameness01 >= 0.0f && animal.tameness01 <= 1.0f)) {
+      return false; // доли вне 0..1 (включая NaN)
+    }
+    if (animal.flags > 3u) {
+      return false; // неизвестные флаги (1 tame | 2 guarding)
+    }
+    if (!world_.in_bounds(animal.pos)) {
+      return false; // позиция вне мира: битый файл
+    }
+    if (!animal_ids.insert(animal.id).second) {
+      return false; // повтор id в v10-блоке
+    }
+    loaded_animals_.push_back(animal);
+  }
+
+  // Места культуры: count <= 64, kind < VenueKind::Count, quality01 0..1,
+  // upkeep >= 0 (NaN отсекается тем же сравнением), active 0/1, позиция в
+  // границах мира. id не пишутся: add_venue() выдаст их по порядку файла.
+  std::uint32_t venue_count = 0;
+  get(&venue_count, sizeof(venue_count));
+  if (venue_count > kDemoStateMaxVenues) {
+    return false; // битый файл: мест больше, чем витрина сохраняет
+  }
+  loaded_venues_.clear();
+  loaded_venues_.reserve(venue_count);
+  for (std::uint32_t i = 0; i < venue_count; ++i) {
+    SavedVenue venue;
+    get(&venue.kind, sizeof(venue.kind));
+    get(&venue.quality01, sizeof(venue.quality01));
+    get(&venue.upkeep, sizeof(venue.upkeep));
+    get(&venue.active, sizeof(venue.active));
+    get(&venue.pos, sizeof(venue.pos));
+    if (venue.kind >= kVenueKindCount) {
+      return false; // неизвестный вид места культуры
+    }
+    if (!(venue.quality01 >= 0.0f && venue.quality01 <= 1.0f)) {
+      return false; // качество вне 0..1 (включая NaN)
+    }
+    if (!(venue.upkeep >= 0.0f)) {
+      return false; // содержание отрицательное или NaN
+    }
+    if (venue.active > 1u) {
+      return false; // active — только 0/1
+    }
+    if (!world_.in_bounds(venue.pos)) {
+      return false; // позиция вне мира: битый файл
+    }
+    loaded_venues_.push_back(venue);
+  }
+  loaded_fauna_valid_ = true;
   return in.good();
 }
 
