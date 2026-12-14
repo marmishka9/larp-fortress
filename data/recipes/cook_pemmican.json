@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "id": "recipe:cook_pemmican",
+  "name_key": "recipe.cook_pemmican",
+  "desc_key": "recipe.cook_pemmican.desc",
+  "inputs": [
+    { "kind": "item", "def": "item:dried_meat", "count": 2 },
+    { "kind": "item", "def": "item:berry_concentrate", "count": 1 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:pemmican", "count": 2 }
+  ],
+  "work_seconds": 900,
+  "power_w": 50,
+  "skill": "skill:cooking",
+  "skill_level": 2,
+  "tools": ["tool:knife"],
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:food"]
+}

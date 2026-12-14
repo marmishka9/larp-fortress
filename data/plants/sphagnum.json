@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "plant:sphagnum",
+  "name_key": "plant.sphagnum",
+  "desc_key": "plant.sphagnum.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 86400 },
+    { "stage": 2, "grow_ticks": 259200, "item": "item:sphagnum_moss" }
+  ],
+  "seasons": ["spring", "summer", "autumn", "winter"],
+  "byproducts": [
+    { "kind": "item", "def": "item:sphagnum_moss", "count": 2 }
+  ],
+  "tags": ["tag:moss", "tag:medicine", "tag:wild"]
+}

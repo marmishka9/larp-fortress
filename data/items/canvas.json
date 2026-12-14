@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:canvas",
+  "name_key": "item.canvas",
+  "desc_key": "item.canvas.desc",
+  "category": "material",
+  "mass_kg": 0.4,
+  "volume_l": 1.2,
+  "stack_max": 30,
+  "tags": ["tag:textile", "tag:stock"]
+}

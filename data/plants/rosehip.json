@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "id": "plant:rosehip",
+  "name_key": "plant.rosehip",
+  "desc_key": "plant.rosehip.desc",
+  "growths": [
+    { "stage": 0, "grow_ticks": 0 },
+    { "stage": 1, "grow_ticks": 172800 },
+    { "stage": 2, "grow_ticks": 518400, "item": "item:rosehip" }
+  ],
+  "seasons": ["spring", "summer", "autumn"],
+  "byproducts": [
+    { "kind": "item", "def": "item:rosehip", "count": 3 },
+    { "kind": "material", "def": "material:fiber", "count": 1 }
+  ],
+  "tags": ["tag:shrub", "tag:food", "tag:wild"]
+}

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:rosehip",
+  "name_key": "item.rosehip",
+  "desc_key": "item.rosehip.desc",
+  "category": "food",
+  "mass_kg": 0.1,
+  "volume_l": 0.2,
+  "stack_max": 40,
+  "tags": ["tag:food", "tag:raw", "tag:plant"],
+  "food": {
+    "calories_kcal": 45,
+    "water_ml": 60,
+    "spoilage_s": 604800
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "recipe:weave_canvas",
+  "name_key": "recipe.weave_canvas",
+  "desc_key": "recipe.weave_canvas.desc",
+  "inputs": [
+    { "kind": "material", "def": "material:fiber", "count": 6 }
+  ],
+  "outputs": [
+    { "kind": "item", "def": "item:canvas", "count": 1 }
+  ],
+  "byproducts": [
+    { "kind": "item", "def": "item:oakum", "count": 1 }
+  ],
+  "work_seconds": 240,
+  "power_w": 100,
+  "skill": "skill:tailoring",
+  "skill_level": 2,
+  "machine_tags": ["tag:assembler"],
+  "categories": ["tag:production", "tag:textile"]
+}

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:sphagnum_moss",
+  "name_key": "item.sphagnum_moss",
+  "desc_key": "item.sphagnum_moss.desc",
+  "category": "medicine",
+  "mass_kg": 0.05,
+  "volume_l": 0.3,
+  "stack_max": 30,
+  "tags": ["tag:medicine", "tag:medical", "tag:raw", "tag:plant"]
+}

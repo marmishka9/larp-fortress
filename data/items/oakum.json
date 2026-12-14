@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "item:oakum",
+  "name_key": "item.oakum",
+  "desc_key": "item.oakum.desc",
+  "category": "material",
+  "mass_kg": 0.1,
+  "volume_l": 0.5,
+  "stack_max": 60,
+  "tags": ["tag:fiber", "tag:material", "tag:stock"]
+}

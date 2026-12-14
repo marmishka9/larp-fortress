@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "id": "item:pemmican",
+  "name_key": "item.pemmican",
+  "desc_key": "item.pemmican.desc",
+  "category": "food",
+  "mass_kg": 0.25,
+  "volume_l": 0.3,
+  "stack_max": 10,
+  "tags": ["tag:food", "tag:preserved", "tag:meat"],
+  "food": {
+    "calories_kcal": 900,
+    "water_ml": 20,
+    "spoilage_s": 15552000
+  }
+}
