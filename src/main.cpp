@@ -211,6 +211,26 @@
 //     src/ml/dialogue: тот же Mood/контекст всегда дают тот же текст и тон,
 //     MlClient/base_url не трогаются. Dictionary: name, text, tone, index.
 //
+// M37-FIX-01: население, вода и стены честные.
+//   * living_count() — число живых (resident_vitals_ без dead) при общем
+//     размере min(residents_, resident_vitals_), чтобы расхождение векторов не
+//     читалось за границей. Мёртвые остаются в residents_ (индексы воркеров и
+//     сейва не сдвигаются), но больше не считаются населением: цели 10/50/100/
+//     500, sc_population/population в статусе, волна миграции (future_pop,
+//     резервы, расход) и colony-лог берут только живых. Мёртвый житель не
+//     закрывает цель и не утяжеляет миграционный гейт.
+//   * вода в сутки = kWaterPerDayBase + kWaterPerPumpPerDay * sc_water_
+//     (30 + 20 за каждый насос; в витрине до четырёх 'W'). Дневная ветка
+//     добавляет water_gain_per_day(), step_migration считает production_ok по
+//     нему же — жёсткий гейт «kWaterPerDayBase >= water_need» снят, поэтому
+//     рост колонии не встаёт на 31-м жителе.
+//   * рейдеры не ходят в стены: шаг по каждой оси проверяет целевой тайл
+//     (kTileTypeWall/kTileTypeDoor для движения — блок; двери в витрине
+//     проходимыми не считаются, у них нет открытого состояния, и жители
+//     (step_residents) в дверь тоже не заходят).
+//   * удар рейдера проверяет линию до жителя (Bresenham по тайлам): стена
+//     между ними отменяет удар, пол/двери/пустота линию не блокируют.
+//
 // Класс регистрируется на MODULE_INITIALIZATION_LEVEL_SCENE и обязан печатать
 // `NeonDepths ready`: на этой строке держится scripts/check-godot.sh.
 
@@ -639,6 +659,10 @@ constexpr std::int64_t kWaterCap = 3000;
 // иначе миграция встанет ровно на стартовом населении.
 constexpr std::int64_t kFoodPerDayBase = 12;
 constexpr std::int64_t kWaterPerDayBase = 30;
+// M37-FIX-01: насос витрины (маркер 'W', sc_water_) даёт +20 воды в сутки.
+// 30 + 4*20 = 110 воды/сутки покрывают ~120 жителей (0.89 порции на жителя),
+// поэтому миграция больше не упирается в базовые 30, а растёт с колонией.
+constexpr std::int64_t kWaterPerPumpPerDay = 20;
 // Верхняя оценка дневного расхода на жителя (голод 25/сутки при порции 35 ≈
 // 0.71; жажда 40 при порции 45 ≈ 0.89) округлена до 1, чтобы миграция не
 // обещала колонии больше, чем она реально съест.
@@ -1310,6 +1334,15 @@ private:
   Vec3i find_showcase_spot(Vec3i near, int max_radius) const;
   // M11-INT-06: приток мигрантов и последствия потребностей.
   void step_migration();
+  // M37-FIX-01: население = живые жители (resident_vitals_ без dead) в
+  // границах min(residents_, resident_vitals_). Мёртвые не закрывают цели и
+  // не блокируют мигрантов.
+  std::int64_t living_count() const;
+  // M37-FIX-01: вода в сутки = kWaterPerDayBase + kWaterPerPumpPerDay * насосы.
+  std::int64_t water_gain_per_day() const;
+  // M37-FIX-01: true — между from и to есть стена (Bresenham по тайлам, z
+  // берётся у from). Пол/двери/пустота линию не блокируют.
+  bool raid_line_blocked(Vec3i from, Vec3i to) const;
   bool spawn_tile_free(Vec3i pos) const;
   // M13-INT-01: погода и события колонии.
   void setup_weather();
@@ -1928,13 +1961,10 @@ void NeonDepths::setup_milestones() {
 // фиксирует выполнение — счётчик и строка «цель достигнута» в журнале.
 // Детерминировано: зависит только от состояния колонии и тика.
 void NeonDepths::evaluate_milestones() {
-  std::int64_t living = 0;
-  for (const ResidentVitals& vitals : resident_vitals_) {
-    if (!vitals.dead) {
-      ++living;
-    }
-  }
-  const auto population = static_cast<std::int64_t>(residents_.size());
+  // M37-FIX-01: цели считают живых, а не размер residents_: мёртвый житель
+  // остаётся в векторе до удаления и не должен «закрывать» цель населения.
+  const std::int64_t living = living_count();
+  const auto population = living;
   const auto stone = static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId));
   const auto bars = sc_stock_bars_;
   const auto families = static_cast<std::int64_t>(family_.married_count());
@@ -2608,6 +2638,8 @@ void NeonDepths::step_health() {
 // Простой урон рейда: раз в kRaidStrikeCooldownTicks тиков рейдер бьёт
 // ближайшего живого жителя в радиусе kRaidReachTiles. Никакой боёвки, цели и
 // часть выбираются детерминированно, поэтому демо воспроизводится по тику.
+// M37-FIX-01: удар не проходит через стену (raid_line_blocked); стена, дверь и
+// пр. не мешают движению — только kTileTypeWall блокирует линию.
 void NeonDepths::step_raid_damage() {
   if (!raid_active_ || raiders_.empty() || resident_vitals_.size() != residents_.size()) {
     return;
@@ -2638,6 +2670,13 @@ void NeonDepths::step_raid_damage() {
       }
     }
     if (target == resident_vitals_.size() || best_distance > kRaidReachTiles) {
+      continue;
+    }
+    // M37-FIX-01: удар не проходит через стену. Линия рейдер→житель строится
+    // по тайлам (raid_line_blocked): стена на промежуточном тайле отменяет
+    // удар, пол/двери/пустота — нет. Проверяем именно после выбора цели, чтобы
+    // рейдер не «перепрыгивал» на дальнего жителя через стену.
+    if (raid_line_blocked(from, residents_[target].pos)) {
       continue;
     }
 
@@ -3308,6 +3347,74 @@ std::int64_t NeonDepths::tick_farms() {
   return harvested;
 }
 
+// M37-FIX-01: живые жители. residents_/resident_vitals_ растут и режутся
+// вместе, но после дикого load/старых данных размеры могут разойтись, поэтому
+// обход ограничен min(): за границу resident_vitals_ не читаем. Мёртвый житель
+// остаётся в residents_ (индексы воркеров/сейва не сдвигаются), но населением,
+// целью и входом миграционного гейта больше не считается.
+std::int64_t NeonDepths::living_count() const {
+  const std::size_t count = std::min(residents_.size(), resident_vitals_.size());
+  std::int64_t living = 0;
+  for (std::size_t i = 0; i < count; ++i) {
+    if (!resident_vitals_[i].dead) {
+      ++living;
+    }
+  }
+  return living;
+}
+
+// M37-FIX-01: дневная вода витрины. sc_water_ — число водных тайлов, на
+// которые place_resource_markers поставила насосы 'W' (до четырёх), и это же
+// число восстанавливается из sidecar. Насос даёт kWaterPerPumpPerDay порций в
+// сутки поверх базового подвоза; при нуле насосов поведение прежнее (30).
+std::int64_t NeonDepths::water_gain_per_day() const {
+  return kWaterPerDayBase + kWaterPerPumpPerDay * static_cast<std::int64_t>(sc_water_);
+}
+
+// M37-FIX-01: линия удара рейдера. Классический целочисленный Bresenham по
+// тайлам в плоскости from.z (рейдер и жители витрины стоят на поверхности):
+// концы не проверяются, промежуточные тайлы — да. Стена (kTileTypeWall)
+// блокирует удар; пол, пустота, дверь, лестница и вода — нет. Тайл вне мира
+// считается препятствием: стрелять «за край» нельзя.
+bool NeonDepths::raid_line_blocked(Vec3i from, Vec3i to) const {
+  int x = static_cast<int>(from.x);
+  int y = static_cast<int>(from.y);
+  const int x1 = static_cast<int>(to.x);
+  const int y1 = static_cast<int>(to.y);
+  const int dx = x1 >= x ? x1 - x : x - x1;
+  const int dy = y1 >= y ? y1 - y : y - y1;
+  const int sx = x < x1 ? 1 : -1;
+  const int sy = y < y1 ? 1 : -1;
+  int err = dx - dy;
+  // Верхняя граница шагов — манхэттенское расстояние: защита от зацикливания,
+  // если координаты когда-нибудь перестанут быть целыми тайлами.
+  for (int guard = 0; guard <= dx + dy; ++guard) {
+    if (x == x1 && y == y1) {
+      return false; // дошли до жителя, стены на линии нет
+    }
+    const int e2 = 2 * err;
+    if (e2 > -dy) {
+      err -= dy;
+      x += sx;
+    }
+    if (e2 < dx) {
+      err += dx;
+      y += sy;
+    }
+    if (x == x1 && y == y1) {
+      return false; // житель на своём тайле — его не проверяем
+    }
+    const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), from.z};
+    if (!world_.in_bounds(pos)) {
+      return true;
+    }
+    if (world_.at(pos).type == kTileTypeWall) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void NeonDepths::advance_clock() {
   ++clock_.tick;
   ++clock_.tick_in_day;
@@ -3332,10 +3439,13 @@ void NeonDepths::advance_clock() {
     // растёт только от base и урожая, вода — только от base.
     const std::int64_t farm_harvest = tick_farms();
     const std::int64_t food_gain = kFoodPerDayBase + farm_harvest;
+    // M37-FIX-01: вода не фиксированные 30, а база + насосы витрины
+    // (water_gain_per_day); запас и статистика считаются одним числом.
+    const std::int64_t water_gain = water_gain_per_day();
     sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + food_gain);
-    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase);
+    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + water_gain);
     sc_food_produced_ += food_gain;
-    sc_water_produced_ += kWaterPerDayBase;
+    sc_water_produced_ += water_gain;
     // Урожай прошедших суток — вход для миграционного гейта (step_migration).
     last_day_farm_harvest_ = farm_harvest;
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
@@ -3504,20 +3614,42 @@ void NeonDepths::step_raiders() {
   }
   const int cx = static_cast<int>(world_.size.x) / 2;
   const int cy = static_cast<int>(world_.size.y) / 2;
+  // M37-FIX-01: рейдер не входит в стену. Дверь в витрине тоже блокирует шаг:
+  // у kTileTypeDoor нет открытого/закрытого состояния, а step_residents()
+  // пускает жителей только на пол/пустоту, поэтому «проходимой» дверь была бы
+  // односторонней — рейдер прошёл бы сквозь запертую для хозяев дверь.
+  // Вне мира — блок (рейдер не уходит за край сетки).
+  const auto blocked = [this](Vec3i candidate) {
+    if (!world_.in_bounds(candidate)) {
+      return true;
+    }
+    const std::uint8_t type = world_.at(candidate).type;
+    return type == kTileTypeWall || type == kTileTypeDoor;
+  };
   for (std::size_t i = 0; i < raiders_.size(); ++i) {
     if ((clock_.tick + i) % 8u != 0u) {
       continue;
     }
     Vec3i& pos = raiders_[i].pos;
+    // Оси двигаются независимо: упёрся в стену по x — продолжает подход по y,
+    // поэтому стена не «замораживает» рейдера в углу навсегда.
+    Vec3i next = pos;
     if (pos.x < cx) {
-      ++pos.x;
+      ++next.x;
     } else if (pos.x > cx) {
-      --pos.x;
+      --next.x;
     }
+    if (!blocked(next)) {
+      pos.x = next.x;
+    }
+    next = pos;
     if (pos.y < cy) {
-      ++pos.y;
+      ++next.y;
     } else if (pos.y > cy) {
-      --pos.y;
+      --next.y;
+    }
+    if (!blocked(next)) {
+      pos.y = next.y;
     }
   }
 }
@@ -4278,21 +4410,27 @@ void NeonDepths::step_migration() {
                                              wave_noise % (kMigrantWaveMax - kMigrantWaveMin + 1u));
     wave = std::min(wave, kPopulationCap - residents_.size());
     // M33-BAL-01: голодная колония не растёт. Волна принимается, только если:
-    //   * склад держит 2 еды и 1 воду на текущего жителя (запас на будущее);
-    //   * дневное производство (base + урожай прошедших суток) покрывает
-    //     расход уже выросшей колонии: 1 еда и 1 вода на жителя + скот.
+    //   * склад держит 2 еды и 1 воду на живого жителя (запас на будущее);
+    //   * дневное производство (base + урожай прошедших суток, вода — база +
+    //     насосы) покрывает расход уже выросшей колонии: 1 еда и 1 вода на
+    //     жителя + скот.
+    // M37-FIX-01: население здесь — living_count(): мёртвые жители не занимают
+    // место в residents_ (они там остаются), но и не должны раздувать потреб-
+    // ность и резерв, иначе гейт отказывает живой колонии из-за мёртвых.
     // Темп волны и cap 1000 не меняются — меняется только допуск.
-    const std::int64_t future_pop =
-        static_cast<std::int64_t>(residents_.size()) + static_cast<std::int64_t>(wave);
+    const std::int64_t living = living_count();
+    const std::int64_t future_pop = living + static_cast<std::int64_t>(wave);
     const std::int64_t food_per_day = kFoodPerDayBase + last_day_farm_harvest_;
     const std::int64_t food_need = future_pop * kFoodPerResidentPerDay + kTamedFoodPerDay;
     const std::int64_t water_need = future_pop * kWaterPerResidentPerDay;
-    const std::int64_t reserve_food =
-        kMigrantFoodReservePerResident * static_cast<std::int64_t>(residents_.size());
-    const std::int64_t reserve_water =
-        kMigrantWaterReservePerResident * static_cast<std::int64_t>(residents_.size());
+    const std::int64_t reserve_food = kMigrantFoodReservePerResident * living;
+    const std::int64_t reserve_water = kMigrantWaterReservePerResident * living;
     const bool reserves_ok = sc_food_stock_ >= reserve_food && sc_water_stock_ >= reserve_water;
-    const bool production_ok = food_per_day >= food_need && kWaterPerDayBase >= water_need;
+    // M37-FIX-01: вода в производстве — water_gain_per_day() (база + насосы), а
+    // не kWaterPerDayBase: жёсткий гейт 30 >= water_need останавливал колонию
+    // на 31-м жителе при живых насосах.
+    const std::int64_t water_per_day = water_gain_per_day();
+    const bool production_ok = food_per_day >= food_need && water_per_day >= water_need;
     if (reserves_ok && production_ok) {
       for (std::size_t m = 0; m < wave; ++m) {
         if (!spawn_resident()) {
@@ -4304,10 +4442,19 @@ void NeonDepths::step_migration() {
 
   // colony-строка в лог — раз в волну мигрантов (а не каждый тик).
   {
+    // M37-FIX-01: и население, и флаги нужд считаются по живым: мёртвый
+    // остаётся в resident_effects_ с последним состоянием, и без фильтра
+    // «starving» никогда не вернулся бы к нулю.
     std::int64_t starving = 0;
     std::int64_t dehydrated = 0;
     std::int64_t exhausted = 0;
-    for (const NeedEffects& effects : resident_effects_) {
+    const std::size_t count =
+        std::min(resident_effects_.size(), std::min(residents_.size(), resident_vitals_.size()));
+    for (std::size_t i = 0; i < count; ++i) {
+      if (resident_vitals_[i].dead) {
+        continue;
+      }
+      const NeedEffects& effects = resident_effects_[i];
       if (effects.starving) {
         ++starving;
       }
@@ -4319,7 +4466,7 @@ void NeonDepths::step_migration() {
       }
     }
     std::string colony = "[neon-depths] colony: pop=";
-    colony += std::to_string(residents_.size());
+    colony += std::to_string(living_count());
     colony += " migrants=" + std::to_string(sc_migrants_);
     colony += " starving=" + std::to_string(starving);
     colony += " dehydrated=" + std::to_string(dehydrated);
@@ -5353,10 +5500,19 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_festivals"] = sc_festivals_;
 
   // --- M11-INT-06: население и последствия потребностей -------------------
+  // M37-FIX-01: starving/dehydrated/exhausted считаются по живым: у мёртвого
+  // флаги нужд заморожены на последнем тике, и без фильтра «starving=0» в
+  // прогоне с ранними смертями был бы недостижим.
   std::int64_t starving = 0;
   std::int64_t dehydrated = 0;
   std::int64_t exhausted = 0;
-  for (const NeedEffects& effects : resident_effects_) {
+  const std::size_t living_effects =
+      std::min(resident_effects_.size(), std::min(residents_.size(), resident_vitals_.size()));
+  for (std::size_t i = 0; i < living_effects; ++i) {
+    if (resident_vitals_[i].dead) {
+      continue;
+    }
+    const NeedEffects& effects = resident_effects_[i];
     if (effects.starving) {
       ++starving;
     }
@@ -5367,7 +5523,9 @@ godot::Dictionary NeonDepths::get_status() const {
       ++exhausted;
     }
   }
-  status["sc_population"] = static_cast<std::int64_t>(residents_.size());
+  // M37-FIX-01: население в статусе — живые (resident_vitals_ без dead), а не
+  // размер residents_: мёртвые тела остаются в векторе до удаления.
+  status["sc_population"] = living_count();
   status["sc_population_cap"] = static_cast<std::int64_t>(kPopulationCap);
   status["sc_migrants"] = sc_migrants_;
   status["sc_starving"] = starving;
@@ -5386,7 +5544,9 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_water_drunk"] = sc_water_drunk_;
 
   // --- M12-MAIN-01: DF-интерфейс (верхняя строка/лог) ---------------------
-  status["population"] = static_cast<std::int64_t>(residents_.size());
+  // M37-FIX-01: верхняя строка тоже показывает живых — иначе счётчик
+  // населения расходился бы со sc_population и целями.
+  status["population"] = living_count();
   status["selected_x"] = static_cast<std::int64_t>(cursor_set_ ? cursor_x_ : -1);
   status["selected_y"] = static_cast<std::int64_t>(cursor_set_ ? cursor_y_ : -1);
   status["selected_z"] = static_cast<std::int64_t>(cursor_set_ ? cursor_z_ : -1);
