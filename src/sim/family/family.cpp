@@ -41,6 +41,9 @@ FamilyTuning sanitize(FamilyTuning tuning) noexcept {
   if (tuning.child_growth_days == 0) {
     tuning.child_growth_days = 1;
   }
+  // tuning.max_children беззнаковый: отрицательным стать не может, 0 —
+  // валидный «детей больше не будет», поэтому дополнительная санитизация не
+  // нужна (M32-FAM-04).
   return tuning;
 }
 
@@ -138,7 +141,9 @@ bool FamilySystem::add_marriage(EntityId a, EntityId b, Tick tick) {
 
 Child* FamilySystem::add_child(EntityId id, EntityId mother, EntityId father,
                                std::uint32_t age_days) {
-  if (!valid_entity(id) || is_child(id)) {
+  // Дедупликация по всем записям, а не по is_child(): взрослый ребёнок уже не
+  // считается ребёнком, но вторую запись с тем же id создавать нельзя.
+  if (!valid_entity(id) || ids_contain(child_ids_, id)) {
     return nullptr;
   }
 
@@ -148,9 +153,16 @@ Child* FamilySystem::add_child(EntityId id, EntityId mother, EntityId father,
   child.father = father;
   child.age_days = age_days;
   child.growth = family_growth_for_age(age_days, tuning_.child_growth_days);
+  child.adult = age_days >= tuning_.adult_age_days;
   child.focus = child_focus(id);
   children_.push_back(child);
   ids_insert(child_ids_, id);
+  if (child.adult) {
+    ids_insert(adult_ids_, id);
+  }
+  // Ёмкость adult_ids_ держим не меньше числа детей: взросление в tick_day
+  // (ids_insert) тогда не аллоцирует и не нарушает бюджет горячего пути.
+  adult_ids_.reserve(children_.capacity());
   return &children_.back();
 }
 
@@ -215,14 +227,21 @@ bool FamilySystem::set_marriage_state(EntityId a, EntityId b, std::uint32_t days
 }
 
 Child* FamilySystem::restore_child(const Child& child) {
-  if (!valid_entity(child.id) || is_child(child.id)) {
+  if (!valid_entity(child.id) || ids_contain(child_ids_, child.id)) {
     return nullptr;
   }
 
   Child restored = child;
   restored.growth = family_growth_for_age(restored.age_days, tuning_.child_growth_days);
+  // adult переносится из сейва; возрастное условие страхует старые сейвы без
+  // поля: уже выросший ребёнок не должен повторно эмитить Adulthood.
+  restored.adult = restored.adult || restored.age_days >= tuning_.adult_age_days;
   children_.push_back(restored);
   ids_insert(child_ids_, restored.id);
+  if (restored.adult) {
+    ids_insert(adult_ids_, restored.id);
+  }
+  adult_ids_.reserve(children_.capacity());
   return &children_.back();
 }
 
@@ -320,9 +339,13 @@ FamilyDayResult FamilySystem::tick_day(Rng& rng, const FamilyChildSpawner& spawn
   FamilyDayResult result;
 
   // 1) Дети: возраст, рост, обучение. Новорождённый получает age_days == 0,
-  // потому что роды идут после этого цикла (см. шаг 2).
+  // потому что роды идут после этого цикла (см. шаг 2). Взрослые (adult) уже
+  // не растут и не учатся: их возраст/навыки — замороженная история семьи.
   for (Child& child : children_) {
-    const std::uint32_t previous_age = child.age_days;
+    if (child.adult) {
+      continue;
+    }
+
     ++child.age_days;
     child.growth = family_growth_for_age(child.age_days, tuning_.child_growth_days);
 
@@ -330,7 +353,12 @@ FamilyDayResult FamilySystem::tick_day(Rng& rng, const FamilyChildSpawner& spawn
       child.skills.gain_xp(child.focus, tuning_.child_xp_per_day);
     }
 
-    if (previous_age < tuning_.adult_age_days && child.age_days >= tuning_.adult_age_days) {
+    if (child.age_days >= tuning_.adult_age_days) {
+      // Взросление ровно один раз: adult=true выключает рост навсегда и не даёт
+      // повторно эмитить Adulthood. Индекс взрослых пополняется без аллокаций
+      // (ёмкость зарезервирована при регистрации ребёнка).
+      child.adult = true;
+      ids_insert(adult_ids_, child.id);
       ++result.adults;
       if (events != nullptr) {
         events->push_back(FamilyEvent{FamilyEventKind::Adulthood, kNoEntity, kNoEntity, child.id,
@@ -351,8 +379,13 @@ FamilyDayResult FamilySystem::tick_day(Rng& rng, const FamilyChildSpawner& spawn
         continue;
       }
 
-      const EntityId child_id =
-          spawner.valid() ? spawner.fn(spawner.user, marriage.a, marriage.b) : kNoEntity;
+      // На лимите записей детей роды не регистрируются: spawner не вызывается
+      // (не плодим ECS-сущность), беременность просто завершается. Решение не
+      // зависит от Rng, поэтому поток бросков не сдвигается.
+      const bool at_capacity = children_.size() >= tuning_.max_children;
+      const EntityId child_id = at_capacity || !spawner.valid()
+                                    ? kNoEntity
+                                    : spawner.fn(spawner.user, marriage.a, marriage.b);
       if (valid_entity(child_id) && add_child(child_id, marriage.a, marriage.b, 0) != nullptr) {
         ++result.births;
         if (events != nullptr) {
@@ -360,14 +393,19 @@ FamilyDayResult FamilySystem::tick_day(Rng& rng, const FamilyChildSpawner& spawn
               FamilyEvent{FamilyEventKind::Birth, marriage.a, marriage.b, child_id, tick, 0});
         }
       }
-      // Роды состоялись (или spawner не дал сущность): беременность кончилась.
+      // Роды состоялись (или spawner не дал сущность, или лимит): беременность
+      // кончилась.
       marriage.expectant = kNoEntity;
       marriage.pregnancy_days = 0;
       continue;
     }
 
-    if (tuning_.daily_pregnancy_chance > 0.0f &&
-        rng.next_float() < tuning_.daily_pregnancy_chance) {
+    // Бросок выполняется всегда, когда вероятность > 0, даже на лимите: так
+    // Rng-поток совпадает с поведением до появления max_children (без сдвига),
+    // а ограничивается только регистрация зачатия.
+    const bool rolled =
+        tuning_.daily_pregnancy_chance > 0.0f && rng.next_float() < tuning_.daily_pregnancy_chance;
+    if (rolled && children_.size() < tuning_.max_children) {
       marriage.expectant = marriage.a; // v0.1: вынашивает партнёр с меньшим raw id
       marriage.pregnancy_days = 0;
       ++result.conceptions;
@@ -434,9 +472,10 @@ FamilyDeath FamilySystem::on_death(EntityId dead) {
   }
 
   // 3) Запись умершего ребёнка удаляется: семья помнит флаги родителей, но не
-  // держит мёртвого в списке растущих детей. Индекс ребёнка — отдельный
-  // отсортированный вектор, поэтому скан детей остаётся холодным.
+  // держит мёртвого в списке растущих детей. Оба индекса — отдельные
+  // отсортированные векторы, поэтому скан детей остаётся холодным.
   ids_erase(child_ids_, dead);
+  ids_erase(adult_ids_, dead);
   for (std::size_t i = 0; i < children_.size(); ++i) {
     if (children_[i].id != dead) {
       continue;
@@ -467,7 +506,9 @@ bool FamilySystem::is_married(EntityId member) const noexcept {
 }
 
 bool FamilySystem::is_child(EntityId id) const noexcept {
-  return valid_entity(id) && ids_contain(child_ids_, id);
+  // Запись ребёнка минус разреженный индекс взрослых: взрослый остаётся в
+  // child_ids_ (история, find_child), но is_child() для него false.
+  return valid_entity(id) && ids_contain(child_ids_, id) && !ids_contain(adult_ids_, id);
 }
 
 const Child* FamilySystem::find_child(EntityId id) const noexcept {
@@ -497,11 +538,13 @@ void FamilySystem::clear() noexcept {
   children_.clear();
   married_members_.clear();
   child_ids_.clear();
+  adult_ids_.clear();
 }
 
 std::size_t FamilySystem::memory_bytes() const noexcept {
   return marriages_.capacity() * sizeof(Marriage) + children_.capacity() * sizeof(Child) +
-         (married_members_.capacity() + child_ids_.capacity()) * sizeof(EntityId);
+         (married_members_.capacity() + child_ids_.capacity() + adult_ids_.capacity()) *
+             sizeof(EntityId);
 }
 
 } // namespace nd

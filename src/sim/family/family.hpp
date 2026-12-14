@@ -30,11 +30,20 @@
 //     беременности. После tuning.gestation_days (по умолчанию 252 дня = 9
 //     игровых месяцев) рождается ребёнок через FamilyChildSpawner: система не
 //     создаёт ECS-сущности сама, id новорождённого выдаёт вызывающая сторона.
-//   * РЕБЁНОК {age_days, growth, skills}: возраст в игровых днях, growth —
-//     доля взрослости 0..1 (age_days / tuning.child_growth_days), навыки
-//     растут на tuning.child_xp_per_day в фокусном навыке до взросления
+//   * РЕБЁНОК {age_days, growth, skills, adult}: возраст в игровых днях,
+//     growth — доля взрослости 0..1 (age_days / tuning.child_growth_days),
+//     навыки растут на tuning.child_xp_per_day в фокусном навыке до взросления
 //     (tuning.adult_age_days, по умолчанию 16 игровых лет = 5376 дней).
 //     Фокусный навык выбирается детерминированно из сырого id ребёнка.
+//     M32-FAM-04: при достижении adult_age_days ребёнок один раз помечается
+//     adult и перестаёт расти (age_days/growth/skills замораживаются), но
+//     остаётся записью семьи как история. is_child() для взрослого — false,
+//     поэтому form_pairs()/add_marriage() его допускают: второе поколение
+//     вступает в пары.
+//   * ЛИМИТ ДЕТЕЙ (M32-FAM-04): tuning.max_children ограничивает число записей
+//     детей (включая взрослых). На лимите новые зачатия не регистрируются, а
+//     начатая беременность на дне родов завершается без spawner/ребёнка. Иначе
+//     население второго поколения росло бы бесконтрольно.
 //   * СМЕРТЬ РОДИТЕЛЯ: on_death() распускает брак, помечает детей
 //     mother_dead/father_dead и возвращает FamilyDeath с готовыми дельтами
 //     настроения/стресса. Mood система не пишет: вызывающая сторона применяет
@@ -87,8 +96,13 @@ inline constexpr float kFamilyDailyPregnancyChance = 1.0f / 200.0f;
 inline constexpr std::uint32_t kFamilyGestationDays = 9 * 28; // 252
 
 // Взросление: 16 игровых лет. До этого возраста ребёнок растёт и учится,
-// после — growth == 1 и запись остаётся историей семьи (не удаляется).
+// после — growth == 1, adult == true и запись остаётся историей семьи
+// (не удаляется).
 inline constexpr std::uint32_t kFamilyAdultAgeDays = 16 * kFamilyDaysPerYear; // 5376
+
+// Лимит записей детей (включая взрослых): мягкий потолок второго поколения.
+// 512 при цели населения 1000 (docs/SPEC.md §4.3) оставляет место родителям.
+inline constexpr std::uint32_t kFamilyMaxChildren = 512;
 
 // Опыт фокусного навыка за игровой день роста.
 inline constexpr std::uint32_t kFamilyChildXpPerDay = 2;
@@ -102,7 +116,8 @@ inline constexpr std::int16_t kFamilyParentDeathStress = 25;
 
 // Настройки семьи. Все значения санитизируются в конструкторе/set_tuning():
 // пара не может выйти за -100..100, вероятность — за 0..1 (NaN -> 0),
-// длительности — минимум 1 день.
+// длительности — минимум 1 день. max_children беззнаковый (отрицательным не
+// бывает), 0 — допустимое «детей больше не будет».
 struct FamilyTuning {
   int pair_opinion = kFamilyPairOpinion;
   float daily_pregnancy_chance = kFamilyDailyPregnancyChance;
@@ -112,6 +127,9 @@ struct FamilyTuning {
   // взрослением; отдельное поле нужно балансу/тестам.
   std::uint32_t child_growth_days = kFamilyAdultAgeDays;
   std::uint32_t child_xp_per_day = kFamilyChildXpPerDay;
+  // Потолок числа записей детей (M32-FAM-04). Достигнут — зачатия не
+  // регистрируются, начатые беременности на дне родов завершаются без ребёнка.
+  std::uint32_t max_children = kFamilyMaxChildren;
 };
 
 // Один брак. Пара нормализована: raw(a) < raw(b). `days_married` растёт на
@@ -138,14 +156,18 @@ struct Marriage {
 // Ребёнок семьи. `age_days` — игровые дни с рождения; `growth` — 0..1,
 // вычисляется из возраста и tuning.child_growth_days; `skills` — растущие
 // навыки (M5-SKILLS-01); `focus` — навык, который ребёнок осваивает.
-// `mother_dead`/`father_dead` ставятся on_death() и переживают смерть
-// родителя: ребёнок остаётся в семье как история.
+// `adult` (M32-FAM-04) — ребёнок достиг adult_age_days: is_child() для него
+// false, tick_day() больше не трогает age_days/growth/skills, но запись
+// остаётся историей семьи и допускается в пары. `mother_dead`/`father_dead`
+// ставятся on_death() и переживают смерть родителя: ребёнок остаётся в семье
+// как история (adult это не отменяет).
 struct Child {
   EntityId id = kNoEntity;
   EntityId mother = kNoEntity;
   EntityId father = kNoEntity;
   std::uint32_t age_days = 0;
   float growth = 0.0f;
+  bool adult = false;
   bool mother_dead = false;
   bool father_dead = false;
   Skill focus = Skill::Cooking;
@@ -173,8 +195,10 @@ struct FamilyEvent {
 };
 
 // Итог одного игрового дня. Счётчики, а не флаги: тестам и UI нужен масштаб.
+// `children` считает только несовершеннолетних записей, которым день добавил
+// возраст (adult-записи уже не растут и не входят в счётчик).
 struct FamilyDayResult {
-  std::uint32_t children = 0;    // записей детей обработано (возраст +1)
+  std::uint32_t children = 0;    // несовершеннолетних детей обработано (возраст +1)
   std::uint32_t adults = 0;      // достигли взросления именно в этот день
   std::uint32_t conceptions = 0; // новых беременностей
   std::uint32_t births = 0;      // родов, для которых spawner выдал валидный id
@@ -234,8 +258,11 @@ public:
   bool add_marriage(EntityId a, EntityId b, Tick tick);
 
   // Регистрирует ребёнка (роды, загрузка сейва, тесты). false: kNoEntity или
-  // такой ребёнок уже есть. Родители могут быть kNoEntity (неизвестны).
-  // Возвращаемый указатель валиден до следующей мутации children().
+  // такой ребёнок уже есть (запись любого возраста, включая adult). Родители
+  // могут быть kNoEntity (неизвестны). adult выводится из age_days и
+  // tuning.adult_age_days: зарегистрированный сразу взрослым ребёнок не растёт
+  // и не эмитит Adulthood. Возвращаемый указатель валиден до следующей мутации
+  // children().
   Child* add_child(EntityId id, EntityId mother, EntityId father, std::uint32_t age_days = 0);
 
   // --- восстановление из сейва (M31-FAM-03) ------------------------------
@@ -257,9 +284,11 @@ public:
                           EntityId expectant, std::uint32_t pregnancy_days);
 
   // Регистрирует ребёнка из сохранения: mother/father, флаги смерти
-  // родителей, age_days, focus и skills переносятся как есть. growth —
-  // производная от age_days и tuning.child_growth_days, поэтому
-  // пересчитывается (сейв не может рассинхронизировать возраст и рост).
+  // родителей, age_days, focus, skills и adult переносятся как есть (adult
+  // дополнительно выводится из age_days, чтобы старые сейвы без поля не
+  // «взрослели» повторно). growth — производная от age_days и
+  // tuning.child_growth_days, поэтому пересчитывается (сейв не может
+  // рассинхронизировать возраст и рост).
   // false: kNoEntity или такой ребёнок уже есть (как add_child).
   // Возвращаемый указатель валиден до следующей мутации children().
   Child* restore_child(const Child& child);
@@ -267,7 +296,8 @@ public:
   // --- отношения ---------------------------------------------------------
   // Формирует пары среди `residents` по графу отношений (см. шапку файла).
   // `residents` может быть в любом порядке и содержать дубликаты: порядок
-  // нормализуется сортировкой. Дети и уже женатые исключаются. Возвращает
+  // нормализуется сортировкой. Несовершеннолетние дети (is_child()) и уже
+  // женатые исключаются; взрослые дети — полноправные кандидаты. Возвращает
   // число новых браков; события (PairFormed) складываются в `events`.
   std::size_t form_pairs(const RelationshipGraph& graph, const std::vector<EntityId>& residents,
                          Tick tick, std::vector<FamilyEvent>* events = nullptr);
@@ -276,8 +306,13 @@ public:
   // Один день: 1) дети взрослеют/растут/учатся; 2) пары празднуют день
   // свадьбы, вынашивают или бросают Rng на зачатие. Порядок фиксирован:
   // сначала дети, потом пары, поэтому новорождённый получает age_days == 0.
+  // Ребёнок, достигший tuning.adult_age_days, ровно один раз получает
+  // Adulthood и adult=true; дальше его age_days/growth/skills не меняются.
   // Для родов нужен spawner; без него роды не регистрируются (беременность
-  // завершается и обнуляется). `events` очищается и наполняется событиями.
+  // завершается и обнуляется). При достигнутом лимите tuning.max_children
+  // зачатия не регистрируются (бросок Rng при этом сохраняется, чтобы не
+  // сдвигать поток), а беременность на дне родов завершается без spawner и
+  // ребёнка. `events` очищается и наполняется событиями.
   FamilyDayResult tick_day(Rng& rng, const FamilyChildSpawner& spawner, Tick tick,
                            std::vector<FamilyEvent>* events = nullptr);
 
@@ -305,9 +340,12 @@ public:
   // меняются редко, а горячий путь tick_day() обходится без поиска.
   const Marriage* find_marriage(EntityId member) const noexcept;
   bool is_married(EntityId member) const noexcept;
+  // true только для несовершеннолетней записи ребёнка. adult == true даёт
+  // false (M32-FAM-04): такой житель может жениться и образовывать пару.
   bool is_child(EntityId id) const noexcept;
 
-  // Запись ребёнка или nullptr; указатель валиден до следующей мутации.
+  // Запись ребёнка или nullptr; находит и взрослых (adult) — они остаются
+  // историей семьи. Указатель валиден до следующей мутации.
   const Child* find_child(EntityId id) const noexcept;
 
   // Осиротевшие дети (потерян хотя бы один родитель), история семьи.
@@ -322,16 +360,21 @@ private:
   FamilyTuning tuning_{};
   std::vector<Marriage> marriages_;
   std::vector<Child> children_;
-  // Индексы членства (M31-FAM-03): is_married()/is_child() вызываются и на
-  // холодном restore-пути, где линейный скан 1000 записей Child (~0.5 КБ
-  // каждая) в Debug стоил бы миллисекунды. Идентификаторы хранятся
-  // отсортированными по сырому id: бинарный поиск O(log n), вставка —
-  // memmove холодного пути. married_members_ — по два id на брак,
-  // child_ids_ — по одному на ребёнка; обновляются синхронно во всех
-  // мутациях: add/restore/on_death/clear. Порядок marriages_/children_ не
-  // меняется (детерминизм tick_day/on_death сохраняется).
+  // Индексы членства (M31-FAM-03, M32-FAM-04): is_married()/is_child()
+  // вызываются и на холодном restore-пути, где линейный скан 1000 записей
+  // Child (~0.5 КБ каждая) в Debug стоил бы миллисекунды. Идентификаторы
+  // хранятся отсортированными по сырому id: бинарный поиск O(log n), вставка —
+  // memmove холодного пути. married_members_ — по два id на брак; child_ids_ —
+  // по одному на любую запись ребёнка (включая adult, чтобы find_child и
+  // дедупликация видели историю); adult_ids_ — разреженное подмножество уже
+  // выросших, поэтому restore несовершеннолетнего не платит за второй индекс,
+  // а is_child() = «есть запись и нет в adult_ids_». Обновляются синхронно во
+  // всех мутациях: add/restore/on_death/clear, а взросление в tick_day
+  // добавляет id в adult_ids_. Порядок marriages_/children_ не меняется
+  // (детерминизм tick_day/on_death сохраняется).
   std::vector<EntityId> married_members_;
   std::vector<EntityId> child_ids_;
+  std::vector<EntityId> adult_ids_;
 };
 
 // Сырое значение EntityId (generation-биты EnTT входят в число; сравнение и

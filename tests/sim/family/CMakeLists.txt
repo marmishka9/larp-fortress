@@ -11,6 +11,7 @@
 
 add_executable(sim_family_tests
     test_family.cpp
+    test_family_adulthood.cpp
     test_family_life.cpp
     test_family_restore.cpp
     test_perf.cpp)
