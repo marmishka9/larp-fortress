@@ -43,6 +43,13 @@
 // и sc_* счётчики сохраняются, история и караваны пересоздаются от seed (у их
 // систем нет публичного serialize), формат мира не менялся. v1 читается.
 //
+// M31-INT-01: фермы перестали быть плоским «+2 еды за грядку в сутки». У
+// каждой грядки своё CropState (src/sim/food/crop.hpp): дневной шаг роста берёт
+// влажность почвы и множитель роста у WeatherSystem (src/world/weather), зрелая
+// культура собирается (harvest_amount → sc_food_stock_) и сразу пересаживается,
+// погибшая от засухи/мороза пересаживается на следующий день. Состояние грядок
+// входит в sidecar v8, файлы v1–v7 читаются (грядки досаживаются при load).
+//
 // M11-INT-05: в витрине появилась дикая фауна — 4 оленя, 2 кабана и 3 волка
 // на проходимых тайлах поверхности (детерминированно от seed). Травоядные
 // блуждают и убегают от волка/жителя в радиусе 5, волки идут к ближайшему
@@ -64,6 +71,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -97,6 +105,7 @@
 #include "save/world/world_serializer.hpp"
 #include "sim/colony_events/colony_events.hpp"
 #include "sim/family/family.hpp"
+#include "sim/food/crop.hpp"
 #include "sim/memorial/memorial.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
@@ -197,6 +206,8 @@ constexpr std::uint32_t kDemoStateVersionEvents = 5;
 constexpr std::uint32_t kDemoStateVersionFamily = 6;
 // M28-INT-01: v7 дописывает ключи грядок ферм.
 constexpr std::uint32_t kDemoStateVersionFarms = 7;
+// M31-INT-01: v8 дописывает состояние грядок (ключ, флаги, тик посева, рост).
+constexpr std::uint32_t kDemoStateVersionCrops = 8;
 constexpr std::uint32_t kDemoStateMaxFarms = 4096;
 constexpr std::uint32_t kDemoStateMaxMarriages = 1024;
 constexpr std::uint16_t kDemoStateMaxString = 512;  // имя/строка лога/ключ причины
@@ -254,6 +265,16 @@ struct SavedChild {
   std::uint32_t age_days = 0;
 };
 
+// M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
+// (x | y<<8 | z<<16), байт флагов (1 — mature, 2 — dead), тик посева, рост
+// 0..1. Ключи совпадают с набором v7, поэтому загрузчик сверяет его с farms_.
+struct SavedCrop {
+  std::uint32_t key = 0;
+  std::uint8_t flags = 0;
+  std::uint32_t planted_tick = 0;
+  float growth = 0.0f;
+};
+
 // M11-INT-06: рост колонии и последствия потребностей.
 //   * kPopulationCap — жёсткая граница населения (1000), волна не превышает её;
 //   * kMigrantWaveTicks = 600 (30 с при 20 Гц) — витрина ускоряет рост в два
@@ -303,8 +324,8 @@ constexpr int kDesignationDoor = 4;
 constexpr int kDesignationFloor = 5;
 constexpr int kDesignationRamp = 6;
 // M27-INT-01: kind 7 — ферма/грядки (не Job: урожай считается в дневной ветке).
+// M31-INT-01: плоский kFarmFoodPerDay удалён — еду даёт сбор созревшей культуры.
 constexpr int kDesignationFarm = 7;
-constexpr std::int64_t kFarmFoodPerDay = 2; // еды за грядку в игровые сутки
 constexpr std::uint16_t kBuildVariantStoneCost = 1;
 
 // M15-INT-01: склад камня/дерева и стоимость стены.
@@ -509,6 +530,10 @@ const char* colony_event_ru(colony_events::ColonyEventKind kind) noexcept {
     return "предупреждение о рейде";
   case colony_events::ColonyEventKind::PlagueRumor:
     return "слух о море";
+  case colony_events::ColonyEventKind::DiseaseOutbreak:
+    return "вспышка болезни";
+  case colony_events::ColonyEventKind::CropBlight:
+    return "порча урожая";
   case colony_events::ColonyEventKind::Count:
     break;
   }
@@ -523,6 +548,18 @@ const char* colony_reason_ru(std::string_view key) noexcept {
   };
   if (ends_with("drought")) {
     return "засуха";
+  }
+  if (ends_with("dirty_water")) {
+    return "грязная вода";
+  }
+  if (ends_with("crowding")) {
+    return "теснота";
+  }
+  if (ends_with("fungus")) {
+    return "грибок";
+  }
+  if (ends_with("pests")) {
+    return "вредители";
   }
   if (ends_with("overcrowding")) {
     return "перенаселение";
@@ -869,6 +906,8 @@ private:
                               const std::vector<Vec3i>& water_tiles);
   void add_prop(int x, int y, int z, char glyph, DfColor fg, std::string label);
   void advance_clock();
+  // M31-INT-01: одни игровые сутки на грядках (рост, сбор, пересадка).
+  std::int64_t tick_farms();
   void step_residents();
   void step_raiders();
   // M11-INT-01: тело/здоровье жителей, история и караваны.
@@ -997,8 +1036,10 @@ private:
 
   // --- M25-INT-01: цели колонии -------------------------------------------
   std::vector<Milestone> milestones_;
-  // M27-INT-01: грядки (ключи тайлов). В sidecar не входят — после load пусто.
+  // M27-INT-01: грядки (ключи тайлов); M31-INT-01: состояние культуры на каждой
+  // грядке живёт в crops_ и входит в sidecar v8.
   std::unordered_set<std::uint32_t> farms_;
+  std::unordered_map<std::uint32_t, CropState> crops_;
   std::int64_t sc_milestones_done_ = 0;
   bool raid_happened_ = false; // рейд включали хотя бы раз
   Tick raid_start_tick_ = 0;   // тик включения текущего рейда
@@ -1022,6 +1063,8 @@ private:
   // после setup_weather(), которая сбрасывает петицию и журнал.
   bool loaded_farms_valid_ = false;
   std::vector<std::uint32_t> loaded_farms_;
+  bool loaded_crops_valid_ = false;
+  std::vector<SavedCrop> loaded_crops_;
   bool loaded_family_valid_ = false;
   std::vector<SavedMarriage> loaded_marriages_;
   std::vector<SavedChild> loaded_children_;
@@ -1852,8 +1895,9 @@ void NeonDepths::reset_extra_systems() {
   setup_family();
   // M25-INT-01: цели создаются заново и проверяются на стартовом состоянии.
   setup_milestones();
-  // M27-INT-01: грядки в sidecar не входят — после rebuild/load их нет.
+  // M27-INT-01/M31-INT-01: грядки и их культуры строятся заново вместе с миром.
   farms_.clear();
+  crops_.clear();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -2232,6 +2276,69 @@ void NeonDepths::tick(std::int64_t count) {
   }
 }
 
+// M31-INT-01: одни игровые сутки на грядках. Созревшая культура собирается в
+// начале суток (она созрела за прошедший день) и сразу пересаживается — так
+// урожай не «зависает» на грядке, а зрелое состояние видно в статусе не меньше
+// дня. Погибшая (засуха/мороз) простаивает до следующего дня и пересаживается
+// на следующем шаге. Остальные грядки получают ровно один дневной шаг роста.
+// Возвращает собранные порции еды; журнал пишется только при событии.
+std::int64_t NeonDepths::tick_farms() {
+  if (crops_.empty()) {
+    return 0;
+  }
+  // tick == 0 — признак «не посеяно» (contracts sim/food/crop.hpp), поэтому
+  // посев на нулевом тике сдвигаем на 1.
+  const auto plant_tick = static_cast<std::uint32_t>(clock_.tick != 0u ? clock_.tick : 1u);
+
+  // Условия дня общие для всей витрины: вода — влажность почвы погоды, почва
+  // фиксирована 1.0, температура — комнатная (грядки считаются укрытыми от
+  // заморозков; мороз и снег всё равно замедляют рост через множитель погоды).
+  CropClimate climate;
+  climate.water = weather_system_.soil_moisture();
+  climate.soil = 1.0f;
+  climate.temp_dk = static_cast<float>(kRoomTemperatureDk);
+  // Грядки укрыты: зимний минимум множителя не опускается ниже 0.5, иначе
+  // в январе культура не успевает созреть за разумные 10–14 дней.
+  climate.weather_growth_mult = std::max(0.5f, weather_system_.crop_growth_multiplier());
+
+  // Витрина использует ускоренную культуру: 0.45 роста за идеальные сутки,
+  // чтобы первая грядка давала урожай примерно за 10–12 дней даже зимой.
+  CropParams crop_params;
+  crop_params.growth_per_day = 0.45f;
+
+  std::int64_t harvested = 0;
+  std::int64_t died = 0;
+  for (auto& entry : crops_) {
+    CropState& state = entry.second;
+    if (state.mature) {
+      harvested += static_cast<std::int64_t>(harvest_crop(state, crop_params));
+      (void)plant_crop(state, plant_tick);
+      continue;
+    }
+    if (!state.planted() || state.dead) {
+      (void)plant_crop(state, plant_tick);
+      continue;
+    }
+    const CropTickResult result = tick_crop(state, climate, 1.0f, crop_params);
+    if (result.died) {
+      ++died;
+    }
+  }
+
+  // event_log_ держит 5 строк: пишем одну сводку за сутки и только если было
+  // событие (иначе журнал затёр бы историю колонии).
+  if (harvested > 0 || died > 0) {
+    std::string note = "[neon-depths] farm: harvest=";
+    note += std::to_string(harvested);
+    note += " died=" + std::to_string(died);
+    event_log_.push_back(std::move(note));
+    if (event_log_.size() > 5) {
+      event_log_.erase(event_log_.begin());
+    }
+  }
+  return harvested;
+}
+
 void NeonDepths::advance_clock() {
   ++clock_.tick;
   ++clock_.tick_in_day;
@@ -2252,9 +2359,10 @@ void NeonDepths::advance_clock() {
     ++trade_days_;
     // M11-INT-07/M22: подвоз еды/воды масштабируется с населением.
     const std::int64_t fed_pop = static_cast<std::int64_t>(residents_.size());
-    // M27-INT-01: каждая грядка приносит kFarmFoodPerDay еды в сутки.
-    const std::int64_t harvest = static_cast<std::int64_t>(farms_.size()) * kFarmFoodPerDay;
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop + harvest);
+    // M31-INT-01: грядки дают еду только через сбор созревшей культуры; рост
+    // идёт от влажности почвы и множителя погоды (tick_farms).
+    const std::int64_t farm_harvest = tick_farms();
+    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kFoodPerDayBase + fed_pop + farm_harvest);
     sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + kWaterPerDayBase + fed_pop);
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
@@ -3212,11 +3320,13 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   const int max_y = std::clamp(raw_max_y, 0, static_cast<int>(world_.size.y) - 1);
 
   // M27-INT-01: ферма — не Job, а разметка грядок: проходимый поверхностный
-  // тайл (floor/empty, без жидкости) попадает в farms_, и каждый игровой день
-  // приносит kFarmFoodPerDay еды. Лимит 512 тайлов за вызов — как у назначений.
+  // тайл (floor/empty, без жидкости) попадает в farms_, а еду даёт созревшая
+  // культура (M31-INT-01). Лимит 512 тайлов за вызов — как у назначений.
   if (kind == kDesignationFarm) {
     int farms_added = 0;
     std::size_t processed = 0;
+    // Посев на нулевом тике сдвигается на 1: 0 — признак «не посеяно».
+    const auto plant_tick = static_cast<std::uint32_t>(clock_.tick != 0u ? clock_.tick : 1u);
     for (int y = min_y; y <= max_y && processed < kDesignationRectLimit; ++y) {
       for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
         ++processed;
@@ -3229,7 +3339,12 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
         if (tile.liquid != 0 && tile.liquid_level > 0) {
           continue; // и не в воде
         }
-        if (farms_.insert(farm_key(x, y, z)).second) {
+        const std::uint32_t key = farm_key(x, y, z);
+        if (farms_.insert(key).second) {
+          // M31-INT-01: новая грядка сразу засевается — иначе первый день роста
+          // пропал бы до следующей смены суток.
+          CropState& crop = crops_[key];
+          (void)plant_crop(crop, plant_tick);
           ++farms_added;
         }
       }
@@ -3492,8 +3607,25 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   status["sc_eating"] = eating;
   status["sc_graves"] = sc_graves_;
-  // M27-INT-01: разметка грядок (после load пусто, пока игрок не разметит снова).
+  // M27-INT-01: разметка грядок; M31-INT-01: сколько культур зрелых и погибших.
   status["sc_farms"] = static_cast<std::int64_t>(farms_.size());
+  std::int64_t mature_crops = 0;
+  std::int64_t dead_crops = 0;
+  double crop_growth_sum = 0.0;
+  for (const auto& entry : crops_) {
+    if (entry.second.mature) {
+      ++mature_crops;
+    }
+    if (entry.second.dead) {
+      ++dead_crops;
+    }
+    crop_growth_sum += static_cast<double>(entry.second.growth);
+  }
+  status["sc_crops"] = static_cast<std::int64_t>(crops_.size());
+  status["sc_crops_mature"] = mature_crops;
+  status["sc_crops_dead"] = dead_crops;
+  status["sc_crop_growth"] =
+      crops_.empty() ? 0.0 : crop_growth_sum / static_cast<double>(crops_.size());
 
   // --- M22-INT-01: семьи и дети -------------------------------------------
   status["sc_families"] = static_cast<std::int64_t>(family_.married_count());
@@ -3892,6 +4024,37 @@ bool NeonDepths::load(godot::String path) {
       }
     }
   }
+  // M31-INT-01: культуры из v8; грядки, которых в v8 нет (файлы v1–v7 и
+  // обрезанный по kDemoStateMaxFarms набор), пересаживаются на текущем тике —
+  // иначе старая ферма после загрузки молча перестала бы расти.
+  crops_.clear();
+  if (loaded_crops_valid_) {
+    for (const SavedCrop& saved : loaded_crops_) {
+      if (farms_.count(saved.key) == 0) {
+        continue; // запись о грядке, которой нет в восстановленном наборе
+      }
+      CropState crop;
+      crop.growth = std::clamp(saved.growth, 0.0f, 1.0f);
+      crop.mature = (saved.flags & 1u) != 0u;
+      crop.dead = (saved.flags & 2u) != 0u;
+      if (crop.dead) {
+        crop.mature = false; // мёртвая грядка урожая не ждёт
+      }
+      crop.planted_tick = saved.planted_tick;
+      crops_.emplace(saved.key, crop);
+    }
+  }
+  {
+    const auto plant_tick = static_cast<std::uint32_t>(clock_.tick != 0u ? clock_.tick : 1u);
+    for (const std::uint32_t key : farms_) {
+      if (crops_.count(key) != 0) {
+        continue;
+      }
+      CropState crop;
+      (void)plant_crop(crop, plant_tick);
+      crops_.emplace(key, crop);
+    }
+  }
   // M26-SAVE-03: браки и дети из v6 — индексы в worker_ids_ == residents_.
   // Беременность не сохраняется (add_marriage создаёт «холостую» пару).
   if (loaded_state_version_ >= kDemoStateVersionFamily && loaded_family_valid_) {
@@ -3934,7 +4097,7 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   // Версия 2 дописывает здоровье/раны жителей и sc_* счётчики В КОНЕЦ файла:
   // префикс остаётся байт-в-байт v1, поэтому старый загрузчик тоже читается
   // нами (см. load_demo_state), а новый разбирает v1 и v2 одной веткой.
-  std::uint32_t version = kDemoStateVersionFarms;
+  std::uint32_t version = kDemoStateVersionCrops;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -4143,6 +4306,29 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&key, sizeof(key));
     ++written;
   }
+
+  // --- v8: состояние грядок ------------------------------------------------
+  // Порядок записи зафиксирован: u32 key, u8 flags (1 mature, 2 dead),
+  // u32 planted_tick, float growth. Ключи те же, что в v7 (блок v7 остаётся,
+  // чтобы старые загрузчики видели набор грядок), поэтому при load v8 набор
+  // сверяется с farms_, а недостающие грядки досаживаются.
+  const std::uint32_t crop_total = static_cast<std::uint32_t>(crops_.size());
+  const std::uint32_t crop_count = std::min(crop_total, kDemoStateMaxFarms);
+  put(&crop_count, sizeof(crop_count));
+  std::uint32_t crops_written = 0;
+  for (const auto& entry : crops_) {
+    if (crops_written >= crop_count) {
+      break;
+    }
+    const CropState& crop = entry.second;
+    put(&entry.first, sizeof(entry.first));
+    const std::uint8_t flags =
+        static_cast<std::uint8_t>((crop.mature ? 1u : 0u) | (crop.dead ? 2u : 0u));
+    put(&flags, sizeof(flags));
+    put(&crop.planted_tick, sizeof(crop.planted_tick));
+    put(&crop.growth, sizeof(crop.growth));
+    ++crops_written;
+  }
   return out.good();
 }
 
@@ -4179,12 +4365,15 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_graves_.clear();
   loaded_farms_valid_ = false;
   loaded_farms_.clear();
+  loaded_crops_valid_ = false;
+  loaded_crops_.clear();
   loaded_family_valid_ = false;
   loaded_marriages_.clear();
   loaded_children_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
-      version != kDemoStateVersionFamily && version != kDemoStateVersionFarms) {
+      version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
+      version != kDemoStateVersionCrops) {
     return false;
   }
   loaded_state_version_ = version;
@@ -4439,6 +4628,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_graves_.clear();
   loaded_farms_valid_ = false;
   loaded_farms_.clear();
+  loaded_crops_valid_ = false;
+  loaded_crops_.clear();
   loaded_family_valid_ = false;
   loaded_marriages_.clear();
   loaded_children_.clear();
@@ -4536,6 +4727,45 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_farms_.push_back(key);
   }
   loaded_farms_valid_ = true;
+
+  // v7 и старше: состояний культур в файле нет — грядки досадит load().
+  if (loaded_state_version_ < kDemoStateVersionCrops) {
+    loaded_crops_valid_ = false;
+    return in.good() || in.eof();
+  }
+  // --- v8: состояние грядок ------------------------------------------------
+  std::uint32_t crop_count = 0;
+  get(&crop_count, sizeof(crop_count));
+  if (crop_count > kDemoStateMaxFarms) {
+    return false; // битый файл: грядок больше, чем витрина сохраняет
+  }
+  loaded_crops_.clear();
+  loaded_crops_.reserve(crop_count);
+  for (std::uint32_t i = 0; i < crop_count; ++i) {
+    SavedCrop crop;
+    get(&crop.key, sizeof(crop.key));
+    get(&crop.flags, sizeof(crop.flags));
+    get(&crop.planted_tick, sizeof(crop.planted_tick));
+    get(&crop.growth, sizeof(crop.growth));
+    const int cx = static_cast<int>(crop.key & 0xFFu);
+    const int cy = static_cast<int>((crop.key >> 8u) & 0xFFu);
+    const int cz = static_cast<int>((crop.key >> 16u) & 0xFFu);
+    if (cx >= world_.size.x || cy >= world_.size.y || cz >= world_.size.z) {
+      return false; // ключ вне мира: битый файл, как и в v7
+    }
+    if (crop.flags > 3u) {
+      return false; // неизвестная комбинация флагов (1 mature | 2 dead)
+    }
+    // NaN не проходит сравнение и тоже отсекается.
+    if (!(crop.growth >= 0.0f && crop.growth <= 1.0f)) {
+      return false;
+    }
+    if (crop.planted_tick == 0) {
+      return false; // 0 — «не посеяно», в файле таких записей быть не должно
+    }
+    loaded_crops_.push_back(crop);
+  }
+  loaded_crops_valid_ = true;
   return in.good() || in.eof();
 }
 
@@ -4553,8 +4783,13 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
   //    normalize потерян, поэтому решаем по Tile::type + material + liquid.
   if (self->world_.in_bounds(tile)) {
     const Tile& base = self->world_.at(tile);
-    // M27-INT-01: ферма рисуется '♣' поверх любого проходимого тайла.
-    const bool farm = self->farms_.count(farm_key(tile.x, tile.y, tile.z)) != 0;
+    // M27-INT-01: ферма рисуется '♣' поверх любого проходимого тайла; M31-INT-01
+    // цвет — состояние культуры: зрелая ждёт сбора, погибшая серая.
+    const std::uint32_t key = farm_key(tile.x, tile.y, tile.z);
+    const auto farm = self->crops_.find(key);
+    const bool farm_mature = farm != self->crops_.end() && farm->second.mature;
+    const bool farm_dead = farm != self->crops_.end() && farm->second.dead;
+    const bool is_farm = self->farms_.count(key) != 0 || farm != self->crops_.end();
     const bool water = base.liquid != 0 && base.liquid_level > 0;
     const bool grass = !water && tile.z == site_surface_z(self->params_) &&
                        base.type == kTileTypeFloor &&
@@ -4562,9 +4797,11 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Loam) ||
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Clay) ||
                         base.material == static_cast<std::uint16_t>(SiteMaterial::Sand));
-    if (farm) {
+    if (is_farm) {
+      // В палитре DF нет LightYellow: ближайший светлый жёлтый — Yellow.
       glyph.glyph = 0x2663; // ♣ грядка
-      glyph.fg = static_cast<std::uint8_t>(DfColor::LightGreen);
+      glyph.fg = static_cast<std::uint8_t>(
+          farm_dead ? DfColor::DarkGray : (farm_mature ? DfColor::Yellow : DfColor::LightGreen));
       glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
       glyph.flags = 0;
     } else if (water) {
