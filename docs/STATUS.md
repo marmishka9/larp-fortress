@@ -1,4 +1,4 @@
-# Статус проекта — 2026-12-14, 10:10
+# Статус проекта — 2026-12-14, 11:35
 
 ## Коротко
 
@@ -44,19 +44,25 @@
   слитки 100/500, семьи 5, пережить рейд), проверка раз в сутки, один раз
   фиксируется и пишется в `event_log_`; `sc_milestones_done`,
   `milestone_text`/`milestone_done`, панель `O`.
-- **Save v9 (M16, M19, M21, M26–M28, M31, M32-SAVE-05)**: sidecar хранит v4
-  позиции, Body/Health, `sc_*`, еду/воду, камень/дерево; v5 — петицию,
-  `event_log`, могилы; v6 — браки и детей (индексы + `age_days`); v7 — ключи
-  грядок; v8 — состояние культур; **v9** — рёбра отношений (индексы жителей,
-  `opinion`, `flags`, cap 200000), браки с `days_married`/`married_tick`/
-  `expectant`/`pregnancy_days`, дети с `focus` + **38 треков xp** + флаги
-  смерти родителей. `restore_marriage`/`restore_child`; v1–v8 читаются
-  (отношения пустые). `sc_relationship_edges`, `sc_pregnancies`.
+- **Save v9–v10 (M16, M19, M21, M26–M28, M31, M32-SAVE-05, M33-SAVE-06)**:
+  sidecar хранит v4 позиции, Body/Health, `sc_*`, еду/воду, камень/дерево;
+  v5 — петицию, `event_log`, могилы; v6 — браки и детей (индексы +
+  `age_days`); v7 — ключи грядок; v8 — состояние культур; **v9** — рёбра
+  отношений (индексы жителей, `opinion`, `flags`, cap 200000), браки с
+  `days_married`/`married_tick`/`expectant`/`pregnancy_days`, дети с
+  `focus` + **38 треков xp** + флаги смерти родителей; **v10** — домашние
+  животные (id/kind/role/health/hunger/tameness/tame/guarding/pos) и места
+  культуры (kind/quality/upkeep/active/pos), записи сортируются (животные по
+  сырому id, места по `kind,pos`) — файл байт-детерминирован.
+  `restore_marriage`/`restore_child`/`apply_saved_fauna_culture`; v1–v9
+  читаются (v10 нет — животные/культура пересоздаются, отношения пустые).
+  `sc_relationship_edges`, `sc_pregnancies`.
   `setup_work()` в `load()` пересоздаёт `worker_ids_` 1:1 с `residents_`.
 - **Безопасность save (M32-SAVE-05)**: все проверки `in.good() || in.eof()` в
   `load_demo_state` заменены на строгий `in.good()` — обрезанный файл
   (`head -c size-10`) отклоняется; дубликаты ключей грядок в v8 отклоняются;
-  save байт-детерминирован (сортировка `farms_`/`crops_`/`relations_`).
+  save байт-детерминирован (сортировка `farms_`/`crops_`/`relations_` и
+  v10-блоков `animals`/`venues`).
 - **Перф 1000 жителей (M32-PERF-02)**: 1000 отдельных Body (656 KiB) + 4000
   рёбер/1000 воспоминаний; p50 **0.505–0.508 мс**, p95 **0.524–0.529 мс**
   Debug при бюджете 5 мс; `family` — 0.021 мс/день; память между прогонами
@@ -85,8 +91,26 @@
   (приручение); собака лает на волка/рейдера, жители рядом получают Safety;
   3 места культуры (храм/таверна/арт) дают ежедневный mood/social бонус и
   редкие праздники; глифы `g`/`c`/`d`/`D`/`H`/`t`/`A` и `get_tile_info`;
-  `sc_animals/sc_wild/sc_tamed/sc_culture_bonus/sc_festivals`; домашние
-  животные и культура в sidecar не входят (пересоздаются после load).
+  `sc_animals/sc_wild/sc_tamed/sc_culture_bonus/sc_festivals`; в sidecar
+  **v10** животные и места культуры сохраняются (для v1–v9 пересоздаются
+  детерминированно).
+- **Животные: продукция и разведение (M33-ANIMALS-04)**: `AnimalDayResult
+  tick_day` отдаёт **молоко коз** и **яйца кур** (`floor(days)` единиц за
+  полный день), голодные (`hunger01 ≥ 0.8`) и больные (`health01 ≤ 0.3`) не
+  дают, собаки/волки — ничего; `breed(a, b, child_id)` — только пара сытых
+  (`hunger01 ≤ 0.5`) домашних одного вида (не волк), кулдаун
+  `breed_cooldown_days = 3` дня у обоих родителей, лимит
+  `max_animals = 500`, потомок с `tameness01 = 0.2`; 1000 животных
+  **0.008 мс/день**.
+- **Правосудие: убийство (M33-JUSTICE-03)**: `CrimeType::Murder` (тяжесть
+  **3**), `report_murder` фиксирует `damage = 1.0`; рекомендованный приговор
+  — **Exile** при достаточных уликах, **Acquit** при недостатке; шок колонии
+  `kMurderColonyShock = −25` даже при справедливом приговоре; 1000 дел
+  **0.074 мс** (library-only, в витрине murder пока не создаётся).
+- **Панель J (M33-UI-06)**: хозяйство показывает **производство/расход**
+  еды (`sc_food_produced`/`sc_food_eaten`) и воды
+  (`sc_water_produced`/`sc_water_drunk`), **рост культур**
+  `sc_crop_growth` (0..1, два знака); при отсутствии ключей — прочерк.
 - **Изгнание и save-фиксы (M32-FIX-01)**: изгнание реально удаляет жителя из
   всех параллельных массивов и `WorkSystem`/очередей; v9 отклоняет дубликаты
   браков/детей/рёбер, родителя-ребёнка, мусорные `days_married`/
@@ -99,7 +123,8 @@
   еда = **12/сутки + урожай ферм**, вода = **30/сутки**;
   `sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk`;
   миграция только при запасах **2·pop еды** и **1·pop воды** и покрытии
-  производства; логирование голода — не чаще раза в день.
+  производства; логирование голода — не чаще раза в день. **Без ферм еда
+  убывает**, с **90 грядками** — растёт (проба ниже).
 - Проба M33: без ферм за 36000 тиков food **600→548**, produced 360,
   eaten 412, pop 24; с **90 грядками** food **600→1288**, produced 1170,
   eaten 482, pop 31, `starving 0`; save/load сохраняет farms/pop/food.
@@ -108,7 +133,10 @@
   Проба культур: 90 грядок, зрелость на 13-й день, save/load growth 1.0
   совпадает. Проба v9: `fam=10`, `children=3`, `edges=74`, `preg=3`,
   save/load совпадает, `save1 == save2` байт-в-байт, v8 читается
-  (`edges=0`), trunc/corrupt reject.
+  (`edges=0`), trunc/corrupt reject. Проба **v10**: save/load
+  **animals=15** (9 диких + 6 домашних), `tamed=6`, `bonus 13.4` совпадают;
+  два save байт-в-байт; **v9-файл читается** (farms/food/pop на месте,
+  `tamed=0` до кормления).
 
 ## Запуск
 
@@ -147,11 +175,11 @@ ctest --test-dir build/check --output-on-failure
 | Жители | Body/Health, Needs/Mood, NeedEffects, schedule, food, justice, family, memorial, mood breaks, skills gain/mentorship/rust, AI actions, colony events, Relationships, Utility AI | 1000 Body + 4000 рёбер/1000 воспоминаний p95 **0.524–0.529 мс** (Debug), p50 0.505–0.508, бюджет 5 мс, память не растёт; 1000 жителей p95 **0.67 мс** (Debug), AI 0.015 мс, family `tick_day` 0.08 мс, в перф-сценарии 0.021 мс/день; NeedEffects — 22 теста, p95 0.067 мс; в витрине `starving/dehydrated/exhausted`, приём пищи 40 тиков, питьё, **семьи** (M32-FAM-04: adult выходят из детей, вступают в пары, не растут, `max_children=512`); M30: направленные соцсобытия/забывание, затухание мыслей и доминирующая мысль, захват/истечение работ, обучение и ржавчина навыков — library-only |
 | Промышленность | Items, Fluids, Machines, Mining, Logic, Belts (+ подземные), Power | 20k лент 0.196 мс; 1000 узлов 0.014 мс; 10k труб 0.34 мс; 1000 станков 0.68 мс; маршруты `Route` — 20 кейсов, p95 0.28–0.32 мс. В showcase: генератор 5 кВт + батарея, 3 потребителя 600/400/200 Вт, 2 буровые + насос, лента 16 тайлов с плавильней; добыча делится склад/лента, `sc_stone` растёт |
 | Бой | Ballistics, Melee, Damage classes/Armor, Threat, Squads, Hostile tactics | 11+13+9+?+5 тестов; 200 снарядов 0.98 мс; 100 отрядов/объектов в бюджете |
-| Медицина | `src/entities/medical`, `src/sim/justice` | триаж, бинт/давление/жгут, антисептик, операции, заживление, причины смерти; 9 кейсов, p95 0.327 мс; кровь НЕ списывает. M30: очередь лечения по триажу с навыком врача — 1000 раненых 0.08 мс; justice `report_assault`/`auto_trial` — 1000 дел 0.1 мс (library-only). В showcase: рейд `R` ранит, медик бинтует, `sc_wounded/sc_treated/sc_deaths/sc_health_avg` |
+| Медицина | `src/entities/medical`, `src/sim/justice` | триаж, бинт/давление/жгут, антисептик, операции, заживление, причины смерти; 9 кейсов, p95 0.327 мс; кровь НЕ списывает. M30: очередь лечения по триажу с навыком врача — 1000 раненых 0.08 мс; justice `report_assault`/`auto_trial` — 1000 дел 0.1 мс, `report_murder` (`Murder` → **Exile** при уликах, **Acquit** при недостатке) — **1000 дел 0.074 мс** (M33-JUSTICE-03, library-only). В showcase: рейд `R` ранит, медик бинтует, `sc_wounded/sc_treated/sc_deaths/sc_health_avg` |
 | Мемориал | `src/sim/memorial` + `src/main.cpp` (M19) | при смерти создаётся `Grave` (имя/год/причина: Starvation/Illness/Violence), `sc_graves`, последняя смерть в `event_log`; ёмкость 1024, могильник не сериализуется |
 | Фауна | `src/main.cpp` (M11-INT-05) | **дикая** фауна: 9 животных (4 оленя, 2 кабана, 3 волка), шаг 4 тика; волки кусают жителей через Body/Health (`Bite`, 25 Дж, cooldown 100); демо-проб 12000 тиков → attacks=287; глифы `a`/`b`/`w` |
-| Животные | `src/sim/animals` (M31, M32-INT-03) | **в витрине** 6 домашних (2 козы, 2 курицы, 2 собаки-охранника) через `AnimalSystem`, `tame = false`, старт `tameness01 = 0.1`; кормление **1 едой/животное** при `hunger > 0.5` растит `tameness` до порога **0.6**, кормит скот из общего запаса; собака лает на волка/рейдера (`guard_alert` → `event_log`), жители рядом получают Safety; глифы `g` (коза)/`c` (курица)/`d`→`D` (собака); `sc_animals/sc_wild/sc_tamed`; `tame_threshold <= 0`/NaN безопасно санитизируется; 1000 животных 0.012 мс/день; в sidecar не входят (пересоздаются после load) |
-| Культура | `src/sim/culture` (M31, M32-INT-03) | **в витрине** 3 места (храм `H`, таверна `t`, искусство `A`, quality 0.8–0.9); раз в сутки применяет mood/social бонус и пробует редкий праздник (`culture_rng_` от seed, `event_log`); `sc_culture_bonus`, `sc_festivals`; в sidecar не входят |
+| Животные | `src/sim/animals` (M31, M32-INT-03, M33-ANIMALS-04) | **в витрине** 6 домашних (2 козы, 2 курицы, 2 собаки-охранника) через `AnimalSystem`, `tame = false`, старт `tameness01 = 0.1`; кормление **1 едой/животное** при `hunger > 0.5` растит `tameness` до порога **0.6**, кормит скот из общего запаса; собака лает на волка/рейдера (`guard_alert` → `event_log`), жители рядом получают Safety; глифы `g` (коза)/`c` (курица)/`d`→`D` (собака); `sc_animals/sc_wild/sc_tamed`; `tame_threshold <= 0`/NaN безопасно санитизируется; 1000 животных 0.012 мс/день; M33-ANIMALS-04: `tick_day` → `AnimalDayResult` (**молоко коз / яйца кур**, голодные не дают), `breed` с кулдауном 3 дня/`max_animals=500`/потомком `tameness 0.2`, 1000 животных **0.008 мс/день**; **sidecar v10** (id/kind/role/health/hunger/tameness/tame/guarding/pos; для v1–v9 пересоздаются) |
+| Культура | `src/sim/culture` (M31, M32-INT-03) | **в витрине** 3 места (храм `H`, таверна `t`, искусство `A`, quality 0.8–0.9); раз в сутки применяет mood/social бонус и пробует редкий праздник (`culture_rng_` от seed, `event_log`); `sc_culture_bonus`, `sc_festivals`; **sidecar v10** (kind/quality/upkeep/active/pos, сортировка `kind,pos`; для v1–v9 пересоздаются) |
 | Модинг | `src/modding/**`, `mods/example_crops` (M29) | Lua 5.4 sandbox, манифесты/зависимости, staging; пример `example_crops` — item+recipe+Lua `on_load`/`on_tick`, hot reload; в демо hot reload не подключён |
 | Фермы и культуры | `src/main.cpp` (M27–M28, M31-INT-01), `src/sim/food` | kind **7** (`designate_rect`, режим 8): грядки в `farms_` (ключ `x\|y<<8\|z<<16`), лимит 512/вызов. `CropState`: вода/почва/мороз/урожай; рост от `soil_moisture`/`crop_growth_multiplier`, укрытые грядки — комнатная температура, множитель ≥ 0.5, `growth_per_day 0.45`; зрелая даёт **3 еды** и пересаживается; `sc_crops/sc_crops_mature/sc_crops_dead/sc_crop_growth`; глиф `♣` зелёный/жёлтый/серый; **save v8** (v1–v7 читаются). Проба: 90 грядок, зрелость на 13-й день, growth 1.0 после load |
 | Колония | `src/main.cpp` (M11-INT-06/07, M19, M32-FIX-01, M33-BAL-01) | мигранты 5–10 раз в 600 тиков до cap 1000 (Body/Health/WorkSystem); еда/вода **не масштабируются с населением** (M33-BAL-01): еда = **12/сутки + урожай ферм**, вода = **30/сутки**, приём пищи 40 тиков (`sc_eating`, без движения), затем Hunger +35; `sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk`; миграция только при запасах **2·pop еды** и **1·pop воды** и покрытии производства, голод логируется не чаще раза в день; `sc_families/sc_children/sc_births` (проба: `fam=10`, `children=3` к t30000); браки/дети/отношения в sidecar **v9** (`sc_relationship_edges`, `sc_pregnancies`); изгнание удаляет жителя из всех массивов и очередей (M32-FIX-01) |
@@ -161,10 +189,10 @@ ctest --test-dir build/check --output-on-failure
 | История-lite | `src/worldgen/history` | 30 лет: поселения/фракции/войны/эпидемии/миграции + имена; не перезаписывает размеченную карту. В showcase: карта 256×256, seed 20261213 → **21 событие**, 7 фракций, 6 поселений |
 | Легенды | `src/worldgen/legends` | герои/артефакты/осады + sagas из `HistoryResult`, 7 тестов, 10k событий < 20 мс; в showcase: `legend_heroes/artifacts/sieges/recent` = 7/6/1 |
 | ML | `src/ml/*` | classify (LRU, resync, RU/EN fallback) + command router + dialogue; в главный цикл не подключены |
-| Save | `src/save/**` | координатор сейвов, `Archive::bytes`, world round-trip; sidecar витрины **v9** (v4: позиции, Body/Health, `sc_*`, еда/вода, `trade_days`, камень/дерево; v5: pending-петиция, `event_log`, могилы; v6: браки и дети индексами + `age_days`; v7: ключи грядок; v8: ключ+flags+`planted_tick`+growth; v9: рёбра `opinion/flags` (cap 200000), `days_married`/`married_tick`/`expectant`/`pregnancy_days`, фокус и 38 xp-треков детей + флаги смерти родителей); v1–v8 читаются (отношения пустые), недостающие грядки досаживаются; строгий `in.good()` — trunc/corrupt/дубликаты ключей reject; v9 отклоняет дубликаты браков/детей/рёбер, родителя-ребёнка и мусорные `days_married`/`pregnancy_days`/`age_days`, `adult` выводится из возраста (M32-FIX-01, M33-FAM-05); битый sidecar не оставляет часы/seed частичного чтения; байт-детерминизм (`farms_`/`crops_`/`relations_` сортируются); `setup_work()` восстанавливает `worker_ids_` 1:1 с `residents_`; мир 192 МБ ≈ 0.5 с/1 с |
+| Save | `src/save/**` | координатор сейвов, `Archive::bytes`, world round-trip; sidecar витрины **v10** (v4: позиции, Body/Health, `sc_*`, еда/вода, `trade_days`, камень/дерево; v5: pending-петиция, `event_log`, могилы; v6: браки и дети индексами + `age_days`; v7: ключи грядок; v8: ключ+flags+`planted_tick`+growth; v9: рёбра `opinion/flags` (cap 200000), `days_married`/`married_tick`/`expectant`/`pregnancy_days`, фокус и 38 xp-треков детей + флаги смерти родителей; v10: домашние животные — id/kind/role/health/hunger/tameness/флаги tame/guarding/pos, места культуры — kind/quality/upkeep/active/pos, сортировка животных по сырому id и мест по `(kind,pos)`); v1–v9 читаются (в v10 нет животных/культуры — они пересоздаются, отношения пустые), недостающие грядки досаживаются; строгий `in.good()` — trunc/corrupt/дубликаты ключей reject; v9 отклоняет дубликаты браков/детей/рёбер, родителя-ребёнка и мусорные `days_married`/`pregnancy_days`/`age_days`, `adult` выводится из возраста (M32-FIX-01, M33-FAM-05); v10 отклоняет count > 64, kind/role/flags/доли вне диапазона, позиции вне мира и дубли id животных; битый sidecar не оставляет часы/seed частичного чтения; байт-детерминизм (`farms_`/`crops_`/`relations_`/`animals`/`venues` сортируются); `setup_work()` восстанавливает `worker_ids_` 1:1 с `residents_`; мир 192 МБ ≈ 0.5 с/1 с |
 | Цели | `src/main.cpp` (M25) | 10 milestones (население 10/50/100/500, камень 500/1000, слитки 100/500, семьи 5, пережить рейд), проверка раз в сутки, одноразовая фиксация + `event_log`; `sc_milestones_done`, `milestone_text`/`milestone_done`, панель `O`; в sidecar не сохраняются |
 | Аудио | `godot/audio/ambient.gd` (M21, M29) | процедурный эмбиент + сигналы raid/death/petition, `F10` — mute; ObjectDB leak устранён (stop + 60 мс + `stream=null` + `free`); громкость −28 dB, не персистится |
-| UI | Godot DF-демо + `ui_bridge` | fullscreen 1440×900, карта в рамке, `TopBar` (дата/Report/погода/сезон/темп), правое кликабельное меню, нижний лог/статус, **17 панелей** `U K E V C F G Y M N T O ? J L P I` (в т.ч. `L` — правосудие, `P` — животные, `I` — культура); курсор фоном в C++ (дробная сетка, `advance ≈ 9.03`), зум Ctrl/Shift+колесо, панорама MMB/RMB; `Shift+L` — load; `ConcreteSimApi` есть, UI читает demo `get_status` |
+| UI | Godot DF-демо + `ui_bridge` | fullscreen 1440×900, карта в рамке, `TopBar` (дата/Report/погода/сезон/темп), правое кликабельное меню, нижний лог/статус, **17 панелей** `U K E V C F G Y M N T O ? J L P I` (в т.ч. `L` — правосудие, `P` — животные, `I` — культура, `J` — производство/расход еды и воды + рост культур, M33-UI-06); курсор фоном в C++ (дробная сетка, `advance ≈ 9.03`), зум Ctrl/Shift+колесо, панорама MMB/RMB; `Shift+L` — load; `ConcreteSimApi` есть, UI читает demo `get_status` |
 
 ## Известные ограничения
 
@@ -174,21 +202,28 @@ ctest --test-dir build/check --output-on-failure
 4. **Контрактные методы-заглушки**: `Machine::pending_inputs/consume`,
    `Market::update_daily`, `SignalNetwork`/`PowerGrid` вынесены в субмодули,
    `BeltSegment::update` остался no-op; подсистемы используют свои функции.
-5. **Save-формат**: WorldSerializer + sidecar витрины **v9** (v4: позиции,
+5. **Save-формат**: WorldSerializer + sidecar витрины **v10** (v4: позиции,
    Body/Health с ранами/условиями/целостностью тканей, `sc_*`, еда/вода,
    `trade_days`, камень/дерево; v5: pending-петиция, `event_log`, могилы;
    v6: браки и дети индексами жителей + `age_days`; v7: ключи грядок;
    v8: ключ+flags+`planted_tick`+`growth`; v9: рёбра отношений с индексами/
    `opinion`/`flags` (cap 200000), `days_married`/`married_tick`/`expectant`/
-   `pregnancy_days`, фокус и 38 xp-треков детей + флаги смерти родителей).
+   `pregnancy_days`, фокус и 38 xp-треков детей + флаги смерти родителей;
+   v10: домашние животные с id/видом/ролью/долями/флагами tame+guarding и
+   позицией, места культуры с kind/quality/upkeep/active/pos; id мест не
+   пишутся — `add_venue()` выдаёт их по порядку файла).
    **Не сохраняются**: память соцсобытий (`RelationMemory` — рёбра есть, их
    история нет), adult-флаг ребёнка (выводится из возраста), цели
-   (`milestones`), погода, приёмы пищи, фауна, power/mining/belts
+   (`milestones`), погода, приёмы пищи, **дикая** фауна (домашние звери —
+   в v10), justice-дела и очередь лечения, power/mining/belts
    (пересоздаются), история/караваны (пересоздание от seed).
-   v1–v8 читаются (у v8 отношения пустые); обрезанный/битый sidecar,
-   дубликаты ключей грядок и несогласованные блоки v6/v9 отклоняются.
+   v1–v9 читаются (у v9 животные/культура пересоздаются, отношения пустые);
+   обрезанный/битый sidecar, дубликаты ключей грядок, несогласованные блоки
+   v6/v9 и мусор в v10 (count > 64, kind/role/flags/доли, позиции вне мира,
+   дубли id животных) отклоняются.
    Отношения на save перебираются O(n²) при 1000 жителях; sidecar v9 — около
-   **158 КБ** на 74 ребра / 10 браков / 3 детей.
+   **158 КБ** на 74 ребра / 10 браков / 3 детей; пробный v10 — 15 животных
+   (6 домашних) и 3 места культуры, save/load совпадает.
 6. **UI**: DF-экран читает demo `get_status`, а не `ui_bridge::ConcreteSimApi`;
    отдельные экраны легенд/sagas/memorial отсутствуют (только лог/статус).
 7. **История-lite** вызывается в витрине (карта 256×256, 30 лет), но глобальная
@@ -201,8 +236,8 @@ ctest --test-dir build/check --output-on-failure
 10. **Perf-бюджеты Debug**: часть бюджетов ослаблена под `-O0`/ASan; реальные
     цифры проверяются в Release-сборке, `medical_perf`/`data_loader` —
     CPU-время/best-of-3.
-11. **Library-only после merge-wave**: justice (`report_assault`/`auto_trial`),
-    очередь лечения по триажу, события DiseaseOutbreak/CropBlight, schedule,
+11. **Library-only после merge-wave**: justice (`report_assault`/`auto_trial`/
+    `report_murder`), очередь лечения по триажу, события DiseaseOutbreak/CropBlight, schedule,
     food-системы (кроме витринного кормления/скота и грядок), items,
     zones/резервы склада, AI actions/skills gain/colony events, data hot
     reload/tag index, combat melee/tactics, economy
@@ -239,10 +274,12 @@ ctest --test-dir build/check --output-on-failure
     но и не моделируют производство/склады в мире; миграция гейтится запасами
     (2·pop еды, 1·pop воды) и покрытием производства — при малом населении
     она почти остановлена. На очень длинном горизонте состав рациона не
-    моделируется.
+    моделируется. Проба: без ферм food **600→548** за 36000 тиков; с
+    **90 грядками** — **600→1288** (M33-BAL-01).
 22. **Фауна** — 3 вида в витрине (deer/boar/wolf); `elk`/`lynx`/`farm_dog` из
     контента не заспавнены. Дикая фауна и домашние животные (M32-INT-03) —
-    разные типы; ни те, ни другие не в sidecar.
+    разные типы: дикая в sidecar не входит (пересоздаётся от seed), домашние
+    сохраняются в **v10** (M33-SAVE-06).
 23. **`sc_migrants` после load** = `pop − 20` (точный счётчик не в sidecar).
 24. **`NeedEffects.work_speed`/`mood_delta`** не подключены к WorkSystem/MoodSystem
     (в витрине работает только флаг `exhausted`).
@@ -283,10 +320,13 @@ ctest --test-dir build/check --output-on-failure
     (текущий 256×256×192); при росте мира нужен 3×16-битный ключ или хеш.
 38. **Верхний предел еды/воды** — `kFoodCap = 2000`: большой массив грядок
     упирается в потолок, излишек урожая теряется (то же для воды).
-39. **M30–M33 в витрине частично**: животные (приручение/охрана) и культура
-    выведены в main и панели `P`/`I` (M32-INT-03), justice и очередь лечения —
-    только модули/тесты; события болезней/порчи — library-only. `sc_animals`
-    считает домашних животных, `sc_wild` — дикую фауну.
+39. **M30–M33 в витрине частично**: животные (приручение/охрана/продукция) и
+    культура выведены в main и панели `P`/`I` (M32-INT-03, M33-ANIMALS-04),
+    панель `J` показывает оборот еды/воды и рост культур (M33-UI-06); justice
+    (`report_assault`/`auto_trial`/`report_murder`) и очередь лечения —
+    только модули/тесты, murder в main ещё не создаётся (M34 в работе);
+    события болезней/порчи — library-only. `sc_animals` считает домашних
+    животных, `sc_wild` — дикую фауну.
 40. **История цен не в UI**: 30-дневная история/тренд/объём есть в экономике,
     но панель `T` показывает только караваны/контракты/дни.
 41. **Пример мода не автозагружается**: `mods/example_crops` (item+recipe+Lua
@@ -295,25 +335,36 @@ ctest --test-dir build/check --output-on-failure
 42. **Навык врача в очереди лечения — постоянный 0.6**: у `Resident` нет
     `SkillSystem`, поэтому триаж/скорость лечения не зависят от реального
     навыка; значение — константа витрины (M30).
-43. **Животные/культура/правосудие/очередь лечения не в sidecar**:
-    после `load()` животные и места культуры пересоздаются детерминированно,
-    justice-дела и очередь лечения теряются. Изгнанный житель удаляется из
-    всех массивов, но justice-дела на него остаются в истории.
-44. **Сохранение отношений — O(n²)** при 1000 жителях (перебор пар на save);
+43. **Правосудие и очередь лечения не в sidecar**: justice-дела и очередь
+    лечения после `load()` теряются. Животные и культура **уже в v10**
+    (M33-SAVE-06); для v1–v9 они пересоздаются детерминированно. Изгнанный
+    житель удаляется из всех массивов, но justice-дела на него остаются в
+    истории.
+44. **Murder в витрине пока не создаётся**: `report_murder`/`CrimeType::Murder`
+    есть в `src/sim/justice` и покрыты тестами, но `main.cpp` их не вызывает —
+    M34 (убийства в витрине) в работе. `breed()` в main тоже не вызывается:
+    продукция (`tick_day`) и разведение проверены только тестами модуля;
+    `tick_day` в витрине вызывается, но `AnimalDayResult` (молоко/яйца) пока
+    не начисляется.
+45. **Сохранение отношений — O(n²)** при 1000 жителях (перебор пар на save);
     adult-флаг ребёнка не сериализуется, а выводится из возраста при load
     (M33-FAM-05).
 
 ## Следующие шаги
 
-1. **Save v10**: память соцсобытий (`RelationMemory`), ускорение сохранения
-   отношений при 1000 жителях (сейчас O(n²)), погода, громкость аудио,
-   животные/культура (сейчас пересоздаются); adult-флаг оставить производным
-   от возраста (M33-FAM-05) или добавить явный байт по решению архитектора;
-   перевести UI на `ui_bridge::ConcreteSimApi`.
-2. **Вывести остаток M30 в витрину и панели**: justice
-   `report_assault`/`auto_trial`, очередь лечения по триажу, события
+1. **Save v11+**: память соцсобытий (`RelationMemory`), ускорение сохранения
+   отношений при 1000 жителях (сейчас O(n²)), погода, громкость аудио;
+   adult-флаг оставить производным от возраста (M33-FAM-05) или добавить
+   явный байт по решению архитектора; перевести UI на
+   `ui_bridge::ConcreteSimApi`. Животные/культура уже в v10 (M33-SAVE-06);
+   justice-дела и очередь лечения — следующие кандидаты.
+2. **M34 — убийства и продукция в витрине**: `report_murder` в main (убийство
+   при смерти от Violence), молоко/яйца из `AnimalDayResult` в еду,
+   контролируемый `breed` с лимитом стада; вывести остаток M30 в панели:
+   justice `report_assault`/`auto_trial`, очередь лечения по триажу, события
    DiseaseOutbreak/CropBlight, 30-дневная история цен; животные и культура уже
-   в панелях `P`/`I`, добавить строки/статусы в `J`/`T`.
+   в панелях `P`/`I`, `J` показывает оборот еды/воды и рост культур
+   (M33-UI-06).
 3. **Масштабы**: 1000 жителей в самой витрине, полный 30-летний цикл истории
    в связке с колонией, бенч `bench_1000`; добить оставшиеся library-only
    зоны (schedule/items/zones/world-подсистемы) и UI-решения по торговле.
