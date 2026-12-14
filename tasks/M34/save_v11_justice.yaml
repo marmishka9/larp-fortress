@@ -1,0 +1,22 @@
+id: M34-SAVE-07
+owner: integrator
+milestone: M34
+title: "Save v11: дела правосудия и сроки тюрьмы"
+goal: "Sidecar v11 сохраняет дела (тип/приговор/индексы/улики/damage/tick) и prison_until_; v1–v10 читаются."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M34-JUSTICE-05", "M34-INT-01", "M33-SAVE-06"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "v11 пишет до 2048 последних дел: type, verdict, damage, tick, accused/victim индексы (-1 внешний/нет), свидетели-индексы, evidence"
+  - "load v11 восстанавливает дела через JusticeSystem::restore_case и last_judged_=case_count"
+  - "prison_until_ сохраняется/читается для всех жителей"
+  - "v1–v10 читаются: дел/сроков нет, животные/культура/семьи как раньше"
+  - "CTest 81/81, headless 0 ERROR, save байт-детерминирован"
+report: "AGENTS.md §10"
