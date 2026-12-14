@@ -144,6 +144,23 @@
 //     (id/вид/роль/доли/флаги/позиция). После load счётчик родов поднимается по
 //     старшему id приплода, чтобы новые дети не столкнулись с сохранёнными.
 //
+// M42-INT-01: выпас скота и содержание культуры.
+//   * Перед кормлением tick_tamed_animals() пасёт скот: животное на поверхности,
+//     где пол — трава/почва/суглинок/глина/песок, получает graze(id, 0.8) и
+//     теряет 0.16 голода за сутки (0.8 * kGrazingHungerReduction). Собаки,
+//     волки и скот на камне/песчанике не пасутся и, как раньше, едят со склада;
+//     сытый после выпаса скот (< 0.5) еду не расходует. Каждый успешный выпас —
+//     ++sc_grazed_ (животное × сутки).
+//   * setup_culture() задаёт местам дневное содержание (храм 2, таверна 3,
+//     искусство 1), поэтому daily_upkeep() ненулевой; в sidecar v10 upkeep мест
+//     и раньше писался, теперь он реально расходуется. tick_culture() раз в
+//     сутки списывает содержание из sc_food_stock_ (clamp 0), остаток — из
+//     камня stockpile_.take; если не хватило и камня — последнее активное
+//     место закрывается (set_active(false)) и в журнал идёт строка о долге.
+//     sc_culture_upkeep_ — фактически оплаченное содержание (еда + камень).
+//   * Оба счётчика сессионные: в sidecar v13 их нет (формат не менялся),
+//     reset_extra_systems() и load() начинают их с нуля.
+//
 // M34-SAVE-07: sidecar v11 сохраняет правосудие.
 //   * Блок дел: u32 count (<= 2048; если дел больше — пишутся последние) +
 //     count × {u8 type, u8 verdict, f32 damage, Tick tick, i32 accused_index,
@@ -553,6 +570,19 @@ constexpr float kShrineQuality01 = 0.9f;
 constexpr float kTavernQuality01 = 0.7f;
 constexpr float kArtQuality01 = 0.8f;
 constexpr int kShowcaseSpotRadius = 12;
+
+// M42-INT-01: выпас скота и содержание культуры.
+//   * скот на поверхности, где пол — рыхлая почва (трава/почва/суглинок/глина/
+//     песок), пасётся: graze(id, 0.8) снимает 0.8 * kGrazingHungerReduction =
+//     0.16 голода за сутки; камень/песчаник/дерево — не пастбище;
+//   * каждое активное место культуры требует содержания в сутки: храм 2,
+//     таверна 3, искусство 1 (единицы еды-эквивалента). Списывается из
+//     sc_food_stock_, остаток — из камня stockpile_; если не хватило и камня —
+//     одно место закрывается (см. tick_culture).
+constexpr float kAnimalGrazePasture01 = 0.8f;
+constexpr float kShrineUpkeepPerDay = 2.0f;
+constexpr float kTavernUpkeepPerDay = 3.0f;
+constexpr float kArtUpkeepPerDay = 1.0f;
 
 // M40-LABOR-01: труд — дефицитный ресурс. Один фермер ведёт до 6 грядок, один
 // пастух — до 8 голов скота, а работать могут только 75% живых жителей
@@ -1102,6 +1132,26 @@ bool animal_tile_walkable(const World& world, Vec3i pos) noexcept {
   return tile.type == kTileTypeFloor || tile.type == kTileTypeEmpty;
 }
 
+// M42-INT-01: пастбище витрины. Животное пасётся только на поверхности, где
+// floor — трава/почва, а материал — рыхлый грунт. После normalize_tiles трава
+// и почва поверхности уже render-id пола (SiteTile::Grass → kTileTypeFloor), а
+// Tile::material остаётся генераторным, поэтому проверяем пару «пол + рыхлый
+// материал»; SiteTile::Grass принимается отдельно на случай сейва без
+// normalize_tiles. z ниже поверхности — не пастбище (там коренная порода или
+// выкопанный камень).
+bool tile_is_pasture(const World& world, Vec3i pos, int surface) noexcept {
+  if (!world.in_bounds(pos) || static_cast<int>(pos.z) < surface) {
+    return false;
+  }
+  const Tile& tile = world.at(pos);
+  if (tile.type != kTileTypeFloor && tile.type != static_cast<std::uint8_t>(SiteTile::Grass)) {
+    return false;
+  }
+  const auto material = static_cast<SiteMaterial>(tile.material);
+  return material == SiteMaterial::Soil || material == SiteMaterial::Loam ||
+         material == SiteMaterial::Clay || material == SiteMaterial::Sand;
+}
+
 // Детерминированный шум для расстановки/блуждания (splitmix-финализатор).
 std::uint64_t animal_noise(std::uint64_t seed, std::uint64_t index) noexcept {
   std::uint64_t value = seed + index * 0x9E3779B97F4A7C15ull;
@@ -1577,6 +1627,12 @@ private:
   double sc_labor_factor_ = 1.0;
   double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
   std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
+  // M42-INT-01: выпас и содержание культуры — статистика сессии (в sidecar v13
+  // не входят; после load начинаются с нуля). sc_grazed_ — сколько раз скот
+  // пасся (животное × сутки), sc_culture_upkeep_ — оплаченное содержание
+  // (еда + камень, доли округлены до единиц).
+  std::int64_t sc_grazed_ = 0;
+  double sc_culture_upkeep_ = 0.0;
 
   // --- M11-INT-06: население и потребности ---------------------------------
   std::vector<NeedEffects> resident_effects_; // параллелен residents_
@@ -3212,6 +3268,10 @@ void NeonDepths::reset_extra_systems() {
   sc_milk_ = 0;
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
+  // M42-INT-01: выпас и содержание культуры — сессионная статистика (v13 не
+  // менялся); новая сессия/сброс начинают с нуля.
+  sc_grazed_ = 0;
+  sc_culture_upkeep_ = 0.0;
   // M40-LABOR-01: раскладка труда — статистика сессии; до первой смены суток
   // доли полные (нечего обслуживать), иначе старт показывал бы 0.
   sc_farmers_ = 0;
@@ -4507,6 +4567,21 @@ void NeonDepths::tick_tamed_animals() {
   // M40-LABOR-01: нехватка пастухов снижает продукцию — молоко/яйца умножаются
   // на animal_factor с округлением вниз (floor). Кормление и приручение ниже
   // не масштабируются: уход за животными идёт как раньше.
+  // M42-INT-01/M44-ANIMALS-06: выпас назначается ДО tick_day — это дневная
+  // ставка, которую AnimalSystem применяет один раз за сутки. Животное вне
+  // пастбища получает 0 и ест со склада, иначе оно навсегда сохранило бы
+  // последний pasture01 и перестало голодать.
+  const int surface = static_cast<int>(site_surface_z(params_));
+  for (const Animal& animal : tamed_animals_.animals()) {
+    const bool pasture = tile_is_pasture(world_, animal.pos, surface);
+    if (!pasture) {
+      (void)tamed_animals_.graze(animal.id, 0.0f);
+      continue;
+    }
+    if (tamed_animals_.graze(animal.id, kAnimalGrazePasture01)) {
+      ++sc_grazed_;
+    }
+  }
   const AnimalDayResult products = tamed_animals_.tick_day(1.0f);
   const std::int64_t milk =
       static_cast<std::int64_t>(static_cast<double>(products.milk) * sc_animal_factor_);
@@ -4696,10 +4771,14 @@ void NeonDepths::setup_culture() {
     float quality01;
     int dx;
     int dy;
+    // M42-INT-01: дневное содержание места (единицы еды-эквивалента). Раньше
+    // add_venue() получал upkeep по умолчанию 0, и tick_culture нечего было
+    // списывать; теперь места требуют содержания, как в v10-блоке sidecar.
+    float upkeep;
   };
-  const VenueSpec specs[3] = {{VenueKind::Shrine, kShrineQuality01, -7, 4},
-                              {VenueKind::Tavern, kTavernQuality01, 7, 4},
-                              {VenueKind::Art, kArtQuality01, 9, 0}};
+  const VenueSpec specs[3] = {{VenueKind::Shrine, kShrineQuality01, -7, 4, kShrineUpkeepPerDay},
+                              {VenueKind::Tavern, kTavernQuality01, 7, 4, kTavernUpkeepPerDay},
+                              {VenueKind::Art, kArtQuality01, 9, 0, kArtUpkeepPerDay}};
   for (const VenueSpec& spec : specs) {
     const int target_x =
         std::clamp(static_cast<int>(anchor.x) + spec.dx, 0, static_cast<int>(world_.size.x) - 1);
@@ -4708,7 +4787,7 @@ void NeonDepths::setup_culture() {
     const Vec3i pos = find_showcase_spot(
         Vec3i{static_cast<std::int16_t>(target_x), static_cast<std::int16_t>(target_y), anchor.z},
         kShowcaseSpotRadius);
-    (void)culture_.add_venue(spec.kind, spec.quality01, pos);
+    (void)culture_.add_venue(spec.kind, spec.quality01, pos, spec.upkeep);
   }
 }
 
@@ -4862,6 +4941,49 @@ void NeonDepths::tick_culture() {
         std::clamp<int>(static_cast<int>(residents_[i].mood.mood) + mood_delta, -100, 100));
     if (bonus.social_delta > 0.0f) {
       satisfy_need(residents_[i].needs, NeedKind::Social, bonus.social_delta);
+    }
+  }
+  // M42-INT-01: ежедневное содержание активных мест. daily_upkeep() — кеш
+  // суммы upkeep (O(1)); округляем до целых вниз/вверх (+0.5). Списываем
+  // сначала из еды, остаток — из камня склада; если не хватило и камня,
+  // закрываем последнее ещё активное место, чтобы содержание не копило долг.
+  // sc_culture_upkeep_ считает фактически оплаченное (еда + камень).
+  const std::int64_t upkeep_units = static_cast<std::int64_t>(daily_upkeep(culture_) + 0.5f);
+  if (upkeep_units > 0) {
+    std::int64_t remaining = upkeep_units;
+    const std::int64_t from_food = std::min(sc_food_stock_, remaining);
+    sc_food_stock_ -= from_food;
+    remaining -= from_food;
+    std::int64_t from_stone = 0;
+    if (remaining > 0) {
+      const std::uint32_t available = stockpile_.count_of(kStoneDefId);
+      const std::int64_t wanted = std::min<std::int64_t>(remaining, available);
+      if (wanted > 0) {
+        ItemStack taken;
+        if (stockpile_.take(kStoneDefId, static_cast<std::uint16_t>(wanted), taken)) {
+          from_stone = wanted;
+          remaining -= wanted;
+        }
+      }
+    }
+    sc_culture_upkeep_ += static_cast<double>(from_food + from_stone);
+    if (remaining > 0) {
+      // venues().back().id, но только среди активных: иначе при уже закрытом
+      // хвосте журнал спамил бы одной и той же строкой каждый день.
+      VenueId doomed = kNoVenue;
+      for (std::size_t i = culture_.venues().size(); i > 0; --i) {
+        const Venue& venue = culture_.venues()[i - 1];
+        if (venue.active) {
+          doomed = venue.id;
+          break;
+        }
+      }
+      if (doomed != kNoVenue && culture_.set_active(doomed, false)) {
+        std::string note = "[neon-depths] культура: содержание не оплачено (-";
+        note += std::to_string(remaining);
+        note += "), место закрыто";
+        push_log_line(std::move(note));
+      }
     }
   }
   const auto day = static_cast<std::uint32_t>(clock_.tick / kTicksPerDay);
@@ -5972,6 +6094,10 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_animal_births"] = sc_animal_births_;
   status["sc_culture_bonus"] = sc_culture_bonus_;
   status["sc_festivals"] = sc_festivals_;
+  // M42-INT-01: выпас скота (животное × сутки) и оплаченное содержание культуры
+  // (еда + камень). Оба — статистика сессии (в sidecar v13 не входят).
+  status["sc_grazed"] = sc_grazed_;
+  status["sc_culture_upkeep"] = sc_culture_upkeep_;
   // M40-LABOR-01: дневная раскладка труда и доля покрытия (2 знака). Слабый
   // фактор — минимум покрытия ферм и стада.
   status["sc_farmers"] = sc_farmers_;
@@ -6300,6 +6426,10 @@ bool NeonDepths::load(godot::String path) {
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
   sc_murders_ = 0;
+  // M42-INT-01: выпас и содержание культуры тоже сессионные (в v13 их нет):
+  // после load счётчики начинаются с нуля.
+  sc_grazed_ = 0;
+  sc_culture_upkeep_ = 0.0;
   // M40-LABOR-01: труд сессионный (в v13 его нет): доли полные до первой смены
   // суток, счётчики работников нулевые.
   sc_farmers_ = 0;
