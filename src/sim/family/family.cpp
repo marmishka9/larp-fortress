@@ -60,6 +60,22 @@ bool raw_less(EntityId a, EntityId b) noexcept {
   return family_raw_id(a) < family_raw_id(b);
 }
 
+bool ids_contain(const std::vector<EntityId>& ids, EntityId id) noexcept {
+  const auto slot = std::lower_bound(ids.begin(), ids.end(), id, raw_less);
+  return slot != ids.end() && *slot == id;
+}
+
+void ids_insert(std::vector<EntityId>& ids, EntityId id) {
+  ids.insert(std::lower_bound(ids.begin(), ids.end(), id, raw_less), id);
+}
+
+void ids_erase(std::vector<EntityId>& ids, EntityId id) noexcept {
+  const auto slot = std::lower_bound(ids.begin(), ids.end(), id, raw_less);
+  if (slot != ids.end() && *slot == id) {
+    ids.erase(slot);
+  }
+}
+
 } // namespace
 
 float family_growth_for_age(std::uint32_t age_days, std::uint32_t growth_days) noexcept {
@@ -115,6 +131,8 @@ bool FamilySystem::add_marriage(EntityId a, EntityId b, Tick tick) {
   marriage.b = b;
   marriage.married_tick = tick;
   marriages_.push_back(marriage);
+  ids_insert(married_members_, a);
+  ids_insert(married_members_, b);
   return true;
 }
 
@@ -132,6 +150,79 @@ Child* FamilySystem::add_child(EntityId id, EntityId mother, EntityId father,
   child.growth = family_growth_for_age(age_days, tuning_.child_growth_days);
   child.focus = child_focus(id);
   children_.push_back(child);
+  ids_insert(child_ids_, id);
+  return &children_.back();
+}
+
+// --- восстановление из сейва ----------------------------------------------
+
+bool FamilySystem::restore_marriage(const Marriage& marriage) {
+  const EntityId a = marriage.a;
+  const EntityId b = marriage.b;
+  if (!valid_entity(a) || !valid_entity(b) || a == b) {
+    return false;
+  }
+  if (is_married(a) || is_married(b) || is_child(a) || is_child(b)) {
+    return false;
+  }
+  // Беременность без носителя или носитель вне пары — битый сейв.
+  if (marriage.expectant != kNoEntity && marriage.expectant != a && marriage.expectant != b) {
+    return false;
+  }
+  if (marriage.expectant == kNoEntity && marriage.pregnancy_days != 0) {
+    return false;
+  }
+
+  Marriage restored = marriage;
+  // Нормализация как в add_marriage: a — меньший сырой id. expectant хранит
+  // идентичность жителя, поэтому перестановка полей его не затрагивает.
+  if (!raw_less(a, b)) {
+    restored.a = b;
+    restored.b = a;
+  }
+  marriages_.push_back(restored);
+  ids_insert(married_members_, restored.a);
+  ids_insert(married_members_, restored.b);
+  return true;
+}
+
+bool FamilySystem::set_marriage_state(EntityId a, EntityId b, std::uint32_t days_married,
+                                      Tick married_tick, EntityId expectant,
+                                      std::uint32_t pregnancy_days) {
+  if (!valid_entity(a) || !valid_entity(b) || a == b) {
+    return false;
+  }
+  if (expectant != kNoEntity && expectant != a && expectant != b) {
+    return false;
+  }
+  if (expectant == kNoEntity && pregnancy_days != 0) {
+    return false;
+  }
+
+  for (Marriage& marriage : marriages_) {
+    const bool same_pair =
+        (marriage.a == a && marriage.b == b) || (marriage.a == b && marriage.b == a);
+    if (!same_pair) {
+      continue;
+    }
+    marriage.married_tick = married_tick;
+    marriage.days_married = days_married;
+    marriage.expectant = expectant;
+    marriage.pregnancy_days = pregnancy_days;
+    return true;
+  }
+  return false;
+}
+
+Child* FamilySystem::restore_child(const Child& child) {
+  if (!valid_entity(child.id) || is_child(child.id)) {
+    return nullptr;
+  }
+
+  Child restored = child;
+  restored.growth = family_growth_for_age(restored.age_days, tuning_.child_growth_days);
+  children_.push_back(restored);
+  ids_insert(child_ids_, restored.id);
   return &children_.back();
 }
 
@@ -307,7 +398,11 @@ FamilyDeath FamilySystem::on_death(EntityId dead) {
     }
     outcome.had_spouse = true;
     outcome.spouse = marriage.a == dead ? marriage.b : marriage.a;
+    const EntityId member_a = marriage.a;
+    const EntityId member_b = marriage.b;
     marriages_.erase(marriages_.begin() + static_cast<std::ptrdiff_t>(i));
+    ids_erase(married_members_, member_a);
+    ids_erase(married_members_, member_b);
     break;
   }
 
@@ -339,10 +434,16 @@ FamilyDeath FamilySystem::on_death(EntityId dead) {
   }
 
   // 3) Запись умершего ребёнка удаляется: семья помнит флаги родителей, но не
-  // держит мёртвого в списке растущих детей.
-  children_.erase(std::remove_if(children_.begin(), children_.end(),
-                                 [dead](const Child& child) { return child.id == dead; }),
-                  children_.end());
+  // держит мёртвого в списке растущих детей. Индекс ребёнка — отдельный
+  // отсортированный вектор, поэтому скан детей остаётся холодным.
+  ids_erase(child_ids_, dead);
+  for (std::size_t i = 0; i < children_.size(); ++i) {
+    if (children_[i].id != dead) {
+      continue;
+    }
+    children_.erase(children_.begin() + static_cast<std::ptrdiff_t>(i));
+    break;
+  }
 
   return outcome;
 }
@@ -350,7 +451,7 @@ FamilyDeath FamilySystem::on_death(EntityId dead) {
 // --- чтение ---------------------------------------------------------------
 
 const Marriage* FamilySystem::find_marriage(EntityId member) const noexcept {
-  if (!valid_entity(member)) {
+  if (!valid_entity(member) || !ids_contain(married_members_, member)) {
     return nullptr;
   }
   for (const Marriage& marriage : marriages_) {
@@ -362,23 +463,15 @@ const Marriage* FamilySystem::find_marriage(EntityId member) const noexcept {
 }
 
 bool FamilySystem::is_married(EntityId member) const noexcept {
-  return find_marriage(member) != nullptr;
+  return valid_entity(member) && ids_contain(married_members_, member);
 }
 
 bool FamilySystem::is_child(EntityId id) const noexcept {
-  if (!valid_entity(id)) {
-    return false;
-  }
-  for (const Child& child : children_) {
-    if (child.id == id) {
-      return true;
-    }
-  }
-  return false;
+  return valid_entity(id) && ids_contain(child_ids_, id);
 }
 
 const Child* FamilySystem::find_child(EntityId id) const noexcept {
-  if (!valid_entity(id)) {
+  if (!valid_entity(id) || !ids_contain(child_ids_, id)) {
     return nullptr;
   }
   for (const Child& child : children_) {
@@ -402,10 +495,13 @@ std::size_t FamilySystem::orphan_count() const noexcept {
 void FamilySystem::clear() noexcept {
   marriages_.clear();
   children_.clear();
+  married_members_.clear();
+  child_ids_.clear();
 }
 
 std::size_t FamilySystem::memory_bytes() const noexcept {
-  return marriages_.capacity() * sizeof(Marriage) + children_.capacity() * sizeof(Child);
+  return marriages_.capacity() * sizeof(Marriage) + children_.capacity() * sizeof(Child) +
+         (married_members_.capacity() + child_ids_.capacity()) * sizeof(EntityId);
 }
 
 } // namespace nd

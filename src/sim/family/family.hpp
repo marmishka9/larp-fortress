@@ -39,6 +39,12 @@
 //     mother_dead/father_dead и возвращает FamilyDeath с готовыми дельтами
 //     настроения/стресса. Mood система не пишет: вызывающая сторона применяет
 //     дельты через apply_family_grief() (Mood принадлежит контракту sim).
+//   * СЕЙВ/ЗАГРУЗКА (M31-FAM-03): restore_marriage()/restore_child()
+//     регистрируют записи без пересчёта прожитых дней, возраста, фокуса и
+//     навыков; set_marriage_state() правит состояние существующего брака,
+//     не создавая второго. Валидация восстановления не слабее регистрации,
+//     поэтому битый сейв не создаёт дубликатов, пар с собой и беременностей
+//     без носителя.
 //
 // Детерминизм и отсутствие глобального состояния:
 //   * всё состояние — поля FamilySystem; свободные функции чистые;
@@ -232,6 +238,32 @@ public:
   // Возвращаемый указатель валиден до следующей мутации children().
   Child* add_child(EntityId id, EntityId mother, EntityId father, std::uint32_t age_days = 0);
 
+  // --- восстановление из сейва (M31-FAM-03) ------------------------------
+  // Регистрирует брак из сохранения, не пересчитывая прожитые дни и
+  // беременность: married_tick, days_married, expectant и pregnancy_days
+  // переносятся как есть. Валидация та же, что у add_marriage (kNoEntity,
+  // a == b, занятый партнёр, ребёнок семьи), плюс согласованность
+  // беременности: expectant — участник пары или kNoEntity, а при kNoEntity
+  // pregnancy_days обязан быть 0. Пара нормализуется по сырому EntityId так
+  // же, как в add_marriage. false — ничего не добавлено.
+  bool restore_marriage(const Marriage& marriage);
+
+  // Обновляет состояние уже существующего брака пары {a, b} (порядок
+  // аргументов не важен, новой записи не появляется). false: брака нет,
+  // expectant не участник пары и не kNoEntity, либо при expectant == kNoEntity
+  // pregnancy_days != 0. Дни и тик перезаписываются ровно переданными
+  // значениями — это восстановление, а не игровой день.
+  bool set_marriage_state(EntityId a, EntityId b, std::uint32_t days_married, Tick married_tick,
+                          EntityId expectant, std::uint32_t pregnancy_days);
+
+  // Регистрирует ребёнка из сохранения: mother/father, флаги смерти
+  // родителей, age_days, focus и skills переносятся как есть. growth —
+  // производная от age_days и tuning.child_growth_days, поэтому
+  // пересчитывается (сейв не может рассинхронизировать возраст и рост).
+  // false: kNoEntity или такой ребёнок уже есть (как add_child).
+  // Возвращаемый указатель валиден до следующей мутации children().
+  Child* restore_child(const Child& child);
+
   // --- отношения ---------------------------------------------------------
   // Формирует пары среди `residents` по графу отношений (см. шапку файла).
   // `residents` может быть в любом порядке и содержать дубликаты: порядок
@@ -290,6 +322,16 @@ private:
   FamilyTuning tuning_{};
   std::vector<Marriage> marriages_;
   std::vector<Child> children_;
+  // Индексы членства (M31-FAM-03): is_married()/is_child() вызываются и на
+  // холодном restore-пути, где линейный скан 1000 записей Child (~0.5 КБ
+  // каждая) в Debug стоил бы миллисекунды. Идентификаторы хранятся
+  // отсортированными по сырому id: бинарный поиск O(log n), вставка —
+  // memmove холодного пути. married_members_ — по два id на брак,
+  // child_ids_ — по одному на ребёнка; обновляются синхронно во всех
+  // мутациях: add/restore/on_death/clear. Порядок marriages_/children_ не
+  // меняется (детерминизм tick_day/on_death сохраняется).
+  std::vector<EntityId> married_members_;
+  std::vector<EntityId> child_ids_;
 };
 
 // Сырое значение EntityId (generation-биты EnTT входят в число; сравнение и
