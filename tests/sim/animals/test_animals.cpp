@@ -1,0 +1,309 @@
+// tests/sim/animals/test_animals.cpp — животные M31-ANIMALS-01
+// (зона tests/sim/animals/**).
+//
+// Покрытие:
+//   * feed растит tameness, зажимает в 0..1 и делает животное домашним на
+//     пороге (включительно, один раз);
+//   * голод растёт, при полном голоде здоровье падает, погибшее животное
+//     удаляется из системы; days <= 0 — no-op;
+//   * охрана: ближайший хищник в радиусе, tie-break по меньшему EntityId,
+//     вне радиуса/мёртвые/не-охранники не находятся;
+//   * add/remove/find, отказ на дубликат, kNoEntity, AnimalKind::Count;
+//   * границы: доли зажимаются, пустая система, clear, memory_bytes;
+//   * детерминизм: одинаковая история даёт одинаковое состояние;
+//   * бюджет: 1000 животных tick_day < 2 мс Debug.
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <span>
+#include <vector>
+
+#include "animals.hpp"
+
+#if defined(NEON_TESTS_USE_CATCH2)
+#include <catch2/catch_test_macros.hpp>
+#else
+#include "mini_test.hpp"
+#endif
+
+namespace {
+
+nd::EntityId ent(std::uint32_t raw) {
+  return static_cast<nd::EntityId>(raw);
+}
+
+nd::Animal make_animal(std::uint32_t raw, nd::AnimalKind kind, nd::AnimalRole role, int x = 0,
+                       int y = 0, int z = 0) {
+  nd::Animal animal;
+  animal.id = ent(raw);
+  animal.kind = kind;
+  animal.role = role;
+  animal.pos = nd::Vec3i{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                         static_cast<std::int16_t>(z)};
+  return animal;
+}
+
+// Домашняя собака-охранник в позиции (x, y, z).
+nd::Animal make_guard(std::uint32_t raw, int x = 0, int y = 0, int z = 0) {
+  nd::Animal guard = make_animal(raw, nd::AnimalKind::Dog, nd::AnimalRole::Guard, x, y, z);
+  guard.tame = true;
+  guard.guarding = true;
+  return guard;
+}
+
+bool same_animal(const nd::Animal& a, const nd::Animal& b) {
+  return a.id == b.id && a.kind == b.kind && a.role == b.role && a.health01 == b.health01 &&
+         a.hunger01 == b.hunger01 && a.tameness01 == b.tameness01 && a.tame == b.tame &&
+         a.guarding == b.guarding && a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.pos.z == b.pos.z;
+}
+
+} // namespace
+
+TEST_CASE("sim_animals: feeding raises tameness and tames at the threshold", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.feed_tameness_gain = 0.25f;
+  params.tame_threshold = 1.0f;
+  nd::AnimalSystem animals(params);
+
+  const nd::EntityId goat = ent(1);
+  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(animals.find(goat) != nullptr);
+  REQUIRE_FALSE(animals.find(goat)->tame);
+  REQUIRE(animals.find(goat)->tameness01 == 0.0f);
+
+  // 2 * 0.25 = 0.5 — ещё не порог.
+  REQUIRE(animals.feed(goat, 2.0f));
+  REQUIRE(animals.find(goat)->tameness01 > 0.49f);
+  REQUIRE(animals.find(goat)->tameness01 < 0.51f);
+  REQUIRE_FALSE(animals.find(goat)->tame);
+
+  // Ещё 0.5 — ровно порог, tame ставится.
+  REQUIRE(animals.feed(goat, 2.0f));
+  REQUIRE(animals.find(goat)->tameness01 == 1.0f);
+  REQUIRE(animals.find(goat)->tame);
+
+  // Выше единицы tameness не растёт и tame не снимается.
+  REQUIRE(animals.feed(goat, 100.0f));
+  REQUIRE(animals.find(goat)->tameness01 == 1.0f);
+  REQUIRE(animals.find(goat)->tame);
+
+  // Нет животного / не положительный корм.
+  REQUIRE_FALSE(animals.feed(ent(99), 1.0f));
+  REQUIRE_FALSE(animals.feed(goat, 0.0f));
+  REQUIRE_FALSE(animals.feed(goat, -1.0f));
+}
+
+TEST_CASE("sim_animals: taming threshold is inclusive and one-way", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.feed_tameness_gain = 0.5f;
+  params.tame_threshold = 0.5f;
+
+  nd::Animal below = make_animal(1, nd::AnimalKind::Dog, nd::AnimalRole::Guard);
+  below.tameness01 = 0.49f;
+  nd::Animal at = make_animal(2, nd::AnimalKind::Dog, nd::AnimalRole::Guard);
+  at.tameness01 = 0.5f;
+
+  nd::AnimalSystem animals(params);
+  REQUIRE(animals.add(below));
+  REQUIRE(animals.add(at));
+  REQUIRE_FALSE(animals.find(ent(1))->tame);
+  REQUIRE(animals.find(ent(2))->tame); // уже на пороге при добавлении
+
+  REQUIRE(animals.feed(ent(1), 0.02f)); // 0.49 + 0.01 = 0.5 — граница включительно
+  REQUIRE(animals.find(ent(1))->tame);
+  REQUIRE(animals.find(ent(1))->tameness01 == 0.5f);
+}
+
+TEST_CASE("sim_animals: hunger drains health and kills", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 1.0f;
+  params.health_loss_hungry = 0.5f;
+
+  nd::AnimalSystem animals(params);
+  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
+  REQUIRE(animals.find(ent(1))->health01 == 1.0f);
+
+  // День 1: голод 1.0, здоровье 0.5 — ещё жив.
+  animals.tick_day(1.0f);
+  REQUIRE(animals.find(ent(1)) != nullptr);
+  REQUIRE(animals.find(ent(1))->hunger01 == 1.0f);
+  REQUIRE(animals.find(ent(1))->health01 == 0.5f);
+
+  // День 2: здоровье 0 — животное удалено.
+  animals.tick_day(1.0f);
+  REQUIRE(animals.find(ent(1)) == nullptr);
+  REQUIRE(animals.empty());
+}
+
+TEST_CASE("sim_animals: non-positive days are a no-op", "[sim_animals]") {
+  nd::AnimalSystem animals;
+  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
+
+  animals.tick_day(0.0f);
+  animals.tick_day(-5.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
+  REQUIRE(animals.find(ent(1))->health01 == 1.0f);
+  REQUIRE(animals.size() == 1);
+}
+
+TEST_CASE("sim_animals: guard alert finds the nearest predator within radius", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.guard_radius = 5.0f;
+  nd::AnimalSystem animals(params);
+
+  const nd::EntityId guard = ent(10);
+  REQUIRE(animals.add(make_guard(10)));
+  REQUIRE(animals.is_guard(guard));
+
+  std::vector<nd::Animal> predators;
+  predators.push_back(make_animal(3, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 4, 0, 0));
+  predators.push_back(make_animal(2, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 6, 0, 0));
+
+  // Ближайший — на дистанции 4 (сырой id 3), дальний на 6 вне радиуса.
+  REQUIRE(animals.guard_alert(guard, predators) == ent(3));
+
+  // Без хищников в радиусе — kNoEntity.
+  std::vector<nd::Animal> far_only;
+  far_only.push_back(make_animal(4, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 0, 7, 0));
+  REQUIRE(animals.guard_alert(guard, far_only) == nd::kNoEntity);
+  REQUIRE(animals.guard_alert(guard, std::span<const nd::Animal>{}) == nd::kNoEntity);
+}
+
+TEST_CASE("sim_animals: guard alert tie-breaks by raw id and skips dead", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.guard_radius = 5.0f;
+  nd::AnimalSystem animals(params);
+
+  const nd::EntityId guard = ent(10);
+  REQUIRE(animals.add(make_guard(10)));
+
+  // Равная дистанция 3: побеждает меньший сырой id.
+  std::vector<nd::Animal> tied;
+  tied.push_back(make_animal(5, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, -3, 0, 0));
+  tied.push_back(make_animal(4, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 3, 0, 0));
+  REQUIRE(animals.guard_alert(guard, tied) == ent(4));
+
+  // Мёртвый ближе, но пропускается; охранник сам в span тоже пропускается.
+  std::vector<nd::Animal> with_dead;
+  nd::Animal dead = make_animal(6, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 1, 0, 0);
+  dead.health01 = 0.0f;
+  with_dead.push_back(dead);
+  nd::Animal self_copy = make_guard(10, 0, 0, 0);
+  with_dead.push_back(self_copy);
+  with_dead.push_back(make_animal(7, nd::AnimalKind::Wolf, nd::AnimalRole::Wild, 2, 0, 0));
+  REQUIRE(animals.guard_alert(guard, with_dead) == ent(7));
+
+  // Не-охранник не выдаёт alert.
+  REQUIRE(animals.add(make_animal(20, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE_FALSE(animals.is_guard(ent(20)));
+  REQUIRE(animals.guard_alert(ent(20), with_dead) == nd::kNoEntity);
+
+  // Охранник без guarding — тоже нет alert.
+  nd::Animal idle = make_guard(30);
+  idle.guarding = false;
+  REQUIRE(animals.add(idle));
+  REQUIRE_FALSE(animals.is_guard(ent(30)));
+  REQUIRE(animals.guard_alert(ent(30), with_dead) == nd::kNoEntity);
+}
+
+TEST_CASE("sim_animals: add/remove/find and boundaries", "[sim_animals]") {
+  nd::AnimalSystem animals;
+
+  // Невалидные записи.
+  REQUIRE_FALSE(animals.add(nd::Animal{})); // id == kNoEntity
+  nd::Animal counted = make_animal(1, nd::AnimalKind::Count, nd::AnimalRole::Wild);
+  REQUIRE_FALSE(animals.add(counted));
+  nd::Animal out_of_range = make_animal(1, static_cast<nd::AnimalKind>(99), nd::AnimalRole::Wild);
+  REQUIRE_FALSE(animals.add(out_of_range));
+
+  // Дубликат id отклоняется.
+  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE_FALSE(animals.add(make_animal(1, nd::AnimalKind::Dog, nd::AnimalRole::Guard)));
+
+  // Доли зажимаются в 0..1; tameness на пороге сразу делает животное домашним.
+  nd::Animal wild = make_animal(2, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
+  wild.health01 = 2.0f;
+  wild.hunger01 = -1.0f;
+  wild.tameness01 = 5.0f;
+  REQUIRE(animals.add(wild));
+  REQUIRE(animals.find(ent(2))->health01 == 1.0f);
+  REQUIRE(animals.find(ent(2))->hunger01 == 0.0f);
+  REQUIRE(animals.find(ent(2))->tameness01 == 1.0f);
+  REQUIRE(animals.find(ent(2))->tame);
+
+  REQUIRE(animals.size() == 2);
+  REQUIRE_FALSE(animals.empty());
+  REQUIRE(animals.memory_bytes() >= 2 * sizeof(nd::Animal));
+
+  REQUIRE(animals.remove(ent(1)));
+  REQUIRE(animals.find(ent(1)) == nullptr);
+  REQUIRE_FALSE(animals.remove(ent(1)));
+  REQUIRE(animals.size() == 1);
+
+  animals.clear();
+  REQUIRE(animals.empty());
+  REQUIRE(animals.size() == 0);
+  REQUIRE(animals.find(ent(2)) == nullptr);
+}
+
+TEST_CASE("sim_animals: identical histories produce identical state", "[sim_animals]") {
+  const auto build = [] {
+    nd::AnimalParams params;
+    params.hunger_per_day = 0.3f;
+    params.health_loss_hungry = 0.2f;
+    params.feed_tameness_gain = 0.4f;
+    nd::AnimalSystem animals(params);
+    for (std::uint32_t i = 0; i < 20; ++i) {
+      nd::Animal animal = make_animal(100 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock,
+                                      static_cast<int>(i % 5), static_cast<int>(i / 5), 0);
+      animal.hunger01 = static_cast<float>(i % 4) * 0.25f;
+      animals.add(animal);
+      if (i % 3 == 0) {
+        animals.feed(animal.id, 0.75f);
+      }
+    }
+    animals.tick_day(1.5f);
+    return animals;
+  };
+
+  const nd::AnimalSystem first = build();
+  const nd::AnimalSystem second = build();
+  REQUIRE(first.size() == second.size());
+  for (std::size_t i = 0; i < first.size(); ++i) {
+    REQUIRE(same_animal(first.animals()[i], second.animals()[i]));
+  }
+}
+
+TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]") {
+  constexpr std::uint32_t kAnimals = 1000;
+  constexpr std::uint32_t kDays = 20;
+  constexpr double kBudgetMsPerDay = 2.0;
+
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.01f;    // за 21 день голод не достигает 1
+  params.health_loss_hungry = 0.1f; // животные не гибнут в сценарии
+  nd::AnimalSystem animals(params);
+  for (std::uint32_t i = 0; i < kAnimals; ++i) {
+    REQUIRE(animals.add(make_animal(1000 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock,
+                                    static_cast<int>(i % 32), static_cast<int>((i / 32) % 32),
+                                    static_cast<int>(i / 1024))));
+  }
+
+  animals.tick_day(1.0f); // прогрев
+
+  const auto start = std::chrono::steady_clock::now();
+  for (std::uint32_t day = 1; day <= kDays; ++day) {
+    animals.tick_day(1.0f);
+  }
+  const double elapsed_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  const double per_day_ms = elapsed_ms / static_cast<double>(kDays);
+
+  REQUIRE(animals.size() == kAnimals);
+  std::printf("sim_animals perf: %.3f ms/day (%u animals)\n", per_day_ms,
+              static_cast<unsigned>(kAnimals));
+  REQUIRE(per_day_ms < kBudgetMsPerDay);
+}
