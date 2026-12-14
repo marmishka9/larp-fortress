@@ -1,11 +1,12 @@
-// src/sim/animals/animals.cpp — животные: приручение, голод и охрана
-// (M31-ANIMALS-01).
+// src/sim/animals/animals.cpp — животные: приручение, голод, охрана, выпас
+// (M31-ANIMALS-01 … M41-ANIMALS-05).
 //
 // Зона: src/sim/animals/** (AGENTS.md §2). Контракты: contracts/core.hpp
 // (EntityId, Vec3i). Ни RNG, ни скрытого/глобального состояния: при одинаковой
 // истории вызовов результат побайтово одинаков. tick_day проходит вектор один
 // раз и уплотняет его на месте (erase без выделения памяти), поэтому 1000
-// животных укладываются в бюджет < 2 мс Debug.
+// животных укладываются в бюджет < 2 мс Debug. graze не аллоцирует и меняет
+// одно поле найденной записи.
 
 #include "animals.hpp"
 
@@ -76,6 +77,13 @@ std::uint32_t whole_units_for_days(float days) noexcept {
 void saturating_add(std::uint32_t& total, std::uint32_t amount) noexcept {
   constexpr std::uint32_t kMax = std::numeric_limits<std::uint32_t>::max();
   total = amount > kMax - total ? kMax : total + amount;
+}
+
+// Скот, который пасётся (M41-ANIMALS-05): роль Livestock и вид Goat/Chicken.
+// Собаки, волки и любые не-скотоводческие роли не пасутся.
+bool is_grazer(const Animal& animal) noexcept {
+  return animal.role == AnimalRole::Livestock &&
+         (animal.kind == AnimalKind::Goat || animal.kind == AnimalKind::Chicken);
 }
 
 } // namespace
@@ -150,6 +158,67 @@ bool AnimalSystem::feed(EntityId id, float amount) {
     animal->tame = true;
   }
   return true;
+}
+
+bool in_pen(Vec3i pos, const AnimalPen& pen) noexcept {
+  return pen.contains(pos);
+}
+
+bool AnimalSystem::graze(EntityId id, float pasture01) {
+  const float pasture = clamp01(pasture01);
+  if (!(pasture > 0.0f)) {
+    return false;
+  }
+  Animal* animal = find(id);
+  if (animal == nullptr || !is_grazer(*animal)) {
+    return false;
+  }
+  animal->hunger01 = clamp01(animal->hunger01 - pasture * kGrazingHungerReduction);
+  return true;
+}
+
+bool AnimalSystem::graze(EntityId id, float pasture01, const AnimalPen& pen) {
+  const Animal* animal = find(id);
+  if (animal == nullptr || !pen.contains(animal->pos)) {
+    return false;
+  }
+  return graze(id, pasture01);
+}
+
+std::uint32_t AnimalSystem::graze_all(float pasture01) {
+  const float pasture = clamp01(pasture01);
+  if (!(pasture > 0.0f)) {
+    return 0;
+  }
+  const float reduction = pasture * kGrazingHungerReduction;
+
+  std::uint32_t grazed = 0;
+  for (Animal& animal : animals_) {
+    if (!is_grazer(animal)) {
+      continue;
+    }
+    animal.hunger01 = clamp01(animal.hunger01 - reduction);
+    ++grazed;
+  }
+  return grazed;
+}
+
+std::uint32_t AnimalSystem::graze_all(float pasture01, const AnimalPen& pen) {
+  const float pasture = clamp01(pasture01);
+  if (!(pasture > 0.0f)) {
+    return 0;
+  }
+  const float reduction = pasture * kGrazingHungerReduction;
+
+  std::uint32_t grazed = 0;
+  for (Animal& animal : animals_) {
+    if (!is_grazer(animal) || !pen.contains(animal.pos)) {
+      continue;
+    }
+    animal.hunger01 = clamp01(animal.hunger01 - reduction);
+    ++grazed;
+  }
+  return grazed;
 }
 
 AnimalDayResult AnimalSystem::tick_day(float days) {
