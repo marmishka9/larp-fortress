@@ -28,6 +28,13 @@
 //   * art_value(id) — культурная ценность места: quality01 * вес редкости
 //     вида (храм 1.5, искусство 1.0, таверна 0.5). Неактивное/неизвестное
 //     место — 0. Функция чистая и не зависит от глобального состояния.
+//   * daily_upkeep() (M41-CULTURE-02) — сумма upkeep активных мест за день.
+//     Неактивные места денег не требуют. Сумма кешируется вместе с бонусами,
+//     поэтому вызов O(1) и не аллоцирует;
+//   * attendance_bonus(id, visitors) (M41-CULTURE-02) — разовый бонус за
+//     посещаемость места: quality01 * min(visitors, capacity) / capacity,
+//     умноженный на max_mood_bonus и ограниченный им же. Неактивное или
+//     неизвестное место, capacity == 0 или visitors == 0 — 0.
 //
 // Веса видов (доли quality01, складываются по активным местам):
 //   * Shrine: mood 1.00, social 0.25;
@@ -66,14 +73,16 @@ enum class VenueKind : std::uint8_t {
 
 // Одно место культуры. quality01 — качество 0..1 (клампится при добавлении и
 // set_quality). upkeep — стоимость содержания за день (>= 0, хранится для
-// экономики; модуль её не тратит). active == false означает «место есть, но
-// не работает»: в бонусы и art_value оно не входит.
+// экономики; модуль её не тратит). capacity — вместимость для расчёта бонуса
+// посещаемости (мест, по умолчанию 8). active == false означает «место есть, но
+// не работает»: в бонусы, art_value и содержание оно не входит.
 struct Venue {
   VenueId id = kNoVenue;
   VenueKind kind = VenueKind::Shrine;
   Vec3i pos{};
   float quality01 = 0.0f;
   float upkeep = 0.0f;
+  std::uint32_t capacity = 8;
   bool active = true;
 };
 
@@ -117,6 +126,11 @@ public:
   // активным.
   VenueId add_venue(VenueKind kind, float quality01, Vec3i pos = {}, float upkeep = 0.0f);
 
+  // То же, но сразу задаёт вместимость (capacity) для бонуса посещаемости.
+  // Отдельная перегрузка, чтобы не менять сигнатуру add_venue выше.
+  VenueId add_venue(VenueKind kind, float quality01, Vec3i pos, float upkeep,
+                    std::uint32_t capacity);
+
   // Удаляет место по id. false: такого id нет. Идентификаторы остальных мест
   // не меняются (id — не индекс).
   bool remove_venue(VenueId id) noexcept;
@@ -128,6 +142,9 @@ public:
   // Меняет качество (клампится в 0..1). false: такого id нет.
   bool set_quality(VenueId id, float quality01) noexcept;
 
+  // Меняет вместимость места для бонуса посещаемости. false: такого id нет.
+  bool set_capacity(VenueId id, std::uint32_t capacity) noexcept;
+
   // --- чтение ------------------------------------------------------------
   const Venue* venue(VenueId id) const noexcept;
   const std::vector<Venue>& venues() const noexcept {
@@ -138,6 +155,10 @@ public:
   }
   std::size_t active_count() const noexcept {
     return active_count_;
+  }
+  // Сумма upkeep активных мест за день (кеш daily_upkeep()).
+  float active_upkeep() const noexcept {
+    return active_upkeep_;
   }
   bool empty() const noexcept {
     return venues_.empty();
@@ -191,6 +212,17 @@ private:
   std::uint32_t festival_count_ = 0;
   float last_festival_bonus_ = 0.0f;
   bool festival_held_ = false;
+  float active_upkeep_ = 0.0f;
 };
+
+// Сумма upkeep активных мест за день (M41-CULTURE-02). Неактивные места в
+// содержание не входят. Чистый O(1)-вызов без аллокаций.
+float daily_upkeep(const CultureSystem& culture) noexcept;
+
+// Разовый бонус за посещаемость места (M41-CULTURE-02): растёт с quality01 и
+// visitors, насыщается на capacity и не превышает
+// CultureSystem::tuning().max_mood_bonus. Неактивное/неизвестное место,
+// capacity == 0 или visitors == 0 — 0. Чистый, без аллокаций.
+float attendance_bonus(const CultureSystem& culture, VenueId id, std::uint32_t visitors) noexcept;
 
 } // namespace nd

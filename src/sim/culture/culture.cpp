@@ -123,6 +123,19 @@ VenueId CultureSystem::add_venue(VenueKind kind, float quality01, Vec3i pos, flo
   return venue.id;
 }
 
+VenueId CultureSystem::add_venue(VenueKind kind, float quality01, Vec3i pos, float upkeep,
+                                 std::uint32_t capacity) {
+  const VenueId id = add_venue(kind, quality01, pos, upkeep);
+  if (id == kNoVenue) {
+    return kNoVenue;
+  }
+  Venue* venue = find_venue(id);
+  if (venue != nullptr) {
+    venue->capacity = capacity;
+  }
+  return id;
+}
+
 bool CultureSystem::remove_venue(VenueId id) noexcept {
   for (std::size_t i = 0; i < venues_.size(); ++i) {
     if (venues_[i].id != id) {
@@ -162,6 +175,15 @@ bool CultureSystem::set_quality(VenueId id, float quality01) noexcept {
     social_quality_sum_ += delta * social_weight(venue->kind);
   }
   venue->quality01 = next;
+  return true;
+}
+
+bool CultureSystem::set_capacity(VenueId id, std::uint32_t capacity) noexcept {
+  Venue* venue = find_venue(id);
+  if (venue == nullptr) {
+    return false;
+  }
+  venue->capacity = capacity;
   return true;
 }
 
@@ -259,6 +281,7 @@ void CultureSystem::apply_active_contribution(const Venue& venue, bool add) noex
   const float delta = add ? venue.quality01 : -venue.quality01;
   mood_quality_sum_ += delta * mood_weight(venue.kind);
   social_quality_sum_ += delta * social_weight(venue.kind);
+  active_upkeep_ += add ? venue.upkeep : -venue.upkeep;
   if (add) {
     ++active_count_;
   } else if (active_count_ > 0) {
@@ -280,6 +303,27 @@ void CultureSystem::clear() noexcept {
   festival_count_ = 0;
   last_festival_bonus_ = 0.0f;
   festival_held_ = false;
+  active_upkeep_ = 0.0f;
+}
+
+// --- содержание и посещаемость --------------------------------------------
+
+float daily_upkeep(const CultureSystem& culture) noexcept {
+  return culture.active_upkeep();
+}
+
+float attendance_bonus(const CultureSystem& culture, VenueId id, std::uint32_t visitors) noexcept {
+  if (visitors == 0) {
+    return 0.0f;
+  }
+  const Venue* venue = culture.venue(id);
+  if (venue == nullptr || !venue->active || venue->capacity == 0) {
+    return 0.0f;
+  }
+  const std::uint32_t seated = visitors < venue->capacity ? visitors : venue->capacity;
+  const float ratio = static_cast<float>(seated) / static_cast<float>(venue->capacity);
+  const float value = venue->quality01 * ratio * culture.tuning().max_mood_bonus;
+  return cap_bonus(value, culture.tuning().max_mood_bonus);
 }
 
 } // namespace nd

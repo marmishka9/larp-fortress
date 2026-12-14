@@ -300,3 +300,150 @@ TEST_CASE("sim_culture: 1000 venues over 1000 days stay under 5 ms", "[sim_cultu
 
   REQUIRE(culture.memory_bytes() < 1u * 1024u * 1024u);
 }
+
+TEST_CASE("sim_culture: daily_upkeep sums active venues only", "[sim_culture]") {
+  nd::CultureSystem culture(test_tuning());
+  REQUIRE(nd::daily_upkeep(culture) == 0.0f);
+
+  const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f, {}, 2.5f);
+  const nd::VenueId tavern = culture.add_venue(nd::VenueKind::Tavern, 1.0f, {}, 1.5f);
+  const nd::VenueId art = culture.add_venue(nd::VenueKind::Art, 1.0f, {}, 4.0f);
+  REQUIRE(shrine != nd::kNoVenue);
+  REQUIRE(tavern != nd::kNoVenue);
+  REQUIRE(art != nd::kNoVenue);
+  REQUIRE(near(nd::daily_upkeep(culture), 8.0f));
+
+  // Неактивное место не требует содержания.
+  REQUIRE(culture.set_active(tavern, false));
+  REQUIRE(near(nd::daily_upkeep(culture), 6.5f));
+
+  // Удаление активного места вычитает его upkeep.
+  REQUIRE(culture.remove_venue(shrine));
+  REQUIRE(near(nd::daily_upkeep(culture), 4.0f));
+
+  // Удаление неактивного места ничего не меняет.
+  REQUIRE(culture.remove_venue(tavern));
+  REQUIRE(near(nd::daily_upkeep(culture), 4.0f));
+
+  // Возврат в строй снова добавляет содержание.
+  REQUIRE(culture.set_active(art, false));
+  REQUIRE(nd::daily_upkeep(culture) == 0.0f);
+  REQUIRE(culture.set_active(art, true));
+  REQUIRE(near(nd::daily_upkeep(culture), 4.0f));
+
+  culture.clear();
+  REQUIRE(nd::daily_upkeep(culture) == 0.0f);
+}
+
+TEST_CASE("sim_culture: attendance_bonus grows with quality and visitors, capped",
+          "[sim_culture]") {
+  nd::CultureSystem culture(test_tuning());
+  const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f);
+  REQUIRE(shrine != nd::kNoVenue);
+
+  // Неизвестное/неактивное место — 0.
+  REQUIRE(nd::attendance_bonus(culture, nd::kNoVenue, 8) == 0.0f);
+  REQUIRE(nd::attendance_bonus(culture, 9999, 8) == 0.0f);
+
+  // Нет посетителей — 0.
+  REQUIRE(nd::attendance_bonus(culture, shrine, 0) == 0.0f);
+
+  // Растёт с посещаемостью: capacity по умолчанию 8, max_mood_bonus == 20.
+  const float two = nd::attendance_bonus(culture, shrine, 2);
+  const float six = nd::attendance_bonus(culture, shrine, 6);
+  const float full = nd::attendance_bonus(culture, shrine, 8);
+  REQUIRE(near(two, 5.0f));  // 1.0 * 2/8 * 20
+  REQUIRE(near(six, 15.0f)); // 1.0 * 6/8 * 20
+  REQUIRE(near(full, 20.0f));
+  REQUIRE(two < six);
+  REQUIRE(six < full);
+
+  // Сверх вместимости не растёт и не превышает max_mood_bonus.
+  REQUIRE(near(nd::attendance_bonus(culture, shrine, 100), 20.0f));
+
+  // Растёт с качеством.
+  REQUIRE(culture.set_quality(shrine, 0.5f));
+  const float half_quality = nd::attendance_bonus(culture, shrine, 8);
+  REQUIRE(near(half_quality, 10.0f));
+  REQUIRE(half_quality < full);
+
+  // Неактивное место не даёт бонуса.
+  REQUIRE(culture.set_active(shrine, false));
+  REQUIRE(nd::attendance_bonus(culture, shrine, 8) == 0.0f);
+}
+
+TEST_CASE("sim_culture: capacity is configurable without changing add_venue", "[sim_culture]") {
+  nd::CultureSystem culture(test_tuning());
+
+  // Перегрузка add_venue с явной вместимостью.
+  const nd::VenueId big = culture.add_venue(nd::VenueKind::Art, 1.0f, {}, 0.0f, 20);
+  REQUIRE(big != nd::kNoVenue);
+  REQUIRE(culture.venue(big) != nullptr);
+  REQUIRE(culture.venue(big)->capacity == 20);
+  REQUIRE(near(nd::attendance_bonus(culture, big, 10), 10.0f)); // 1.0 * 10/20 * 20
+  REQUIRE(near(nd::attendance_bonus(culture, big, 20), 20.0f));
+
+  // Сеттер и значение по умолчанию.
+  const nd::VenueId def = culture.add_venue(nd::VenueKind::Tavern, 1.0f);
+  REQUIRE(def != nd::kNoVenue);
+  REQUIRE(culture.venue(def)->capacity == 8);
+
+  REQUIRE(culture.set_capacity(def, 4));
+  REQUIRE(culture.venue(def)->capacity == 4);
+  REQUIRE(near(nd::attendance_bonus(culture, def, 4), 20.0f));
+  REQUIRE(near(nd::attendance_bonus(culture, def, 2), 10.0f));
+
+  // Нулевая вместимость — бонуса нет, деления на ноль не происходит.
+  REQUIRE(culture.set_capacity(def, 0));
+  REQUIRE(culture.venue(def)->capacity == 0);
+  REQUIRE(nd::attendance_bonus(culture, def, 4) == 0.0f);
+
+  REQUIRE_FALSE(culture.set_capacity(nd::kNoVenue, 8));
+  REQUIRE_FALSE(culture.set_capacity(9999, 8));
+}
+
+TEST_CASE("sim_culture: upkeep and attendance stay under 5 ms for 1000 venues",
+          "[sim_culture][perf]") {
+  constexpr std::uint32_t kVenues = 1000;
+  constexpr std::uint32_t kDays = 1000;
+  constexpr double kBudgetMs = 5.0;
+
+  nd::CultureSystem culture;
+  nd::VenueId probe = nd::kNoVenue;
+  for (std::uint32_t i = 0; i < kVenues; ++i) {
+    const nd::VenueKind kind = static_cast<nd::VenueKind>(i % 3u);
+    const float quality = static_cast<float>(i % 101u) / 100.0f;
+    const float upkeep = static_cast<float>(i % 7u) * 0.5f;
+    const nd::VenueId id = culture.add_venue(kind, quality, {}, upkeep);
+    REQUIRE(id != nd::kNoVenue);
+    if (i == 1) {
+      probe = id;
+    }
+  }
+  REQUIRE(culture.venue_count() == kVenues);
+
+  const float expected_upkeep = nd::daily_upkeep(culture);
+  REQUIRE(expected_upkeep > 0.0f);
+
+  float upkeep_sum = 0.0f;
+  float attendance_sum = 0.0f;
+  const auto start = std::chrono::steady_clock::now();
+  for (std::uint32_t day = 0; day < kDays; ++day) {
+    upkeep_sum += nd::daily_upkeep(culture);
+    attendance_sum += nd::attendance_bonus(culture, probe, 100u);
+  }
+  const double elapsed_ms =
+      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+
+  // Результаты наблюдаемы: цикл нельзя выкинуть как мёртвый. Сравнение с
+  // допуском, чтобы накопление во float не делало тест хрупким.
+  const double expected_total = static_cast<double>(expected_upkeep) * kDays;
+  const double upkeep_total = static_cast<double>(upkeep_sum);
+  REQUIRE(upkeep_total > expected_total * 0.999);
+  REQUIRE(upkeep_total < expected_total * 1.001);
+  REQUIRE(attendance_sum > 0.0f);
+
+  std::printf("sim_culture upkeep/attendance perf: %.4f ms (%u venues x %u days)\n", elapsed_ms,
+              static_cast<unsigned>(kVenues), static_cast<unsigned>(kDays));
+  REQUIRE(elapsed_ms < kBudgetMs);
+}
