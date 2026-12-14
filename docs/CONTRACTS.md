@@ -1228,6 +1228,32 @@ internal|socket|aperture|none`), `relations[]` (маска связей), `relat
 `$id`). Канонический источник для M0 — `tasks/schema.yaml`; `schema_version`
 в задачах необязателен, чтобы не ломать существующие YAML-файлы.
 
+Необязательные поля закрытия и учёта (в корневой `required` не входят, поэтому
+все задачи M0–M44 остаются валидными без них):
+
+| Поле | Тип | Смысл |
+|---|---|---|
+| `state` | `draft\|ready\|in_progress\|review\|done\|blocked` | статус; отсутствие — статус с доски |
+| `batch` | string, `minLength: 1` | id батча, например `m43-wave-1` |
+| `evidence` | array of string, `minItems: 1` | логи в `tasks/evidence/`; наличие файлов проверяет `validate-tasks.sh --strict` |
+| `caused_by` | array of string | id задач/батчей-причин; traceability, закрытие не блокирует |
+| `critic` | object | мандат критика (см. ниже) |
+
+`owner` включает `designer` — он запускается до кодеров для новых механик и
+пишет `docs/design/**`, а не код.
+
+Условное правило `allOf[1]` (зеркало второго `if/then` в `tasks/schema.yaml`):
+при `state: done` обязательны `critic` и `evidence`, `critic.verdict` строго
+`approve`. Условие не срабатывает, если `state` нет, поэтому старые задачи не
+ломаются.
+
+`critic` — необязательный объект мандата критика (`required: boolean`,
+`verdict: approve|needs work|pending`, `report: string`,
+`additionalProperties: false`). Отсутствие поля трактуется как
+`{required: true}`; в корневой `required` не входит, потому что сотни
+YAML-задач M0–M42 созданы до него. Поле ведёт `orchestrator`, не кодер;
+источник истины по смыслу — `AGENTS.md` §4 и §6.
+
 ### 14.9. ML
 
 `data/schema/ml.schema.json` — настройки `user://settings.json`. `tasks` —
