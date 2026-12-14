@@ -34,6 +34,16 @@
 //     тем медленнее ржавчина. Любая практика/опыт сбрасывают счётчик простоя
 //     этого навыка, поэтому ржавеют только непрактикуемые навыки.
 //
+// Свободные функции обучения/деградации (M30-SKILLS-02):
+//   * mentor_bonus() — линейный бонус от уровня учителя: 0 при уровне 0,
+//     ровно 1.0 при kMaxSkillLevel, выше потолка зажимается;
+//   * teach() — ученик получает kMentorXpPerHour * hours * (1 + mentor_bonus)
+//     опыта, учитель — kTeachTeacherXpShare от фактически полученного учеником
+//     опыта; уровни не выходят за max_level;
+//   * rust() — явная деградация без практики: game_hours *
+//     rust_xp_per_hour(level) опыта, но не ниже 0 уровня. Не трогает счётчик
+//     простоя; для «времени само по себе» есть advance_idle().
+//
 // Легендарный навык — уровень kLegendarySkillLevel (глобальный потолок 20).
 // Он даёт дополнительный бонус к скорости и качеству сверх линейного.
 //
@@ -79,6 +89,9 @@ inline constexpr float kRustLevelResistance = 0.05f;
 // выше ученика, иначе обучения нет.
 inline constexpr float kMentorXpPerHour = 6.0f;
 inline constexpr float kMentorBonusPerLevel = 0.1f;
+
+// Доля фактического опыта ученика, которую получает учитель за teach().
+inline constexpr float kTeachTeacherXpShare = 0.25f;
 
 // Легендарный навык — глобальный потолок уровня; сверх линейного бонуса он
 // добавляет фиксированные проценты к скорости и качеству.
@@ -250,5 +263,23 @@ private:
   std::array<Track, kSkillCount> tracks_{};
   SkillLevels max_levels_{};
 };
+
+// Бонус наставника к обучению: линейно растёт от 0 (учитель 0 уровня) до 1.0
+// (учитель на kMaxSkillLevel). Уровни выше потолка зажимаются, поэтому
+// результат всегда в [0, 1]. Чистая функция, состояние не меняет.
+float mentor_bonus(std::uint8_t teacher_level) noexcept;
+
+// Обучение: ученик получает kMentorXpPerHour * game_hours * (1 + бонус)
+// опыта, учитель — kTeachTeacherXpShare от фактически полученного учеником
+// опыта. Опыт насыщается на max_level, поэтому уровни не выходят за границы.
+// Возвращает фактический прирост опыта ученика (0 при no-op). Нулевые,
+// отрицательные и NaN часы, а также невалидный навык — no-op. Детерминирована:
+// без ГСЧ, часов и глобального состояния.
+float teach(SkillSystem& teacher, SkillSystem& student, Skill skill, float game_hours) noexcept;
+
+// Явная деградация без практики: теряет floor(game_hours *
+// rust_xp_per_hour(текущий уровень)) опыта, но не ниже 0 уровня. Отрицательные
+// и NaN часы — no-op. Счётчик простоя не меняется (для него есть advance_idle).
+void rust(SkillSystem& skills, Skill skill, float game_hours) noexcept;
 
 } // namespace nd

@@ -19,12 +19,20 @@
 //     не меняется;
 //   * легендарный навык на глобальном потолке и его бонус;
 //   * 1000 жителей: рабочее действие + тик простоя < 1 мс в Debug.
+//
+// Покрытие M30-SKILLS-02:
+//   * mentor_bonus: 0 -> 0, kMaxSkillLevel -> 1.0, линейный рост и кламп;
+//   * teach: ученик получает опыт, учитель растёт медленнее, бонус от уровня
+//     учителя, no-op на 0/отрицательных часах и невалидном навыке, max_level;
+//   * rust: деградация по rust_xp_per_hour, не ниже 0 уровня;
+//   * 1000 пар учитель/ученик по 100 часов < 5 мс в Debug.
 
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string_view>
 #include <type_traits>
 #include <vector>
@@ -419,5 +427,164 @@ TEST_CASE("sim_skills: 1000 residents stay under 1 ms per work tick", "[sim_skil
     REQUIRE(skills.level(nd::Skill::Mining) <= skills.max_level(nd::Skill::Mining));
     REQUIRE(skills.xp(nd::Skill::Mining) <= nd::xp_for_level(skills.max_level(nd::Skill::Mining),
                                                              skills.max_level(nd::Skill::Mining)));
+  }
+}
+
+TEST_CASE("sim_skills: mentor bonus spans zero to one", "[sim_skills]") {
+  REQUIRE(nd::mentor_bonus(0) == 0.0f);
+  REQUIRE(close_to(nd::mentor_bonus(nd::kMaxSkillLevel / 2), 0.5f, 1e-6f));
+  REQUIRE(close_to(nd::mentor_bonus(nd::kMaxSkillLevel), 1.0f, 1e-6f));
+
+  // Выше глобального потолка бонус зажимается в 1.0.
+  REQUIRE(close_to(nd::mentor_bonus(nd::kMaxSkillLevel + 1), 1.0f, 1e-6f));
+  REQUIRE(close_to(nd::mentor_bonus(200), 1.0f, 1e-6f));
+
+  // Монотонный рост и границы [0, 1] на всём диапазоне уровней.
+  float previous = 0.0f;
+  for (std::uint8_t level = 0; level <= nd::kMaxSkillLevel; ++level) {
+    const float bonus = nd::mentor_bonus(level);
+    REQUIRE(bonus >= 0.0f);
+    REQUIRE(bonus <= 1.0f);
+    REQUIRE(bonus >= previous);
+    if (level > 0) {
+      REQUIRE(bonus > previous);
+    }
+    previous = bonus;
+  }
+}
+
+TEST_CASE("sim_skills: teach raises student faster than teacher", "[sim_skills]") {
+  nd::SkillSystem teacher;
+  teacher.gain_xp(nd::Skill::Carpentry, nd::xp_for_level(10));
+  REQUIRE(teacher.level(nd::Skill::Carpentry) == 10);
+  const std::uint32_t teacher_xp = teacher.xp(nd::Skill::Carpentry);
+
+  nd::SkillSystem student;
+  // Бонус учителя 10 уровня = 10/20 = 0.5: 6 * 1.5 = 9 опыта за час.
+  const float gained = nd::teach(teacher, student, nd::Skill::Carpentry, 1.0f);
+  REQUIRE(close_to(gained, 9.0f, 1e-6f));
+  REQUIRE(student.xp(nd::Skill::Carpentry) == 9);
+  REQUIRE(student.level(nd::Skill::Carpentry) == 0);
+
+  // Учитель не теряет уровень и получает 0.25 от прироста ученика.
+  REQUIRE(teacher.level(nd::Skill::Carpentry) == 10);
+  const std::uint32_t teacher_gain = teacher.xp(nd::Skill::Carpentry) - teacher_xp;
+  REQUIRE(teacher_gain == 2); // 9 * 0.25 = 2.25 -> 2
+  REQUIRE(teacher_gain < student.xp(nd::Skill::Carpentry));
+
+  // Бонус растёт с уровнем учителя: 0 уровень -> 6 опыта, 20 -> 12.
+  nd::SkillSystem novice;
+  nd::SkillSystem beginner;
+  const float slow = nd::teach(novice, beginner, nd::Skill::Mining, 1.0f);
+  REQUIRE(close_to(slow, 6.0f, 1e-6f));
+
+  nd::SkillSystem master;
+  master.gain_xp(nd::Skill::Mining, nd::xp_for_level(nd::kMaxSkillLevel));
+  REQUIRE(master.level(nd::Skill::Mining) == nd::kMaxSkillLevel);
+  nd::SkillSystem advanced;
+  const float fast = nd::teach(master, advanced, nd::Skill::Mining, 1.0f);
+  REQUIRE(close_to(fast, 12.0f, 1e-6f));
+  REQUIRE(fast > slow);
+}
+
+TEST_CASE("sim_skills: teach with zero time or invalid skill is a no-op", "[sim_skills]") {
+  nd::SkillSystem teacher;
+  teacher.gain_xp(nd::Skill::Mining, nd::xp_for_level(5));
+  nd::SkillSystem student;
+  const std::uint32_t teacher_xp = teacher.xp(nd::Skill::Mining);
+
+  REQUIRE(nd::teach(teacher, student, nd::Skill::Mining, 0.0f) == 0.0f);
+  REQUIRE(nd::teach(teacher, student, nd::Skill::Mining, -1.0f) == 0.0f);
+  REQUIRE(nd::teach(teacher, student, nd::Skill::Mining, std::numeric_limits<float>::quiet_NaN()) ==
+          0.0f);
+  REQUIRE(nd::teach(teacher, student, nd::Skill::Count, 1.0f) == 0.0f);
+
+  REQUIRE(student.level(nd::Skill::Mining) == 0);
+  REQUIRE(student.xp(nd::Skill::Mining) == 0);
+  REQUIRE(teacher.xp(nd::Skill::Mining) == teacher_xp);
+}
+
+TEST_CASE("sim_skills: teach respects max_level", "[sim_skills]") {
+  nd::SkillLevels max_levels = nd::SkillSystem::default_max_levels();
+  max_levels[nd::skill_index(nd::Skill::Cooking)] = 2;
+
+  nd::SkillSystem teacher(max_levels);
+  teacher.gain_xp(nd::Skill::Cooking, nd::xp_for_level(2, 2));
+  REQUIRE(teacher.level(nd::Skill::Cooking) == 2);
+
+  nd::SkillSystem student(max_levels);
+  const float first = nd::teach(teacher, student, nd::Skill::Cooking, 1000.0f);
+  REQUIRE(first > 0.0f);
+  REQUIRE(student.level(nd::Skill::Cooking) == 2);
+  REQUIRE(student.xp(nd::Skill::Cooking) == nd::xp_for_level(2, 2));
+  REQUIRE(teacher.level(nd::Skill::Cooking) <= 2);
+
+  // На потолке обучение больше не даёт опыта ни ученику, ни учителю.
+  REQUIRE(nd::teach(teacher, student, nd::Skill::Cooking, 1000.0f) == 0.0f);
+  REQUIRE(student.level(nd::Skill::Cooking) == 2);
+  REQUIRE(student.xp(nd::Skill::Cooking) == nd::xp_for_level(2, 2));
+  REQUIRE(teacher.level(nd::Skill::Cooking) <= 2);
+}
+
+TEST_CASE("sim_skills: free rust decays by level and never goes negative", "[sim_skills]") {
+  nd::SkillSystem skills;
+  skills.gain_xp(nd::Skill::Mining, nd::xp_for_level(5));
+  REQUIRE(skills.level(nd::Skill::Mining) == 5);
+
+  // Потеря = часы * rust_xp_per_hour(текущий уровень), не дублируем формулу.
+  const std::uint32_t before = skills.xp(nd::Skill::Mining);
+  const std::uint32_t expected_loss = static_cast<std::uint32_t>(10.0f * nd::rust_xp_per_hour(5));
+  nd::rust(skills, nd::Skill::Mining, 10.0f);
+  REQUIRE(before - skills.xp(nd::Skill::Mining) == expected_loss);
+  REQUIRE(skills.level(nd::Skill::Mining) == 4);
+
+  // Большая деградация упирается в 0 уровня и 0 опыта.
+  nd::rust(skills, nd::Skill::Mining, 1'000'000.0f);
+  REQUIRE(skills.level(nd::Skill::Mining) == 0);
+  REQUIRE(skills.xp(nd::Skill::Mining) == 0);
+  nd::rust(skills, nd::Skill::Mining, 1'000'000.0f);
+  REQUIRE(skills.level(nd::Skill::Mining) == 0);
+  REQUIRE(skills.xp(nd::Skill::Mining) == 0);
+
+  // Некорректные часы и невалидный навык — no-op.
+  skills.gain_xp(nd::Skill::Fishing, nd::kBaseSkillXp);
+  const std::uint32_t fishing_xp = skills.xp(nd::Skill::Fishing);
+  nd::rust(skills, nd::Skill::Fishing, 0.0f);
+  nd::rust(skills, nd::Skill::Fishing, -1.0f);
+  nd::rust(skills, nd::Skill::Count, 10.0f);
+  REQUIRE(skills.xp(nd::Skill::Fishing) == fishing_xp);
+  REQUIRE(skills.level(nd::Skill::Fishing) == 1);
+}
+
+TEST_CASE("sim_skills: 1000 teacher pairs for 100 hours stay under 5 ms", "[sim_skills]") {
+  constexpr std::size_t kPairs = 1000;
+  std::vector<nd::SkillSystem> teachers(kPairs);
+  std::vector<nd::SkillSystem> students(kPairs);
+  for (std::size_t i = 0; i < kPairs; ++i) {
+    teachers[i].gain_xp(nd::Skill::Mining, nd::xp_for_level(10));
+  }
+
+  const auto pass = [&teachers, &students]() {
+    for (std::size_t i = 0; i < kPairs; ++i) {
+      nd::teach(teachers[i], students[i], nd::Skill::Mining, 100.0f);
+    }
+  };
+
+  pass(); // прогрев: заполнение кэша и первые пересчёты уровней
+  double best_ms = 1.0e9;
+  constexpr int kRuns = 5;
+  for (int run = 0; run < kRuns; ++run) {
+    const auto start = std::chrono::steady_clock::now();
+    pass();
+    const auto stop = std::chrono::steady_clock::now();
+    const double elapsed_ms = std::chrono::duration<double, std::milli>(stop - start).count();
+    best_ms = elapsed_ms < best_ms ? elapsed_ms : best_ms;
+  }
+
+  REQUIRE(best_ms < 5.0);
+
+  for (std::size_t i = 0; i < kPairs; ++i) {
+    REQUIRE(students[i].level(nd::Skill::Mining) <= students[i].max_level(nd::Skill::Mining));
+    REQUIRE(teachers[i].level(nd::Skill::Mining) <= teachers[i].max_level(nd::Skill::Mining));
   }
 }

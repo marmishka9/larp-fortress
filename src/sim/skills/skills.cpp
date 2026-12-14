@@ -86,6 +86,11 @@ float rust_xp_per_hour(std::uint8_t level) noexcept {
   return kRustXpPerHour / (1.0f + kRustLevelResistance * static_cast<float>(level));
 }
 
+float mentor_bonus(std::uint8_t teacher_level) noexcept {
+  const std::uint8_t capped = teacher_level > kMaxSkillLevel ? kMaxSkillLevel : teacher_level;
+  return static_cast<float>(capped) / static_cast<float>(kMaxSkillLevel);
+}
+
 SkillLevels SkillSystem::default_max_levels() noexcept {
   SkillLevels levels{};
   levels.fill(kMaxSkillLevel);
@@ -230,6 +235,42 @@ std::uint8_t SkillSystem::advance_idle(float game_hours) noexcept {
   return lost_total > std::numeric_limits<std::uint8_t>::max()
              ? std::numeric_limits<std::uint8_t>::max()
              : static_cast<std::uint8_t>(lost_total);
+}
+
+float teach(SkillSystem& teacher, SkillSystem& student, Skill skill, float game_hours) noexcept {
+  if (!is_valid_skill(skill) || !(game_hours > 0.0f)) {
+    return 0.0f;
+  }
+
+  // Опыт «практики» — тот же темп, что у member-обучения, но бонус считается
+  // от абсолютного уровня учителя, а не от разницы уровней.
+  const double practice_xp =
+      static_cast<double>(kMentorXpPerHour) * static_cast<double>(game_hours);
+  const double bonus = static_cast<double>(mentor_bonus(teacher.level(skill)));
+  const std::uint32_t student_amount = saturate_xp(practice_xp * (1.0 + bonus));
+
+  const std::uint32_t student_before = student.xp(skill);
+  student.gain_xp(skill, student_amount);
+  const std::uint32_t student_gained = student.xp(skill) - student_before;
+
+  // Учитель получает долю от фактического прироста ученика: у насыщенного
+  // потолком ученика учитель не может «фармить» опыт.
+  const std::uint32_t teacher_amount =
+      saturate_xp(static_cast<double>(student_gained) * static_cast<double>(kTeachTeacherXpShare));
+  if (teacher_amount > 0) {
+    teacher.gain_xp(skill, teacher_amount);
+  }
+
+  return static_cast<float>(student_gained);
+}
+
+void rust(SkillSystem& skills, Skill skill, float game_hours) noexcept {
+  if (!is_valid_skill(skill) || !(game_hours > 0.0f)) {
+    return;
+  }
+  // Темп ржавчины зависит от текущего уровня; member rust сам насыщает потерю
+  // и не опускает опыт/уровень ниже нуля.
+  skills.rust(skill, game_hours, rust_xp_per_hour(skills.level(skill)));
 }
 
 std::uint8_t SkillSystem::level(Skill skill) const noexcept {
