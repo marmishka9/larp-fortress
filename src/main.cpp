@@ -109,6 +109,7 @@
 #include "entities/body/body_factory.hpp"
 #include "entities/body/health_system.hpp"
 #include "entities/medical/medical_system.hpp"
+#include "entities/medical/treatment_queue.hpp"
 #include "industry/belts/belts.hpp"
 #include "industry/mining/mining.hpp"
 #include "industry/power/power_system.hpp"
@@ -117,6 +118,7 @@
 #include "sim/colony_events/colony_events.hpp"
 #include "sim/family/family.hpp"
 #include "sim/food/crop.hpp"
+#include "sim/justice/justice.hpp"
 #include "sim/memorial/memorial.hpp"
 #include "sim/mood/mood.hpp"
 #include "sim/needs/need_effects.hpp"
@@ -257,6 +259,19 @@ constexpr int kPreyFleeTiles = 5;
 constexpr Tick kAnimalBiteCooldownTicks = 100;
 constexpr float kAnimalBiteEnergyJ = 25.0f;
 constexpr float kAnimalBitePenetration = 0.3f;
+
+// M32-INT-02: правосудие и очередь лечения витрины.
+//   * нападение волка/рейдера создаёт дело Assault не чаще, чем раз в
+//     kJusticeAssaultCooldownTicks тиков на одного нападающего (иначе трибунал
+//     каждый день разбирал бы десятки однотипных дел);
+//   * свидетели — до трёх ближайших живых жителей вокруг жертвы;
+//   * срок тюрьмы переводится в тики по 1200 тиков/сутки;
+//   * навык врача витрины постоянный 0.6: у Resident нет своего SkillSystem,
+//     а Medicine ребёнка/жителя пока не моделируется (см. отчёт).
+constexpr Tick kJusticeAssaultCooldownTicks = 100;
+constexpr std::size_t kJusticeMaxWitnesses = 3;
+constexpr Tick kPrisonTicksPerDay = kTicksPerDay;
+constexpr float kShowcaseDoctorSkill01 = 0.6f;
 
 // Один зверь витрины: позиция в тайлах, вид, флаг жизни и тик готовности укуса.
 struct Animal {
@@ -955,6 +970,15 @@ private:
   // M11-INT-01: тело/здоровье жителей, история и караваны.
   void init_vitals();
   void step_health();
+  // M32-INT-02: правосудие, приговоры и очередь лечения.
+  void reset_justice_systems();
+  void process_justice_verdicts();
+  void step_disputes();
+  void report_assault(EntityId attacker, std::size_t victim, float damage, Tick cooldown);
+  void enqueue_wounded(std::size_t index);
+  std::size_t resident_index_of(EntityId id) const;
+  std::vector<EntityId> nearby_witnesses(std::size_t victim, std::size_t max_count) const;
+  void push_log_line(std::string line);
   void step_raid_damage();
   void update_deaths();
   void generate_history();
@@ -1039,8 +1063,19 @@ private:
   medical::MedicalSystem medical_system_{showcase_medical_params()};
   std::int64_t sc_deaths_ = 0;  // смерти жителей за сессию
   std::int64_t sc_treated_ = 0; // наложенных бинтов (помощь медика)
-  WorldMap history_map_{};      // глобальная карта 128x128, размечена историей
-  HistoryResult history_{};     // события/фракции/поселения истории-lite
+
+  // --- M32-INT-02: правосудие и очередь лечения ---------------------------
+  JusticeSystem justice_;          // дела о нападениях и приговоры
+  std::vector<Tick> prison_until_; // параллелен residents_: срок тюрьмы
+  std::vector<bool> exiled_;       // параллелен residents_: изгнан
+  medical::TreatmentQueue treatment_queue_{showcase_medical_params()};
+  std::unordered_map<EntityId, Tick> assault_cooldown_; // нападавший -> тик дела
+  std::uint32_t last_judged_ = 0;                       // индекс первого неразобранного дела
+  Tick next_dispute_tick_ = 0;                          // следующий бытовой конфликт жителей
+  std::int64_t sc_verdicts_ = 0;                        // вынесенных приговоров за сессию
+  std::int64_t sc_exiled_ = 0;                          // изгнанных жителей за сессию
+  WorldMap history_map_{};  // глобальная карта 128x128, размечена историей
+  HistoryResult history_{}; // события/фракции/поселения истории-lite
   std::uint32_t history_years_ = 0;
   trade::TradeSystem trade_system_{};
   std::uint32_t trade_days_ = 0; // сколько раз вызывался advance_day
@@ -1659,6 +1694,9 @@ void NeonDepths::place_raiders() {
 // Тела строятся заново: план один, а части/ткани у каждого жителя свои.
 void NeonDepths::init_vitals() {
   resident_vitals_.clear();
+  // Запас под потолок населения: push_back мигрантов не переаллоцирует
+  // resident_vitals_ и не ломает заимствованные указатели TreatmentQueue.
+  resident_vitals_.reserve(std::max<std::size_t>(resident_vitals_.capacity(), kPopulationCap));
   resident_vitals_.resize(residents_.size());
   for (ResidentVitals& vitals : resident_vitals_) {
     vitals.body = body::build_body(showcase_body_plan());
@@ -1670,6 +1708,275 @@ void NeonDepths::init_vitals() {
   resident_effects_.assign(residents_.size(), NeedEffects{});
   // M19-INT-01: никто ещё не ест.
   meal_until_.assign(residents_.size(), 0);
+  // M32-INT-02: приговоры начинаются с чистого листа.
+  prison_until_.assign(residents_.size(), 0);
+  exiled_.assign(residents_.size(), false);
+}
+
+// --- M32-INT-02: правосудие, приговоры, лечение ---------------------------
+
+// Журнал витрины держит пять последних строк; все подсистемы пишут через этот
+// helper, чтобы не дублировать обрезку.
+void NeonDepths::push_log_line(std::string line) {
+  event_log_.push_back(std::move(line));
+  if (event_log_.size() > 5) {
+    event_log_.erase(event_log_.begin());
+  }
+}
+
+// Индекс жителя в residents_/worker_ids_ по EntityId. residents_.size(), если
+// сущность не житель (волк, рейдер, чужой предмет).
+std::size_t NeonDepths::resident_index_of(EntityId id) const {
+  if (id == kNoEntity) {
+    return residents_.size();
+  }
+  for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
+    if (worker_ids_[i] == id) {
+      return i;
+    }
+  }
+  return residents_.size();
+}
+
+// До `max_count` ближайших живых жителей вокруг жертвы (их worker_ids_).
+// Свидетели не могут быть жертвой и повторяться; kNoEntity отбрасывается.
+std::vector<EntityId> NeonDepths::nearby_witnesses(std::size_t victim,
+                                                   std::size_t max_count) const {
+  std::vector<EntityId> witnesses;
+  if (victim >= residents_.size() || max_count == 0) {
+    return witnesses;
+  }
+  const Vec3i from = residents_[victim].pos;
+  std::vector<std::pair<int, std::size_t>> candidates;
+  candidates.reserve(residents_.size());
+  for (std::size_t j = 0; j < residents_.size() && j < worker_ids_.size(); ++j) {
+    if (j == victim || worker_ids_[j] == kNoEntity) {
+      continue;
+    }
+    if (j < resident_vitals_.size() && resident_vitals_[j].dead) {
+      continue;
+    }
+    candidates.emplace_back(chebyshev_distance(from, residents_[j].pos), j);
+  }
+  std::sort(candidates.begin(), candidates.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+  const std::size_t take = std::min(max_count, candidates.size());
+  witnesses.reserve(take);
+  for (std::size_t k = 0; k < take; ++k) {
+    witnesses.push_back(worker_ids_[candidates[k].second]);
+  }
+  return witnesses;
+}
+
+// Регистрирует нападение как дело, соблюдая кулдаун на нападающего: за 100
+// тиков волк/рейдер создаёт не больше одного дела, иначе трибунал тонул бы в
+// однотипных приговорах. Невалидная запись кулдаун не сдвигает.
+void NeonDepths::report_assault(EntityId attacker, std::size_t victim, float damage,
+                                Tick cooldown) {
+  if (victim >= worker_ids_.size() || worker_ids_[victim] == kNoEntity) {
+    return;
+  }
+  const auto last = assault_cooldown_.find(attacker);
+  if (last != assault_cooldown_.end() && clock_.tick < last->second + cooldown) {
+    return;
+  }
+  const CaseId case_id = justice_.report_assault(attacker, worker_ids_[victim],
+                                                 nearby_witnesses(victim, kJusticeMaxWitnesses), {},
+                                                 damage, clock_.tick);
+  if (case_id != JusticeSystem::kNoCase) {
+    assault_cooldown_[attacker] = clock_.tick;
+  }
+}
+
+// Чистое состояние правосудия/лечения: дела, сроки, изгнание и очередь не
+// входят в sidecar и после load/rebuild строятся заново.
+void NeonDepths::reset_justice_systems() {
+  justice_.clear();
+  assault_cooldown_.clear();
+  last_judged_ = 0;
+  sc_verdicts_ = 0;
+  sc_exiled_ = 0;
+  prison_until_.assign(residents_.size(), 0);
+  exiled_.assign(residents_.size(), false);
+  treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
+}
+
+// Ставит раненого в очередь лечения, если он ещё не в ней. Триаж: кровь ниже
+// 0.6 или артериальное кровотечение — Immediate, иначе Delayed; уход — бинт,
+// при заметной инфекции раны — антисептик.
+void NeonDepths::enqueue_wounded(std::size_t index) {
+  if (index >= resident_vitals_.size() || index >= worker_ids_.size()) {
+    return;
+  }
+  ResidentVitals& vitals = resident_vitals_[index];
+  const EntityId patient = worker_ids_[index];
+  if (vitals.dead || patient == kNoEntity || treatment_queue_.active(patient)) {
+    return;
+  }
+  const float closed_size = medical_system_.params().closed_wound_size_m;
+  std::size_t wound = medical::kNoWoundIndex;
+  float best_bleeding = 0.0f;
+  for (std::size_t w = 0; w < vitals.health.wounds.size(); ++w) {
+    const Wound& candidate = vitals.health.wounds[w];
+    const bool open = candidate.bleeding > 0.0f || candidate.size > closed_size;
+    if (!open) {
+      continue;
+    }
+    if (wound == medical::kNoWoundIndex || candidate.bleeding > best_bleeding) {
+      wound = w;
+      best_bleeding = candidate.bleeding;
+    }
+  }
+  if (wound == medical::kNoWoundIndex) {
+    return;
+  }
+  const Wound& target = vitals.health.wounds[wound];
+  const medical::CareKind care =
+      target.infection > 0.2f ? medical::CareKind::Antiseptic : medical::CareKind::Bandage;
+  const medical::TriagePriority priority = (vitals.health.blood < 0.6f || target.arterial)
+                                               ? medical::TriagePriority::Immediate
+                                               : medical::TriagePriority::Delayed;
+  (void)treatment_queue_.enqueue(patient, &vitals.body, &vitals.health, priority, care, wound,
+                                 clock_.tick);
+}
+
+// Бытовой конфликт: раз в три дня самый стрессированный житель срывается на
+// ближайшего соседа. Дело уходит в JusticeSystem с жителем-обвиняемым, поэтому
+// трибунал может реально применить порку/изгнание, а не только вынести
+// приговор за нападение волка (такие дела остаются в журнале «вне колонии»).
+void NeonDepths::step_disputes() {
+  if (clock_.tick < next_dispute_tick_ || residents_.size() < 4 || worker_ids_.size() < 4) {
+    return;
+  }
+  next_dispute_tick_ = clock_.tick + 3u * kTicksPerDay;
+  std::size_t actor = residents_.size();
+  int worst_stress = 0;
+  for (std::size_t i = 0; i < residents_.size() && i < worker_ids_.size(); ++i) {
+    if (i < resident_vitals_.size() && resident_vitals_[i].dead) {
+      continue;
+    }
+    if (worker_ids_[i] == kNoEntity || (i < exiled_.size() && exiled_[i])) {
+      continue;
+    }
+    const int stress = static_cast<int>(residents_[i].mood.stress);
+    if (stress > worst_stress) {
+      worst_stress = stress;
+      actor = i;
+    }
+  }
+  if (actor >= residents_.size() || worst_stress < 55) {
+    return;
+  }
+  std::size_t victim = residents_.size();
+  int best_distance = 1 << 30;
+  for (std::size_t j = 0; j < residents_.size() && j < worker_ids_.size(); ++j) {
+    if (j == actor || worker_ids_[j] == kNoEntity) {
+      continue;
+    }
+    if (j < resident_vitals_.size() && resident_vitals_[j].dead) {
+      continue;
+    }
+    const int distance = chebyshev_distance(residents_[actor].pos, residents_[j].pos);
+    if (distance < best_distance) {
+      best_distance = distance;
+      victim = j;
+    }
+  }
+  if (victim >= residents_.size()) {
+    return;
+  }
+  // Тяжёлый срыв (stress >= 85) — серьёзное нападение, вплоть до изгнания;
+  // обычный — драка с поркой.
+  const float damage = worst_stress >= 85 ? 0.6f : 0.25f;
+  report_assault(worker_ids_[actor], victim, damage, 3u * kTicksPerDay);
+}
+
+// Применяет новые приговоры трибунала (все дела с last_judged_ до case_count).
+// Приговор выносится раз в сутки, поэтому цикл дешёвый. Наказание применяется
+// только к жителю-обвиняемому: нападавшие извне (волк, рейдер) не живут в
+// колонии, их дело остаётся в журнале, а приговор не переносится на жертву.
+void NeonDepths::process_justice_verdicts() {
+  const std::uint32_t count = static_cast<std::uint32_t>(justice_.case_count());
+  for (std::uint32_t case_id = last_judged_; case_id < count; ++case_id) {
+    const CrimeRecord* crime = justice_.crime(case_id);
+    const CaseResult* result = justice_.result(case_id);
+    if (crime == nullptr || result == nullptr || !result->judged) {
+      continue;
+    }
+    ++sc_verdicts_;
+    // Наказание применяется только к обвиняемому-жителю. Нападавшие извне
+    // (волк, рейдер) не живут в колонии: их дело фиксируется в журнале, но
+    // нельзя переносить приговор на пострадавшего.
+    std::size_t target = resident_index_of(crime->accused);
+    const bool accused_is_resident = target < residents_.size();
+    std::string line = "[neon-depths] суд: ";
+    switch (result->verdict) {
+    case Verdict::Acquit:
+      line += "оправдан";
+      break;
+    case Verdict::Prison: {
+      const Tick until =
+          clock_.tick + static_cast<Tick>(result->effects.prison_days) * kPrisonTicksPerDay;
+      if (target < prison_until_.size()) {
+        prison_until_[target] = std::max(prison_until_[target], until);
+      }
+      line += "тюрьма на " + std::to_string(result->effects.prison_days) + " дн.";
+      break;
+    }
+    case Verdict::Beating: {
+      if (target < resident_vitals_.size() && !resident_vitals_[target].dead) {
+        ResidentVitals& vitals = resident_vitals_[target];
+        DamageEvent event;
+        event.target = kNoEntity;
+        event.part = 1; // торс: порка не калечит конечности навсегда
+        event.type = WoundType::Blunt;
+        // Шкала приговора — доля здоровья; 400 Дж на единицу даёт заметные
+        // синяки без гарантированной смерти.
+        event.energy_j = std::max(1.0f, result->effects.health_damage * 400.0f);
+        event.penetration = 0.1f;
+        event.from = residents_[target].pos;
+        event.tissue_layer = kNoTissueLayer;
+        (void)health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+      }
+      line += "порка";
+      break;
+    }
+    case Verdict::Exile:
+      if (target < exiled_.size() && !exiled_[target]) {
+        exiled_[target] = true;
+        ++sc_exiled_;
+      }
+      line += "изгнание";
+      break;
+    case Verdict::Fine: {
+      const std::uint32_t stones =
+          std::clamp<std::uint32_t>(result->effects.fine_value / 120u, 1u, 255u);
+      ItemStack taken;
+      const bool paid = stockpile_.take(kStoneDefId, static_cast<std::uint16_t>(stones), taken);
+      line += paid ? "штраф " + std::to_string(stones) + " камня" : "штраф (склад пуст)";
+      break;
+    }
+    case Verdict::Count:
+      break;
+    }
+    // Мнение обвиняемого: несправедливый приговор добавляет стресс, а
+    // оправдание чуть снимает. Граф отношений не трогаем — у приговора нет
+    // пары «кто о ком», только мнение о колонии.
+    if (target < residents_.size()) {
+      apply_family_grief(residents_[target].mood, 0,
+                         static_cast<std::int16_t>(-result->effects.opinion_delta));
+    }
+    line += " (дело ";
+    line += std::to_string(case_id);
+    line += ", ";
+    line += verdict_name(result->verdict);
+    line += result->just ? ", справедливо)" : ", несправедливо)";
+    if (!accused_is_resident) {
+      line += " [нападавший вне колонии]";
+    }
+    push_log_line(std::move(line));
+  }
+  last_judged_ = count;
 }
 
 // Проход тела и медицины по всем живым жителям. body::HealthSystem —
@@ -1715,6 +2022,9 @@ void NeonDepths::step_health() {
     }
     health_system_.tick(vitals.body, vitals.health, dt);
     medical_system_.tick(vitals.body, vitals.health, dt);
+    // M32-INT-02: раненый попадает в очередь лечения по триажу. Врач витрины
+    // имеет постоянный навык 0.6 (см. kShowcaseDoctorSkill01).
+    enqueue_wounded(i);
     // Медик витрины раз в 10 с бинтует самую кровоточащую рану: так лечение
     // видно в sc_treated, а не только в затухании bleeding.
     if (clock_.tick % kMedicIntervalTicks == 0u) {
@@ -1727,6 +2037,8 @@ void NeonDepths::step_health() {
       }
     }
   }
+  // Очередь продвигается один раз за тик: голова — самый срочный пациент.
+  treatment_queue_.tick(dt, kShowcaseDoctorSkill01);
 }
 
 // Простой урон рейда: раз в kRaidStrikeCooldownTicks тиков рейдер бьёт
@@ -1776,7 +2088,13 @@ void NeonDepths::step_raid_damage() {
     event.penetration = kRaidStrikePenetration;
     event.from = from;
     event.tissue_layer = kNoTissueLayer; // слой выводит сама health-система
-    health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+    const body::DamageOutcome outcome =
+        health_system_.apply_damage(vitals.body, vitals.health, event, clock_.tick);
+    if (outcome.applied) {
+      // M32-INT-02: удар рейдера — тоже дело об нападении (урон 0.5).
+      report_assault(static_cast<EntityId>(0x50000000u + static_cast<std::uint32_t>(i)), target,
+                     0.5f, kJusticeAssaultCooldownTicks);
+    }
   }
 }
 
@@ -1798,6 +2116,10 @@ void NeonDepths::update_deaths() {
     vitals.dead = true;
     vitals.death_tick = clock_.tick;
     ++sc_deaths_;
+    // M32-INT-02: мёртвого пациента очередь больше не лечит.
+    if (i < worker_ids_.size() && worker_ids_[i] != kNoEntity) {
+      (void)treatment_queue_.cancel(worker_ids_[i]);
+    }
     // M19-INT-01: могила в MemorialSystem. Причина: голод/жажда → Starvation,
     // сепсис → Illness, остальное (рейд, волки, шок) → Violence.
     Grave grave;
@@ -1928,6 +2250,8 @@ void NeonDepths::reset_extra_systems() {
   sc_fed_ = 0;
   sc_watered_ = 0;
   init_vitals();
+  // M32-INT-02: дела/приговоры/очередь лечения в sidecar не входят.
+  reset_justice_systems();
   generate_history();
   setup_trade();
   // M13-INT-01: погода и генератор событий стартуют от того же seed.
@@ -2414,6 +2738,11 @@ void NeonDepths::advance_clock() {
     poll_colony_event();
     // M25-INT-01: раз в сутки проверяем цели колонии.
     evaluate_milestones();
+    // M32-INT-02: бытовые конфликты, затем трибунал судит новые дела;
+    // приговоры применяются сразу (тюрьма/порка/изгнание/штраф) и пишутся в журнал.
+    step_disputes();
+    (void)justice_.tribunal();
+    process_justice_verdicts();
     // M22-INT-01: раз в день — пары по взаимному мнению, затем беременность/
     // роды/взросление. События пишем в журнал (виден в UI/статусе).
     {
@@ -2504,6 +2833,13 @@ void NeonDepths::advance_clock() {
       }
       // M19-INT-01: обедающий тоже не двигается.
       if (i < meal_until_.size() && meal_until_[i] > clock_.tick) {
+        continue;
+      }
+      // M32-INT-02: заключённый и изгнанный не работают (эффективно простаивают).
+      if (i < prison_until_.size() && prison_until_[i] > clock_.tick) {
+        continue;
+      }
+      if (i < exiled_.size() && exiled_[i]) {
         continue;
       }
       if (const work::WorkerState* state = work_->worker(worker_ids_[i]); state != nullptr) {
@@ -2674,6 +3010,12 @@ void NeonDepths::animal_bite(Animal& animal, std::size_t resident) {
   if (outcome.applied) {
     ++sc_animal_attacks_;
     animal.cooldown = clock_.tick + kAnimalBiteCooldownTicks;
+    // M32-INT-02: укус — нападение. Нападавший — зверь (свой диапазон id),
+    // жертва — житель, урон оцениваем по энергии укуса (25 Дж ≈ 0.125).
+    const std::size_t animal_index = static_cast<std::size_t>(&animal - animals_.data());
+    const float damage = std::min(1.0f, kAnimalBiteEnergyJ / 200.0f);
+    report_assault(static_cast<EntityId>(0x40000000u + static_cast<std::uint32_t>(animal_index)),
+                   resident, damage, kJusticeAssaultCooldownTicks);
   }
 }
 
@@ -2951,6 +3293,12 @@ bool NeonDepths::spawn_resident() {
   resident_vitals_.push_back(std::move(vitals));
   resident_effects_.push_back(NeedEffects{}); // сытый: флаги сброшены
   meal_until_.push_back(0);                   // M19-INT-01: ещё не ест
+  // M32-INT-02: новый житель не заключён и не изгнан; push_back мог
+  // переаллоцировать resident_vitals_, поэтому очередь сбрасывается —
+  // заимствованные указатели Body/Health больше не валидны.
+  prison_until_.push_back(0);
+  exiled_.push_back(false);
+  treatment_queue_ = medical::TreatmentQueue(showcase_medical_params());
 
   if (work_) {
     const EntityId worker = worker_registry_.create();
@@ -2973,6 +3321,10 @@ bool NeonDepths::remove_last_resident() {
   }
   const std::size_t last = residents_.size() - 1;
   if (last < worker_ids_.size()) {
+    // M32-INT-02: ушедшего жителя очередь лечения больше не держит.
+    if (worker_ids_[last] != kNoEntity) {
+      (void)treatment_queue_.cancel(worker_ids_[last]);
+    }
     if (work_ && worker_ids_[last] != kNoEntity) {
       (void)work_->remove_worker(worker_ids_[last]);
     }
@@ -2987,6 +3339,12 @@ bool NeonDepths::remove_last_resident() {
   }
   if (last < meal_until_.size()) {
     meal_until_.pop_back();
+  }
+  if (last < prison_until_.size()) {
+    prison_until_.pop_back();
+  }
+  if (last < exiled_.size()) {
+    exiled_.pop_back();
   }
   return true;
 }
@@ -3110,6 +3468,13 @@ void NeonDepths::step_residents() {
     }
     // M19-INT-01: пока ест — стоит на месте.
     if (i < meal_until_.size() && meal_until_[i] > clock_.tick) {
+      continue;
+    }
+    // M32-INT-02: заключённый и изгнанный не двигаются (позиция заморожена).
+    if (i < prison_until_.size() && prison_until_[i] > clock_.tick) {
+      continue;
+    }
+    if (i < exiled_.size() && exiled_[i]) {
       continue;
     }
     // Каждый житель шагает раз в 8 тиков (0.4 с при 20 Гц); шаг детерминирован
@@ -3744,6 +4109,21 @@ godot::Dictionary NeonDepths::get_status() const {
   // Средний остаток крови 0..1 по всем жителям; смерть тянет среднее вниз.
   status["sc_health_avg"] = blood_sum / resident_total;
 
+  // --- M32-INT-02: правосудие и очередь лечения ---------------------------
+  status["sc_justice_cases"] = static_cast<std::int64_t>(justice_.case_count());
+  status["sc_verdicts"] = sc_verdicts_;
+  std::int64_t prisoners = 0;
+  for (const Tick until : prison_until_) {
+    if (until > clock_.tick) {
+      ++prisoners;
+    }
+  }
+  status["sc_prisoners"] = prisoners;
+  status["sc_exiled"] = sc_exiled_;
+  status["sc_treatment_queue"] = static_cast<std::int64_t>(treatment_queue_.size());
+  // Синоним для acceptance задачи (M32-INT-02): очередь лечения.
+  status["sc_queued"] = static_cast<std::int64_t>(treatment_queue_.size());
+
   status["history_events"] = static_cast<std::int64_t>(history_.stats.total_events);
   status["history_years"] = static_cast<std::int64_t>(history_years_);
   status["history_factions"] = static_cast<std::int64_t>(history_.stats.factions);
@@ -4042,6 +4422,9 @@ bool NeonDepths::load(godot::String path) {
     reset_extra_systems();
   }
   setup_industry();
+  // M32-INT-02: правосудие/лечение не сериализуются — сбрасываем перед
+  // пересозданием воркеров, чтобы очередь не держала старые указатели.
+  reset_justice_systems();
   // M26-SAVE-03: worker_ids_ после load должны соответствовать residents_ 1:1
   // (иначе индексы браков/детей из v6 и синхронизация позиций разъедутся).
   // setup_work() пересоздаёт доску/воркеров на загруженном населении.

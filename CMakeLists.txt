@@ -186,7 +186,7 @@ if(NEON_BUILD_GODOT)
                                   save_world sim_needs industry_power industry_mining industry_belts
                                   sim_work entities_body entities_medical worldgen_global
                                   worldgen_history economy_trade worldgen_legends
-                                  sim_colony_events sim_memorial sim_family sim_food)
+                                  sim_colony_events sim_memorial sim_family sim_food sim_justice)
 endif()
 
 # --- сводка ---------------------------------------------------------------
