@@ -1211,8 +1211,8 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("M", "карта", "N", "журнал"))
 	click_rows[lines.size()] = ["panel:trade", "panel:help"]
 	lines.append(_menu_line("T", "торговля", "?", "помощь"))
-	click_rows[lines.size()] = ["panel:milestones"]
-	lines.append(_menu_line("O", "цели", "", ""))
+	click_rows[lines.size()] = ["panel:household", "panel:milestones"]
+	lines.append(_menu_line("J", "хозяйство", "O", "цели"))
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
 	click_rows[lines.size()] = ["pause", "speed_up"]

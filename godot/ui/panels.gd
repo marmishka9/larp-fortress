@@ -40,7 +40,7 @@ const POWER_KEYS := [
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
 ## "chronicle", "production", "colony", "legends", "minimap", "journal",
-## "trade", "milestones" или "help".
+## "trade", "milestones", "household" или "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -137,6 +137,9 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_O:
 		toggle("milestones")
+		return true
+	if code == KEY_J:
+		toggle("household")
 		return true
 	return false
 
@@ -336,6 +339,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_trade(data)
 	elif active == "milestones":
 		text = _text_milestones(data)
+	elif active == "household":
+		text = _text_household(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -616,6 +621,22 @@ func _truthy(value: Variant) -> bool:
 	return false
 
 
+## Панель J: хозяйство — фермы, еда/вода, едят, могилы, семьи/дети/рождения.
+func _text_household(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ХОЗЯЙСТВО [J] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("  фермы      %s" % _num_text(status, "sc_farms", 0))
+	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
+	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
+	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
+	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
+	lines.append("  семьи      %s" % _num_text(status, "sc_families", 0))
+	lines.append("  детей      %s" % _num_text(status, "sc_children", 0))
+	lines.append("  рождений   %s" % _num_text(status, "sc_births", 0))
+	return "\n".join(lines)
+
+
 func _text_minimap(status: Dictionary) -> String:
 	var slice: int = _slice_of(status)
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
@@ -765,6 +786,7 @@ func _text_help() -> String:
 	lines.append("N          журнал")
 	lines.append("T          торговля")
 	lines.append("O          цели")
+	lines.append("J          хозяйство")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)
