@@ -15,12 +15,13 @@ extends Control
 ##
 ## Управление:
 ##   D       — копать в центре кадра
-##   Space   — пауза; + / - — скорость; S / L — save / load
+##   Space   — пауза; + / - — скорость; S — save, Shift+L — load
 ##   [ / ]   — срез по z; R — рейд; стрелки — панорама
 ##   Ctrl/Shift + колесо — размер шрифта карты (11..22)
 ##   средняя/правая кнопка — панорама карты
 ##   F1 / F2 — принять / отказать событие колонии
-##   U/K/E/V/C/F/G/Y/M/N/?/H — оверлеи-панели (panels.gd), Esc закрывает
+##   U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/?/H — оверлеи-панели (panels.gd), Esc
+##   закрывает. L занят панелью правосудия, поэтому загрузка демо — Shift+L.
 ##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
 
 ## Прямоугольник выделения рисуется отдельным Control поверх карты, но до
@@ -66,6 +67,9 @@ const MAX_ROWS := 60
 
 ## Две колонки меню: ширина в глифах под моноширинный шрифт.
 const MENU_COL_WIDTH := 17
+## Узкая ячейка строки L/P/I: три панели в одну строку меню, чтобы не
+## увеличивать высоту правого меню (M32-UI-05). 3×13 глифов влезают в 340 px.
+const MENU_NARROW_COL_WIDTH := 13
 const BOTTOM_MAX_CHARS := 120
 ## Текст события в правом меню: длинное описание обрезаем под 360px.
 const EVENT_TEXT_MAX_CHARS := 34
@@ -131,8 +135,10 @@ var _last_top: String = ""
 var _last_menu: String = ""
 var _last_log: String = ""
 
-## Кликабельные строки правого меню: индекс строки → массив action (1 или 2).
+## Кликабельные строки правого меню: индекс строки → массив action (1..3).
 var _menu_click_rows: Dictionary = {}
+## Ширина ячейки для строк, отличающихся от MENU_COL_WIDTH (строка L/P/I).
+var _menu_row_widths: Dictionary = {}
 var _menu_line_height: float = 0.0
 var _menu_advance: float = 0.0
 var _menu_pressed_action: String = ""
@@ -662,8 +668,12 @@ func _input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
-	# Панели забирают только U/K/E/V/C/F/G/Y/M/N/?/H и Esc; когда закрыты,
-	# остальное (WASD, стрелки, Space, +/-, [ ], S/L) уходит в match ниже.
+	# Панели забирают только U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/?/H и Esc; когда
+	# закрыты, остальное (WASD, стрелки, Space, +/-, [ ], S) уходит в match ниже.
+	# M32-UI-05: L открывает правосудие, поэтому загрузка демо — Shift+L.
+	if key.keycode == KEY_L and key.shift_pressed:
+		_host.load_demo()
+		return
 	if panels != null and panels.handle_key(key):
 		return
 	match key.keycode:
@@ -697,8 +707,6 @@ func _input(event: InputEvent) -> void:
 			_host.change_speed(-1)
 		KEY_S:
 			_host.save_demo()
-		KEY_L:
-			_host.load_demo()
 		KEY_F1:
 			_resolve_colony_event(true)
 		KEY_F2:
@@ -1196,6 +1204,7 @@ func _refresh_right_menu() -> void:
 
 	var lines := PackedStringArray()
 	var click_rows: Dictionary = {}
+	var row_widths: Dictionary = {}
 	lines.append("[color=#%s]МЕНЮ[/color]" % DF_LCYAN)
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW)
@@ -1213,6 +1222,9 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("T", "торговля", "?", "помощь"))
 	click_rows[lines.size()] = ["panel:household", "panel:milestones"]
 	lines.append(_menu_line("J", "хозяйство", "O", "цели"))
+	click_rows[lines.size()] = ["panel:justice", "panel:animals", "panel:culture"]
+	row_widths[lines.size()] = MENU_NARROW_COL_WIDTH
+	lines.append(_menu_line3("L", "правосудие", "P", "животные", "I", "культура"))
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
 	click_rows[lines.size()] = ["pause", "speed_up"]
@@ -1220,7 +1232,7 @@ func _refresh_right_menu() -> void:
 	click_rows[lines.size()] = ["speed_down"]
 	lines.append(_menu_line("-", "скорость", "", ""))
 	click_rows[lines.size()] = ["save", "load"]
-	lines.append(_menu_line("S", "сейв", "L", "загрузка"))
+	lines.append(_menu_line("S", "сейв", "Shift+L", "загрузка"))
 	click_rows[lines.size()] = ["z_down", "z_up"]
 	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
 	click_rows[lines.size()] = ["raid"]
@@ -1290,6 +1302,7 @@ func _refresh_right_menu() -> void:
 		DF_LCYAN, DF_WHITE, slice_z, world_z, DF_LCYAN, DF_WHITE, population,
 	])
 	_menu_click_rows = click_rows
+	_menu_row_widths = row_widths
 	var text := "\n".join(lines)
 	if text != _last_menu:
 		_last_menu = text
@@ -1315,6 +1328,14 @@ func _menu_line(key_left: String, label_left: String, key_right: String, label_r
 	return left + _menu_cell(key_right, label_right, MENU_COL_WIDTH)
 
 
+## Строка из трёх узких ячеек (L/P/I): экономит одну строку высоты меню.
+func _menu_line3(key1: String, label1: String, key2: String, label2: String,
+		key3: String, label3: String) -> String:
+	return _menu_cell(key1, label1, MENU_NARROW_COL_WIDTH) \
+		+ _menu_cell(key2, label2, MENU_NARROW_COL_WIDTH) \
+		+ _menu_cell(key3, label3, MENU_NARROW_COL_WIDTH)
+
+
 ## --- клики по правому меню -------------------------------------------------
 
 func _menu_line_at_mouse() -> int:
@@ -1338,10 +1359,16 @@ func _menu_action_at_mouse() -> String:
 		return ""
 	if actions.size() == 1:
 		return str(actions[0])
+	# Строки с нестандартной шириной ячейки (L/P/I) делятся по своей ширине;
+	# для обычных двух колонок результат прежний.
+	var width := MENU_COL_WIDTH
+	if _menu_row_widths.has(line):
+		width = int(_menu_row_widths[line])
 	var local: Vector2 = _right_menu.get_local_mouse_position()
-	var boundary := float(MENU_COL_WIDTH) * _menu_advance
-	var column := 0 if local.x < boundary else 1
-	return str(actions[mini(column, actions.size() - 1)])
+	var column := 0
+	if width > 0 and _menu_advance > 0.0:
+		column = int(floor(local.x / (float(width) * _menu_advance)))
+	return str(actions[clampi(column, 0, actions.size() - 1)])
 
 
 func _update_menu_hover() -> void:

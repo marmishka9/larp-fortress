@@ -1,14 +1,18 @@
 extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
 ## здоровье (V), хроника (C), производство (F), колония (G), легенды (Y),
-## мини-карта (M), журнал (N), справка (?/H), M8-UI-02 / M11-UI-03 /
-## M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09.
+## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
+## правосудие (L), животные (P), культура (I), справка (?/H), M8-UI-02 /
+## M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09 /
+## M32-UI-05.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
 ##
-## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/M/N/H/?) и Esc.
-## WASD, стрелки, пробел, +/-, [ ], S/L и мышь уходят дальше как раньше.
+## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/M/N/T/O/J/
+## L/P/I/H/?) и Esc. WASD, стрелки, пробел, +/-, [ ], S и мышь уходят дальше
+## как раньше; загрузка демо переехала на Shift+L (см. ascii_view.gd), потому
+## что L теперь открывает правосудие.
 ## Overlay имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
@@ -40,7 +44,8 @@ const POWER_KEYS := [
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
 ## "chronicle", "production", "colony", "legends", "minimap", "journal",
-## "trade", "milestones", "household" или "help".
+## "trade", "milestones", "household", "justice", "animals", "culture" или
+## "help".
 var active: String = ""
 
 var _sim: Object = null
@@ -140,6 +145,15 @@ func handle_key(key: InputEventKey) -> bool:
 		return true
 	if code == KEY_J:
 		toggle("household")
+		return true
+	if code == KEY_L:
+		toggle("justice")
+		return true
+	if code == KEY_P:
+		toggle("animals")
+		return true
+	if code == KEY_I:
+		toggle("culture")
 		return true
 	return false
 
@@ -341,6 +355,12 @@ func _render(status: Dictionary) -> void:
 		text = _text_milestones(data)
 	elif active == "household":
 		text = _text_household(data)
+	elif active == "justice":
+		text = _text_justice(data)
+	elif active == "animals":
+		text = _text_animals(data)
+	elif active == "culture":
+		text = _text_culture(data)
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -637,6 +657,41 @@ func _text_household(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+## Панель L: правосудие — дела, приговоры, заключённые и изгнанные.
+## Все ключи необязательны: до мержа sim/main они показываются прочерком.
+func _text_justice(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ПРАВОСУДИЕ [L] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("  дела        %s" % _num_text(status, "sc_justice_cases", 0))
+	lines.append("  приговоры   %s" % _num_text(status, "sc_verdicts", 0))
+	lines.append("  заключённые %s" % _num_text(status, "sc_prisoners", 0))
+	lines.append("  изгнаны     %s" % _num_text(status, "sc_exiled", 0))
+	return "\n".join(lines)
+
+
+## Панель P: животные — живые, приручённые и число успешных атак за сессию.
+func _text_animals(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("ЖИВОТНЫЕ [P] · Esc закрыть")
+	lines.append(RULE)
+	lines.append("  всего      %s" % _num_text(status, "sc_animals", 0))
+	lines.append("  приручено  %s" % _num_text(status, "sc_tamed", 0))
+	lines.append("  атак       %s" % _num_text(status, "sc_animal_attacks", 0))
+	return "\n".join(lines)
+
+
+## Панель I: культура — дневной бонус (очки настроения) и число праздников.
+func _text_culture(status: Dictionary) -> String:
+	var lines := PackedStringArray()
+	lines.append("КУЛЬТУРА [I] · Esc закрыть")
+	lines.append(RULE)
+	# Бонус культуры — дробные очки настроения, поэтому один знак после запятой.
+	lines.append("  бонус      %s" % _num_text(status, "sc_culture_bonus", 1))
+	lines.append("  праздники  %s" % _num_text(status, "sc_festivals", 0))
+	return "\n".join(lines)
+
+
 func _text_minimap(status: Dictionary) -> String:
 	var slice: int = _slice_of(status)
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
@@ -761,7 +816,8 @@ func _text_help() -> String:
 	lines.append("ср/прав. кнопка    панорама")
 	lines.append("Space      пауза")
 	lines.append("+ / -      скорость")
-	lines.append("S / L      сохранить / загрузить")
+	lines.append("S          сохранить")
+	lines.append("Shift+L    загрузить")
 	lines.append("[ / ]      срез по z")
 	lines.append("R          рейд")
 	lines.append("1 / 2      копать / рубить")
@@ -787,6 +843,9 @@ func _text_help() -> String:
 	lines.append("T          торговля")
 	lines.append("O          цели")
 	lines.append("J          хозяйство")
+	lines.append("L          правосудие")
+	lines.append("P          животные")
+	lines.append("I          культура")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)
