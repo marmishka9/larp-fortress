@@ -554,6 +554,15 @@ constexpr float kTavernQuality01 = 0.7f;
 constexpr float kArtQuality01 = 0.8f;
 constexpr int kShowcaseSpotRadius = 12;
 
+// M40-LABOR-01: труд — дефицитный ресурс. Один фермер ведёт до 6 грядок, один
+// пастух — до 8 голов скота, а работать могут только 75% живых жителей
+// (дети/раненые/занятые вне витрины считаются недоступными). Пул округляется
+// вниз: 20 жителей дают 15 рабочих рук. Фермеры получают приоритет перед
+// пастухами, остаток пула идёт на скот.
+constexpr std::int64_t kPlotsPerFarmer = 6;
+constexpr std::int64_t kAnimalsPerHerder = 8;
+constexpr std::int64_t kLaborSharePercent = 75;
+
 // Один дикий зверь витрины: позиция в тайлах, вид, флаг жизни и тик готовности
 // укуса. M32-INT-03: тип переименован в WildAnimal, чтобы не путаться с
 // домашним nd::Animal из src/sim/animals (у них разные системы и поля).
@@ -1345,6 +1354,8 @@ private:
   void advance_clock();
   // M31-INT-01: одни игровые сутки на грядках (рост, сбор, пересадка).
   std::int64_t tick_farms();
+  // M40-LABOR-01: дневная раскладка труда (фермеры/пастухи) до tick_farms().
+  void update_labor();
   void step_residents();
   void step_raiders();
   // M11-INT-01: тело/здоровье жителей, история и караваны.
@@ -1556,6 +1567,14 @@ private:
   // дольше сессии: после load восстанавливается по сохранённым id приплода,
   // чтобы номера детей не выдавались повторно.
   std::int64_t sc_animal_births_ = 0;
+  // M40-LABOR-01: дневная раскладка труда — фермеры/пастухи и доли покрытия
+  // (0..1). Сессионные: в sidecar не входят, после load считаются заново на
+  // первой смене суток; sc_labor_factor_ — минимум двух долей для статуса.
+  std::int64_t sc_farmers_ = 0;
+  std::int64_t sc_herders_ = 0;
+  double sc_farm_factor_ = 1.0;
+  double sc_animal_factor_ = 1.0;
+  double sc_labor_factor_ = 1.0;
   double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
   std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
 
@@ -3193,6 +3212,13 @@ void NeonDepths::reset_extra_systems() {
   sc_milk_ = 0;
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
+  // M40-LABOR-01: раскладка труда — статистика сессии; до первой смены суток
+  // доли полные (нечего обслуживать), иначе старт показывал бы 0.
+  sc_farmers_ = 0;
+  sc_herders_ = 0;
+  sc_farm_factor_ = 1.0;
+  sc_animal_factor_ = 1.0;
+  sc_labor_factor_ = 1.0;
   // M38-TRADE-01: торговые счётчики — статистика сессии; курсор событий
   // переставит setup_trade() на конец стартовых событий.
   sc_caravans_ = 0;
@@ -3601,6 +3627,37 @@ void NeonDepths::tick(std::int64_t count) {
   }
 }
 
+// M40-LABOR-01: дневная раскладка труда. Считается раз в игровые сутки до
+// tick_farms()/tick_tamed_animals(), чтобы обе подсистемы видели свежие доли.
+// Фермеры получают приоритет: farmers = min(needed, pool), на скот идёт
+// остаток пула. Доля покрытия — отношения фактических работников к нужным,
+// clamp 0..1; при нуле грядок/скота доля равна 1.0 (нечего обслуживать).
+void NeonDepths::update_labor() {
+  const std::int64_t farms = static_cast<std::int64_t>(farms_.size());
+  const std::int64_t animals = static_cast<std::int64_t>(tamed_animals_.size());
+  const std::int64_t farmers_needed =
+      std::max<std::int64_t>(1, (farms + kPlotsPerFarmer - 1) / kPlotsPerFarmer);
+  const std::int64_t herders_needed =
+      std::max<std::int64_t>(1, (animals + kAnimalsPerHerder - 1) / kAnimalsPerHerder);
+  std::int64_t pool = living_count() * kLaborSharePercent / 100;
+  if (pool < 1) {
+    pool = 1; // голодная/пустая колония всё равно тянет минимальный труд
+  }
+  const std::int64_t farmers = std::min(farmers_needed, pool);
+  const std::int64_t herders = std::min(herders_needed, std::max<std::int64_t>(0, pool - farmers));
+  sc_farmers_ = farmers;
+  sc_herders_ = herders;
+  sc_farm_factor_ =
+      farms > 0 ? std::clamp(static_cast<double>(farmers) / farmers_needed, 0.0, 1.0) : 1.0;
+  sc_animal_factor_ =
+      animals > 0 ? std::clamp(static_cast<double>(herders) / herders_needed, 0.0, 1.0) : 1.0;
+  // Общая доля для статуса — покрытие труда по обеим подсистемам: сколько
+  // рабочих рук есть к нужному числу (при 20 жителях и 90 грядках ≈ 0.94).
+  sc_labor_factor_ = std::clamp(static_cast<double>(farmers + herders) /
+                                    static_cast<double>(farmers_needed + herders_needed),
+                                0.0, 1.0);
+}
+
 // M31-INT-01: одни игровые сутки на грядках. Созревшая культура собирается в
 // начале суток (она созрела за прошедший день) и сразу пересаживается — так
 // урожай не «зависает» на грядке, а зрелое состояние видно в статусе не меньше
@@ -3624,7 +3681,10 @@ std::int64_t NeonDepths::tick_farms() {
   climate.temp_dk = static_cast<float>(kRoomTemperatureDk);
   // Грядки укрыты: зимний минимум множителя не опускается ниже 0.5, иначе
   // в январе культура не успевает созреть за разумные 10–14 дней.
-  climate.weather_growth_mult = std::max(0.5f, weather_system_.crop_growth_multiplier());
+  // M40-LABOR-01: нехватка фермеров замедляет рост (farm_factor), но сбор с
+  // уже созревшей культуры не масштабируется — урожай снимается полностью.
+  climate.weather_growth_mult = std::max(0.5f, weather_system_.crop_growth_multiplier()) *
+                                static_cast<float>(sc_farm_factor_);
 
   // Витрина использует ускоренную культуру: 0.45 роста за идеальные сутки,
   // чтобы первая грядка давала урожай примерно за 10–12 дней даже зимой.
@@ -3750,6 +3810,9 @@ void NeonDepths::advance_clock() {
     // advance_day стоит только в ветке смены дня.
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
+    // M40-LABOR-01: сначала раскладываем труд на сутки, и только потом грядки
+    // и скот используют свежие доли (farm_factor/animal_factor).
+    update_labor();
     // M31-INT-01: грядки дают еду только через сбор созревшей культуры; рост
     // идёт от влажности почвы и множителя погоды (tick_farms).
     // M33-BAL-01: свободного «+1 за жителя» нет — подвоз фиксированный, еда
@@ -4441,15 +4504,22 @@ void NeonDepths::tick_tamed_animals() {
   // hunger01 < 0.8 и health01 > 0.3 проверяет сам AnimalSystem, голодные и
   // больные звери дают 0. Сумма идёт в общий склад (clamp kFoodCap) и в
   // сессионные счётчики, а не в отдельный «молочный» запас.
+  // M40-LABOR-01: нехватка пастухов снижает продукцию — молоко/яйца умножаются
+  // на animal_factor с округлением вниз (floor). Кормление и приручение ниже
+  // не масштабируются: уход за животными идёт как раньше.
   const AnimalDayResult products = tamed_animals_.tick_day(1.0f);
-  const std::int64_t produced = static_cast<std::int64_t>(products.milk + products.eggs);
+  const std::int64_t milk =
+      static_cast<std::int64_t>(static_cast<double>(products.milk) * sc_animal_factor_);
+  const std::int64_t eggs =
+      static_cast<std::int64_t>(static_cast<double>(products.eggs) * sc_animal_factor_);
+  const std::int64_t produced = milk + eggs;
   if (produced > 0) {
     sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + produced);
-    sc_milk_ += static_cast<std::int64_t>(products.milk);
-    sc_eggs_ += static_cast<std::int64_t>(products.eggs);
+    sc_milk_ += milk;
+    sc_eggs_ += eggs;
     std::string note = "[neon-depths] animals: milk=+";
-    note += std::to_string(products.milk);
-    note += " eggs=+" + std::to_string(products.eggs);
+    note += std::to_string(milk);
+    note += " eggs=+" + std::to_string(eggs);
     note += " food=" + std::to_string(sc_food_stock_);
     push_log_line(std::move(note));
   }
@@ -5902,6 +5972,12 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_animal_births"] = sc_animal_births_;
   status["sc_culture_bonus"] = sc_culture_bonus_;
   status["sc_festivals"] = sc_festivals_;
+  // M40-LABOR-01: дневная раскладка труда и доля покрытия (2 знака). Слабый
+  // фактор — минимум покрытия ферм и стада.
+  status["sc_farmers"] = sc_farmers_;
+  status["sc_herders"] = sc_herders_;
+  status["sc_labor_factor"] =
+      static_cast<double>(static_cast<std::int64_t>(sc_labor_factor_ * 100.0 + 0.5)) / 100.0;
 
   // --- M11-INT-06: население и последствия потребностей -------------------
   // M37-FIX-01: starving/dehydrated/exhausted считаются по живым: у мёртвого
@@ -6224,6 +6300,13 @@ bool NeonDepths::load(godot::String path) {
   sc_eggs_ = 0;
   sc_animal_births_ = 0;
   sc_murders_ = 0;
+  // M40-LABOR-01: труд сессионный (в v13 его нет): доли полные до первой смены
+  // суток, счётчики работников нулевые.
+  sc_farmers_ = 0;
+  sc_herders_ = 0;
+  sc_farm_factor_ = 1.0;
+  sc_animal_factor_ = 1.0;
+  sc_labor_factor_ = 1.0;
   // M38-TRADE-01: торговые счётчики тоже сессионные (в v13 их нет), а курсор
   // событий setup_trade() ниже ставит за стартовые Departed.
   sc_caravans_ = 0;
