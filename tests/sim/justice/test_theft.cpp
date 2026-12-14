@@ -128,7 +128,7 @@ TEST_CASE("sim_justice: one theft witness is enough for a guilty verdict", "[sim
   REQUIRE(trial.effects.health_damage == 0.0f);
 }
 
-TEST_CASE("sim_justice: theft evidence repeats count and overflow is clamped", "[sim_justice]") {
+TEST_CASE("sim_justice: theft evidence repeats count, over-limit is rejected", "[sim_justice]") {
   nd::JusticeSystem system;
 
   // 3 одинаковые улики: 15 + 3 * 20 = 75, Guilty -> Fine.
@@ -140,23 +140,15 @@ TEST_CASE("sim_justice: theft evidence repeats count and overflow is clamped", "
   REQUIRE(repeated_investigation.outcome == nd::InvestigationOutcome::Guilty);
   REQUIRE(system.auto_trial(repeated).verdict == nd::Verdict::Fine);
 
-  // 9 разных улик: запись не отвергается, но следствие учитывает не больше
-  // kMaxEvidence, поэтому evidence_count == 8, подозрение на потолке.
+  // 9 разных улик: sidecar пишет evidence_count как u8 и загрузчик отвергает
+  // > kMaxEvidence, поэтому такое дело должно отвергаться сразу, а не терять
+  // весь сейв позже.
   std::vector<nd::DefId> nine;
   for (std::size_t i = 0; i < 9; ++i) {
     nine.push_back(static_cast<nd::DefId>(100 + i));
   }
   REQUIRE(nine.size() > nd::kMaxEvidence);
-  const nd::CaseId overflow = system.report_theft(entity(20), entity(21), {}, nine, 101);
-  REQUIRE(overflow != nd::JusticeSystem::kNoCase);
-  const nd::CrimeRecord* overflow_crime = system.crime(overflow);
-  REQUIRE(overflow_crime != nullptr);
-  REQUIRE(overflow_crime->evidence.size() == 9);
-  REQUIRE(nd::is_valid_crime(*overflow_crime));
-  const nd::Investigation overflow_investigation = system.investigate(overflow);
-  REQUIRE(static_cast<std::size_t>(overflow_investigation.evidence_count) == nd::kMaxEvidence);
-  REQUIRE(overflow_investigation.suspicion == nd::kMaxSuspicion);
-  REQUIRE(overflow_investigation.outcome == nd::InvestigationOutcome::Guilty);
+  REQUIRE(system.report_theft(entity(20), entity(21), {}, nine, 101) == nd::JusticeSystem::kNoCase);
 
   // Старое поведение для уникальных улик в пределах лимита сохранено:
   // две улики — 55 Guilty, одна — 35 Insufficient -> Acquit.
@@ -173,18 +165,17 @@ TEST_CASE("sim_justice: theft evidence repeats count and overflow is clamped", "
   REQUIRE(system.auto_trial(empty).verdict == nd::Verdict::Acquit);
 }
 
-TEST_CASE("sim_justice: restore_case preserves repeated and overflow theft evidence",
-          "[sim_justice]") {
+TEST_CASE("sim_justice: restore_case preserves repeated theft evidence", "[sim_justice]") {
   nd::JusticeSystem system;
 
-  // 9 записей улик, три из них повторяются: restore_case не должен ни
-  // отвергать дело, ни терять повторы/переполнение.
+  // 8 записей улик, три из них повторяются: restore_case не должен ни
+  // отвергать дело, ни терять повторы (лимит kMaxEvidence соблюдён).
   nd::CrimeRecord theft;
   theft.type = nd::CrimeType::Theft;
   theft.accused = entity(10);
   theft.victim = entity(11);
   theft.witnesses.push_back(entity(20));
-  theft.evidence = {7, 7, 7, 8, 9, 10, 11, 12, 13};
+  theft.evidence = {7, 7, 7, 8, 9, 10, 11, 12};
   theft.tick = 777;
 
   REQUIRE(nd::is_valid_crime(theft));
@@ -194,7 +185,7 @@ TEST_CASE("sim_justice: restore_case preserves repeated and overflow theft evide
 
   const nd::CrimeRecord* stored = system.crime(id);
   REQUIRE(stored != nullptr);
-  REQUIRE(stored->evidence.size() == 9);
+  REQUIRE(stored->evidence.size() == 8);
   REQUIRE(stored->evidence[0] == 7);
   REQUIRE(stored->evidence[1] == 7);
   REQUIRE(stored->evidence[2] == 7);

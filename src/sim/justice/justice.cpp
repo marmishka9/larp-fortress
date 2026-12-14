@@ -207,9 +207,11 @@ bool is_valid_crime(const CrimeRecord& crime) noexcept {
   if (crime.witnesses.size() > kMaxWitnesses) {
     return false;
   }
-  // Для Theft список улик может превышать kMaxEvidence: следствие зажимает
-  // количество, а сама запись сохраняется как есть (round-trip сейва).
-  if (crime.type != CrimeType::Theft && crime.evidence.size() > kMaxEvidence) {
+  // Список улик ограничен kMaxEvidence для ВСЕХ типов: sidecar пишет
+  // evidence_count как u8 и загрузчик отвергает > kMaxEvidence, иначе одно
+  // дело с 9+ уликами теряло бы весь сейв. Для Theft при этом разрешены
+  // повторы DefId в пределах этого лимита.
+  if (crime.evidence.size() > kMaxEvidence) {
     return false;
   }
   for (std::size_t i = 0; i < crime.witnesses.size(); ++i) {
