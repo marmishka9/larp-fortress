@@ -1,0 +1,20 @@
+id: M33-UI-06
+owner: coder
+milestone: M33
+title: "UI: производство/расход еды в хозяйстве"
+goal: "Панель J показывает sc_food_produced/sc_food_eaten/sc_water_produced/sc_water_drunk и рост культур sc_crop_growth; безопасные прочерки."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/ascii_view.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M29-UI-02", "M33-BAL-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "J: фермы, еда, вода, произведено/съедено, вода произведена/выпита, рост культур"
+  - "отсутствующие ключи → —"
+  - "17 панелей smoke, headless 0 SCRIPT ERROR, назначения/зум целы"
+report: "AGENTS.md §10"
