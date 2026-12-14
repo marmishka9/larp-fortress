@@ -2,15 +2,17 @@ extends Control
 ## Оверлеи-панели «Глубины»: жители (U), работы (K), энергия/добыча (E),
 ## здоровье (V), хроника (C), производство (F), колония (G), легенды (Y),
 ## мини-карта (M), журнал (N), торговля (T), цели (O), хозяйство (J),
-## правосудие (L), животные (P), культура (I), справка (?/H), M8-UI-02 /
-## M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 / M11-UI-09 /
-## M32-UI-05 / M33-UI-06 / M34-UI-07.
+## правосудие (L), животные (P), культура (I), разговор (Q), справка (?/H),
+## M8-UI-02 / M11-UI-03 / M11-UI-05 / M11-UI-06 / M11-UI-07 / M11-UI-08 /
+## M11-UI-09 / M32-UI-05 / M33-UI-06 / M34-UI-07 / M35-UI-01.
 ##
 ## Зона: godot/ui/** . Панели — только отображение Dictionary из
 ## NeonDepths.get_status(); игровое состояние не хранится и не меняется.
+## Исключение — панель Q: реплику отдаёт хост (main.gd) через get_dialogue(),
+## панель лишь хранит последний Dictionary {name,text,tone,index}.
 ##
 ## Ввод: панели перехватывают только свои клавиши (U/K/E/V/C/F/G/Y/M/N/T/O/J/
-## L/P/I/H/?) и Esc. WASD, стрелки, пробел, +/-, [ ], S и мышь уходят дальше
+## L/P/I/Q/H/?) и Esc. WASD, стрелки, пробел, +/-, [ ], S и мышь уходят дальше
 ## как раньше; загрузка демо переехала на Shift+L (см. ascii_view.gd), потому
 ## что L теперь открывает правосудие.
 ## Overlay имеет mouse_filter=IGNORE, поэтому ЛКМ по карте работает и под панелью.
@@ -47,20 +49,38 @@ const HOUSEHOLD_FLOW_KEYS := [
 	"sc_food_produced", "sc_food_eaten", "sc_water_produced",
 	"sc_water_drunk", "sc_crop_growth",
 ]
+## Панель Q: ширина переноса реплики в глифах. Текстовое поле панели — 360 px
+## при моноширинном 16 px (≈9.6 px/глиф), поэтому 32 глифа с запасом.
+const DIALOGUE_WRAP_CHARS := 32
+## Тон реплики из C++ (dialogue_tone_name) → русская подпись в панели Q.
+const DIALOGUE_TONES := {
+	"neutral": "нейтральный",
+	"cheerful": "бодрый",
+	"grim": "мрачный",
+	"stressed": "напряжённый",
+}
 
 ## Имя открытой панели: "", "residents", "jobs", "power", "health",
 ## "chronicle", "production", "colony", "legends", "minimap", "journal",
-## "trade", "milestones", "household", "justice", "animals", "culture" или
-## "help".
+## "trade", "milestones", "household", "justice", "animals", "culture",
+## "dialogue" или "help".
 var active: String = ""
 
 var _sim: Object = null
+## Хост (main.gd) владеет get_dialogue(); может быть ещё не передан — панель Q
+## тогда показывает заглушку «диалоги недоступны».
+var _host: Node = null
 var _font: Font = null
 var _panel: PanelContainer = null
 var _label: Label = null
 var _minimap_panel: PanelContainer = null
 var _minimap_label: Label = null
 var _last_text: String = ""
+## Последняя реплика панели Q: {name, text, tone, index}. Хранится, чтобы
+## update_status не дёргал get_dialogue каждый кадр.
+var _dialogue: Dictionary = {}
+## Пояснение под заголовком Q, когда реплики нет: «диалоги недоступны» и т. п.
+var _dialogue_note: String = ""
 ## Текущий срез z вида; асинхронный fallback, когда статус пришёл без slice_z.
 var _slice_z: int = 0
 ## Клик по строке жителя в панели U: номер строки Label → индекс residents.
@@ -87,6 +107,12 @@ func setup(sim: Object, font: Font = null) -> void:
 			_label.add_theme_font_override("font", _font)
 		if _minimap_label != null:
 			_minimap_label.add_theme_font_override("font", _font)
+
+
+## Хост (main.gd) для панели Q: у него живёт get_dialogue() (M35-INT-01).
+## Метод может ещё не существовать — панель проверяет has_method.
+func set_host(host: Node) -> void:
+	_host = host
 
 
 ## Срез z рисуемого кадра: вид зовёт каждый кадр, мини-карта только читает.
@@ -161,6 +187,10 @@ func handle_key(key: InputEventKey) -> bool:
 	if code == KEY_I:
 		toggle("culture")
 		return true
+	if code == KEY_Q:
+		# Q не закрывает открытую панель: повторное нажатие листает жителей.
+		toggle("dialogue")
+		return true
 	return false
 
 
@@ -211,10 +241,18 @@ func _center_on_resident(value: Variant) -> void:
 
 func toggle(panel: String) -> void:
 	if active == panel:
+		# Панель Q: Q/q в открытом состоянии — следующая реплика, а не закрытие.
+		if panel == "dialogue":
+			_fetch_dialogue()
+			_last_text = ""
+			_render({})
+			return
 		close()
 		return
 	active = panel
 	_last_text = ""
+	if panel == "dialogue":
+		_fetch_dialogue()
 	_sync_visibility()
 	_render({})
 
@@ -367,6 +405,8 @@ func _render(status: Dictionary) -> void:
 		text = _text_animals(data)
 	elif active == "culture":
 		text = _text_culture(data)
+	elif active == "dialogue":
+		text = _text_dialogue()
 	elif active == "help":
 		text = _text_help()
 	if text == _last_text:
@@ -721,6 +761,113 @@ func _text_culture(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
+## Панель Q: имя, тон и текст реплики жителя (M35-UI-01). Реплику отдаёт
+## main.gd через get_dialogue(); панель хранит последний Dictionary, поэтому
+## update_status не дёргает хост каждый кадр. Длинный текст переносится по
+## словам — Label с AUTOWRAP_OFF иначе уезжает за плашку.
+func _text_dialogue() -> String:
+	var lines := PackedStringArray()
+	lines.append("РАЗГОВОР [Q] · Esc закрыть")
+	lines.append(RULE)
+	if _dialogue.is_empty():
+		var note := _dialogue_note
+		if note == "":
+			note = "нет собеседника"
+		lines.append("  %s" % note)
+		return "\n".join(lines)
+	var name_text := str(_dialogue.get("name", "житель"))
+	var index: int = _int_of(_dialogue.get("index", 0))
+	lines.append("%s  ·  #%d" % [name_text, index + 1])
+	var tone_text := _dialogue_tone_text(str(_dialogue.get("tone", "")))
+	if tone_text != "":
+		lines.append("тон: %s" % tone_text)
+	lines.append("")
+	for part in _wrap_text(str(_dialogue.get("text", "")), DIALOGUE_WRAP_CHARS):
+		lines.append("  %s" % part)
+	lines.append("")
+	lines.append("Q — следующий житель")
+	return "\n".join(lines)
+
+
+## Запрос следующей реплики у хоста (M35-INT-01). Пока get_dialogue() нет,
+## панель показывает заглушку «диалоги недоступны» и не падает.
+func _fetch_dialogue() -> void:
+	_dialogue = {}
+	if _host == null or not is_instance_valid(_host) or not _host.has_method("get_dialogue"):
+		_dialogue_note = "диалоги недоступны"
+		return
+	var value: Variant = _host.get_dialogue()
+	if not (value is Dictionary):
+		_dialogue_note = "диалоги недоступны"
+		return
+	var reply: Dictionary = value
+	if reply.is_empty():
+		_dialogue_note = "нет собеседника"
+		return
+	var name_text := _reply_text(reply, "name")
+	var line_text := _reply_text(reply, "text")
+	if line_text == "":
+		_dialogue_note = "житель молчит"
+		return
+	if name_text == "":
+		name_text = "житель"
+	_dialogue_note = ""
+	_dialogue = {
+		"name": name_text,
+		"text": line_text,
+		"tone": _reply_text(reply, "tone"),
+		"index": _int_of(reply.get("index", 0)),
+	}
+
+
+## Поле реплики как строка; отсутствующий/чужой ключ — пустая строка.
+func _reply_text(reply: Dictionary, key: String) -> String:
+	if not reply.has(key) or reply[key] == null:
+		return ""
+	return str(reply[key]).strip_edges()
+
+
+## Тон реплики по-русски; неизвестный тон показываем как есть, пустой — скрываем.
+func _dialogue_tone_text(raw: String) -> String:
+	var key := raw.to_lower()
+	if DIALOGUE_TONES.has(key):
+		return str(DIALOGUE_TONES[key])
+	return raw
+
+
+## Перенос текста реплики по словам в строки не длиннее width глифов.
+## Слишком длинные слова (без пробелов) режутся принудительно.
+func _wrap_text(body: String, width: int) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var source := body.strip_edges()
+	if source == "":
+		return lines
+	if width <= 0:
+		lines.append(source)
+		return lines
+	var current := ""
+	for word in source.split(" ", false):
+		var piece := str(word)
+		while piece.length() > width:
+			if current != "":
+				lines.append(current)
+				current = ""
+			lines.append(piece.substr(0, width))
+			piece = piece.substr(width)
+		if piece == "":
+			continue
+		if current == "":
+			current = piece
+		elif current.length() + 1 + piece.length() <= width:
+			current += " " + piece
+		else:
+			lines.append(current)
+			current = piece
+	if current != "":
+		lines.append(current)
+	return lines
+
+
 func _text_minimap(status: Dictionary) -> String:
 	var slice: int = _slice_of(status)
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
@@ -875,6 +1022,7 @@ func _text_help() -> String:
 	lines.append("L          правосудие")
 	lines.append("P          животные")
 	lines.append("I          культура")
+	lines.append("Q          разговор")
 	lines.append("H / ?      справка")
 	lines.append("Esc        закрыть панель")
 	return "\n".join(lines)

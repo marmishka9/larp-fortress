@@ -20,8 +20,9 @@ extends Control
 ##   Ctrl/Shift + колесо — размер шрифта карты (11..22)
 ##   средняя/правая кнопка — панорама карты
 ##   F1 / F2 — принять / отказать событие колонии
-##   U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/?/H — оверлеи-панели (panels.gd), Esc
+##   U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/Q/?/H — оверлеи-панели (panels.gd), Esc
 ##   закрывает. L занят панелью правосудия, поэтому загрузка демо — Shift+L.
+##   Q — разговор: открывает реплику жителя, повторный Q — следующий житель.
 ##   ЛКМ     — копать тайл под курсором; движение мыши подсвечивает тайл
 
 ## Прямоугольник выделения рисуется отдельным Control поверх карты, но до
@@ -396,6 +397,7 @@ func _setup_panels() -> void:
 	panels.name = "Panels"
 	add_child(panels)
 	panels.setup(_sim, _mono_font)
+	panels.set_host(_host)
 
 
 ## Связывает вид с мостом C++ и хостом (main.gd), который владеет паузой,
@@ -405,6 +407,8 @@ func setup(sim: NeonDepths, host: Node) -> void:
 	_host = host
 	if panels != null:
 		panels.setup(sim, _mono_font)
+		# Q зовёт host.get_dialogue() (M35-INT-01): панель проверяет has_method.
+		panels.set_host(host)
 	_recompute_grid()
 
 
@@ -1235,8 +1239,10 @@ func _refresh_right_menu() -> void:
 	lines.append(_menu_line("S", "сейв", "Shift+L", "загрузка"))
 	click_rows[lines.size()] = ["z_down", "z_up"]
 	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
-	click_rows[lines.size()] = ["raid"]
-	lines.append(_menu_line("R", "рейд", "", ""))
+	# Q стоит второй колонкой в строке рейда: панель разговора не добавляет
+	# строку и не увеличивает высоту правого меню (M35-UI-01).
+	click_rows[lines.size()] = ["raid", "panel:dialogue"]
+	lines.append(_menu_line("R", "рейд", "Q", "разговор"))
 	lines.append("[color=#%s]НАЗНАЧЕНИЯ[/color]" % DF_YELLOW)
 	click_rows[lines.size()] = ["design:dig", "design:chop"]
 	lines.append(_menu_line("1", "копать", "2", "рубить"))
