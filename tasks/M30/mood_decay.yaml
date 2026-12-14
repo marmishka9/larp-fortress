@@ -11,7 +11,7 @@ contracts:
 depends_on: ["M5-MOOD-01"]
 parallel_safe: true
 checks:
-  build: "bash scripts/configure-task.sh M30-MOOD-02 && cmake --build build/tasks/M30-MOOD-02 --target sim_needs sim_mood_tests -j 2"
+  build: "bash scripts/configure-task.sh M30-MOOD-02 && cmake --build build/tasks/M30-MOOD-02 --target sim_mood sim_mood_tests -j 2"
   test: "ctest --test-dir build/tasks/M30-MOOD-02 -R mood --output-on-failure"
 acceptance:
   - "decay_thoughts уменьшает вес, удаляет нулевые, ёмкость не растёт"
