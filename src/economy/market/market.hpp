@@ -25,14 +25,20 @@
 //   * bid < ask (спред), репутация [-1, 1] двигает обе цены в пользу игрока:
 //     ask падает, bid растёт, но ask >= bid всегда (арбитража нет);
 //   * опциональный дневной джиттер детерминирован от seed/day/товара:
-//     одинаковые seed и число дней дают одинаковые цены на любой машине.
+//     одинаковые seed и число дней дают одинаковые цены на любой машине;
+//   * у товара есть кольцевая история цен на фиксированное окно kHistoryDays
+//     (M30-MARKET-02): update_daily пишет ровно одну точку за день, history()
+//     отдаёт свежие первыми, trend() сравнивает края окна, volume() копит
+//     фактические единицы сделок buy + sell.
 //
 // Без глобального состояния: всё состояние рынка принадлежит экземпляру
 // MarketSystem. Таблица профилей товаров — compile-time константа
 // (immutable), а не изменяемое глобальное состояние. Цикл обновления не
-// выделяет память: goods_ растёт только в конструкторе.
+// выделяет память: goods_ (вместе с кольцами истории) растёт только в
+// конструкторе.
 // ---------------------------------------------------------------------------
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -164,6 +170,10 @@ inline constexpr float kBalanceDeadband = 0.05f;
 // Дневной джиттер: по умолчанию выключен, амплитуда в [0, kMaxDailyNoise].
 inline constexpr float kMaxDailyNoise = 0.25f;
 inline constexpr std::uint64_t kDefaultSeed = 0x9E3779B97F4A7C15ull;
+
+// Окно истории цен: фиксированное, на товар, 30 дней. Кольцо предвыделено в
+// конструкторе/reset_defaults, поэтому update_daily не аллоцирует.
+inline constexpr std::size_t kHistoryDays = 30;
 
 // Рынок одного региона (или одной площадки). Состояние целиком принадлежит
 // экземпляру; копирование допустимо и даёт независимый рынок.
@@ -310,8 +320,35 @@ public:
   void set_daily_noise(float amplitude) noexcept;
 
   // Ежедневное обновление: цена -> цель (с джиттером при daily_noise > 0),
-  // затем релаксация supply/demand. day() увеличивается на 1.
+  // затем релаксация supply/demand. В кольцевую историю каждого товара
+  // записывается ровно одна точка (цена закрытия дня). day() растёт на 1.
   void update_daily() noexcept;
+
+  // --- История цен и объёмов (M30-MARKET-02) ------------------------------
+  // Пишет до min(capacity, kHistoryDays) последних цен товара, свежие первыми,
+  // и возвращает число записанных элементов. Нет товара, out == nullptr или
+  // capacity == 0 — 0.
+  std::size_t history(std::size_t good, float* out, std::size_t capacity) const noexcept;
+  // trend = (свежая цена - самая старая цена окна days) / самая старая цена.
+  // Окно = min(days, записанных точек). 0 при <2 точках в окне и при
+  // oldest <= 0. Положительный — рост, отрицательный — падение.
+  float trend(std::size_t good, std::size_t days) const noexcept;
+  // Суммарный объём сделок (фактические units buy + sell) с последнего
+  // reset_history()/reset_defaults().
+  double volume(std::size_t good) const noexcept;
+  // Очищает кольца и объёмы (тесты, загрузка сейва). Память не перевыделяет:
+  // окно создано в конструкторе и переиспользуется.
+  void reset_history() noexcept;
+
+  std::size_t history(GoodCategory good, float* out, std::size_t capacity) const noexcept {
+    return history(index(good), out, capacity);
+  }
+  float trend(GoodCategory good, std::size_t days) const noexcept {
+    return trend(index(good), days);
+  }
+  double volume(GoodCategory good) const noexcept {
+    return volume(index(good));
+  }
 
   // --- Торговля -----------------------------------------------------------
   // ask — цена, по которой игрок покупает у рынка; bid — по которой продаёт.
@@ -344,6 +381,16 @@ public:
   void read_market(const Market& in) noexcept;
 
 private:
+  // Кольцевая история товара: фиксированное окно, предвыделено вместе с
+  // goods_. head — позиция следующей записи, count — заполнено (<= окна).
+  // Свежая точка — ring_slot(*this, 0).
+  struct DayHistory {
+    std::array<float, kHistoryDays> prices{};
+    double volume = 0.0;    // накопленные единицы сделок (buy + sell)
+    std::uint32_t head = 0; // позиция следующей записи
+    std::uint32_t count = 0;
+  };
+
   struct Good {
     float price = 0.0f;
     float supply = 0.0f;
@@ -359,10 +406,18 @@ private:
     float min_price = 0.0f;
     float max_price = 0.0f;
     float unit_scale = 1.0f; // кэш base*regional*season*war*deficit
+    DayHistory day_history;
   };
+
+  // Слот кольца, отстоящий от свежей точки на `back` дней (0 — свежая).
+  static std::size_t ring_slot(const DayHistory& history, std::size_t back) noexcept;
 
   const Good* at(std::size_t good) const noexcept;
   Good* at(std::size_t good) noexcept;
+
+  // Внутренняя запись цены закрытия дня в кольцо товара. Вызывается из
+  // update_daily ровно один раз на товар; не аллоцирует.
+  void record_day(std::size_t good) noexcept;
 
   // Пересчитывает кэш unit_scale товара из текущих глобальных модификаторов.
   void recompute_scale(Good& good) noexcept;

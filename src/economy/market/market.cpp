@@ -21,7 +21,11 @@
 //     Положительная репутация снижает ask и повышает bid, но ask >= bid при
 //     любом reputation в [-1, 1] (проверено тестом: арбитража нет);
 //   * покупка снимает supply, продажа добавляет. Цена меняется на ближайшем
-//     update_daily — так контракт «ежедневное обновление» остаётся главным.
+//     update_daily — так контракт «ежедневное обновление» остаётся главным;
+//   * кольцевая история (M30-MARKET-02): у товара фиксированное окно
+//     kHistoryDays цен; update_daily пишет туда одну точку (цена закрытия
+//     дня), buy/sell копят фактические units в volume. Кольцо предвыделено
+//     вместе с goods_, поэтому дневной цикл память не выделяет.
 //
 // Глобального изменяемого состояния нет: таблица профилей — compile-time
 // константа, остальное живёт в экземпляре MarketSystem.
@@ -190,6 +194,8 @@ void MarketSystem::reset_defaults() {
     good.demand = good.base_demand;
     recompute_scale(good);
   }
+
+  reset_history();
 }
 
 const MarketSystem::Good* MarketSystem::at(std::size_t good) const noexcept {
@@ -211,6 +217,74 @@ void MarketSystem::recompute_scale(Good& good) noexcept {
 void MarketSystem::recompute_scales() noexcept {
   for (Good& good : goods_) {
     recompute_scale(good);
+  }
+}
+
+std::size_t MarketSystem::ring_slot(const DayHistory& history, std::size_t back) noexcept {
+  // head — позиция следующей записи, поэтому свежая точка — head - 1.
+  return (static_cast<std::size_t>(history.head) + kHistoryDays - 1 - back) % kHistoryDays;
+}
+
+void MarketSystem::record_day(std::size_t good) noexcept {
+  Good* state = at(good);
+  if (state == nullptr) {
+    return;
+  }
+  DayHistory& ring = state->day_history;
+  ring.prices[ring.head] = state->price;
+  ++ring.head;
+  if (ring.head >= kHistoryDays) {
+    ring.head = 0;
+  }
+  if (ring.count < kHistoryDays) {
+    ++ring.count;
+  }
+}
+
+std::size_t MarketSystem::history(std::size_t good, float* out,
+                                  std::size_t capacity) const noexcept {
+  const Good* state = at(good);
+  if (state == nullptr || out == nullptr || capacity == 0 || state->day_history.count == 0) {
+    return 0;
+  }
+  const DayHistory& ring = state->day_history;
+  const std::size_t written = std::min<std::size_t>(ring.count, capacity);
+  for (std::size_t i = 0; i < written; ++i) {
+    out[i] = ring.prices[ring_slot(ring, i)];
+  }
+  return written;
+}
+
+float MarketSystem::trend(std::size_t good, std::size_t days) const noexcept {
+  const Good* state = at(good);
+  if (state == nullptr || days < 2) {
+    return 0.0f;
+  }
+  const DayHistory& ring = state->day_history;
+  const std::size_t window = std::min<std::size_t>(days, ring.count);
+  if (window < 2) {
+    return 0.0f;
+  }
+  const float newest = ring.prices[ring_slot(ring, 0)];
+  const float oldest = ring.prices[ring_slot(ring, window - 1)];
+  if (!(oldest > 0.0f)) {
+    return 0.0f;
+  }
+  return (newest - oldest) / oldest;
+}
+
+double MarketSystem::volume(std::size_t good) const noexcept {
+  const Good* state = at(good);
+  return state != nullptr ? state->day_history.volume : 0.0;
+}
+
+void MarketSystem::reset_history() noexcept {
+  for (Good& good : goods_) {
+    DayHistory& ring = good.day_history;
+    ring.prices.fill(0.0f);
+    ring.volume = 0.0;
+    ring.head = 0;
+    ring.count = 0;
   }
 }
 
@@ -375,6 +449,9 @@ void MarketSystem::update_daily() noexcept {
     good.price += (target - good.price) * good.smoothing;
     good.supply += (good.base_supply - good.supply) * kSupplyRelax;
     good.demand += (good.base_demand - good.demand) * kDemandRelax;
+
+    // Ровно одна точка истории за день — цена закрытия после сглаживания.
+    record_day(i);
   }
 
   ++day_;
@@ -413,6 +490,7 @@ MarketSystem::TradeResult MarketSystem::buy(std::size_t good, float units,
   }
   const float unit_price = ask(good, reputation);
   state->supply = available - traded;
+  state->day_history.volume += static_cast<double>(traded);
 
   TradeResult result;
   result.units = traded;
@@ -430,6 +508,7 @@ MarketSystem::TradeResult MarketSystem::sell(std::size_t good, float units,
   const float unit_price = bid(good, reputation);
   const float new_supply = state->supply + units;
   state->supply = new_supply < kMaxSupply ? new_supply : kMaxSupply;
+  state->day_history.volume += static_cast<double>(units);
 
   TradeResult result;
   result.units = units;
