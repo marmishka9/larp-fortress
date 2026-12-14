@@ -1,0 +1,21 @@
+id: M34-INT-02
+owner: integrator
+milestone: M34
+title: "Витрина: разведение домашних животных"
+goal: "main: раз в N дней пара домашних одного вида при сытости даёт потомка через AnimalSystem::breed; sc_animal_births; лимит стада."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M34-INT-01", "M33-ANIMALS-04"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+acceptance:
+  - "раз в 3 дня tick_tamed_animals пробует breed для пар Goat/Chicken (Dog не разводится), только tame и hunger<0.5"
+  - "потомок получает новый id (0x71000000+), tameness 0.2, добавляется в AnimalSystem"
+  - "sc_animal_births в статусе; лимит max_animals соблюдается"
+  - "save v10 сохраняет потомков; CTest 81/81, headless 0 ERROR"
+report: "AGENTS.md §10"

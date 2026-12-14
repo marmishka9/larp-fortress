@@ -1,0 +1,21 @@
+id: M34-JUSTICE-05
+owner: coder
+milestone: M34
+title: "Правосудие: восстановление дел для сейва"
+goal: "JusticeSystem: restore_case(CrimeRecord, Verdict) и перечисление дел для save/load; тесты."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M33-JUSTICE-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M34-JUSTICE-05 && cmake --build build/tasks/M34-JUSTICE-05 --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M34-JUSTICE-05 -R justice --output-on-failure"
+acceptance:
+  - "restore_case валидирует CrimeRecord, сохраняет verdict и judged=true, не дублирует"
+  - "case_count/crime/result после restore совпадают с исходными"
+  - "restore_case с невалидным Verdict/записью возвращает kNoCase"
+  - "1000 restore <2 мс Debug, старые тесты зелёные"
+report: "AGENTS.md §10"
