@@ -56,6 +56,7 @@ env:
   CCACHE_BASEDIR: ${{ github.workspace }}
   # Версия Godot совпадает с docs/ARCHITECTURE.md и .gdextension.
   GODOT_RELEASE: "4.7.2-stable"
+  PYTHONIOENCODING: "utf-8"
 
 jobs:
   build:
@@ -462,7 +463,7 @@ jobs:
           cmake -S . -B build/tsan -G Ninja \
             -DCMAKE_BUILD_TYPE=Debug \
             -DNEON_GODOT_BIN_DIR="$PWD/build/tsan/godot-bin" \
-            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -g" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer -g -DTSAN_ENABLED" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread" \
             -DCMAKE_SHARED_LINKER_FLAGS="-fsanitize=thread" \
             -DCMAKE_MODULE_LINKER_FLAGS="-fsanitize=thread"
