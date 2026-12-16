@@ -1,0 +1,22 @@
+task: M47-MED-FOLLOWUP
+check: test
+command: ctest --test-dir build/tasks/M47-MED-FOLLOWUP -R medical --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:44:50
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-MED-FOLLOWUP
+    Start 26: medical
+1/2 Test #26: medical ..........................   Passed    0.47 sec
+    Start 27: medical_perf
+2/2 Test #27: medical_perf .....................   Passed    0.82 sec
+
+100% tests passed out of 2
+
+Label Time Summary:
+entities    =   1.29 sec*proc (2 tests)
+perf        =   0.82 sec*proc (1 test)
+unit        =   0.47 sec*proc (1 test)
+
+Total Test time (real) =   1.32 sec

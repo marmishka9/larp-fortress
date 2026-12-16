@@ -21,11 +21,15 @@
 //   * детерминизм: два одинаковых тела дают побитово одинаковый результат;
 //   * лекарства/дебридемент/ампутация/шрамы (M46-MED-01), лихорадка и
 //     внешний перегрев выше fever_target_dk, который тик не сбивает;
-//   * parity medical::scar_risk ↔ body::leaves_scar на сетке depth/size/layer
-//     (единственное включение body-зоны — тестовая, см. CMakeLists).
+//   * parity medical::scar_risk ↔ body::leaves_scar и body::scar_severity на
+//     сетке depth/size/layer (единственное включение body-зоны — тестовое:
+//     бинарник линкует entities_body, см. CMakeLists);
+//   * M47-MED-FOLLOWUP: лихорадка падает 1 dK/тик при 20 Гц (3120->3101 за
+//     19 тиков), Delayed по температуре проверяется без infection = 0.4;
+//     ампутация родителя делает amputate(ребёнок) == Severed.
 //
 // Тела строятся прямо из контрактных BodyPart; модуль медицины от body-зоны
-// независим, а parity-тест шрамов компилирует body_factory.cpp только в этот
+// независим, а parity-тест шрамов линкует entities_body только в этот
 // тестовый бинарник.
 
 #include <cstddef>
@@ -697,8 +701,9 @@ TEST_CASE("medical: fever rises with infection and subsides", "[entities][medica
   CHECK(feverish);
   CHECK(health.temperature_dk > nd::kBodyTemperatureDk);
   CHECK(health.temperature_dk <= system.params().fever_target_dk);
-  // Лихорадка поднимает раненого до Delayed, даже если кровотечения нет.
-  CHECK(system.triage(body, health).priority == nd::medical::TriagePriority::Delayed);
+  // Инфекция 0.4 уже равна triage_delayed_infection, поэтому Delayed здесь
+  // не доказывает ветку температуры: она проверяется отдельно ниже, на теле
+  // без инфекции и кровотечения.
 
   // Инфекция ушла -> температура возвращается к норме.
   health.wounds[0].infection = 0.0f;
@@ -735,6 +740,37 @@ TEST_CASE("medical: fever rises with infection and subsides", "[entities][medica
   // Нормальная температура сама по себе не делает раненого Delayed.
   const nd::Health healthy;
   CHECK(system.triage(body, healthy).priority == nd::medical::TriagePriority::Minimal);
+
+  // Ветка температуры в триаже проверяется отдельно от infection = 0.4:
+  // чистый внешний перегрев ровно на пороге даёт Delayed, на 1 dK ниже —
+  // Minimal (без ран, кровотечения и инфекции).
+  nd::Health threshold;
+  threshold.temperature_dk = system.params().triage_delayed_fever_dk;
+  CHECK(system.triage(body, threshold).priority == nd::medical::TriagePriority::Delayed);
+  nd::Health below;
+  below.temperature_dk = static_cast<std::uint16_t>(system.params().triage_delayed_fever_dk - 1);
+  CHECK(system.triage(body, below).priority == nd::medical::TriagePriority::Minimal);
+}
+
+TEST_CASE("medical: fever fall is 1 dK per 20 Hz tick", "[entities][medical]") {
+  // M47-MED-FOLLOWUP: шаг лихорадки квантуется явно. Дефолт fever_fall_per_s
+  // = 20 dK/с при 20 Гц (kBaseTickHz) даёт 1 dK/тик, поэтому 3120 -> 3101
+  // (19 dK) занимает ровно 19 тиков, без прежнего принудительного минимума
+  // и без зависимости от ручного `step < 1 -> 1`.
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+  REQUIRE(system.params().fever_fall_per_s == 20.0f);
+  REQUIRE(nd::kBaseTickHz == 20);
+
+  nd::Health health;
+  health.temperature_dk = 3120; // infection нет: цель — норма 3101
+  int ticks = 0;
+  while (health.temperature_dk > nd::kBodyTemperatureDk && ticks < 100) {
+    system.tick(body, health, kTickSeconds);
+    ++ticks;
+  }
+  CHECK(ticks == 19);
+  CHECK(health.temperature_dk == nd::kBodyTemperatureDk);
 }
 
 TEST_CASE("medical: scar risk and debridement prevent scars", "[entities][medical]") {
@@ -872,6 +908,12 @@ TEST_CASE("medical: severing a non-vital ancestor kills a vital child", "[entiti
   REQUIRE(health.wounds.size() == 1);
   CHECK(health.wounds[0].part == 10);
   CHECK(health.wounds[0].severed);
+  // Ампутация предка отделила ребёнка (ancestor-aware part_detached):
+  // повторная ампутация ребёнка больше не выполняется и не плодит раны.
+  const nd::medical::SurgeryOutcome child = system.amputate(body, health, 11, 6);
+  CHECK_FALSE(child.performed);
+  CHECK(child.reject == nd::medical::SurgeryReject::Severed);
+  CHECK(health.wounds.size() == 1);
   CHECK(system.death_cause(body, health) == nd::medical::DeathCause::VitalOrgan);
   CHECK(system.is_dead(body, health));
   // triage тоже видит смерть: тело уходит в Expectant.
@@ -909,6 +951,10 @@ TEST_CASE("medical: scar_risk parity with body::leaves_scar", "[entities][medica
           const nd::medical::ScarRisk risk = system.scar_risk(body, layered);
           const bool expected = nd::body::leaves_scar(body, layered, rules);
           CHECK(risk.likely == expected);
+          // Тяжесть шрама — вторая дублированная формула (severity_floor):
+          // на той же сетке она обязана совпадать с body::scar_severity.
+          const float expected_severity = nd::body::scar_severity(body, layered, rules);
+          CHECK(risk.severity == expected_severity);
         }
       }
     }
@@ -919,4 +965,5 @@ TEST_CASE("medical: scar_risk parity with body::leaves_scar", "[entities][medica
   CHECK(system.scar_risk(body, severed).likely == nd::body::leaves_scar(body, severed, rules));
   const nd::Wound unknown = make_wound(99, nd::WoundType::Cut, 0.2f, 0.05f, 0.0f, 0.0f);
   CHECK(system.scar_risk(body, unknown).likely == nd::body::leaves_scar(body, unknown, rules));
+  CHECK(system.scar_risk(body, unknown).severity == nd::body::scar_severity(body, unknown, rules));
 }

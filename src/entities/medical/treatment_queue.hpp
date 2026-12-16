@@ -73,7 +73,8 @@ struct TreatmentTask {
   std::size_t wound = kNoWoundIndex;
   float progress = 0.0f; // оставшееся время, секунды (стартует с duration)
   float duration = 0.0f; // текущая длительность под навык tick(), секунды
-  Tick queued = 0;       // тик постановки в очередь (метаданные/FIFO-лог)
+  Tick queued = 0;       // тик постановки в очередь (метаданные/FIFO-лог;
+                         // в Wound::created_tick не попадает)
 };
 
 // ---------------------------------------------------------------------------
@@ -110,7 +111,10 @@ public:
   // Продвинуть голову очереди на dt_seconds. true, если хотя бы одна задача
   // завершилась и уход был применён. Остаток dt переносится на следующую
   // задачу, поэтому большой dt может завершить несколько задач за вызов.
-  bool tick(float dt_seconds, float doctor_skill01);
+  // `now` — номер тика, на котором применяется завершённый уход: он идёт в
+  // Wound::created_tick severed-раны при ампутации (тик завершения операции,
+  // а не task.queued; 0 — тик неизвестен).
+  bool tick(float dt_seconds, float doctor_skill01, Tick now = 0);
 
   // Сколько задач ещё активно (без завершённых «дырок»).
   std::size_t size() const noexcept;
@@ -144,7 +148,7 @@ private:
   static constexpr std::size_t kPriorityBuckets = 4;
 
   std::size_t front_bucket() const noexcept;
-  void apply(const TreatmentTask& task);
+  void apply(const TreatmentTask& task, Tick now);
   static void normalize(std::vector<TreatmentTask>& bucket, std::size_t& head);
 
   MedicalSystem system_;

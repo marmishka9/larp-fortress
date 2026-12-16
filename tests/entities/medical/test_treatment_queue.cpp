@@ -279,8 +279,23 @@ TEST_CASE("treatment queue: completion applies each CareKind", "[entities][medic
     TreatmentQueue queue;
     nd::Health health = wounded(0.0f);
     health.wounds[0].part = 4;
-    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Amputation, 0));
+    // Ампутация пишет в created_tick тик завершения (now), а не тик
+    // постановки в очередь (task.queued = 42).
+    REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Amputation, 0, 42));
+    REQUIRE(queue.peek() != nullptr);
+    CHECK(queue.peek()->queued == 42);
     drain(queue, p);
+    // Отдельный вызов с явным now проверяет именно завершение операции.
+    TreatmentQueue timed;
+    nd::Health timed_health = wounded(0.0f);
+    timed_health.wounds[0].part = 4;
+    REQUIRE(timed.enqueue(p, &body, &timed_health, TriagePriority::Delayed, CareKind::Amputation, 0,
+                          42));
+    REQUIRE(timed.tick(100.0f, 1.0f, 77));
+    REQUIRE(timed_health.wounds.size() == 2);
+    CHECK(timed_health.wounds[1].created_tick == 77);
+    CHECK(timed_health.wounds[1].created_tick != 42);
+
     REQUIRE(health.wounds.size() == 2);
     CHECK(health.wounds[1].severed);
     CHECK(health.wounds[1].part == 4);

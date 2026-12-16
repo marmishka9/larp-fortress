@@ -446,7 +446,9 @@ SurgeryOutcome MedicalSystem::amputate(const Body& body, Health& health, BodyPar
     out.reject = SurgeryReject::NoPart;
     return out;
   }
-  if (detail::part_severed(health, part)) {
+  // Ancestor-aware: ампутация родителя уже отделила ребёнка, повторная
+  // операция на ребёнке не должна плодить вторую severed-рану.
+  if (detail::part_detached(body, health, part)) {
     out.reject = SurgeryReject::Severed;
     return out;
   }

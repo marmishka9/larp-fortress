@@ -1,0 +1,10 @@
+task: M47-MED-FOLLOWUP
+check: build
+command: cmake --build build/tasks/M47-MED-FOLLOWUP --target entities_medical entities_medical_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:44:50
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+ninja: no work to do.

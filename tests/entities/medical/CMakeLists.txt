@@ -14,13 +14,15 @@
 # которую тянет сборка entities_medical_tests (add_dependencies), иначе после
 # указанной в задаче команды сборки ctest не нашёл бы его.
 
-# Parity-тест medical::scar_risk ↔ body::leaves_scar (M46-MED-01 review)
-# вызывает body-зону напрямую из теста, поэтому body_factory.cpp компилируется
-# в этот тестовый бинарник. Модуль entities_medical по-прежнему body не
-# включает; это только тестовая зависимость.
-add_executable(
-    entities_medical_tests test_medical.cpp test_treatment_queue.cpp
-                            "${PROJECT_SOURCE_DIR}/src/entities/body/body_factory.cpp")
+# Parity-тест medical::scar_risk ↔ body::leaves_scar/scar_severity
+# (M46-MED-01 review, M47-MED-FOLLOWUP) вызывает body-зону напрямую из теста,
+# поэтому бинарник линкует цель entities_body, а не компилирует чужой
+# body_factory.cpp сам (прецедент — tests/combat/melee/CMakeLists.txt).
+# Иначе новая зависимость body_factory.cpp от соседнего TU body-зоны ломает
+# медицинский тест undefined symbol. Модуль entities_medical по-прежнему body
+# не включает; это только тестовая зависимость, include-путь src/entities/body
+# нужен ради приватного заголовка body_factory.hpp.
+add_executable(entities_medical_tests test_medical.cpp test_treatment_queue.cpp)
 
 target_include_directories(
     entities_medical_tests
@@ -29,7 +31,7 @@ target_include_directories(
             "${PROJECT_SOURCE_DIR}/src/entities/body"
             "${PROJECT_SOURCE_DIR}/tests/integration")
 
-target_link_libraries(entities_medical_tests PRIVATE entities_medical)
+target_link_libraries(entities_medical_tests PRIVATE entities_medical entities_body)
 
 if(NEON_TESTS_USE_CATCH2)
     target_link_libraries(entities_medical_tests PRIVATE Catch2::Catch2WithMain)

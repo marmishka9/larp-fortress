@@ -211,7 +211,7 @@ std::size_t TreatmentQueue::reprioritize() {
   return moved;
 }
 
-bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01) {
+bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01, Tick now) {
   if (!(dt_seconds > 0.0f)) {
     return false;
   }
@@ -241,7 +241,7 @@ bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01) {
 
     // Защита от задачи с нулевым/отрицательным прогрессом: завершаем сразу.
     if (!(task.progress > 0.0f)) {
-      apply(task);
+      apply(task, now);
       ++head;
       normalize(bucket, head);
       completed = true;
@@ -266,7 +266,7 @@ bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01) {
 
     remaining -= task.progress;
     task.progress = 0.0f;
-    apply(task);
+    apply(task, now);
     ++head;
     normalize(bucket, head);
     completed = true;
@@ -313,7 +313,7 @@ std::size_t TreatmentQueue::front_bucket() const noexcept {
   return kPriorityBuckets;
 }
 
-void TreatmentQueue::apply(const TreatmentTask& task) {
+void TreatmentQueue::apply(const TreatmentTask& task, Tick now) {
   if (task.health == nullptr) {
     return;
   }
@@ -340,7 +340,9 @@ void TreatmentQueue::apply(const TreatmentTask& task) {
     system_.debride(*task.body, health, task.wound);
     break;
   case CareKind::Amputation:
-    system_.amputate(*task.body, health, health.wounds[task.wound].part, task.queued);
+    // created_tick severed-раны — тик завершения операции (now), а не
+    // task.queued: рана появляется именно сейчас.
+    system_.amputate(*task.body, health, health.wounds[task.wound].part, now);
     break;
   }
 }

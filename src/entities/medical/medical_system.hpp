@@ -287,10 +287,14 @@ struct MedicalParams {
   float closed_wound_size_m = 1.0e-5f;
 
   // --- лихорадка от infection (M46-MED-01) ---------------------------------
+  // Температура целочисленная (deci-kelvin), поэтому шаг лихорадки
+  // квантуется до целых dK за тик: при 20 Гц (kBaseTickHz) 20 dK/с == 1
+  // dK/тик. Дробный остаток не накапливается — задавай скорости кратными
+  // частоте тика (дефолт 20 dK/с согласован с 20 Гц).
   float fever_infection_threshold = 0.25f; // ниже infection лихорадки нет
   std::uint16_t fever_target_dk = 3120;    // 38.9 °C при infection 1.0
-  float fever_rise_per_s = 20.0f;          // deci-kelvin в секунду
-  float fever_fall_per_s = 5.0f;
+  float fever_rise_per_s = 20.0f;          // deci-kelvin в секунду (1 dK/тик при 20 Гц)
+  float fever_fall_per_s = 20.0f;          // deci-kelvin в секунду (1 dK/тик при 20 Гц)
 
   // --- смерть --------------------------------------------------------------
   float blood_death_threshold = 0.35f;
@@ -368,7 +372,9 @@ public:
 
   // Ампутация части: добавляет severed-рану (часть и потомки теряют функции).
   // Смерть от жизненно важной части вычисляет death_cause(). Часть уже
-  // отделена -> Severed; wound-limit -> WoundLimit.
+  // отделена сама или её предок (ancestor-aware part_detached) -> Severed;
+  // wound-limit -> WoundLimit. `now` пишется в Wound::created_tick severed-
+  // раны как тик завершения операции (0 — неизвестен).
   SurgeryOutcome amputate(const Body& body, Health& health, BodyPartId part, Tick now = 0) const;
 
   // Один медицинский проход времени dt (обычно 1/20 с): свёртывание,

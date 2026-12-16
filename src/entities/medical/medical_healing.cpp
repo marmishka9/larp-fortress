@@ -100,21 +100,24 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
     const std::uint16_t fever_ceiling =
         params_.fever_target_dk > kBodyTemperatureDk ? params_.fever_target_dk : kBodyTemperatureDk;
     const bool external_overheat = health.temperature_dk > fever_ceiling;
+    // M47-MED-FOLLOWUP: температура — целое число dK, поэтому шаг лихорадки
+    // квантуется до целых dK за тик честно: скорость задана в dK/с, а при
+    // 20 Гц (kBaseTickHz) дефолтные 20 dK/с дают ровно 1 dK/тик. Дробный
+    // остаток < 1 dK/тик не накапливается (в контрактном Health нет поля-
+    // накопителя), поэтому параметры задаются кратными частоте тика; шаг
+    // не подменяется принудительной единицей (прежний `step < 1 -> 1`
+    // превращал 5 dK/с в 20 dK/с и делал динамику зависимой от частоты).
     if (!external_overheat && health.temperature_dk < target) {
       const int diff = static_cast<int>(target) - static_cast<int>(health.temperature_dk);
-      const float step_f = params_.fever_rise_per_s * dt;
-      int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
-      if (step < 1) {
-        step = 1; // dK на тик: uint16-температура не хранит дробный шаг
-      }
+      const float step_f =
+          params_.fever_rise_per_s * dt > 0.0f ? params_.fever_rise_per_s * dt : 0.0f;
+      const int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
       health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk + step);
     } else if (!external_overheat && health.temperature_dk > target) {
       const int diff = static_cast<int>(health.temperature_dk) - static_cast<int>(target);
-      const float step_f = params_.fever_fall_per_s * dt;
-      int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
-      if (step < 1) {
-        step = 1;
-      }
+      const float step_f =
+          params_.fever_fall_per_s * dt > 0.0f ? params_.fever_fall_per_s * dt : 0.0f;
+      const int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
       health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk - step);
     }
     report.feverish = health.temperature_dk > kBodyTemperatureDk;
