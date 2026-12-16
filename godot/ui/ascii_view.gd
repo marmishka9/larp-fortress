@@ -10,13 +10,18 @@ extends Control
 ##   TopBar      — «ГЛУБИНА», дата/Report и строка погоды (сезон, °C, ветер);
 ##   Frame       — карта в тонкой серой рамке, clip_contents;
 ##   RightMenu   — непрозрачная чёрная панель: меню, состояние, СОБЫТИЕ;
+##   HudLine     — строка обучения/цели/баннера (M47-UI-HUD-01);
 ##   BottomLog   — 3 строки: io, событие/тревога/хроника, легенды;
 ##   StatusLine  — tick / скорость / FPS / seed / z / курсор.
+##
+## M47-UI-HUD-01: UI chrome (TopBar/RightMenu/HudLine/BottomLog/StatusLine)
+## переводится через _t()/ui_text(key) текущего языка; F9 переключает ru↔en
+## за один кадр через _host.toggle_language() (fallback _sim.set_language).
 ##
 ## Управление:
 ##   D       — копать в центре кадра
 ##   Space   — пауза; + / - — скорость; S — save, Shift+L — load
-##   [ / ]   — срез по z; R — рейд; стрелки — панорама
+##   F9      — язык RU/EN; [ / ] — срез по z; R — рейд; стрелки — панорама
 ##   Ctrl/Shift + колесо — размер шрифта карты (11..22)
 ##   колесо — прокрутка тела открытой панели (PgUp/PgDn/Home/End тоже)
 ##   средняя/правая кнопка — панорама карты
@@ -49,10 +54,16 @@ const LOG_FONT_SIZE := 13
 const STATUS_FONT_SIZE := 13
 const TITLE_FONT_SIZE := 20
 const TOP_RIGHT_FONT_SIZE := 13
+const HUD_FONT_SIZE := 13
 
 const TOP_BAR_HEIGHT := 46.0
 const BOTTOM_LOG_HEIGHT := 60.0
 const STATUS_LINE_HEIGHT := 22.0
+## HUD-строка цели/обучения (M47-UI-HUD-01): одна строка между картой и логом.
+const HUD_LINE_HEIGHT := 22.0
+const HUD_PANEL_PAD := 2.0
+## Баннер «ЦЕЛЬ ВЫПОЛНЕНА» — 8 с реального времени (пауза не мешает).
+const GOAL_NOTICE_MS := 8000
 ## Ширина правой панели-меню в стиле DF.
 const RIGHT_MENU_WIDTH := 360.0
 const MARGIN := 8.0
@@ -107,7 +118,7 @@ var slice_z: int = 20
 ## Оверлей-панели (M8-UI-02); создаются в _ready, если их нет в сцене.
 var panels: Control = null
 
-var _sim: NeonDepths = null
+var _sim: Object = null
 var _host: Node = null
 var _mono_font: SystemFont = null
 var _advance: float = 0.0
@@ -122,6 +133,8 @@ var _frame_label: RichTextLabel = null
 var _right_panel: Panel = null
 var _right_menu: RichTextLabel = null
 var _menu_hover_rect: ColorRect = null
+var _hud_panel: Panel = null
+var _hud_label: Label = null
 var _bottom_panel: Panel = null
 var _bottom_log: RichTextLabel = null
 var _status_panel: Panel = null
@@ -138,6 +151,21 @@ var _report_count: int = 0
 var _last_top: String = ""
 var _last_menu: String = ""
 var _last_log: String = ""
+var _last_hud: String = ""
+
+## Кэш локализации: ключ → текст текущего языка. Чистится при смене языка,
+## чтобы каждый кадр не дёргать ui_text() из C++ (бюджет упаковки UI 1 мс).
+var _tr_cache: Dictionary = {}
+var _ui_language: String = ""
+
+## HUD-баннер выполнения цели (UI-кэш, как _last_text): seq замечает рост,
+## 8 с реального времени показывается «ЦЕЛЬ ВЫПОЛНЕНА: <название>».
+var _last_goal_notice_seq: int = 0
+var _goal_notice_initialized: bool = false
+var _goal_notice_until_ms: int = 0
+var _goal_notice_key: String = ""
+var _prev_goal_done: Array = []
+var _hud_banner_shown: bool = false
 
 ## Кликабельные строки правого меню: индекс строки → массив action (1..3).
 var _menu_click_rows: Dictionary = {}
@@ -184,6 +212,7 @@ func _ready() -> void:
 	_build_selection_overlay()
 	_build_top_bar()
 	_build_right_menu()
+	_build_hud()
 	_build_bottom_log()
 	_build_status_line()
 	_setup_panels()
@@ -273,7 +302,7 @@ func _build_top_bar() -> void:
 
 	_title_label = Label.new()
 	_title_label.name = "TitleBar"
-	_title_label.text = "ГЛУБИНА"
+	_title_label.text = ""
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_title_label.clip_text = true
@@ -332,6 +361,30 @@ func _build_right_menu() -> void:
 		"M".repeat(128), HORIZONTAL_ALIGNMENT_LEFT, -1, MENU_FONT_SIZE
 	).x / 128.0
 	_menu_line_height = _mono_font.get_height(MENU_FONT_SIZE)
+
+
+## HUD-строка под картой (M47-UI-HUD-01): одна строка обучения/цели/баннера,
+## непрозрачная чёрная полоса на всю ширину карты, между Frame и BottomLog.
+func _build_hud() -> void:
+	_hud_panel = Panel.new()
+	_hud_panel.name = "HudPanel"
+	_hud_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_panel.clip_contents = true
+	_hud_panel.add_theme_stylebox_override("panel", _panel_style(1, 0, 0, Color(0.333, 0.333, 0.333), 0.0))
+	add_child(_hud_panel)
+
+	_hud_label = Label.new()
+	_hud_label.name = "HudLine"
+	_hud_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_hud_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_hud_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	_hud_label.clip_text = true
+	_hud_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_label.add_theme_font_override("font", _mono_font)
+	_hud_label.add_theme_font_size_override("font_size", HUD_FONT_SIZE)
+	_hud_label.add_theme_color_override("font_color", Color(0.65, 0.9, 0.75))
+	_hud_label.text = ""
+	_hud_panel.add_child(_hud_label)
 
 
 ## Нижний лог: отдельная непрозрачная полоса, 3 цветные строки.
@@ -405,13 +458,20 @@ func _setup_panels() -> void:
 
 ## Связывает вид с мостом C++ и хостом (main.gd), который владеет паузой,
 ## скоростью и счётчиком накопленных тиков.
-func setup(sim: NeonDepths, host: Node) -> void:
+func setup(sim: Object, host: Node) -> void:
 	_sim = sim
 	_host = host
+	_tr_cache.clear()
+	_ui_language = ""
+	_last_top = ""
+	_last_menu = ""
+	_last_log = ""
+	_last_hud = ""
 	if panels != null:
 		panels.setup(sim, _mono_font)
 		# Q зовёт host.get_dialogue() (M35-INT-01): панель проверяет has_method.
 		panels.set_host(host)
+	_refresh_title()
 	_recompute_grid()
 
 
@@ -443,9 +503,9 @@ func set_report(count: int) -> void:
 	_refresh_top_bar()
 
 
-## Текущий режим назначения для StatusLine: "РЕЖИМ: копать" / "РЕЖИМ: выкл".
+## Текущий режим назначения для StatusLine: "РЕЖИМ: копать" / "MODE: off".
 func designation_label() -> String:
-	return "РЕЖИМ: " + _designation_name(designation_mode)
+	return _tf("ui.designation.label", {"mode": _designation_name(designation_mode)})
 
 
 ## 1/2/3/4/0: переключение режима; Esc и 0 также отменяют текущий драг.
@@ -464,24 +524,11 @@ func _cancel_selection() -> void:
 
 
 func _designation_name(kind: String) -> String:
+	var suffix := "off"
 	match kind:
-		"dig":
-			return "копать"
-		"chop":
-			return "рубить"
-		"build":
-			return "строить"
-		"remove":
-			return "сносить"
-		"door":
-			return "дверь"
-		"floor":
-			return "пол"
-		"stair":
-			return "лестница"
-		"farm":
-			return "ферма"
-	return "выкл"
+		"dig", "chop", "build", "remove", "door", "floor", "stair", "farm":
+			suffix = kind
+	return _t("ui.designation." + suffix)
 
 
 func _designation_hex(kind: String) -> String:
@@ -530,12 +577,15 @@ func _designation_color(kind: String) -> Color:
 ## Срез z живёт здесь, а не в статусе симуляции — мини-карте он нужен каждый кадр.
 func set_panels_status(status: Dictionary) -> void:
 	_status = status
+	_sync_language()
+	_update_goal_notice()
 	if panels != null:
 		panels.set_slice(slice_z)
 		panels.update_status(status)
 	_refresh_right_menu()
 	_refresh_bottom_log()
 	_refresh_top_bar()
+	_refresh_hud()
 
 
 func _on_resized() -> void:
@@ -576,7 +626,8 @@ func _apply_layout() -> void:
 	var map_top := TOP_BAR_HEIGHT + MARGIN
 	var status_y := height - STATUS_LINE_HEIGHT
 	var log_y := status_y - BOTTOM_LOG_HEIGHT
-	var map_bottom := log_y - MARGIN
+	var hud_y := log_y - HUD_LINE_HEIGHT
+	var map_bottom := hud_y - MARGIN
 	var map_width := maxf(1.0, map_right - MARGIN)
 	var map_height := maxf(1.0, map_bottom - map_top)
 	var right_panel_height := maxf(1.0, status_y - MARGIN - map_top)
@@ -613,6 +664,17 @@ func _apply_layout() -> void:
 		max(1.0, right_panel_height - RIGHT_PANEL_PAD * 2.0)
 	)
 	_update_menu_hover()
+
+	# HUD-строка — между рамкой карты и нижним логом, на всю ширину карты.
+	if _hud_panel != null:
+		_hud_panel.position = Vector2(MARGIN, hud_y)
+		_hud_panel.size = Vector2(map_width, HUD_LINE_HEIGHT)
+	if _hud_label != null:
+		_hud_label.position = Vector2(HUD_PANEL_PAD, 0.0)
+		_hud_label.size = Vector2(
+			max(1.0, map_width - HUD_PANEL_PAD * 2.0),
+			HUD_LINE_HEIGHT
+		)
 
 	# Нижний лог — отдельная полоса под картой.
 	_bottom_panel.position = Vector2(MARGIN, log_y)
@@ -670,10 +732,17 @@ func _recompute_grid() -> void:
 ## --- ввод ------------------------------------------------------------------
 
 func _input(event: InputEvent) -> void:
-	if _sim == null or _host == null or not (event is InputEventKey):
+	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
+		return
+	if key.keycode == KEY_F9:
+		# До setup() (стартовый экран) F9 обрабатывает сам стартовый экран.
+		if _sim != null or _host != null:
+			_toggle_language()
+		return
+	if _sim == null or _host == null:
 		return
 	# Панели забирают только U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/?/H и Esc; когда
 	# закрыты, остальное (WASD, стрелки, Space, +/-, [ ], S) уходит в match ниже.
@@ -1105,14 +1174,278 @@ func _hide_cursor() -> void:
 			_host.request_frame()
 
 
+## --- локаль и F9 (M47-UI-HUD-01) ------------------------------------------
+
+func _current_language() -> String:
+	if _status.has("language") and _status["language"] != null:
+		var from_status := str(_status["language"]).to_lower()
+		if from_status != "":
+			return from_status
+	if _sim != null and _sim.has_method("get_language"):
+		var raw: Variant = _sim.call("get_language")
+		if raw != null:
+			var from_sim := str(raw).to_lower()
+			if from_sim != "":
+				return from_sim
+	return ""
+
+
+func _sync_language() -> void:
+	var lang := _current_language()
+	if lang == _ui_language:
+		return
+	_ui_language = lang
+	_tr_cache.clear()
+	_last_top = ""
+	_last_menu = ""
+	_last_log = ""
+	_last_hud = ""
+
+
+## Перевод ключа через ui_text() текущего языка с кэшем на кадр/язык.
+## Нет метода или ключа — возвращается сам ключ (как LocaleTable::tr).
+func _t(key: String) -> String:
+	if _tr_cache.has(key):
+		return str(_tr_cache[key])
+	var text := key
+	if _sim != null and _sim.has_method("ui_text"):
+		var raw: Variant = _sim.call("ui_text", key)
+		if raw != null:
+			var value := str(raw)
+			if value != "":
+				text = value
+	_tr_cache[key] = text
+	return text
+
+
+## _t(key) с подстановкой {name} из args (LocaleTable::format-совместимо).
+func _tf(key: String, args: Dictionary) -> String:
+	var text := _t(key)
+	for arg_name in args.keys():
+		text = text.replace("{" + str(arg_name) + "}", str(args[arg_name]))
+	return text
+
+
+## F9: ru↔en за один кадр. Основной путь — _host.toggle_language(), иначе
+## сами зовём _sim.set_language() и сразу перерисовываем chrome.
+func _toggle_language() -> void:
+	if _host != null and _host.has_method("toggle_language"):
+		_host.call("toggle_language")
+	elif _sim != null and _sim.has_method("set_language"):
+		var current := _current_language()
+		var next := "en" if current != "en" else "ru"
+		_sim.call("set_language", next)
+	_refresh_after_language_toggle()
+
+
+func _refresh_after_language_toggle() -> void:
+	# Свежий статус даёт новый language и обновлённые поля без перезапуска;
+	# состояние мира при этом не трогаем.
+	if _sim != null and _sim.has_method("get_status"):
+		var fresh: Variant = _sim.call("get_status")
+		if fresh is Dictionary:
+			_status = fresh
+	_tr_cache.clear()
+	_ui_language = _current_language()
+	_last_top = ""
+	_last_menu = ""
+	_last_log = ""
+	_last_hud = ""
+	if panels != null:
+		if panels.has_method("invalidate_caches"):
+			panels.invalidate_caches()
+		if not _status.is_empty():
+			panels.update_status(_status)
+	_refresh_title()
+	_refresh_top_bar()
+	_refresh_right_menu()
+	_refresh_bottom_log()
+	_refresh_hud()
+	if _host != null and _host.has_method("request_frame"):
+		_host.request_frame()
+
+
+## --- HUD-строка под картой (M47-UI-HUD-01) --------------------------------
+
+## Замечает рост goal_notice_seq и включает баннер на 8 с. Первый статус и
+## сброс счётчика (load/новая партия) баннер не проигрывают.
+func _update_goal_notice() -> void:
+	var seq := _stat_int("goal_notice_seq", 0)
+	var done := _stat_array("goal_done")
+	if not _goal_notice_initialized:
+		_goal_notice_initialized = true
+		_last_goal_notice_seq = seq
+		_prev_goal_done = done.duplicate()
+		return
+	if seq > _last_goal_notice_seq:
+		var newly_key := _newly_done_goal_key(done)
+		if newly_key != "":
+			_goal_notice_key = newly_key
+			_goal_notice_until_ms = Time.get_ticks_msec() + GOAL_NOTICE_MS
+		_prev_goal_done = done.duplicate()
+	elif seq < _last_goal_notice_seq:
+		_goal_notice_until_ms = 0
+		_goal_notice_key = ""
+		_prev_goal_done = done.duplicate()
+	elif done != _prev_goal_done:
+		# load с тем же seq=0: запоминаем флаги без баннера.
+		_prev_goal_done = done.duplicate()
+	_last_goal_notice_seq = seq
+
+
+func _newly_done_goal_key(done: Array) -> String:
+	var keys := _stat_array("goal_keys")
+	var count := mini(keys.size(), done.size())
+	for i in count:
+		if not _array_bool(done, i):
+			continue
+		if i < _prev_goal_done.size() and _array_bool(_prev_goal_done, i):
+			continue
+		return str(keys[i])
+	return ""
+
+
+func _goal_title(prefix: String, key: String) -> String:
+	if key == "":
+		return ""
+	return _t("%s.%s.title" % [prefix, key])
+
+
+func _hud_step_text(prefix: String, key: String) -> String:
+	if key == "":
+		return ""
+	var title := _t("%s.%s.title" % [prefix, key])
+	var hint_key := "%s.%s.hint" % [prefix, key]
+	var hint := _t(hint_key)
+	if hint == hint_key:
+		hint = ""
+	if hint == "":
+		return title
+	return title + " · " + hint
+
+
+func _goal_progress_value(progress: Array, target: Array, index: int) -> Vector2i:
+	var t := _array_int(target, index)
+	var p := _array_int(progress, index)
+	if t > 0 and p > t:
+		p = t
+	return Vector2i(p, t)
+
+
+func _host_paused() -> bool:
+	if _host == null:
+		return false
+	var value: Variant = _host.get("paused")
+	if value == null:
+		return false
+	var kind := typeof(value)
+	if kind == TYPE_BOOL:
+		return bool(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT:
+		return int(value) != 0
+	return false
+
+
+## Основной текст HUD по текущему состоянию мира: обучение → основная цель →
+## дальняя веха → «все цели выполнены». Только отображение, состояние — в C++.
+func _hud_line() -> String:
+	var tut_enabled := _stat_bool("tutorial_enabled", false)
+	var tut_step := _stat_int("tutorial_step", -1)
+	if tut_enabled and tut_step >= 0:
+		var tkeys := _stat_array("tutorial_keys")
+		var total := tkeys.size()
+		if total <= 0:
+			total = 7
+		var key := ""
+		if tkeys.size() > 0:
+			key = str(tkeys[clampi(tut_step, 0, tkeys.size() - 1)])
+		var body := _hud_step_text("tutorial", key)
+		var line := _tf("hud.tutorial_step", {
+			"index": tut_step + 1,
+			"total": total,
+			"title": body,
+		})
+		if tut_step == 0 and _host_paused():
+			line += " · " + _t("hud.paused_hint")
+		return line
+	var keys := _stat_array("goal_keys")
+	if keys.is_empty():
+		return ""
+	var done := _stat_array("goal_done")
+	var progress := _stat_array("goal_progress")
+	var target := _stat_array("goal_target")
+	var total_goals := keys.size()
+	var core := clampi(_stat_int("goal_core_count", 10), 0, total_goals)
+	if core <= 0:
+		core = mini(10, total_goals)
+	var current := -1
+	for i in core:
+		if not _array_bool(done, i):
+			current = i
+			break
+	if current >= 0:
+		var p := _goal_progress_value(progress, target, current)
+		return _tf("hud.goal", {
+			"index": current + 1,
+			"total": core,
+			"title": _goal_title("goal", str(keys[current])),
+			"progress": p.x,
+			"target": p.y,
+		})
+	var distant := -1
+	for i in range(core, total_goals):
+		if not _array_bool(done, i):
+			distant = i
+			break
+	if distant >= 0:
+		var dp := _goal_progress_value(progress, target, distant)
+		return _tf("hud.goal_distant", {
+			"title": _goal_title("goal", str(keys[distant])),
+			"progress": dp.x,
+			"target": dp.y,
+		})
+	return _t("hud.goal_all_done")
+
+
+func _refresh_hud() -> void:
+	if _hud_label == null:
+		return
+	var now := Time.get_ticks_msec()
+	var banner := _goal_notice_key != "" and now < _goal_notice_until_ms
+	var text := ""
+	if banner:
+		text = _tf("hud.goal_done", {"title": _goal_title("goal", _goal_notice_key)})
+	else:
+		text = _hud_line()
+	if text != _last_hud:
+		_last_hud = text
+		_hud_label.text = text
+	if banner != _hud_banner_shown:
+		_hud_banner_shown = banner
+		_hud_label.add_theme_color_override(
+			"font_color",
+			Color(1.0, 1.0, 0.333) if banner else Color(0.65, 0.9, 0.75)
+		)
+
+
 ## --- верхняя строка --------------------------------------------------------
+
+func _refresh_title() -> void:
+	if _title_label == null:
+		return
+	var title := _t("ui.topbar.title")
+	if _title_label.text != title:
+		_title_label.text = title
+
 
 func _refresh_top_bar() -> void:
 	if _top_right == null:
 		return
+	_refresh_title()
 	var date_part := _date_text if _date_text != "" else "—"
-	var line1 := "[color=#%s]%s[/color]   [color=#%s]Report: %d[/color]" % [
-		DF_LCYAN, _bbcode_escape(date_part), DF_YELLOW, _report_count,
+	var report := _tf("ui.topbar.report", {"count": _report_count})
+	var line1 := "[color=#%s]%s[/color]   [color=#%s]%s[/color]" % [
+		DF_LCYAN, _bbcode_escape(date_part), DF_YELLOW, _bbcode_escape(report),
 	]
 	var line2 := _weather_line()
 	var text := "[right]%s[/right]\n[right]%s[/right]" % [line1, line2]
@@ -1130,10 +1463,11 @@ func _weather_line() -> String:
 	if _status.has("weather_temp_dk") and _status["weather_temp_dk"] != null:
 		var dk := _stat_float("weather_temp_dk", 0.0)
 		temp = "%.1f°C" % (dk / 10.0 - 273.15)
-	var wind := "ветер —"
+	var wind := _t("ui.topbar.wind") + " —"
 	if (_status.has("weather_wind_x") and _status.has("weather_wind_y")
 			and _status["weather_wind_x"] != null and _status["weather_wind_y"] != null):
-		wind = "ветер %.0f/%.0f" % [
+		wind = "%s %.0f/%.0f" % [
+			_t("ui.topbar.wind"),
 			_stat_float("weather_wind_x", 0.0), _stat_float("weather_wind_y", 0.0),
 		]
 	var precip := ""
@@ -1146,59 +1480,39 @@ func _weather_line() -> String:
 	]
 
 
-## weather: clear/cloudy/rain/storm/snow → русская подпись.
+## weather: clear/cloudy/rain/storm/snow → подпись из локали.
 func _weather_name(raw: String) -> String:
-	match raw.to_lower():
-		"clear":
-			return "Ясно"
-		"cloudy":
-			return "Облачно"
-		"rain":
-			return "Дождь"
-		"storm":
-			return "Буря"
-		"snow":
-			return "Снег"
-		"unknown", "":
-			return "—"
+	var names := ["clear", "cloudy", "rain", "storm", "snow"]
+	var lowered := raw.to_lower()
+	if lowered == "unknown" or lowered == "":
+		return "—"
+	if names.has(lowered):
+		return _t("weather." + lowered)
 	if raw.is_valid_int():
-		match int(raw):
-			0:
-				return "Ясно"
-			1:
-				return "Облачно"
-			2:
-				return "Дождь"
-			3:
-				return "Буря"
-			4:
-				return "Снег"
+		var index := int(raw)
+		if index >= 0 and index < names.size():
+			return _t("weather." + str(names[index]))
 	return raw
 
 
 ## season: 0..3 (или строка spring/summer/...); при отсутствии — по месяцу.
 func _season_name() -> String:
-	var season_names := ["Весна", "Лето", "Осень", "Зима"]
+	var seasons := ["spring", "summer", "autumn", "winter"]
 	if _status.has("season") and _status["season"] != null:
 		var value: Variant = _status["season"]
 		var kind := typeof(value)
 		if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
 			var raw := String(value).to_lower()
-			match raw:
-				"spring":
-					return "Весна"
-				"summer":
-					return "Лето"
-				"autumn", "fall":
-					return "Осень"
-				"winter":
-					return "Зима"
+			if raw == "fall":
+				raw = "autumn"
+			if seasons.has(raw):
+				return _t("weather.season." + raw)
 			if raw.is_valid_int():
-				return season_names[clampi(int(raw), 0, 3)]
+				return _t("weather.season." + str(seasons[clampi(int(raw), 0, 3)]))
 		if kind == TYPE_INT or kind == TYPE_FLOAT or kind == TYPE_BOOL:
-			return season_names[clampi(int(value), 0, 3)]
+			return _t("weather.season." + str(seasons[clampi(int(value), 0, 3)]))
 	var month := _stat_int("month", 1)
-	return season_names[clampi(int(floor(float(month - 1) / 3.0)), 0, 3)]
+	return _t("weather.season." + str(seasons[clampi(int(floor(float(month - 1) / 3.0)), 0, 3)]))
 
 
 ## --- правое меню -----------------------------------------------------------
@@ -1222,89 +1536,95 @@ func _refresh_right_menu() -> void:
 	var lines := PackedStringArray()
 	var click_rows: Dictionary = {}
 	var row_widths: Dictionary = {}
-	lines.append("[color=#%s]МЕНЮ[/color]" % DF_LCYAN)
+	lines.append("[color=#%s]%s[/color]" % [DF_LCYAN, _t("ui.menu.title")])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
 	# Открытая панель видна в заголовке строки ПАНЕЛИ (высота меню не растёт):
 	# игрок не забудет, куда ушёл, пока смотрит на карту (M46-UI-01).
-	var panels_heading := "[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW
+	var panels_heading := "[color=#%s]%s[/color]" % [DF_YELLOW, _t("ui.menu.panels")]
 	if panels != null:
 		var open_title := str(panels.active_title())
 		if open_title != "":
-			panels_heading += " [color=#%s]· открыта: %s[/color]" % [DF_LCYAN, open_title]
+			panels_heading += " [color=#%s]%s[/color]" % [
+				DF_LCYAN, _tf("ui.menu.open_panel", {"title": open_title}),
+			]
 	lines.append(panels_heading)
 	click_rows[lines.size()] = ["panel:residents", "panel:jobs"]
-	lines.append(_menu_line("U", "жители", "K", "работы"))
+	lines.append(_menu_line("U", _t("ui.menu.residents"), "K", _t("ui.menu.jobs")))
 	click_rows[lines.size()] = ["panel:power", "panel:health"]
-	lines.append(_menu_line("E", "энергия", "V", "здоровье"))
+	lines.append(_menu_line("E", _t("ui.menu.power"), "V", _t("ui.menu.health")))
 	click_rows[lines.size()] = ["panel:chronicle", "panel:production"]
-	lines.append(_menu_line("C", "хроника", "F", "производство"))
+	lines.append(_menu_line("C", _t("ui.menu.chronicle"), "F", _t("ui.menu.production")))
 	click_rows[lines.size()] = ["panel:colony", "panel:legends"]
-	lines.append(_menu_line("G", "колония", "Y", "легенды"))
+	lines.append(_menu_line("G", _t("ui.menu.colony"), "Y", _t("ui.menu.legends")))
 	click_rows[lines.size()] = ["panel:minimap", "panel:journal"]
-	lines.append(_menu_line("M", "карта", "N", "журнал"))
+	lines.append(_menu_line("M", _t("ui.menu.minimap"), "N", _t("ui.menu.journal")))
 	click_rows[lines.size()] = ["panel:trade", "panel:help"]
-	lines.append(_menu_line("T", "торговля", "?", "помощь"))
+	lines.append(_menu_line("T", _t("ui.menu.trade"), "?", _t("ui.menu.help")))
 	click_rows[lines.size()] = ["panel:household", "panel:milestones"]
-	lines.append(_menu_line("J", "хозяйство", "O", "цели"))
+	lines.append(_menu_line("J", _t("ui.menu.household"), "O", _t("ui.menu.milestones")))
 	click_rows[lines.size()] = ["panel:justice", "panel:animals", "panel:culture"]
 	row_widths[lines.size()] = MENU_NARROW_COL_WIDTH
-	lines.append(_menu_line3("L", "правосудие", "P", "животные", "I", "культура"))
+	lines.append(_menu_line3(
+		"L", _t("ui.menu.justice"), "P", _t("ui.menu.animals"), "I", _t("ui.menu.culture")
+	))
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]УПРАВЛЕНИЕ[/color]" % DF_YELLOW)
+	lines.append("[color=#%s]%s[/color]" % [DF_YELLOW, _t("ui.menu.control")])
 	click_rows[lines.size()] = ["pause", "speed_up"]
-	lines.append(_menu_line("Space", "пауза", "+", "скорость"))
+	lines.append(_menu_line("Space", _t("ui.menu.pause"), "+", _t("ui.menu.speed")))
 	click_rows[lines.size()] = ["speed_down"]
-	lines.append(_menu_line("-", "скорость", "", ""))
+	lines.append(_menu_line("-", _t("ui.menu.speed"), "", ""))
 	click_rows[lines.size()] = ["save", "load"]
-	lines.append(_menu_line("S", "сейв", "Shift+L", "загрузка"))
+	lines.append(_menu_line("S", _t("ui.menu.save"), "Shift+L", _t("ui.menu.load")))
 	click_rows[lines.size()] = ["z_down", "z_up"]
-	lines.append(_menu_line("[lb]", "z ниже", "[rb]", "z выше"))
+	lines.append(_menu_line("[lb]", _t("ui.menu.z_down"), "[rb]", _t("ui.menu.z_up")))
 	# Q стоит второй колонкой в строке рейда: панель разговора не добавляет
 	# строку и не увеличивает высоту правого меню (M35-UI-01).
 	click_rows[lines.size()] = ["raid", "panel:dialogue"]
-	lines.append(_menu_line("R", "рейд", "Q", "разговор"))
-	lines.append("[color=#%s]НАЗНАЧЕНИЯ[/color]" % DF_YELLOW)
+	lines.append(_menu_line("R", _t("ui.menu.raid"), "Q", _t("ui.menu.dialogue")))
+	lines.append("[color=#%s]%s[/color]" % [DF_YELLOW, _t("ui.menu.orders")])
 	click_rows[lines.size()] = ["design:dig", "design:chop"]
-	lines.append(_menu_line("1", "копать", "2", "рубить"))
+	lines.append(_menu_line("1", _t("ui.menu.order.dig"), "2", _t("ui.menu.order.chop")))
 	click_rows[lines.size()] = ["design:build", "design:remove"]
-	lines.append(_menu_line("3", "стена", "4", "снести"))
+	lines.append(_menu_line("3", _t("ui.menu.order.build"), "4", _t("ui.menu.order.remove")))
 	click_rows[lines.size()] = ["design:door", "design:floor"]
-	lines.append(_menu_line("5", "дверь", "6", "пол"))
+	lines.append(_menu_line("5", _t("ui.menu.order.door"), "6", _t("ui.menu.order.floor")))
 	click_rows[lines.size()] = ["design:stair", "design:farm"]
-	lines.append(_menu_line("7", "лестница", "8", "ферма"))
+	lines.append(_menu_line("7", _t("ui.menu.order.stair"), "8", _t("ui.menu.order.farm")))
 	click_rows[lines.size()] = ["design:off"]
-	lines.append(_menu_line("0/Esc", "отмена", "", ""))
-	lines.append("[color=#%s]РЕЖИМ:[/color] [color=#%s]%s[/color] [color=#%s]· стена: 2 камня[/color]" % [
-		DF_GRAY, _designation_hex(designation_mode), _designation_name(designation_mode), DF_DGRAY,
+	lines.append(_menu_line("0/Esc", _t("ui.menu.order.off"), "", ""))
+	lines.append("[color=#%s]%s[/color] [color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, _t("ui.menu.mode"),
+		_designation_hex(designation_mode), _designation_name(designation_mode),
+		DF_DGRAY, _t("ui.menu.wall_cost"),
 	])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]СОСТОЯНИЕ[/color]" % DF_YELLOW)
-	lines.append(_kv_line("население", str(population), DF_WHITE))
-	lines.append("[color=#%s]семьи[/color] [color=#%s]%s[/color] · [color=#%s]дети[/color] [color=#%s]%s[/color] · [color=#%s]рождения[/color] [color=#%s]%s[/color]" % [
-		DF_GRAY, DF_WHITE, _stat_count("sc_families"),
-		DF_GRAY, DF_WHITE, _stat_count("sc_children"),
-		DF_GRAY, DF_WHITE, _stat_count("sc_births"),
+	lines.append("[color=#%s]%s[/color]" % [DF_YELLOW, _t("ui.menu.state")])
+	lines.append(_kv_line(_t("ui.menu.population"), str(population), DF_WHITE))
+	lines.append("[color=#%s]%s[/color] [color=#%s]%s[/color] · [color=#%s]%s[/color] [color=#%s]%s[/color] · [color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, _t("ui.menu.families"), DF_WHITE, _stat_count("sc_families"),
+		DF_GRAY, _t("ui.menu.children"), DF_WHITE, _stat_count("sc_children"),
+		DF_GRAY, _t("ui.menu.births"), DF_WHITE, _stat_count("sc_births"),
 	])
-	lines.append(_kv_line("еда", str(food), _stock_color(food)))
-	lines.append(_kv_line("вода", str(water), _stock_color(water)))
-	lines.append(_kv_line("энергия", "%d/%d W" % [served, demand], energy_color))
-	lines.append(_kv_line("камень", _stat_count("sc_stone"), DF_WHITE))
-	lines.append(_kv_line("дерево", _stat_count("sc_wood"), DF_WHITE))
-	lines.append(_kv_line("слитки", _stat_count("sc_stock_bars"), DF_WHITE))
-	lines.append(_kv_line("назначения", str(designations), DF_WHITE))
-	lines.append("[color=#%s]едят[/color] [color=#%s]%s[/color] · [color=#%s]могилы[/color] [color=#%s]%s[/color] · [color=#%s]фермы[/color] [color=#%s]%s[/color]" % [
-		DF_GRAY, DF_WHITE, _stat_count("sc_eating"),
-		DF_GRAY, DF_WHITE, _stat_count("sc_graves"),
-		DF_GRAY, DF_WHITE, _stat_count("sc_farms"),
+	lines.append(_kv_line(_t("ui.menu.food"), str(food), _stock_color(food)))
+	lines.append(_kv_line(_t("ui.menu.water"), str(water), _stock_color(water)))
+	lines.append(_kv_line(_t("ui.menu.energy"), "%d/%d W" % [served, demand], energy_color))
+	lines.append(_kv_line(_t("ui.menu.stone"), _stat_count("sc_stone"), DF_WHITE))
+	lines.append(_kv_line(_t("ui.menu.wood"), _stat_count("sc_wood"), DF_WHITE))
+	lines.append(_kv_line(_t("ui.menu.bars"), _stat_count("sc_stock_bars"), DF_WHITE))
+	lines.append(_kv_line(_t("ui.menu.designations"), str(designations), DF_WHITE))
+	lines.append("[color=#%s]%s[/color] [color=#%s]%s[/color] · [color=#%s]%s[/color] [color=#%s]%s[/color] · [color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+		DF_GRAY, _t("ui.menu.eating"), DF_WHITE, _stat_count("sc_eating"),
+		DF_GRAY, _t("ui.menu.graves"), DF_WHITE, _stat_count("sc_graves"),
+		DF_GRAY, _t("ui.menu.farms"), DF_WHITE, _stat_count("sc_farms"),
 	])
-	lines.append(_kv_line("сезон", season, DF_LCYAN))
+	lines.append(_kv_line(_t("ui.menu.season"), season, DF_LCYAN))
 	if raiders > 0:
-		lines.append(_kv_line("рейдеры", str(raiders), DF_LRED))
+		lines.append(_kv_line(_t("ui.menu.raiders"), str(raiders), DF_LRED))
 	var alerts := _menu_alert_parts()
 	if alerts != "":
 		lines.append("[color=#%s]! %s[/color]" % [DF_LRED, alerts])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]СОБЫТИЕ[/color]" % DF_YELLOW)
+	lines.append("[color=#%s]%s[/color]" % [DF_YELLOW, _t("ui.menu.event")])
 	if _event_pending():
 		var event_text := _stat_str("event_text", "—")
 		lines.append("[color=#%s]%s[/color]" % [
@@ -1313,19 +1633,19 @@ func _refresh_right_menu() -> void:
 		var details := PackedStringArray()
 		var people := _event_people()
 		if people > 0:
-			details.append("люди %d" % people)
+			details.append(_tf("ui.menu.event_people", {"count": people}))
 		var importance := _event_importance()
 		if importance > 0:
-			details.append("важность %d" % importance)
+			details.append(_tf("ui.menu.event_importance", {"count": importance}))
 		if not details.is_empty():
 			lines.append("[color=#%s]%s[/color]" % [DF_GRAY, " · ".join(details)])
 		click_rows[lines.size()] = ["event_accept", "event_decline"]
-		lines.append(_menu_line("F1", "принять", "F2", "отказать"))
+		lines.append(_menu_line("F1", _t("ui.menu.accept"), "F2", _t("ui.menu.decline")))
 	else:
-		lines.append("[color=#%s]нет событий[/color]" % DF_DGRAY)
+		lines.append("[color=#%s]%s[/color]" % [DF_DGRAY, _t("ui.menu.no_events")])
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]z[/color] [color=#%s]%d/%d[/color] · [color=#%s]поп.[/color] [color=#%s]%d[/color]" % [
-		DF_LCYAN, DF_WHITE, slice_z, world_z, DF_LCYAN, DF_WHITE, population,
+	lines.append("[color=#%s]z[/color] [color=#%s]%d/%d[/color] · [color=#%s]%s[/color] [color=#%s]%d[/color]" % [
+		DF_LCYAN, DF_WHITE, slice_z, world_z, DF_LCYAN, _t("ui.menu.pop"), DF_WHITE, population,
 	])
 	_menu_click_rows = click_rows
 	_menu_row_widths = row_widths
@@ -1478,8 +1798,8 @@ func _refresh_bottom_log() -> void:
 	])
 	var event_line := _last_event_log()
 	if event_line != "":
-		lines.append("[color=#%s]событие[/color] [color=#%s]%s[/color]" % [
-			DF_YELLOW, DF_WHITE,
+		lines.append("[color=#%s]%s[/color] [color=#%s]%s[/color]" % [
+			DF_YELLOW, _t("ui.log.event"), DF_WHITE,
 			_bbcode_escape(_clip(event_line, BOTTOM_MAX_CHARS - 10)),
 		])
 	else:
@@ -1489,8 +1809,8 @@ func _refresh_bottom_log() -> void:
 				DF_LRED, _bbcode_escape(_clip(alerts, BOTTOM_MAX_CHARS)),
 			])
 		else:
-			lines.append(_recent_line("history_recent", "хроника", DF_CYAN))
-	lines.append(_recent_line("legend_recent", "легенды", DF_YELLOW))
+			lines.append(_recent_line("history_recent", _t("ui.log.chronicle"), DF_CYAN))
+	lines.append(_recent_line("legend_recent", _t("ui.log.legends"), DF_YELLOW))
 	var text := "\n".join(lines)
 	if text != _last_log:
 		_last_log = text
@@ -1574,37 +1894,37 @@ func _last_event_log() -> String:
 func _menu_alert_parts() -> String:
 	var parts := PackedStringArray()
 	if bool(_status.get("sc_raid", false)):
-		parts.append("РЕЙД")
+		parts.append(_t("ui.alert.raid"))
 	if _stat_int("sc_starving", 0) > 0:
-		parts.append("голод")
+		parts.append(_t("ui.alert.hunger"))
 	if _stat_int("sc_dehydrated", 0) > 0:
-		parts.append("жажда")
+		parts.append(_t("ui.alert.thirst"))
 	if _stat_int("sc_wounded", 0) > 0:
-		parts.append("раны")
+		parts.append(_t("ui.alert.wounds"))
 	var served := _stat_int("sc_power_served", 0)
 	var demand := _stat_int("sc_power_demand", 0)
 	if demand > 0 and served < demand:
-		parts.append("энергия")
+		parts.append(_t("ui.alert.energy"))
 	return " · ".join(parts)
 
 
 func _alert_parts() -> String:
 	var parts := PackedStringArray()
 	if bool(_status.get("sc_raid", false)):
-		parts.append("РЕЙД")
+		parts.append(_t("ui.alert.raid"))
 	var starving := _stat_int("sc_starving", 0)
 	if starving > 0:
-		parts.append("голод %d" % starving)
+		parts.append("%s %d" % [_t("ui.alert.hunger"), starving])
 	var dehydrated := _stat_int("sc_dehydrated", 0)
 	if dehydrated > 0:
-		parts.append("жажда %d" % dehydrated)
+		parts.append("%s %d" % [_t("ui.alert.thirst"), dehydrated])
 	var wounded := _stat_int("sc_wounded", 0)
 	if wounded > 0:
-		parts.append("раненые %d" % wounded)
+		parts.append("%s %d" % [_t("ui.alert.wounded"), wounded])
 	var served := _stat_int("sc_power_served", 0)
 	var demand := _stat_int("sc_power_demand", 0)
 	if demand > 0 and served < demand:
-		parts.append("энергия %d/%d" % [served, demand])
+		parts.append("%s %d/%d" % [_t("ui.alert.energy"), served, demand])
 	return " · ".join(parts)
 
 
@@ -1700,6 +2020,69 @@ func _stat_array_last(key: String) -> String:
 	if entries.is_empty():
 		return ""
 	return str(entries[entries.size() - 1])
+
+
+func _stat_bool(key: String, fallback: bool = false) -> bool:
+	if not _status.has(key) or _status[key] == null:
+		return fallback
+	var value: Variant = _status[key]
+	var kind := typeof(value)
+	if kind == TYPE_BOOL:
+		return bool(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT:
+		return int(value) != 0
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value).to_lower()
+		if text == "true" or text == "1" or text == "yes":
+			return true
+		if text == "false" or text == "0" or text == "no" or text == "":
+			return false
+	return fallback
+
+
+func _stat_array(key: String) -> Array:
+	if not _status.has(key) or _status[key] == null:
+		return []
+	var value: Variant = _status[key]
+	if value is Array:
+		return value
+	if value is PackedStringArray:
+		var converted: Array = []
+		for item in value:
+			converted.append(item)
+		return converted
+	return []
+
+
+func _array_bool(source: Array, index: int, fallback: bool = false) -> bool:
+	if index < 0 or index >= source.size() or source[index] == null:
+		return fallback
+	var value: Variant = source[index]
+	var kind := typeof(value)
+	if kind == TYPE_BOOL:
+		return bool(value)
+	if kind == TYPE_INT or kind == TYPE_FLOAT:
+		return int(value) != 0
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value).to_lower()
+		return text == "true" or text == "1" or text == "yes"
+	return fallback
+
+
+func _array_int(source: Array, index: int, fallback: int = 0) -> int:
+	if index < 0 or index >= source.size() or source[index] == null:
+		return fallback
+	var value: Variant = source[index]
+	var kind := typeof(value)
+	if kind == TYPE_INT or kind == TYPE_BOOL:
+		return int(value)
+	if kind == TYPE_FLOAT:
+		return int(round(float(value)))
+	if kind == TYPE_STRING or kind == TYPE_STRING_NAME:
+		var text := String(value)
+		if text.is_valid_int():
+			return int(text)
+	return fallback
 
 
 ## --- стили -----------------------------------------------------------------
