@@ -1,0 +1,73 @@
+task: M47-CI-PERF
+check: bench
+command: ctest --test-dir build/debug -R '^trade_perf$' --repeat until-fail:5 -V
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+UpdateCTestConfiguration  from :/Users/dupper/Projects/neon-depths/build/debug/DartConfiguration.tcl
+Test project /Users/dupper/Projects/neon-depths/build/debug
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 24
+    Start 24: trade_perf (run 1/5)
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/debug/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/debug/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0659 ms, p95 0.0735 ms, max 0.1200 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0663 ms/day (budget 2.00)
+24: trade_perf: ok
+    Test #24: trade_perf .......................   Passed    0.03 sec
+    Start 24: trade_perf (run 2/5)
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/debug/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/debug/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0648 ms, p95 0.0710 ms, max 0.1075 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0646 ms/day (budget 2.00)
+24: trade_perf: ok
+    Test #24: trade_perf .......................   Passed    0.03 sec
+    Start 24: trade_perf (run 3/5)
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/debug/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/debug/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0655 ms, p95 0.0709 ms, max 0.1442 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0634 ms/day (budget 2.00)
+24: trade_perf: ok
+    Test #24: trade_perf .......................   Passed    0.03 sec
+    Start 24: trade_perf (run 4/5)
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/debug/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/debug/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0661 ms, p95 0.0708 ms, max 0.0950 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0643 ms/day (budget 2.00)
+24: trade_perf: ok
+    Test #24: trade_perf .......................   Passed    0.03 sec
+    Start 24: trade_perf (run 5/5)
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/debug/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/debug/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0658 ms, p95 0.0710 ms, max 0.1354 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0633 ms/day (budget 2.00)
+24: trade_perf: ok
+1/1 Test #24: trade_perf .......................   Passed    0.03 sec
+
+The following tests passed:
+	trade_perf
+
+100% tests passed out of 1
+
+Label Time Summary:
+bench      =   0.03 sec*proc (1 test)
+economy    =   0.03 sec*proc (1 test)
+
+Total Test time (real) =   0.18 sec

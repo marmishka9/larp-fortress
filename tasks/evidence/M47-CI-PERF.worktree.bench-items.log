@@ -1,0 +1,44 @@
+task: M47-CI-PERF
+check: bench
+command: ./build/debug/bin/industry_items_tests "[perf]" -s
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+Filters: [perf]
+Randomness seeded to: 523315208
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+industry_items_tests is a Catch2 v3.5.2 host application.
+Run with -? for options
+
+-------------------------------------------------------------------------------
+items: 10k stacks split/merge/compact fit Debug budget
+-------------------------------------------------------------------------------
+/Users/dupper/Projects/neon-depths/tests/industry/items/test_items.cpp:486
+...............................................................................
+
+/Users/dupper/Projects/neon-depths/tests/industry/items/test_items.cpp:516: PASSED:
+  REQUIRE( total_count(work) == expected )
+with expansion:
+  1005000 (0xf55c8) == 1005000 (0xf55c8)
+
+/Users/dupper/Projects/neon-depths/tests/industry/items/test_items.cpp:516: PASSED:
+  REQUIRE( total_count(work) == expected )
+with expansion:
+  1005000 (0xf55c8) == 1005000 (0xf55c8)
+
+/Users/dupper/Projects/neon-depths/tests/industry/items/test_items.cpp:516: PASSED:
+  REQUIRE( total_count(work) == expected )
+with expansion:
+  1005000 (0xf55c8) == 1005000 (0xf55c8)
+
+/Users/dupper/Projects/neon-depths/tests/industry/items/test_items.cpp:526: PASSED:
+  REQUIRE( best_ms < 4.0 )
+with expansion:
+  1.883292 < 4.0
+
+===============================================================================
+All tests passed (4 assertions in 1 test case)
+

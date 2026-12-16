@@ -1,0 +1,14 @@
+task: M47-CI-PERF
+check: bench
+command: ./build/debug/bin/economy_market_tests "*2 ms budget*"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+Filters: "*2 ms budget*"
+Randomness seeded to: 3005318044
+economy_market: 1000 goods x 100 days: 1.783 ms (best of 5, budget check below)
+===============================================================================
+All tests passed (2 assertions in 1 test case)
+

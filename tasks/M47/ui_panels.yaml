@@ -19,4 +19,12 @@ acceptance:
   - "§7.21: при locale=en отрисованные строки всех 18 панелей и справки/целей не содержат кириллицы, кроме динамических полей симуляции; перевод через _t() с прочерком при отсутствии ключа"
   - "§7.22 (часть panels): F9 переключает ru↔en за один кадр: открытая панель, цели и справка перерисовываются без перезапуска; PANEL_ORDER и 18 панелей не расширялись, обратная совместимость milestone_* сохранена"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-UI-PANELS-01.a2cadd7.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-UI-PANELS-01.worktree.bench.log"
+  - "tasks/evidence/M47-UI-PANELS-01.worktree.build.log"
+  - "tasks/evidence/M47-UI-PANELS-01.worktree.godot.log"

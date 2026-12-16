@@ -1,0 +1,22 @@
+id: M47-TEST-LOOP-01
+owner: tester
+milestone: M47
+title: "Сценарий: цели, обучение, сложности, локализация и sidecar v14/v15"
+goal: "Закрыть major critic M47-LOOP-01 (e5961f91): поведенческий сценарий tools/scenarios/m47_loop (или tests/integration/sim) проверяет цели 10+4, обучение 7 шагов, round-trip v14/v15 (цели/обучение/сложность/счётчики), чтение v1–v13 и reject битого v14/v15, сложности calm/normal/harsh, set_language/ui_text и локализованный event_log."
+zone:
+  - "tests/integration/sim/**"
+  - "tools/scenarios/**"
+contracts: []
+depends_on: ["M47-LOOP-01", "M47-MAIN-BALANCE"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target tests -j 2"
+  test: "ctest --test-dir build/debug -R 'sim_integration|sim_golden' --output-on-failure && bash tools/scenarios/run_scenario.sh build/debug"
+acceptance:
+  - "новый integration-тест или сценарий: свежий старт normal/seed 20261213 — goal_done 14 false, goal_current_index 0; после достижения порогов цели закрываются один раз, goal_current_index=10 после 10/10"
+  - "обучение: шаги закрываются по состоянию, tutorial_step/маска согласованы, отключение даёт step=7/mask=0; save/load между 20-тиковыми проверками не меняет goal_done/tutorial_step/goal_current_index (v14/v15)"
+  - "сложности calm/normal/harsh дают старт (food,water,stone,wood,raiders)=(900,1000,400,150,4)/(600,800,300,100,8)/(400,600,200,60,12); set_language('en') даёт 0 кириллицы в event_log/целях/обучении, отсутствующий ключ откатывается на en→ключ"
+  - "чтение v1–v13 без reject, битый/обрезанный v14/v15 блок отвергает весь sidecar; evidence tasks/evidence/M47-TEST-LOOP-01.worktree.{build,test}.log"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-LOOP-01"]

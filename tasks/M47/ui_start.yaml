@@ -21,4 +21,12 @@ acceptance:
   - "§7.12 (часть start): main.gd передаёт start_new_game(seed, difficulty_index) для Спокойный/Обычный/Суровый как 0/1/2 и set_tutorial_enabled(bool); «Продолжить» вызывает существующий load_demo() и при ошибке остаётся на экране с локализованной строкой ошибки"
   - "§7.22 (часть start): F9 на стартовом экране переключает ru↔en за один кадр; выбор сохраняется в prefs и применяется при следующем запуске; godot/ui/selftest_start.gd headless rc 0, 0 SCRIPT ERROR"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-UI-START-01.d57ee1f.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-UI-START-01.worktree.bench.log"
+  - "tasks/evidence/M47-UI-START-01.worktree.build.log"
+  - "tasks/evidence/M47-UI-START-01.worktree.godot.log"

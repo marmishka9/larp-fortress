@@ -1,0 +1,15 @@
+task: M47-CI-PERF
+check: bench
+command: ./build/debug/bin/sim_family_tests "[perf]"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+Filters: [perf]
+Randomness seeded to: 1540160199
+sim_family restore perf: 2.280 ms (1000 marriages + 1000 children)
+sim_family perf: 0.047 ms/day (1000 couples + 1000 children)
+===============================================================================
+All tests passed (4014 assertions in 2 test cases)
+

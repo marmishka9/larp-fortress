@@ -1,0 +1,14 @@
+task: M47-CI-PERF
+check: bench
+command: ./build/debug/bin/world_path_tests "*1000 cached requests*"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+Filters: "*1000 cached requests*"
+Randomness seeded to: 2269898515
+[world_path] cache_1000_requests_128_tiles 3.516 ms hits=1000 misses=4
+===============================================================================
+All tests passed (20 assertions in 1 test case)
+

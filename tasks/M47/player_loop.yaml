@@ -20,4 +20,12 @@ acceptance:
   - "§7.9: save/load round-trip по D-017 сохраняет goal_done[14], tutorial_enabled, tutorial_step, tutorial_done, difficulty и счётчики player_digs/player_builds/built_tiles/completed_jobs; после load sc_milestones_done, goal_current_index и tutorial_step те же; sidecar v1–v13 читаются без ошибок, битый блок отвергает sidecar"
   - "§7.12: сложности calm/normal/harsh задают старт (food, water, stone, wood, raiders) = (900,1000,400,150,4) / (600,800,300,100,8) / (400,600,200,60,12); проверяется через get_status (sc_food, sc_water, sc_stone, sc_wood, sc_raiders) сразу после start_new_game(seed, d) для d=0,1,2; start_demo(seed) = normal, обучение вкл, без паузы"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-LOOP-01.e5961f91.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-LOOP-01.worktree.bench.log"
+  - "tasks/evidence/M47-LOOP-01.worktree.build.log"
+  - "tasks/evidence/M47-LOOP-01.worktree.test.log"

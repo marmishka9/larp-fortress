@@ -1,0 +1,15 @@
+task: M47-CI-PERF
+check: bench
+command: ./build/debug/bin/sim_culture_tests "[perf]"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:10:00
+rc: 0
+
+## output (tail 40)
+Filters: [perf]
+Randomness seeded to: 2445719038
+sim_culture daily_bonus O(1): 0.0225 ms (1000 venues x 1000 calls, best of 5)
+sim_culture all-venues perf: 4.5503 ms (1000 venues x 1000 days, best of 5, budget 8.0 ms)
+===============================================================================
+All tests passed (2018 assertions in 2 test cases)
+

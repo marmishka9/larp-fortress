@@ -18,5 +18,13 @@ acceptance:
   - "после отмены назначения и повторной разметки счётчик соответствует фактически созданным джобам"
   - "сборка/тесты зоны и integration зелёные, save v13 не ломается"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M47-WORK-FOLLOWUP", "M46-WORK-01"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-MAIN-WORK.070b2d10.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-MAIN-WORK.worktree.alltests.log"
+  - "tasks/evidence/M47-MAIN-WORK.worktree.build.log"
+  - "tasks/evidence/M47-MAIN-WORK.worktree.test.log"

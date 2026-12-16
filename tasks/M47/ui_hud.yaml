@@ -19,4 +19,11 @@ acceptance:
   - "§7.22 (часть ascii): F9 переключает ru↔en за один кадр: правое меню, HUD-строка и статус перерисовываются без перезапуска и без потери состояния мира; вызывается _host.toggle_language() с fallback на _sim.set_language"
   - "§7.25: цели/обучение/локаль не добавляют к тику > 0.1 мс на 1000 жителей и не выводят упаковку UI за бюджет 1 мс (docs/PERFORMANCE.md §2); headless selftest_hud.gd возвращает rc 0, 0 SCRIPT ERROR"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-UI-HUD-01.b302c79.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-UI-HUD-01.worktree.build.log"
+  - "tasks/evidence/M47-UI-HUD-01.worktree.godot.log"
