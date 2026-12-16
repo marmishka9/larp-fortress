@@ -464,3 +464,15 @@ D-022 добавлен в `M47-MED-01`; `M47-MAIN-UPKEEP` разделён на
 `M47-UI-UPKEEP`/`M47-TEST-UPKEEP`. Всего в `tasks/M47/` 37 YAML (7 done,
 1 review, 29 draft). Спеки и решения: `docs/design/m47-*.md`, D-006…D-022.
 Батч follow-up закрыт: `tasks/batches/m47-followups.md`.
+
+## M47 — волна 1 (2026-12-17)
+
+Закрыты (approve): `M47-ARCH-01`, `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-FIRE-01`,
+`M47-ECON-TRADE-01`, `M47-ECON-MARKET-01`, `M47-CONTENT-01`, `M47-MED-01`,
+`M47-BODY-01`, `M47-LOOP-01`, `M47-MAIN-BALANCE` (условно, D-025),
+`M47-MAIN-WORK`, `M47-UI-START-01`, `M47-UI-HUD-01`, `M47-UI-PANELS-01`,
+`M47-UI-WORKSTATUS`. В работе/needs work: `M47-MAIN-FIRE` (`M47-TEST-FIRE`),
+`M47-CI-PERF`, `M47-MAIN-UPKEEP`. Draft: `M47-MAIN-HEALTH`, `M47-MAIN-TRADE`,
+`M47-UI-UPKEEP`, `M47-MAIN-BALANCE`-спутники (`M47-BALANCE-TUNE`,
+`M47-TEST-BALANCE`), `M47-TEST-LOOP-01`, `M47-BALANCE-TUNE`. Батч:
+`tasks/batches/m47-wave1.md`; CI-лог `tasks/evidence/m47-wave1.ci.log`.
