@@ -19,5 +19,15 @@ acceptance:
   - "старые тесты"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-FIRE-01.2522db1.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-FIRE-01.fix.bench.log"
+  - "tasks/evidence/M46-FIRE-01.fix.build.log"
+  - "tasks/evidence/M46-FIRE-01.fix.test.log"
+  - "tasks/evidence/M46-FIRE-01.worktree.bench.log"
+  - "tasks/evidence/M46-FIRE-01.worktree.build.log"
+  - "tasks/evidence/M46-FIRE-01.worktree.test.log"

@@ -20,5 +20,12 @@ acceptance:
   - "старые тесты"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M44-CULTURE-03.6320862.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M44-CULTURE-03.worktree.bench.log"
+  - "tasks/evidence/M44-CULTURE-03.worktree.build.log"
+  - "tasks/evidence/M44-CULTURE-03.worktree.test.log"

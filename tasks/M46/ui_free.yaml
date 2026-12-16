@@ -11,12 +11,19 @@ depends_on: []
 parallel_safe: true
 checks:
   build: "cmake --build build/debug -j 2"
-  test: "/Applications/Godot.app/Contents/MacOS/Godot --headless --path godot --quit-after 400"
+  test: "scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_panels.gd"
 acceptance:
   - "3–5 улучшений UI, обоснованы"
   - "18 панелей smoke, назначения/зум целы"
   - "headless 0 SCRIPT ERROR"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-UI-01.d822327.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-UI-01.fix.godot.log"
+  - "tasks/evidence/M46-UI-01.worktree.build.log"
+  - "tasks/evidence/M46-UI-01.worktree.godot.log"

@@ -20,4 +20,10 @@ acceptance:
 report: "AGENTS.md §10"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M43-MACHINES-02.ad90116.md"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M43-MACHINES-02.worktree.build.log"
+  - "tasks/evidence/M43-MACHINES-02.worktree.test.log"

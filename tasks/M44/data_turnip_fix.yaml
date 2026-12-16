@@ -23,5 +23,11 @@ acceptance:
   - "ru/en паритет"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M44-DATA-03.d2219e9.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M44-DATA-03.worktree.data.log"
+  - "tasks/evidence/M44-DATA-03.worktree.test.log"

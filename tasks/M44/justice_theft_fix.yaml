@@ -20,5 +20,11 @@ acceptance:
   - "1000 дел <2 мс, старые тесты"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M44-JUSTICE-07.95bc831.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M44-JUSTICE-07.worktree.build.log"
+  - "tasks/evidence/M44-JUSTICE-07.worktree.test.log"

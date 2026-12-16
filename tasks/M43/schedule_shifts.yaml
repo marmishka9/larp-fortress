@@ -20,4 +20,11 @@ acceptance:
 report: "AGENTS.md §10"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M43-SCHEDULE-02.cbc4928.md"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M43-SCHEDULE-02.worktree.bench.log"
+  - "tasks/evidence/M43-SCHEDULE-02.worktree.build.log"
+  - "tasks/evidence/M43-SCHEDULE-02.worktree.test.log"

@@ -1,0 +1,30 @@
+id: M46-TESTDATA-01
+owner: coder
+milestone: M46
+title: "Тест валидатора данных: без хардкода 338"
+goal: "Убрать из tests/data/validate зашитое число 338: считать def-файлы по каталогам data/** и проверять порог/покрытие на актуальном числе дефов (339)."
+zone:
+  - "tests/data/validate/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M46-DATA-01"]
+caused_by: ["M46-DATA-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/tasks/M46-TESTDATA-01 --target data_validate_tests -j 2"
+  test: "ctest --test-dir build/tasks/M46-TESTDATA-01 -R data_validate --output-on-failure"
+acceptance:
+  - "в тесте нет хардкода 338; ожидание считается по def-файлам из data/**"
+  - "data_validate проходит на 339 дефах, 0 warnings/orphans"
+  - "data/schema/** и контракты не менялись"
+  - "изменения только в tests/data/validate/** (плюс evidence)"
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M46-DATA-01.f7862a9.md"  # ревью action 2 задачи M46-DATA-01
+report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-TESTDATA-01.worktree.build.log"
+  - "tasks/evidence/M46-TESTDATA-01.worktree.test.log"

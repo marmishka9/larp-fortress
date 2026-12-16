@@ -21,5 +21,12 @@ acceptance:
   - "нет flaky/фиктивных бюджетов"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-TEST-01.0b80544.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-TEST-01.worktree.bench.log"
+  - "tasks/evidence/M46-TEST-01.worktree.build.log"
+  - "tasks/evidence/M46-TEST-01.worktree.test.log"

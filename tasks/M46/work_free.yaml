@@ -19,5 +19,12 @@ acceptance:
   - "производительность не хуже"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-WORK-01.2674995.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-WORK-01.worktree.bench.log"
+  - "tasks/evidence/M46-WORK-01.worktree.build.log"
+  - "tasks/evidence/M46-WORK-01.worktree.test.log"

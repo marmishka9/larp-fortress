@@ -19,3 +19,13 @@ acceptance:
   - "если содержания нет — место деактивируется или пишется журнал (реши и задокументируй)"
   - "CTest 81/81, headless 0 ERROR, save v13 не ломается"
 report: "AGENTS.md §10"
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M42-INT-01.8480ed5.md"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M42-INT-01.worktree.bench.log"
+  - "tasks/evidence/M42-INT-01.worktree.build.log"
+  - "tasks/evidence/M42-INT-01.worktree.test.log"

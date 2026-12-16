@@ -19,5 +19,13 @@ acceptance:
   - "схемы не менялись"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-DATA-01.f7862a9.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-DATA-01.worktree.data.log"
+  - "tasks/evidence/M46-DATA-01.worktree.test.log"
+  - "tasks/evidence/M46-TESTDATA-01.worktree.build.log"
+  - "tasks/evidence/M46-TESTDATA-01.worktree.test.log"

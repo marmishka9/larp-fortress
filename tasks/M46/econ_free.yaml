@@ -19,5 +19,12 @@ acceptance:
   - "бюджет не хуже"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M46-ECON-01.e884932.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M46-ECON-01.worktree.bench.log"
+  - "tasks/evidence/M46-ECON-01.worktree.build.log"
+  - "tasks/evidence/M46-ECON-01.worktree.test.log"

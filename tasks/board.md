@@ -399,3 +399,29 @@ WIP: один агент — одна задача. Батч — 2–18 коде
 | M41-MODDING-03 | Второй пример мода | done | m41 | `src/modding/**`, `mods/**` |
 | M41-ML-02 | MlConfig/offline fallback | done | m41 | `src/ml/**` |
 | M41-DATA-01 | Репа/рожь/серп, 321 деф | done | m41 | `data/**`, `locales/**` |
+
+## M42–M46 — доработки по ревью и свободный батч (2026-12-16)
+
+| ID | Задача | Статус | Батч | Зона |
+|---|---|---|---|---|
+| M42-INT-01 | Культура: upkeep в гейте миграции, оплата из излишка, обратимое закрытие, скрипты | done | m46-rework | `src/main.cpp`, `scripts/**` |
+| M43-BODY-01 | Шрамы: снимок ранения, heal по снимку, 10k перф | done | m46-rework | `src/entities/body/**` |
+| M43-FOOD-03 | Порча: единая модель `FoodDef::spoilage_s`, аддитивность | done | m46-rework | `src/sim/food/**` |
+| M43-MACHINES-02 | Обслуживание: повторный maintain, окно от навыка | done | m46-rework | `src/industry/machines/**` |
+| M43-SCHEDULE-02 | Смены: перф реальных расписаний, канонический сезон | done | m46-rework | `src/sim/schedule/**` |
+| M44-ANIMALS-06 | Выпас: отзыв `pasture01` при отказе загона | done | m46-rework | `src/sim/animals/**` |
+| M44-CULTURE-03 | Культура: день посещаемости, единый mood-бюджет | done | m46-rework | `src/sim/culture/**` |
+| M44-DATA-03 | Репа: мост `make_turnip_seeds`, солома пшеницы | done | m46-rework | `data/**` |
+| M44-JUSTICE-07 | Кражи: лимит улик 8 для всех типов, тесты | done | m46-rework | `src/sim/justice/**` |
+| M44-MODDING-04 | Моды: восстановлен межмодовый hot reload | done | m46-rework | `tests/modding/**`, `mods/**` |
+| M46-DATA-01 | Данные: хмель wild, эль/assembler, локаль | done | m46-rework | `data/**`, `locales/**` |
+| M46-TESTDATA-01 | Тест данных без хардкода 338 | done | m46-rework | `tests/data/validate/**` |
+| M46-ECON-01 | Экономика: штраф только игроку, нейтралы без дотации | done | m46-rework | `src/economy/**` |
+| M46-FIRE-01 | Огонь: repeat=0, O(1) douse, заполненный bench | done | m46-rework | `src/world/fire/**` |
+| M46-MED-01 | Медицина: ancestor death_cause, fever, parity шрамов | done | m46-rework | `src/entities/medical/**` |
+| M46-TEST-01 | Тесты: run_scenario, soak, golden min | done | m46-rework | `tests/{perf,golden,integration}/**`, `tools/scenarios/**` |
+| M46-UI-01 | UI: окно по метрикам, selftest панелей, кэш миникарты | done | m46-rework | `godot/ui/**` |
+| M46-WORK-01 | Работы: farm не Job, возврат Unreachable, O(1) индекс | done | m46-rework | `src/sim/work/**` |
+| M46-MAIN-01 | Свободное улучшение витрины `main.cpp` | draft | — | `src/main.cpp` |
+
+Открытые follow-up: `M46-MAIN-01` не начат; M43-FOOD-03/UI/FIRE/BODY закрыты повторным ревью; спеки M47 — `docs/design/m47-*.md`, решения D-006…D-021.

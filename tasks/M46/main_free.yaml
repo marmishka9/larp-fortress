@@ -16,7 +16,7 @@ checks:
 acceptance:
   - "каждое улучшение обосновано и проверено"
   - "save v13 и существующие панели не ломаются"
-  - "CTest 81/81, headless 0 ERROR"
+  - "все актуальные тесты (сейчас 85/85), headless 0 ERROR"
 critic:
   required: true
   verdict: pending

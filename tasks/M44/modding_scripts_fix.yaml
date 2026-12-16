@@ -21,5 +21,11 @@ acceptance:
   - "тесты modding 3/3"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M44-MODDING-04.0127ac5.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M44-MODDING-04.worktree.build.log"
+  - "tasks/evidence/M44-MODDING-04.worktree.test.log"

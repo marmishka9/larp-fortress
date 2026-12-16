@@ -20,5 +20,11 @@ acceptance:
   - "1000 животных <2 мс"
 critic:
   required: true
-  verdict: pending
+  verdict: approve
+  report: "tasks/reviews/M44-ANIMALS-06.0bd5c9a.md"
 report: "AGENTS.md §10"
+state: done
+batch: m46-rework
+evidence:
+  - "tasks/evidence/M44-ANIMALS-06.worktree.build.log"
+  - "tasks/evidence/M44-ANIMALS-06.worktree.test.log"
