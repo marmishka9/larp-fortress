@@ -110,12 +110,12 @@ int main() {
   constexpr int kDays = 200;
 #if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMsPerDay = 4.0; // sanitizers: бюджет ослаблен
-#elif defined(NDEBUG)
-  constexpr double kBudgetMsPerDay = 0.2;
 #else
-  // Acceptance — 0.2 мс на разгруженной машине; на общем CI p95 даёт
-  // 0.13–0.22 мс, поэтому Debug-порог 0.3 оставляет запас на шум раннера.
-  constexpr double kBudgetMsPerDay = 0.3;
+  // Acceptance — 0.2 мс на разгруженной машине. M47-CI-PERF: повторные
+  // прогоны Debug дают p95 0.057–0.065 мс (max <= 0.15 мс), поэтому Debug-порог
+  // возвращён с 0.3 к acceptance 0.2; запас на шум раннера остаётся > 2x.
+  // В Release (NDEBUG) — тот же 0.2 мс.
+  constexpr double kBudgetMsPerDay = 0.2;
 #endif
 
   trade::TradeSystem system(trade::TradeSystem::Config{0.0f, 0.95f});

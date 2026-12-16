@@ -726,7 +726,7 @@ TEST_CASE("save: 10 MB snapshot capture stays under 20 ms", "[save]") {
   std::printf("save: 10 MB capture: cold=%lld us, warm=%lld us\n", static_cast<long long>(cold_us),
               static_cast<long long>(warm_us));
 
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   REQUIRE(cold_us < 150000);
 #else
   REQUIRE(cold_us < 20000);
@@ -734,7 +734,7 @@ TEST_CASE("save: 10 MB snapshot capture stays under 20 ms", "[save]") {
   // Warm reuses a multi-megabyte vector; some allocators/page-fault patterns
   // make the second pass slower even though the cold capture is fast. Keep it
   // as an informational sanity bound, not the acceptance budget.
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   CHECK(warm_us < 250000);
 #else
   CHECK(warm_us < 60000);

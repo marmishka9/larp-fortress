@@ -207,7 +207,7 @@ TEST_CASE("sim_justice: 1000 restored cases under 2 ms in Debug", "[sim_justice]
   constexpr std::size_t kRounds = 3;
   // Загрузка/восстановление — не горячий путь: под ASan 1000 дел стоят
   // ~2.2 мс, поэтому бюджет санитайзера ослаблен; в Debug держим 2 мс.
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 8.0;
 #else
   constexpr double kBudgetMs = 2.0;

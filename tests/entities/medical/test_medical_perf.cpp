@@ -190,7 +190,7 @@ TEST_CASE("medical: 1000 bodies x 8 wounds p95 within budget", "[entities][medic
   // Задача: Debug p95 <= 1.5 мс CPU-времени. Берём лучший прогон: min
   // устойчив к чужой нагрузке CI, но ловит регрессии модуля. ASan замедляет
   // в несколько раз, поэтому для санитайзерной сборки бюджет отдельный.
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 10.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 1.0;
@@ -262,7 +262,7 @@ TEST_CASE("medical: 1000 bodies fever/debride/amputate path within budget",
       "min = %.3f ms\n",
       run_p95[0], run_p95[1], run_p95[2], best_p95_ms);
 
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 10.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 1.0;

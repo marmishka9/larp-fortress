@@ -559,7 +559,7 @@ TEST_CASE("worldgen_site: 256x256x192 generates under 3 s in Debug", "[worldgen_
   REQUIRE(world.size.x == 256);
   REQUIRE(world.size.y == 256);
   REQUIRE(world.size.z == 192);
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   REQUIRE(elapsed_ms < 12000);
 #else
   REQUIRE(elapsed_ms < 3000);

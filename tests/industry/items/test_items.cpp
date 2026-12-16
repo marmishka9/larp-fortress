@@ -520,7 +520,7 @@ TEST_CASE("items: 10k stacks split/merge/compact fit Debug budget", "[items][per
   // Acceptance — 2 мс на разгруженной машине; на общем CI/параллельной
   // сборке лучший из трёх прогонов даёт 1.4–2.4 мс, поэтому Debug-порог 4 мс
   // оставляет запас, а лучший результат остаётся шумом планировщика.
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   REQUIRE(best_ms < 10.0); // sanitizers: budget scaled for CI
 #else
   REQUIRE(best_ms < 4.0);

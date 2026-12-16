@@ -255,7 +255,7 @@ TEST_CASE("archive helpers: 10 MB POD vector round-trip stays under 20 ms", "[sa
   REQUIRE(reader.ok());
   REQUIRE(loaded.size() == values.size());
   REQUIRE(loaded == values);
-#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   REQUIRE(elapsed_us < 150000);
 #else
   REQUIRE(elapsed_us < 20000);
