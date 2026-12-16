@@ -202,9 +202,15 @@ inline constexpr std::size_t kHistoryDays = 30;
 //     half_spread, потому что потолок спреда наступает уже при vol ≈ 0.667.
 //     Осмысленных ручек спреда две — gain и cap; kMaxVolatility только clamp.
 inline constexpr std::size_t kVolatilityDays = 14;
-inline constexpr float kMaxVolatility = 2.0f; // clamp возврата volatility(), не предел спреда
+// kMaxVolatility — только потолок возврата volatility() (отображение и защита
+// от вырожденного CV), НЕ второй балансовый предел спреда: единственный
+// предел спреда — kMaxSpreadFactor (достигается уже при vol ≈ 0.667).
+inline constexpr float kMaxVolatility = 2.0f;
 inline constexpr float kVolatilitySpreadGain = 1.5f; // ×CV: при vol 0.667 упирается в cap 2.0
-inline constexpr float kMaxSpreadFactor = 2.0f;      // потолок множителя полуспреда (×2)
+// Единственный потолок множителя полуспреда (×2).
+inline constexpr float kMaxSpreadFactor = 2.0f;
+static_assert(kVolatilitySpreadGain > 0.0f, "spread gain must be positive to reach its cap");
+static_assert(kMaxSpreadFactor >= 1.0f, "spread factor cap must not undercut kHalfSpread");
 static_assert(kHalfSpread * kMaxSpreadFactor < 1.0f,
               "max spread must stay below price: bid stays positive");
 

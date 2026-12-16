@@ -331,12 +331,17 @@ float MarketSystem::volatility(std::size_t good, std::size_t days) const noexcep
 }
 
 float MarketSystem::half_spread(std::size_t good) const noexcept {
+  // Единственный балансовый предел спреда — kMaxSpreadFactor. При
+  // vol >= (kMaxSpreadFactor - 1) / kVolatilitySpreadGain множитель равен
+  // ровно kMaxSpreadFactor (сравнение с порогом, а не min(), чтобы не терять
+  // точность float на самой границе). kMaxVolatility на спред не влияет: это
+  // только clamp возврата volatility().
   const float vol = volatility(good, kVolatilityDays);
-  float factor = 1.0f + kVolatilitySpreadGain * vol;
-  if (factor > kMaxSpreadFactor) {
-    factor = kMaxSpreadFactor;
+  constexpr float kCapVolatility = (kMaxSpreadFactor - 1.0f) / kVolatilitySpreadGain;
+  if (vol >= kCapVolatility) {
+    return kHalfSpread * kMaxSpreadFactor;
   }
-  return kHalfSpread * factor;
+  return kHalfSpread * (1.0f + kVolatilitySpreadGain * vol);
 }
 
 double MarketSystem::volume(std::size_t good) const noexcept {

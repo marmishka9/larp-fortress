@@ -1,0 +1,15 @@
+task: M47-ECON-MARKET-01
+check: build
+command: cmake --build build/tasks/M47-ECON-MARKET-01 --target economy economy_market economy_market_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:17:16
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+[1/7] Building CXX object src/economy/factions/CMakeFiles/economy_factions.dir/factions.cpp.o
+[2/7] Building CXX object src/economy/trade/CMakeFiles/economy_trade.dir/trade.cpp.o
+[3/7] Linking CXX static library src/economy/factions/libeconomy_factions.a
+[4/7] Linking CXX static library src/economy/trade/libeconomy_trade.a
+[5/7] Building CXX object src/economy/CMakeFiles/economy.dir/economy.cpp.o
+[6/7] Linking CXX static library src/economy/libeconomy.a

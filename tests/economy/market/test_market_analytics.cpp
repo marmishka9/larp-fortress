@@ -9,7 +9,11 @@
 //     > 0 при джиттере, зажата в [0, kMaxVolatility];
 //   * волатильность расширяет bid/ask спред, но не отменяет ask >= bid
 //     (арбитража нет), и спред зажат сверху kMaxSpreadFactor;
-//   * рынок без истории торгуется с базовым kHalfSpread — прежнее поведение.
+//   * рынок без истории торгуется с базовым kHalfSpread — прежнее поведение;
+//   * M47-ECON-MARKET-01: на пороге vol >= (kMaxSpreadFactor-1)/gain множитель
+//     полуспреда равен ровно kMaxSpreadFactor (при vol=0 — 1.0), ask >= bid при
+//     любой репутации; kMaxVolatility — только clamp возврата volatility(), не
+//     второй предел спреда; 40-дневное переполнение кольца kHistoryDays=30.
 
 #include <array>
 #include <cmath>
@@ -41,6 +45,24 @@ float relative_spread(const MarketSystem& market, GoodCategory good) {
     return 0.0f;
   }
   return (market.ask(good, 0.0f) - market.bid(good, 0.0f)) / price;
+}
+
+// Множитель полуспреда из наблюдаемых котировок: spread / (2 * kHalfSpread).
+float spread_multiplier(const MarketSystem& market, GoodCategory good) {
+  return relative_spread(market, good) / (2.0f * market::kHalfSpread);
+}
+
+// Записывает в историю товара ровно заданную цену закрытия дня. Для Ore
+// (base 3.0, elasticity 0.5, season_bias 0) при smoothing=1 цена за день равна
+// target = base * pressure; pressure подбирается через demand/supply.
+void push_close(MarketSystem& market, GoodCategory good, float desired, float base,
+                float elasticity) {
+  constexpr float kSupply = 100.0f;
+  const float pressure = desired / base;
+  const float ratio = 1.0f + (pressure - 1.0f) / elasticity;
+  market.set_supply(good, kSupply);
+  market.set_demand(good, (kSupply + market::kSupplyEpsilon) * ratio);
+  market.update_daily();
 }
 
 } // namespace
@@ -231,6 +253,119 @@ TEST_CASE("economy_market: history_ring_wraps_40_days", "[economy_market]") {
     sum30 += static_cast<double>(series[kDays - static_cast<int>(market::kHistoryDays) + i]);
   }
   const double mean30 = sum30 / static_cast<double>(market::kHistoryDays);
+  double variance30 = 0.0;
+  for (int i = 0; i < static_cast<int>(market::kHistoryDays); ++i) {
+    const double delta =
+        static_cast<double>(series[kDays - static_cast<int>(market::kHistoryDays) + i]) - mean30;
+    variance30 += delta * delta;
+  }
+  variance30 /= static_cast<double>(market::kHistoryDays);
+  const double cv30 = std::sqrt(variance30) / mean30;
+  REQUIRE(cv30 > 0.0);
+  REQUIRE(cv30 < static_cast<double>(market::kMaxVolatility));
   REQUIRE(
       close(market.moving_average(kGood, market::kHistoryDays), static_cast<float>(mean30), 2e-3f));
+  REQUIRE(close(market.volatility(kGood, market::kHistoryDays), static_cast<float>(cv30), 3e-3f));
+}
+
+TEST_CASE("economy_market: half_spread multiplier saturates exactly at kMaxSpreadFactor",
+          "[economy_market]") {
+  // M47-ECON-MARKET-01 (§7.2): при vol >= (kMaxSpreadFactor-1)/kVolatilitySpreadGain
+  // множитель полуспреда равен ровно kMaxSpreadFactor; при vol=0 — 1.0;
+  // ask >= bid при любой репутации [-1, 1].
+  constexpr GoodCategory kGood = GoodCategory::Ore; // base 3.0, elasticity 0.5
+  constexpr int kWindow = 14;                       // == kVolatilityDays
+  constexpr float kBase = 3.0f;
+  constexpr float kElasticity = 0.5f;
+  constexpr float kCapVol = (market::kMaxSpreadFactor - 1.0f) / market::kVolatilitySpreadGain;
+
+  // Пустая история: vol=0 -> базовый множитель ровно 1.0.
+  MarketSystem calm;
+  REQUIRE(calm.volatility(kGood, market::kVolatilityDays) == 0.0f);
+  REQUIRE(close(spread_multiplier(calm, kGood), 1.0f, 1e-5f));
+  REQUIRE(close(relative_spread(calm, kGood), 2.0f * market::kHalfSpread, 1e-5f));
+
+  // Известный ряд с CV выше порога: чередование 1.5 и 8.0.
+  MarketSystem capped;
+  capped.set_smoothing(kGood, 1.0f); // цена закрытия дня == target
+  for (int day = 0; day < kWindow; ++day) {
+    push_close(capped, kGood, (day % 2 == 0) ? 1.5f : 8.0f, kBase, kElasticity);
+  }
+
+  std::array<float, market::kVolatilityDays> history{};
+  REQUIRE(capped.history(kGood, history.data(), history.size()) == history.size());
+  double sum = 0.0;
+  for (float price : history) {
+    sum += static_cast<double>(price);
+  }
+  const double mean = sum / static_cast<double>(history.size());
+  double variance = 0.0;
+  for (float price : history) {
+    const double delta = static_cast<double>(price) - mean;
+    variance += delta * delta;
+  }
+  variance /= static_cast<double>(history.size());
+  const double cv = std::sqrt(variance) / mean;
+  REQUIRE(cv >= static_cast<double>(kCapVol));
+  REQUIRE(cv < static_cast<double>(market::kMaxVolatility)); // ещё не clamp, а уже спред-кап
+  REQUIRE(close(capped.volatility(kGood, market::kVolatilityDays), static_cast<float>(cv), 3e-3f));
+
+  // Множитель полуспреда — ровно kMaxSpreadFactor (не 1 + gain*vol > cap).
+  REQUIRE(close(spread_multiplier(capped, kGood), market::kMaxSpreadFactor, 1e-4f));
+  REQUIRE(close(relative_spread(capped, kGood),
+                2.0f * market::kHalfSpread * market::kMaxSpreadFactor, 1e-4f));
+
+  // Арбитража нет: ask >= bid при любой репутации [-1, 1], включая края.
+  for (int step = -4; step <= 4; ++step) {
+    const float reputation = 0.25f * static_cast<float>(step);
+    REQUIRE(capped.ask(kGood, reputation) >= capped.bid(kGood, reputation));
+    REQUIRE(capped.ask(kGood, reputation) > 0.0f);
+    REQUIRE(capped.bid(kGood, reputation) > 0.0f);
+  }
+  REQUIRE(capped.ask(kGood, -1.0f) >= capped.bid(kGood, -1.0f));
+  REQUIRE(capped.ask(kGood, 1.0f) >= capped.bid(kGood, 1.0f));
+}
+
+TEST_CASE("economy_market: kMaxVolatility is a display clamp, not a second spread cap",
+          "[economy_market]") {
+  // M47-ECON-MARKET-01 (§7.2): kMaxVolatility ограничивает только возврат
+  // volatility() (отображение/защита от вырожденного CV). Спред уже упирается
+  // в единственный предел kMaxSpreadFactor при vol ≈ 0.667 и на дальнейший
+  // рост CV не реагирует.
+  constexpr GoodCategory kGood = GoodCategory::Ore;
+  constexpr int kWindow = 14;
+  constexpr float kBase = 3.0f;
+  constexpr float kElasticity = 0.5f;
+
+  MarketSystem extreme;
+  extreme.set_smoothing(kGood, 1.0f);
+  for (int day = 0; day < kWindow - 1; ++day) {
+    push_close(extreme, kGood, 1.5f, kBase, kElasticity);
+  }
+  push_close(extreme, kGood, 59.0f, kBase, kElasticity); // последний день — шок
+
+  std::array<float, market::kVolatilityDays> history{};
+  REQUIRE(extreme.history(kGood, history.data(), history.size()) == history.size());
+  double sum = 0.0;
+  for (float price : history) {
+    sum += static_cast<double>(price);
+  }
+  const double mean = sum / static_cast<double>(history.size());
+  double variance = 0.0;
+  for (float price : history) {
+    const double delta = static_cast<double>(price) - mean;
+    variance += delta * delta;
+  }
+  variance /= static_cast<double>(history.size());
+  const double cv = std::sqrt(variance) / mean;
+  REQUIRE(cv > static_cast<double>(market::kMaxVolatility)); // сырой CV выше потолка
+
+  // Возврат зажат ровно в kMaxVolatility...
+  REQUIRE(extreme.volatility(kGood, market::kVolatilityDays) == market::kMaxVolatility);
+  // ...но спред всё равно у своего единственного предела kMaxSpreadFactor,
+  // а не шире из-за kMaxVolatility.
+  REQUIRE(close(spread_multiplier(extreme, kGood), market::kMaxSpreadFactor, 1e-4f));
+  REQUIRE(relative_spread(extreme, kGood) <=
+          2.0f * market::kHalfSpread * market::kMaxSpreadFactor + 1e-5f);
+  REQUIRE(extreme.ask(kGood, 0.0f) >= extreme.bid(kGood, 0.0f));
 }
