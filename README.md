@@ -16,12 +16,17 @@ headless selftest панелей. Godot-сцена запускает ASCII-ми
 [`docs/STATUS.md`](docs/STATUS.md); журнал проверок —
 [`docs/VERIFICATION.md`](docs/VERIFICATION.md).
 
-M46 (свободные улучшения) закрывает контент, медицину, экономику, работу,
-тесты и валидатор данных (339 дефов), а UI/огонь/порча еды/шрамы ещё в
-доработке; витринные улучшения `M46-MAIN-01` не начаты. M47
-(петля игрока, стартовый экран, цели/обучение, язык) находится на стадии
-дизайн-спеки: [`docs/design/m47-player-loop-goals.md`](docs/design/m47-player-loop-goals.md),
-решения — [`docs/design/DECISIONS.md`](docs/design/DECISIONS.md).
+M46 (свободные улучшения и закрытие ревью, батч `m46-rework`) закрыт: все
+18 задач батча имеют `approve` и `state: done` — контент (339 дефов / 19 схем),
+медицина, экономика, работа, тесты (85/85), валидатор данных без хардкода,
+UI с headless selftest панелей, огонь, шрамы и аддитивная порча еды; полный
+`scripts/ci.sh` зелёный, лог — `tasks/evidence/m46-rework.ci.log`. Витринные
+улучшения `M46-MAIN-01` не начаты (`draft`). M47 (петля игрока, стартовый
+экран, цели/обучение, язык, огонь, баланс еды/воды, торговля, здоровье и
+правосудие) — стадия дизайн-спек: пять черновиков `docs/design/m47-*.md` с
+§10-нарезкой задач, YAML-задач волны M47 пока нет; заведены draft follow-up
+задачи `tasks/M47/`. Решения —
+[`docs/design/DECISIONS.md`](docs/design/DECISIONS.md) (D-001..D-021).
 
 Репозиторий: https://github.com/marmishka9/larp-fortress
 

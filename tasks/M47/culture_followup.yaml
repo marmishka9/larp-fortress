@@ -1,0 +1,23 @@
+id: M47-CULTURE-FOLLOWUP
+owner: coder
+milestone: M47
+title: "Культура: follow-up по ревью M44-CULTURE-03"
+goal: "Закрыть actions M44-CULTURE-03.6320862: тесты мутации места и set_tuning вниз-вверх, сведение дублирующего перф-теста, интеграция visitors->attendance->mood по M47-спеке (D-002)."
+zone:
+  - "src/sim/culture/**"
+  - "tests/sim/culture/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M44-CULTURE-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-CULTURE-FOLLOWUP && cmake --build build/tasks/M47-CULTURE-FOLLOWUP --target sim_culture sim_culture_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-CULTURE-FOLLOWUP -R culture --output-on-failure"
+acceptance:
+  - "тест: мутация set_active/remove_venue/set_tuning между daily_bonus(pop) и attendance_for_day(day, …) не даёт сумме за день превысить max_mood_bonus"
+  - "тест: set_tuning вниз->вверх в один день не выдаёт бюджет дважды"
+  - "дублирующий перф-тест «1000 venues … under 5 ms» переименован/сведён: O(1) daily_bonus отдельно и один «all 1000 venues … under budget» (best-of-5, 8 мс Debug / 20 мс ASAN)"
+  - "интеграция visitors из pop -> attendance_for_day -> mood и строка панели I согласованы с D-002 и M47-спекой; порядок вызова daily_bonus(pop) -> attendance_for_day зафиксирован, бюджет масштабируется по населению"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M44-CULTURE-03"]

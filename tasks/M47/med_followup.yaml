@@ -1,0 +1,23 @@
+id: M47-MED-FOLLOWUP
+owner: coder
+milestone: M47
+title: "Медицина: follow-up по ревью M46-MED-01"
+goal: "Закрыть actions M46-MED-01.3e17995: медицинские тесты линкуют entities_body вместо прямой компиляции body_factory.cpp, квантование лихорадки по dt без `step < 1 -> 1`, ампутация ancestor-aware и created_tick операции."
+zone:
+  - "src/entities/medical/**"
+  - "tests/entities/medical/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: ["M46-MED-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-MED-FOLLOWUP && cmake --build build/tasks/M47-MED-FOLLOWUP --target entities_medical entities_medical_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-MED-FOLLOWUP -R medical --output-on-failure"
+acceptance:
+  - "tests/entities/medical/CMakeLists.txt линкует entities_body вместо прямой компиляции src/entities/body/body_factory.cpp; parity-тест проверяет risk.severity == body::scar_severity на той же сетке"
+  - "medical_healing.cpp: убрано `step < 1 -> 1`; падение лихорадки квантуется явно и согласовано с 20 Гц (накопитель или 1 dK/tick); тест «3120->3101 за N тиков» и Delayed проверяется отдельно от infection=0.4"
+  - "amputate() проверяет ancestor-aware part_detached вместо part_severed; тест «ампутация родителя -> amputate(ребёнок) == Severed»; created_tick при ампутации — тик завершения операции или явно задокументирован"
+  - "изменения только в зоне, контракты/схемы не менялись, старые тесты зелёные"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-MED-01"]

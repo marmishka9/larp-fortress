@@ -4,8 +4,9 @@
 - milestone: `M47`
 - status: review
 - author: designer
-- decisions: `D-006`, `D-007` (предложены оркестратору; формулировки — в отчёте designer)
-- related tasks: `M47-FIRE-01`..`M47-FIRE-04` (заполняет orchestrator, не designer)
+- date: 2026-12-16
+- decisions: `D-010`, `D-011` (см. `docs/design/DECISIONS.md`), `D-017` (политика sidecar); `D-005` — repeat burn opt-in
+- related tasks: `M47-FIRE-01`..`M47-FIRE-04` (YAML-задачи ещё не нарезаны; нарезка — §10.2; заполняет orchestrator, не designer)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
 принятой спеки (`AGENTS.md` §4). Код, контракты и sidecar-формат не меняются:
@@ -381,7 +382,7 @@ UI:
 
 | Вопрос | Кому | Что блокирует |
 |---|---|---|
-| Принять D-006/D-007 и нарезать `M47-FIRE-01..04` с зависимостью `FIRE-02 depends_on FIRE-01` (новые поля `FireOptions`/`hot_tiles()` в `fire_system.hpp`) | orchestrator | старт батча; не блокирует спеку |
+| Нарезать `M47-FIRE-01..04` по принятым D-010/D-011 (D-017 — политика sidecar) с зависимостью `FIRE-02 depends_on FIRE-01` (новые поля `FireOptions`/`hot_tiles()` в `fire_system.hpp`) | orchestrator | старт батча; не блокирует спеку |
 | Подтвердить, что `src/world/fire/fire_system.hpp` остаётся внутренним API (main включает его напрямую, как `weather.hpp`/`animals.hpp`), расширение `FireOptions` не требует контракта; `world.hpp`/`Tile` не трогаем | architect | нет (подтверждение к батчу) |
 | Нужен ли контент «сухая трава/торф» для крупных пожаров (и пересмотр бюджета/сейва) | content | не блокирует M47; отдельная задача |
 | Оставить ли игроку клавишу `Z` (поджечь) или оставить только молнию + `designate_rect kind 9` для тестов | orchestrator / decision-critic | нет (отключается одной правкой UI) |
@@ -457,7 +458,8 @@ UI:
 
 ### 10.3. Sidecar v14 (в `src/main.cpp`, зона integrator)
 
-- `kDemoStateVersionFire = 14` (после `kDemoStateVersionAnimalCare = 13`);
+- `kDemoStateVersionFire = 14` (после `kDemoStateVersionAnimalCare = 13`;
+  номер — по D-017: фактическая текущая версия + 1 на старте задачи);
   `kDemoStateMaxFireCells = 16384`.
 - Блок пишется после v13-блока: `u32 count` + `count × {i16 x, i16 y, i16 z,
   f32 fuel}`; записи сортируются по `(z, y, x)` (байт-детерминизм); пишутся

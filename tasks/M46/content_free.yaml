@@ -27,5 +27,3 @@ batch: m46-rework
 evidence:
   - "tasks/evidence/M46-DATA-01.worktree.data.log"
   - "tasks/evidence/M46-DATA-01.worktree.test.log"
-  - "tasks/evidence/M46-TESTDATA-01.worktree.build.log"
-  - "tasks/evidence/M46-TESTDATA-01.worktree.test.log"

@@ -1,0 +1,23 @@
+id: M47-WORK-FOLLOWUP
+owner: coder
+milestone: M47
+title: "Работа: follow-up по ревью M46-WORK-01"
+goal: "Закрыть actions M46-WORK-01.2674995: тесты retry()==false при снятой джобе и граница backoff, переснять bench на простое, счётчик created в main.cpp и UI-статус Blocked/Unreachable — отдельными задачами по своим зонам."
+zone:
+  - "src/sim/work/**"
+  - "tests/sim/work/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M46-WORK-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-WORK-FOLLOWUP && cmake --build build/tasks/M47-WORK-FOLLOWUP --target sim_work sim_work_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-WORK-FOLLOWUP -R work --output-on-failure"
+acceptance:
+  - "tests/sim/work/test_stuck.cpp: тест retry_returns_false_when_job_removed_from_board (board.cancel(id) -> system.retry(id) == false) и проверка границы backoff"
+  - "tests/sim/work/test_perf.cpp: add_dig(existing) == first_id != 0, а не только равенство с designation_at"
+  - "bench sim_work переснят на незагруженной машине с явной пометкой build type (Debug/Release), perf не хуже бюджета"
+  - "счётчик created в src/main.cpp и UI-статус Blocked/Unreachable вынесены отдельными задачами (зоны main.cpp и godot/ui/**), не в этой зоне"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-WORK-01"]

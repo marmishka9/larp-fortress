@@ -1,0 +1,27 @@
+id: M47-MAIN-UPKEEP
+owner: integrator
+milestone: M47
+title: "Витрина: follow-up содержания культуры и панелей I/P"
+goal: "Закрыть actions M42-INT-01.8480ed5: UI-строки sc_culture_upkeep/sc_grazed/активные места, интеграционные тесты содержания культуры, честная проба 60000 тиков с колонками deaths/migrants/raids/sc_tamed и полным логом, решения D-020 (частичный платёж, reopen с резервом, потолки 1000/1e6)."
+zone:
+  - "src/main.cpp"
+  - "godot/ui/**"
+  - "scripts/probe_m42_culture.gd"
+  - "tests/integration/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M42-INT-01"]
+parallel_safe: false
+reason: "Задача затрагивает общий src/main.cpp и связывает панели, тесты и пробу; при старте разбивается на независимые подзадачи по зонам, до нарезки не параллелить."
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug --output-on-failure"
+  bench: "godot --headless --path godot --script \"$PWD/scripts/probe_m42_culture.gd\""
+acceptance:
+  - "панели I/P показывают sc_culture_upkeep (еда/камень), число активных мест и sc_grazed; закрытие/открытие места видно не только в event_log"
+  - "интеграционные тесты: culture_upkeep_paid_from_surplus_not_rations, culture_upkeep_never_negative, menu_venue_reopens_when_food_returns, migration_gate_counts_culture_upkeep, save_rejects_infinite_venue_upkeep, venue_upkeep_is_paid_after_step_health"
+  - "проба probe_m42_culture.gd (60000 тиков) печатает колонки deaths/migrants/raids/sc_tamed; лог сохраняется полным, без grep-фильтра"
+  - "решения D-020 реализованы или явно разнесены в подзадачи: перенос частичного платежа, reopen последнего закрытого/самого дешёвого места с резервом стоимости, выравнивание потолков kMaxVenueUpkeepPerDay=1000 и kMaxUpkeep=1e6"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M42-INT-01"]

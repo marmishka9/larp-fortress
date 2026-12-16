@@ -1,0 +1,25 @@
+id: M47-SCHEDULE-CONTRACT
+owner: architect
+milestone: M47
+title: "Расписание: контрактный экспорт assign_shift/ActivityQuery"
+goal: "Закрыть contract_request M43-SCHEDULE-02: экспортировать assign_shift/ActivityQuery/OverlapPolicy в include/contracts/sim.hpp и синхронизировать docs/CONTRACTS.md/ADR; интеграция в src/sim/ai — следующей задачей после мержа контракта."
+zone:
+  - "include/contracts/sim.hpp"
+  - "docs/CONTRACTS.md"
+  - "docs/adr/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M43-SCHEDULE-02"]
+parallel_safe: false
+reason: "Меняет замороженный контракт include/contracts/sim.hpp; кодеры sim/schedule и sim/ai не стартуют до мержа архитектурной задачи."
+checks:
+  build: "bash scripts/configure-task.sh M47-SCHEDULE-CONTRACT && cmake --build build/tasks/M47-SCHEDULE-CONTRACT --target contracts sim_schedule sim_schedule_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-SCHEDULE-CONTRACT -R schedule --output-on-failure"
+acceptance:
+  - "assign_shift/ActivityQuery/OverlapPolicy экспортированы в include/contracts/sim.hpp; заголовок компилируется отдельно (цель contracts)"
+  - "docs/CONTRACTS.md синхронизирован; при изменении frozen-контракта — запись в docs/adr/** и уровень контракта"
+  - "зафиксирован план подключения в src/sim/ai отдельной задачей после мержа контракта; до неё расписание не влияет на жителей (явно отмечено)"
+  - "старые тесты schedule зелёные; изменения только в зоне архитектора"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M43-SCHEDULE-02"]

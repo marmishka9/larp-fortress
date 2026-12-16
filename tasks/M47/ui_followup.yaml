@@ -1,0 +1,22 @@
+id: M47-UI-FOLLOWUP
+owner: coder
+milestone: M47
+title: "UI: follow-up по ревью M46-UI-01"
+goal: "Закрыть actions M46-UI-01.d822327: тесты Tab/active_title/resize в selftest_panels, перф _compose на 1000 жителях, кэш миникарты при смене состояния, ключ/кэш, разбор SCRIPT ERROR и безопасный body_h < line_h."
+zone:
+  - "godot/ui/**"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M46-UI-01"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_panels.gd"
+acceptance:
+  - "selftest_panels.gd: кейсы Tab/Shift+Tab (_cycle_panel меняет active по PANEL_ORDER и сбрасывает _scroll), active_title() при открытой/закрытой панели, ресайз окна (holder 1440x200 -> _visible_lines() и page*line_h <= label.size.y)"
+  - "панель U на 1000 жителях: _compose закэширован по дешёвому ключу (tick/длина/камера) и замер приложен"
+  - "кэш миникарты сбрасывается при смене состояния; panels.gd:725-732 безопасно при body_h < line_h; шапка selftest_panels.gd актуализирована"
+  - "headless-прогон без SCRIPT ERROR/WARNING/ObjectDB leak; 18 панелей smoke, назначения/зум и main.gd целы"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-UI-01"]

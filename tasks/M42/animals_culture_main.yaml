@@ -17,7 +17,7 @@ acceptance:
   - "в tick_tamed_animals животное на траве/почве пасётся (graze 0.8), hunger падает, sc_grazed растёт; кормление складом — только если всё ещё голодно"
   - "daily_upkeep культуры списывается из еды/камня, не уходит ниже 0; sc_culture_upkeep"
   - "если содержания нет — место деактивируется или пишется журнал (реши и задокументируй)"
-  - "CTest 81/81, headless 0 ERROR, save v13 не ломается"
+  - "все актуальные тесты (сейчас 85/85), headless 0 ERROR, save v13 не ломается"
 report: "AGENTS.md §10"
 critic:
   required: true

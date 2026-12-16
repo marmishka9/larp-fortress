@@ -15,7 +15,7 @@ checks:
   test: "ctest --test-dir build/tasks/M43-FOOD-03 -R food --output-on-failure"
 acceptance:
   - "spoil_food(stock, ratio) уменьшает каждую позицию, не ниже 0, пустые удаляются"
-  - "порча идёт от FoodDef::spoilage_s: spoil_ratio_for_shelf_life и spoil_day считают срок из данных (мясо/сушёное/пеммикан/консервы) и аддитивны по времени вызовов (накопление дробного остатка — правка кодеров в работе)"
+  - "порча идёт от FoodDef::spoilage_s: spoil_ratio_for_shelf_life и spoil_day считают срок из данных (мясо/сушёное/пеммикан/консервы); аддитивная модель реализована (`FoodStock`/`spoil_day`, накопление дробного остатка), результат не зависит от шага вызовов"
   - "10k порций <2 мс, детерминизм"
 report: "AGENTS.md §10"
 critic:

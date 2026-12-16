@@ -1,0 +1,23 @@
+id: M47-JUSTICE-FOLLOWUP
+owner: coder
+milestone: M47
+title: "Правосудие: граница улик кражи и save->load Theft"
+goal: "Закрыть actions M44-JUSTICE-07.95bc831: граничный тест «8 повторов + 9-я улика -> kNoCase» и интеграционный save->load для Theft с 8 уликами (D-003)."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+  - "tests/integration/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M44-JUSTICE-07"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-JUSTICE-FOLLOWUP && cmake --build build/tasks/M47-JUSTICE-FOLLOWUP --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-JUSTICE-FOLLOWUP -R 'justice|sim_integration' --output-on-failure"
+acceptance:
+  - "tests/sim/justice/test_theft.cpp: 8 повторов одного DefId приняты + 9-я улика (повтор) -> kNoCase; вес kTheftWitnessWeight=35 не меняется без новой записи D-0NN"
+  - "интеграционный save->load для Theft с 8 уликами (включая повторы) сохраняет дело и evidence_count"
+  - "старые тесты justice зелёные; лимит kMaxEvidence=8 согласован с sidecar v11 (u8 count)"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M44-JUSTICE-07"]

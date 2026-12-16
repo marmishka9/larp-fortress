@@ -21,7 +21,7 @@ acceptance:
 critic:
   required: true
   verdict: approve
-  report: "tasks/reviews/M46-DATA-01.f7862a9.md"  # ревью action 2 задачи M46-DATA-01
+  report: "tasks/reviews/M46-TESTDATA-01.6b79680.md"
 report: "AGENTS.md §10"
 state: done
 batch: m46-rework

@@ -4,8 +4,9 @@
 - milestone: `M47`
 - status: draft
 - author: designer
-- decisions: `D-006`, `D-007`, `D-008`, `D-009` (proposed; черновики записей — в отчёте)
-- related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (заполняет orchestrator, не designer)
+- date: 2026-12-16
+- decisions: `D-012`, `D-013`, `D-020`, `D-021` (см. `docs/design/DECISIONS.md`); `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище
+- related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (YAML-задачи ещё не нарезаны; нарезка — §10; заполняет orchestrator, не designer)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
 принятой спеки (`AGENTS.md` §4).
@@ -53,7 +54,7 @@
 
 **Потребление и резервы (гейт миграции):**
 
-- `food_need_units = ceil(future_pop * food_per_resident_per_day_units) + herd_feed_units + culture_upkeep_units() + spoil_per_day`
+- `food_need_units = ceil(future_pop * food_per_resident_per_day_units) + herd_feed_units + culture_upkeep_units() + ceil(spoil_per_day)`
 - `water_need_units = ceil(future_pop * water_per_resident_per_day_units)`
 - `food_reserve_units = future_pop * migrant_food_reserve_per_resident_units` (2)
 - `water_reserve_units = future_pop * migrant_water_reserve_per_resident_units` (1)
@@ -69,8 +70,12 @@
   только после `migration_ema_warmup_days = 3` суток (см. §4);
 - `water_prod_per_day = water_per_day_base_units + water_per_pump_per_day_units * pumps`
   (30 + 20·pumps; в витрине до 4 насосов → до 110/сутки);
-- `spoil_per_day = spoil_amount(fresh, 1/fresh_shelf_life_days) + spoil_amount(stored, 1/stored_shelf_life_days)`
-  (модуль `src/sim/food/food.hpp`, `spoil_amount` = `floor(count * ratio)`).
+- `spoil_per_day = fresh * spoil_ratio_for_shelf_life(1.0, fresh_shelf_life_days * 86400) + stored * spoil_ratio_for_shelf_life(1.0, stored_shelf_life_days * 86400)`
+  = `fresh / 14 + stored / 180` (дробный, в порциях; средняя суточная потеря по единой
+  аддитивной модели D-019 — `spoil_day`/`FoodStack`, `src/sim/food/food.hpp`);
+  в `food_need_units` входит `ceil(spoil_per_day)`. Floor-хелпер
+  `spoil_amount(count, ratio)` в порче ведер **не используется** (stateless
+  формула без накопления остатка, закрыта как blocker в M43-FOOD-03).
 
 **Гейт миграции** (волна раз в `migrant_wave_interval_ticks = 1200` = 1 раз в
 сутки, `migrant_wave_min_count = 2`, `migrant_wave_max_count = 4`, cap 1000):
@@ -112,7 +117,10 @@
 
 - храм 2, таверна 3, искусство 1 еды/сутки (итого 6);
 - списывается **только из излишка еды** над резервом `2 * living_count()` и
-  только после кормления жителей этого тика; камень не тратится;
+  только после кормления жителей этого тика (базовая политика M42-INT-01 —
+  D-020: оплата из излишка после еды и обратимое закрытие уже в HEAD);
+  камень не тратится (M47-цель D-013; в M42/HEAD остаток при нехватке еды
+  берётся из камня — снятие камня в `M47-MAIN-01`);
 - при нехватке излишка за сутки закрывается **одно** место в порядке худшей
   отдачи «настроение/еда»: таверна (1.4/3 ≈ 0.47) → храм (7.2/2 = 3.6) →
   искусство (4.8/1 = 4.8); закрытие фиксируется строкой в `event_log`;
@@ -126,8 +134,24 @@
 - склад еды делится на два ведра: `fresh` (подвоз 12/сутки, молоко/яйца,
   урожай `Vegetable`) и `stored` (урожай `Grain`, караваны, трофеи, старт);
   `sc_food = fresh + stored <= food_cap_units = 2000`;
-- порча идёт в начале игровых суток (до нового прихода): `fresh` — срок 14
-  суток (как овощи/репа в `data/items`), `stored` — 180 суток (как зерно);
+- порча идёт в начале игровых суток (до нового прихода) по единой аддитивной
+  модели D-019 (`spoil_day`/`FoodStack`, `src/sim/food/food.hpp`): доля ведра
+  за сутки = `spoil_ratio_for_shelf_life(1.0, shelf_life_s)` = `86400 / shelf_life_s`;
+  `fresh` — срок 14 суток (`shelf_life_s = 14 * 86400`, доля 1/14 в сутки;
+  как овощи/репа в `data/items`), `stored` — 180 суток (`180 * 86400`, доля
+  1/180 в сутки; как зерно);
+- у каждого ведра — непрерывный остаток `spoil_remaining` и свежая база
+  `spoil_fresh` (double, в порциях; инвариант `count - 1 < spoil_remaining <=
+  count <= spoil_fresh`): за сутки из остатка вычитается `spoil_fresh * доля`,
+  видимые целые порции = `ceil(spoil_remaining)`, опустевшее ведро = 0;
+  пополнение непустого ведра входит в тот же учёт (возраст смешивается),
+  частичный расход сохраняет долю остатка, полный расход/новый мир сбрасывает
+  остаток; остаток порчи по ведрам **транзиентный** — в sidecar v14 пишутся
+  только 2 i64 `fresh/stored` (как EMA; после load накопление идёт заново,
+  расхождение ≤1 порции на ведро);
+- мелкая партия портится: `stored = 10` за 180 суточных вызовов теряет все 10
+  (floor-модель `spoil_amount` теряла бы 0 навсегда — закрыто как blocker
+  M43-FOOD-03, D-019);
 - потребление (жители, скот, культура) берёт сначала `fresh`, затем `stored`;
 - переполнение не теряется молча: `sc_food_wasted/sc_water_wasted` растут,
   `sc_food_produced/sc_water_produced` считают только зачисленное; гейт
@@ -209,7 +233,7 @@
 | `animal_tame_threshold01` / `feed_tameness_gain` | 0.1..1 / 0.05..0.5 | 0.6 / 0.25 | порог 0.1 — приручение мгновенно; gain 0.05 — приручение дольше 40 суток | `src/sim/animals/animals.hpp` |
 | `animal_breed_interval_days` / `breed_cooldown_days` | 1..7 / 1..7 | 3 / 3 | 1 — стадо растёт быстрее покрытия; 7 — приплод почти не виден | `src/main.cpp`, `animals.hpp` |
 | `animal_max_count` | 50..500 | 500 | 500 — потолок памяти/перфа; меньше — обрезает разведение | `src/sim/animals/animals.hpp` |
-| `machine_maintenance_work_s` / `parts_count` | 30..300 / 0..3 | 60 / 1 | 0 — бесплатная кнопка (M43-ревью); follow-up, не в M47 | `src/industry/machines/machines.hpp` (follow-up) |
+| `machine_maintenance_work_s` / `parts_count` | 30..300 / 0..3 | 60 / 1 | 0 — бесплатная кнопка (M43-ревью); follow-up, не в M47 (D-021) | `src/industry/machines/machines.hpp` (follow-up) |
 
 ## 5. UI-флоу
 
@@ -260,7 +284,10 @@
   все грядки `Grain`, `Vegetable` проверяется модулем/данными.
 - **Постройки консервации (сушка/копчение/консервы) и предметный склад
   `FoodStock` с `FoodDef::spoilage_s` в витрине**: витрина хранит порции, а не
-  предметы; `tag:preserved`/`tag:canned` остаются модульным слоем M43-FOOD-03.
+  предметы, а ведра `fresh/stored` используют ту же аддитивную модель порчи
+  (дробный остаток на ведро, доля по сроку, D-019/D-012), что и `spoil_day`/
+  `FoodStock`; сам `FoodStock` и `tag:preserved`/`tag:canned` остаются
+  модульным слоем M43-FOOD-03.
 - **Ёмкость и деградация пастбища, сезонное выедание, загон/перегон в
   витрине**: D-001 не пересматривается (земля бесплатна, ёмкости на тайл и
   деградации нет); `AnimalPen` остаётся модульным API, в витрине загона нет.
@@ -271,7 +298,7 @@
 - **Стоимость обслуживания станков в витрине и `MachineSystem` в `main`**:
   у `maintain` в витрине нет вызывающего; модульная стоимость (60 с +
   1 `item:steel_bar`) зафиксирована как follow-up M47-MACHINES-01 и не
-  запускается, пока не появится цикл обслуживания (D-009).
+  запускается, пока не появится цикл обслуживания (D-021).
 - **Ручные решения в торговле** (принять/отклонить караван, цены): M47 только
   считает внешние поставки в `sc_food_external`; торговля — отдельная тема.
 - **Зимний/сезонный баланс за 90-суточный сезон**: приёмка M47 — весенние
@@ -292,7 +319,7 @@
 
 **M47-FOOD-01 (`src/sim/food/**`)**
 
-1. `"sim_food: spoil_amount(1000, 1/14) == 71 и spoil_amount(1000, 1/180) == 5; ratio <= 0/NaN -> 0, ratio >= 1 -> count; 10k порций < 2 мс"`
+1. `"sim_food: порча ведра аддитивна по модели D-019 (spoil_day/FoodStock: spoil_fresh и spoil_remaining double, видимые штуки = ceil(остатка)): 100 порций stored (срок 180 сут, доля 1/180 в сутки) за 1 сутки теряют 0 целых (остаток 5/9 копится), за 90 суток — 50, за 180 суточных вызовов — 100 (как один вызов на 180 сут); spoil_ratio_for_shelf_life(1, 14*86400) == 1/14 (±1e-7), spoil_ratio_for_shelf_life(1, 180*86400) == 1/180 (±1e-7), ratio <= 0/NaN/мусорный срок -> 0, ratio >= 1 -> полная порча; 10k порций < 2 мс"`
 2. `"sim_food: EMA с alpha=0.25 от 100,0,0,0 даёт 25.0, 18.75, 14.06, 10.55 (±0.01); alpha санитизируется в (0,1]; после <3 отсчётов гейт миграции закрыт"`
 3. `"sim_food: food_need_units(pop=50, herd_feed=2, upkeep=6) == 58; water_need_units(50) == 50; food_reserve_units(50) == 100; water_reserve_units(50) == 50"`
 4. `"sim_food: профиль Grain (growth_per_day 0.35, harvest 3, shelf 180 суток, bucket stored) и Vegetable (0.50, 3, 14 суток, bucket fresh) различимы; неизвестный/битый kind -> Grain; harvest_crop отдаёт ровно harvest_amount один раз"`
@@ -308,13 +335,13 @@
 8. `"main: seed 20261213, 59 грядок Grain, 40 суток (48000 тиков): pop на 3-и сутки == 20 (EMA warmup), на 20-е в [30, 64], на 40-е в [44, 64]; starving == 0 на 20-е и 40-е сутки; sc_deaths == 0; sc_food <= 2000; sc_water <= 3000"`
 9. `"main: без грядок за 40 суток (48000 тиков): sc_food не растёт выше старта 600, starving > 0 хотя бы на одних сутках после 20-х, pop <= 20"`
 10. `"main: волна мигрантов — раз в 1200 тиков, 2–4 жителя; при food < 2·future_pop или water < 1·future_pop или числе отсчётов EMA < 3 волна отклоняется и pop не меняется; причина отказа видна в логе"`
-11. `"main: sc_food_prod_ema = 12 + floor(harvest_ema) + floor(animal_food_ema); sc_food_need = future_pop*1 + herd_feed_units + culture_upkeep_units() + spoil_per_day; значения в get_status совпадают с формулами ±1"`
+11. `"main: sc_food_prod_ema = 12 + floor(harvest_ema) + floor(animal_food_ema); spoil_per_day = fresh/14 + stored/180 (дробный); sc_food_need = ceil(future_pop*1) + herd_feed_units + culture_upkeep_units() + ceil(spoil_per_day); значения в get_status совпадают с формулами ±1"`
 12. `"main: sc_food == sc_food_fresh + sc_food_stored <= 2000, sc_water <= 3000; переполнение увеличивает sc_food_wasted/sc_water_wasted и не попадает в sc_food_produced/sc_water_produced"`
-13. `"main: порча — при fresh=100, stored=900 за сутки списывается 7+5=12, sc_food_spoiled += 12; при fresh=0/stored=0 — 0; порча идёт до нового прихода суток"`
+13. `"main: порча — ведро fresh (доля 1/14 в сутки) и stored (1/180 в сутки) копят дробный остаток как spoil_day/FoodStock (D-019), видимые порции = ceil(остатка); при fresh=100, stored=900 за первые сутки списывается 7+5=12, sc_food_spoiled += 12; fresh=10 за 14 суточных вызовов без пополнения теряет все 10 (за 1 сутки 0 целых); при fresh=0/stored=0 — 0; порча идёт до нового прихода суток; после load остаток ведра сброшен (расхождение <= 1 порции)"`
 14. `"main: культура — upkeep платится только из излишка над 2·living и только едой; stock=45, living=20, upkeep=6 -> списано 5, закрыта таверна, stock=40, камень не изменился; при stock=60 на следующих сутках таверна открывается, если surplus_after >= 2*3"`
 15. `"main: труд — 59 грядок -> sc_farmers_needed=10; 4 головы скота -> sc_herders_needed=1; при pop=20 (pool 15) farmers=10, herders=1, covered=8>=4; 90 грядок при pop=20 -> farmers=15, herders=0, скот не пасётся, sc_herd_feed_per_day == ceil(4*0.5 + 2*0.5) == 3"`
 16. `"main: корм и продукт — 1 корм = 1 еда, 1 молоко/яйцо = 1 еда; за 10 суток на 4 покрытых головы разница (sc_milk + sc_eggs) - скот-корм в пределах ±1 на голову; недокормленные (health01 <= 0) удаляются из стада"`
-17. `"main: save v14 — fresh/stored пишутся двумя i64 (0..2000, сумма <= kFoodCap); v13 читается как stored=old sc_food, fresh=0; отрицательные/NaN/>cap отклоняются или клампятся; два save байт-в-байт"`
+17. `"main: save v14 — fresh/stored пишутся двумя i64 (0..2000, сумма <= kFoodCap), остаток порчи ведер в sidecar не пишется (транзиентный); v13 читается как stored=old sc_food, fresh=0; отрицательные/NaN/>cap отклоняются или клампятся; два save байт-в-байт"`
 18. `"main: после load EMA сбрасывается, 3 суток миграция закрыта, затем гейт снова работает; load не меняет суммарный склад и не повторяет оплату культуры"`
 19. `"main: дневная ветка на 1000 жителей / 500 животных / 59 грядках не превышает 5 мс Debug и не хуже baseline более чем на 5%; 1000 животных tick_day < 2 мс"`
 20. `"main: пустые/битые данные — 0 грядок, 0 животных, 0 мест культуры, NaN/отрицательный/ +inf upkeep: без падения, клампы, панели показывают 0 или прочерк"`
@@ -327,7 +354,7 @@
 
 22. `"integration: проба 40 суток 59 грядок Grain (seed 20261213) воспроизводит acceptance 8, 11–16; повторная проба детерминирована (два прогона совпадают по pop/food/water/starving/upkeep)"`
 
-**M47-MACHINES-01 (follow-up, не в этом батче; D-009)**
+**M47-MACHINES-01 (follow-up, не в этом батче; D-021)**
 
 23. `"machines (follow-up): maintenance_cost() == {work_seconds 60, item:steel_bar 1}; потребитель (job/schedule) обязан списать стоимость до maintain; 1000 станков tick < 5 мс не хуже baseline"`
 
@@ -344,7 +371,13 @@
 - **Два ведра склада и save v14.** Ломает старый sidecar только версией;
   v13 читается как `stored`. Альтернатива: один скаляр с одной средней
   порчей — отклонено, убивает различие зерно/овощи и порчу. Цена: +2 i64 в
-  формате, новая ветка загрузки, тесты round-trip.
+  формате, новая ветка загрузки, тесты round-trip. Порча ведер — аддитивная
+  модель D-019 (дробный остаток `spoil_remaining`/`spoil_fresh` на ведро,
+  видимые порции = `ceil(остатка)`); альтернатива «floor за сутки
+  (`spoil_amount`)» — отклонено: малые партии не портятся (blocker
+  M43-FOOD-03). Остаток ведра **транзиентный** (в sidecar v14 не пишется, как
+  EMA): после load накопление идёт заново, расхождение ≤1 порции на ведро —
+  принятая цена за отсутствие новых полей/валидации.
 - **Скот food-neutral 1:1.** Может показаться, что стадо бесполезно; зато
   исчезает кран «500 голов × 0.9 еды/сутки». Альтернатива: оставить
   положительный выход — отклонено, разгон до потолка стада/населения.
@@ -370,18 +403,19 @@
   на этом этапе, ломает резервы/порчу и читаемость; меняется отдельной
   записью при росте мира.
 - **API без потребителя.** Для станков стоимость не реализуется сейчас
-  (D-009): у `maintain` нет вызывающего в витрине/расписании. Реализация
+  (D-021): у `maintain` нет вызывающего в витрине/расписании. Реализация
   «в стол» повторила бы ошибку M46 (API без потребителя).
 
 ## 9. Открытые вопросы
 
 | Вопрос | Кому | Что блокирует |
 |---|---|---|
-| Подтвердить bump sidecar до v14 в `src/main.cpp` (два i64 fresh/stored) и ветку чтения v13 | orchestrator / integrator | старт M47-MAIN-01; контракт не меняется, но формат сейва — общий |
+| Номер sidecar — по D-017: первый M47-батч получает v14 (в `src/main.cpp` два i64 fresh/stored и ветка чтения v13); подтвердить, кто из M47-задач берёт v14 первым | orchestrator / integrator | старт M47-MAIN-01; контракт не меняется, но формат сейва — общий |
 | Нужно ли витрине грузить `data/plants/*.json` для выбора культуры или достаточно профилей `CropKind` в `sim/food`? | content / architect | только будущий выбор культуры; M47 не блокирует (профили в модуле, данные уже различают `spoilage_s` 180 сут зерно / 14 сут овощи) |
 | `Animal::fed_today` транзиентный: после load первые сутки продукции нет — принять как цену? | architect | нет, модульная деталь без контракта; подтвердить на ревью |
 | Верхняя граница плато 64 на seed 20261213: если проба даст >64 из-за рождений — гейтить рождения или резать волну? | orchestrator / designer | не блокирует старт; решается по evidence M47-TEST-01, новая запись D-0NN |
 | Follow-up M47-MACHINES-01: кто владелец вызова `maintain` (job/schedule/витрина) и когда у станков появится цикл обслуживания? | orchestrator | только follow-up; M47 не блокирует |
+| Follow-up `M47-MAIN-UPKEEP` (D-020): перенос частичного платежа культуры без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` — draft-задачу заводит интегратор | orchestrator / integrator | не блокирует M47-MAIN-01: в HEAD оплата из излишка после еды, закрытие/открытие через `set_active(true/false)` и кламп NaN/`+inf` уже сделаны (M42-INT-01), но частичный платёж не переносится, reopen берёт первое неактивное место в порядке `venues()`, потолки 1000 и 1e6 не выровнены |
 
 ## 10. План задач и зон (для оркестратора)
 
@@ -394,4 +428,5 @@
 | M47-MAIN-01 | Витрина: дневной баланс, EMA-гейт, склад fresh/stored и порча, культура/излишек/обратимость, труд и покрытие стада, корм, save v14, статус-ключи | `src/main.cpp` | M47-FOOD-01, M47-ANIMALS-01 | false (`reason`: зависит от новых функций sim/food и sim/animals по данным и меняет sidecar v14; одна интеграционная задача на общий файл) | §7 строки 8–20 |
 | M47-UI-01 | Панели `J`/`I`/`P`: новые строки баланса, порчи, содержания культуры, покрытия стада и корма | `godot/ui/**` | — (ключи из спеки; прочерк при отсутствии) | true | §7 строка 21 |
 | M47-TEST-01 | Интеграционная проба 40 суток / 59 грядок и консервация/round-trip v14 | `tests/integration/**`, `tests/golden/**`, `tools/scenarios/**` | M47-FOOD-01, M47-ANIMALS-01, M47-MAIN-01 | false (`reason`: проба запускает main после интеграции и сверяет его статус) | §7 строка 22 |
-| M47-MACHINES-01 (follow-up, не в этом батче) | Стоимость обслуживания станков: `maintenance_cost()` 60 с + 1 `item:steel_bar`, вызывающий обязан списать | `src/industry/machines/**`, `tests/industry/machines/**` | появление цикла обслуживания станков в витрине/job/schedule (D-009) | true, но не запускать до потребителя | §7 строка 23 |
+| M47-MACHINES-01 (follow-up, не в этом батче) | Стоимость обслуживания станков: `maintenance_cost()` 60 с + 1 `item:steel_bar`, вызывающий обязан списать | `src/industry/machines/**`, `tests/industry/machines/**` | появление цикла обслуживания станков в витрине/job/schedule (D-021) | true, но не запускать до потребителя | §7 строка 23 |
+| M47-MAIN-UPKEEP (follow-up, draft заводит интегратор; D-020) | Культура: перенос частичного платежа без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` | `src/main.cpp`, `src/sim/culture/culture.hpp` | — (не блокирует M47-MAIN-01; в HEAD не реализовано) | false (общий `src/main.cpp` и `culture.hpp`) | D-020: частичный платёж, reopen, один потолок upkeep |

@@ -4,11 +4,13 @@
 - milestone: `M47`
 - status: draft
 - author: designer
-- decisions: `D-006`, `D-007`, `D-008`, `D-009` (proposed; добавить в
-  `docs/design/DECISIONS.md` отдельной задачей оркестратора)
+- date: 2026-12-16
+- decisions: `D-006`, `D-007`, `D-008`, `D-009` (записи заведены в
+  `docs/design/DECISIONS.md`; отдельная задача на их добавление не нужна),
+  `D-017` (политика sidecar)
 - related tasks: `M47-LOOP-01`, `M47-CONTENT-01`, `M47-UI-HUD-01`,
-  `M47-UI-PANELS-01`, `M47-UI-START-01`, `M47-TEST-01` (заполняет orchestrator,
-  не designer; нарезка — в §10)
+  `M47-UI-PANELS-01`, `M47-UI-START-01`, `M47-TEST-01` (YAML-задачи ещё не
+  нарезаны; нарезка — §10; заполняет orchestrator, не designer)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
 принятой спеки (`AGENTS.md` §4).
@@ -335,7 +337,7 @@
 7. `"обучение выключено (стартовый экран или set_tutorial_enabled(false)): tutorial_enabled=false, tutorial_step=-1, tutorial_done_count=0, игра не на паузе, HUD показывает только строку цели"`
 8. `"шаги обучения не блокируют ввод, не открывают модальных окон и не меняют состояние симуляции; пропуск шага игроком не сбрасывает цель и не открывает её повторно"`
 
-**Save v14 (`M47-LOOP-01`):**
+**Save v14 (номер — по D-017) (`M47-LOOP-01`):**
 
 9. `"save/load round-trip сохраняет goal_done[14], tutorial_enabled, tutorial_step, tutorial_done, difficulty и счётчики player_digs/player_builds/built_tiles/completed_jobs; после load sc_milestones_done, goal_current_index и tutorial_step те же, что до save"`
 10. `"sidecar v14: файлы v1–v13 читаются без ошибок (v14-блок отсутствует → difficulty=normal, tutorial_enabled=true, цели/шаги пересчитаны от состояния без reject); битый v14-блок (goal mask со старшим битом >13, tutorial_step >7, difficulty >2, счётчик >1e9) — reject всего sidecar с io «load failed: corrupt state sidecar»"`

@@ -1,0 +1,24 @@
+id: M47-MODDING-CONTRACT
+owner: architect
+milestone: M47
+title: "Моддинг: контрактный порядок defs-binding в LuaHost"
+goal: "Закрыть action M44-MODDING-04.0127ac5: зафиксировать в include/contracts/modding.hpp и docs/CONTRACTS.md §13 контрактный порядок set_def_registry -> load_mod (read-only defs-binding) либо явную запись об ограничении."
+zone:
+  - "include/contracts/modding.hpp"
+  - "docs/CONTRACTS.md"
+contracts:
+  - "include/contracts/modding.hpp"
+depends_on: ["M44-MODDING-04"]
+parallel_safe: false
+reason: "Меняет контракт LuaHost (include/contracts/modding.hpp); порядок defs-binding должен быть заморожен до правок modding-зоны."
+checks:
+  build: "bash scripts/configure-task.sh M47-MODDING-CONTRACT && cmake --build build/tasks/M47-MODDING-CONTRACT --target contracts modding modding_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-MODDING-CONTRACT -R modding --output-on-failure"
+acceptance:
+  - "include/contracts/modding.hpp объявляет контрактный порядок defs-binding (set_def_registry -> load_mod) или read-only set_registry_view"
+  - "docs/CONTRACTS.md §13 описывает порядок и владение; при необходимости ADR в docs/adr/**"
+  - "modding-тесты (3/3) зелёные; совместимость с mods/example_crops и mods/example_events"
+  - "изменения только в зоне архитектора; поведение src/modding/** не меняется до отдельной задачи"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M44-MODDING-04"]

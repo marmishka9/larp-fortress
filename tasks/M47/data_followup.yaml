@@ -1,0 +1,24 @@
+id: M47-DATA-FOLLOWUP
+owner: content
+milestone: M47
+title: "Контент: follow-up данных по D-005"
+goal: "Закрыть actions M46-DATA-01.f7862a9 и M44-DATA-03: fox/spring_flood по D-005, skill:farming в assembler.allowed_skills, согласовать текст эля «months» с 30 сутками, убрать дубль kDefDirectories и магическую 332 в тесте валидатора."
+zone:
+  - "data/**"
+  - "locales/**"
+  - "tests/data/validate/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M46-DATA-01", "M44-DATA-03"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-DATA-FOLLOWUP && cmake --build build/tasks/M47-DATA-FOLLOWUP --target data_validate_tests -j 2"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh && PATH=\"$TMPDIR/nd-venv/bin:$PATH\" python3 scripts/validate-schemas.py && ctest --test-dir build/tasks/M47-DATA-FOLLOWUP -R data_validate --output-on-failure"
+acceptance:
+  - "data/creatures/fox.json и data/events/spring_flood.json приведены к D-005: переработка/удаление или явный шаблон вне shipped-набора (spring_flood — после появления схемы сезона)"
+  - "data/machines/assembler.json allowed_skills содержит skill:farming для recipe:make_turnip_seeds/make_seed_packet"
+  - "data/items/ale.json + locales/{en,ru}.json: текст «months/месяцами» согласован с 30 сутками (spoilage_s ~60 суток или текст «a month/месяц»)"
+  - "tests/data/validate/test_data_validator.cpp: нет дубля kDefDirectories с validate_data.cpp::kDirectories и магической 332 (единый источник или проверка полноты); схемы не менялись, ru/en паритет"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-DATA-01", "M44-DATA-03"]

@@ -425,3 +425,20 @@ WIP: один агент — одна задача. Батч — 2–18 коде
 | M46-MAIN-01 | Свободное улучшение витрины `main.cpp` | draft | — | `src/main.cpp` |
 
 Открытые follow-up: `M46-MAIN-01` не начат; M43-FOOD-03/UI/FIRE/BODY закрыты повторным ревью; спеки M47 — `docs/design/m47-*.md`, решения D-006…D-021.
+
+## M47 — черновики follow-up из ревью батча `m46-rework` (draft)
+
+| ID | Задача | Статус | Причина | Зона |
+|---|---|---|---|---|
+| M47-MED-FOLLOWUP | Медицина: линковка `entities_body`, квантование лихорадки, ампутация | draft | M46-MED-01 | `src/entities/medical/**` |
+| M47-ECON-LATE | Экономика: спящий штраф опоздания, рынок/фракции в main, обоснование констант | draft | M46-ECON-01 | `src/economy/**` |
+| M47-DATA-FOLLOWUP | Данные: fox/spring_flood, `skill:farming`, текст эля, тест-порог 332 | draft | M46-DATA-01 | `data/**` |
+| M47-MAIN-UPKEEP | Витрина: UI upkeep/выпаса, integration-тесты, проба с атрибуцией, D-020 follow-up | draft | M42-INT-01 | `src/main.cpp` |
+| M47-UI-FOLLOWUP | UI: тесты Tab/resize/active_title, перф `_compose`, кэш миникарты | draft | M46-UI-01 | `godot/ui/**` |
+| M47-WORK-FOLLOWUP | Работы: границы `retry()`/backoff, счётчик `created` | draft | M46-WORK-01 | `src/sim/work/**` |
+| M47-CULTURE-FOLLOWUP | Культура: тесты мутации места/tuning, сведение перф-теста | draft | M44-CULTURE-03 | `src/sim/culture/**` |
+| M47-JUSTICE-FOLLOWUP | Правосудие: граница 8+1 улик, save→load дела Theft | draft | M44-JUSTICE-07 | `src/sim/justice/**` |
+| M47-SCHEDULE-CONTRACT | Архитектор: экспорт `assign_shift`/`ActivityQuery` в контракт и `sim/ai` | draft | M43-SCHEDULE-02 | `include/contracts/sim.hpp` |
+| M47-MODDING-CONTRACT | Архитектор: контрактный defs-binding `LuaHost` | draft | M44-MODDING-04 | `include/contracts/modding.hpp` |
+
+Спеки M47: `docs/design/m47-{player-loop-goals,fire-showcase,balance-food-water,trade-market,health-scars-justice}.md`; решения D-006…D-021.

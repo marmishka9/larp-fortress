@@ -5,8 +5,9 @@
 - **85/85 тестов** зелёные в Debug **и** под ASan/UBSan; ASan/UBSan
   прогоняется через `scripts/ci.sh` (сборка, тесты, схемы, данные, задачи,
   clang-format, Godot headless 0 ERROR + headless selftest панелей
-  `SELFTEST OK`). **339 дефов / 19 схем**, smoke **PANELS18 OK**, проба
-  `get_dialogue`.
+  `SELFTEST OK`). Полный `scripts/ci.sh` зелёный, лог —
+  `tasks/evidence/m46-rework.ci.log`. **339 дефов / 19 схем**, smoke
+  **PANELS18 OK**, проба `get_dialogue`.
 - **Демо играбельно в DF-стиле**: мир **256×256×192** (surface z=160), tick
   20 Гц, save/load, назначения, стройка, добыча/лента/плавка, колония, семьи,
   домашние животные, культура, фауна, погода, события, торговля, аудио.
@@ -268,10 +269,12 @@
   (раньше рейдеры стояли у валуна и не доходили). Ограничения: 2 рейдера всё
   ещё могут застрять на сложной геометрии; алгоритм **без A***, только
   локальный обход.
-- Проверки M28–M39: CTest **85/85** Debug и ASan/UBSan (`scripts/ci.sh`
-  `== ok ==`), headless **0 ERROR**, smoke **PANELS18 OK**; **339 дефов /
-  19 схем**, **18 панелей**. Проба `get_dialogue`: 3 реплики (индексы 0,1,2),
-  тон cheerful, текст непустой; рейд меняет текст.
+- Проверки M28–M39: на момент закрытия CTest **81/81** Debug и ASan/UBSan
+  (`scripts/ci.sh` `== ok ==`); актуально **85/85** (актуальные прогоны —
+  `tasks/evidence/m46-rework.ci.log`), headless **0 ERROR**, smoke
+  **PANELS18 OK**; **339 дефов / 19 схем**, **18 панелей**. Проба
+  `get_dialogue`: 3 реплики (индексы 0,1,2), тон cheerful, текст непустой;
+  рейд меняет текст.
 - Проба культур: 90 грядок, зрелость на 13-й день, save/load growth 1.0
   совпадает. Проба v9: `fam=10`, `children=3`, `edges=74`, `preg=3`,
   save/load совпадает, `save1 == save2` байт-в-байт, v8 читается
@@ -287,7 +290,7 @@
 ## M40–M46 (2026-12-14..16)
 
 Закрыто и смержено (логи проверок — `tasks/evidence/`, ревью —
-`tasks/reviews/`, решения — `docs/design/DECISIONS.md` D-001..D-005):
+`tasks/reviews/`, решения — `docs/design/DECISIONS.md` D-001..D-021):
 
 - **M40 — труд и животные**: фермы/скот требуют рабочих (M40-LABOR-01),
   панель `J` показывает фермеров/пастухов (M40-UI-04).
@@ -297,41 +300,60 @@
   мода (M41-MODDING-03), `MlConfig`/offline fallback (M41-ML-02), репа/рожь/
   серп — 321 деф (M41-DATA-01).
 - **M42 — интеграция культуры** (M42-INT-01): содержание культуры учитывается
-  в миграционном гейте, выплата излишков, обратимые места культуры.
+  в миграционном гейте, выплата излишков, обратимые места культуры (D-020).
 - **M43 — подсистемы**: расписание смен (M43-SCHEDULE-02, approve), ТО
-  станков (M43-MACHINES-02, approve); шрамы тела (M43-BODY-01, `needs work`,
-  D-004) и порча еды на единой `FoodDef::spoilage_s` (M43-FOOD-03,
-  `needs work`, ждёт аддитивной модели) — в доработке.
+  станков (M43-MACHINES-02, approve, D-021), шрамы тела (M43-BODY-01,
+  approve, D-004), порча еды на единой `FoodDef::spoilage_s` с аддитивным
+  накоплением дробного остатка (M43-FOOD-03, approve, D-019).
 - **M44 — правки по критике**: выпас без бесконечного корма (M44-ANIMALS-06,
-  D-001), единый дневной бюджет культуры (M44-CULTURE-03, D-002), семенной
-  цикл репы/серп (M44-DATA-03), жёсткий лимит улик кражи (M44-JUSTICE-07,
-  D-003), скрипты/кросс-мод hot reload (M44-MODDING-04).
-- **M46 — свободные улучшения** (`batch m46-rework`): контент (`M46-DATA-01`,
-  approve: дикий хмель → эль, 339 дефов / 19 схем), медицина (`M46-MED-01`,
-  approve), экономика (`M46-ECON-01`, approve), работа (`M46-WORK-01`,
-  approve), тесты/перф (`M46-TEST-01`, approve: 80→85 тестов),
-  валидатор данных без хардкода `338` (`M46-TESTDATA-01`). В доработке:
-  `M46-UI-01` (прокрутка панелей, `selftest_panels.gd`), `M46-FIRE-01`
-  (D-005: `burn_hazard_repeat_ticks = 0` по умолчанию, `douse()` освобождает
-  слот), `M43-BODY-01`/`M43-FOOD-03`.
+  approve, D-001), единый дневной бюджет культуры (M44-CULTURE-03, approve,
+  D-002), семенной цикл репы/серп (M44-DATA-03, approve, D-018), жёсткий
+  лимит улик кражи (M44-JUSTICE-07, approve, D-003), скрипты/кросс-мод hot
+  reload (M44-MODDING-04, approve).
+- **M46 — свободные улучшения и закрытие ревью** (`batch m46-rework`,
+  18 задач): **все 18 задач имеют `approve` и `state: done`** —
+  M42-INT-01, M43-BODY-01, M43-FOOD-03, M43-MACHINES-02, M43-SCHEDULE-02,
+  M44-ANIMALS-06, M44-CULTURE-03, M44-DATA-03, M44-JUSTICE-07,
+  M44-MODDING-04, M46-DATA-01 (дикий хмель → эль, 339 дефов / 19 схем),
+  M46-TESTDATA-01 (валидатор данных без хардкода `338`), M46-ECON-01,
+  M46-FIRE-01 (D-005: `burn_hazard_repeat_ticks = 0` по умолчанию, `douse()`
+  освобождает слот), M46-MED-01, M46-TEST-01 (80→85 тестов), M46-UI-01
+  (прокрутка панелей, `selftest_panels.gd` в CI), M46-WORK-01.
+  Полный `scripts/ci.sh` зелёный, лог — `tasks/evidence/m46-rework.ci.log`.
 - **Save**: формат остаётся **v13**; v14 не начат (неразобранные дела и
   очередь лечения по-прежнему не сохраняются).
 
 Открытые follow-up (честный список):
 
-- `M46-MAIN-01` (свободное улучшение витрины `src/main.cpp`) **не начат**.
-- В доработке: `M43-FOOD-03` (аддитивная порча, тест инвариантности к шагу),
-  `M43-BODY-01` (шрам на момент ранения, владение температурой), `M46-UI-01`
-  (pre-layout `_visible_lines`, подключение selftest в CI/`checks.test`),
-  `M46-FIRE-01` (слот `douse()`, опции ожога).
+- `M46-MAIN-01` (свободное улучшение витрины `src/main.cpp`) — `state: draft`,
+  **не начат**.
+- **M47-спекы** — 5 черновиков `docs/design/m47-*.md` (player-loop-goals,
+  fire-showcase, balance-food-water, trade-market, health-scars-justice) с
+  §10-нарезкой задач; YAML-задач волны M47 (M47-FOOD-01 и т.п.) пока нет.
+  В `docs/design/DECISIONS.md` заведены D-001..D-021: приняты D-001..D-005 и
+  D-016..D-021, M47-решения D-006..D-015 пока `proposed`.
+- **Draft follow-up задачи** из ревью батча `m46-rework` (`tasks/M47/`):
+  `M47-MED-FOLLOWUP` (линковка `entities_body`, квантование лихорадки,
+  ancestor-aware ампутация), `M47-ECON-LATE` (штраф опоздания, константы,
+  тесты), `M47-DATA-FOLLOWUP` (fox/spring_flood, `skill:farming`, текст эля,
+  `kDefDirectories`/332), `M47-MAIN-UPKEEP` (строки upkeep/grazed, тесты
+  содержания, проба 60000 тиков, D-020), `M47-UI-FOLLOWUP` (Tab/resize,
+  кэш `_compose`, миникарта), `M47-WORK-FOLLOWUP` (`retry()==false`, bench),
+  `M47-CULTURE-FOLLOWUP` (мутации/set_tuning, перф, visitors→attendance),
+  `M47-JUSTICE-FOLLOWUP` (8 повторов + 9-я улика, save→load Theft),
+  `M47-SCHEDULE-CONTRACT` (architect: экспорт `assign_shift`/`ActivityQuery`),
+  `M47-MODDING-CONTRACT` (architect: defs-binding в `LuaHost`).
+- **Замечания reviewer `batch-m46-rework.reviewer.md` (открытые)**:
+  синхронизация спек M47 с D-016/D-019/D-020 и правильными номерами
+  D-010..D-021 — designer; разделить в D-020 сделанное и follow-up;
+  закоммитить `tasks/batches/m46-rework.md` с disposition-таблицей и
+  атрибуцией `scripts/**`/`.gitignore`; переименовать evidence-логи
+  `*.fix.*`/`*.worktree.*` по схеме `tasks/evidence/README.md`.
 - Интеграция в витрину/library→main: огонь (fire wind, ожоги), рынок/цены
   (эластичность, история цен, решения по торговле), кражи
   (`report_theft` из недостачи склада), шрамы (видимость/сейв/влияние на
   работу), посещаемость культуры (visitors из `pop`), локализация `ru/en`
   в `main.cpp` и `godot/ui/**` (сейчас строки интерфейса зашиты по-русски).
-- `docs/design/m47-player-loop-goals.md` — черновик спеки M47 (петля игрока,
-  стартовый экран, цели/обучение, язык; решения D-006..D-009 пока `proposed`,
-  в `DECISIONS.md` не заведены); задачи M47 не нарезаны.
 - Save **v14**: неразобранные justice-дела, очередь лечения, погода,
   аудио-громкость; ускорение сохранения отношений при 1000 жителях (O(n²)).
 - **Гейт C**: 500–1000 жителей в витрине, полный 30-летний цикл истории,
