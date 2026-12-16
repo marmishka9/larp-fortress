@@ -846,13 +846,46 @@ TEST_CASE("sim_animals: pen bounds are inclusive and gate pasture assignment", "
   REQUIRE(animals.find(ent(1))->hunger01 < 0.31f);
   REQUIRE(animals.find(ent(2))->hunger01 == 0.6f);
 
-  // Пустой (перевёрнутый) загон не назначает пастбище никому.
+  // Пустой (перевёрнутый) загон не назначает пастбище никому и отзывает уже
+  // назначенное (rev M44-ANIMALS-06-review).
   REQUIRE(animals.graze_all(1.0f, inverted) == 0);
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.0f);
+  REQUIRE(animals.graze(ent(1), 0.5f, pen));
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.5f);
   REQUIRE_FALSE(animals.graze(ent(1), 1.0f, inverted));
-  REQUIRE(animals.find(ent(1))->pasture01 == 0.5f); // не тронуто отказом
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.0f);
 
   // Нет животного — false независимо от загона.
   REQUIRE_FALSE(animals.graze(ent(99), 1.0f, pen));
+
+  // rev: скот с pasture01=1, вынесенный из загона, теряет пастбище при
+  // отказе загона и tick_day больше его не кормит.
+  nd::AnimalSystem revoked(params); // hunger_per_day == 0, graze 0.2
+  nd::Animal leaver = make_animal(10, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 2, 2, 0);
+  leaver.hunger01 = 0.5f;
+  REQUIRE(revoked.add(leaver));
+  REQUIRE(revoked.graze(ent(10), 1.0f, pen));
+  REQUIRE(revoked.find(ent(10))->pasture01 == 1.0f);
+  nd::Animal* moved = revoked.find(ent(10));
+  REQUIRE(moved != nullptr);
+  moved->pos = nd::Vec3i{9, 9, 0}; // вышла/вынесена за границы загона
+  REQUIRE_FALSE(revoked.graze(ent(10), 1.0f, pen));
+  REQUIRE(revoked.find(ent(10))->pasture01 == 0.0f);
+  revoked.tick_day(1.0f);
+  REQUIRE(revoked.find(ent(10))->hunger01 == 0.5f); // не поела
+
+  // graze_all с загоном тоже отзывает пастбище у вышедшего скота, не считая
+  // его в возвращаемом числе.
+  REQUIRE(revoked.find(ent(10)) != nullptr);
+  REQUIRE(revoked.find(ent(10))->pasture01 == 0.0f);
+  // Дадим пастбище точечно без загона, затем вызовем graze_all с загоном:
+  // животное вне загона теряет pasture01.
+  REQUIRE(revoked.graze(ent(10), 1.0f));
+  REQUIRE(revoked.find(ent(10))->pasture01 == 1.0f);
+  REQUIRE(revoked.graze_all(0.8f, pen) == 0);
+  REQUIRE(revoked.find(ent(10))->pasture01 == 0.0f);
+  revoked.tick_day(1.0f);
+  REQUIRE(revoked.find(ent(10))->hunger01 == 0.5f);
 }
 
 TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed",
@@ -901,6 +934,27 @@ TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed
     half.tick_day(1.0f);
   }
   REQUIRE(half.empty());
+
+  // Курица на полном пастбище тоже живёт месяц и несёт яйца, а без пастбища
+  // голодает и гибнет.
+  nd::AnimalSystem hens(params);
+  REQUIRE(hens.add(make_animal(5, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
+  REQUIRE(hens.graze(ent(5), 1.0f));
+  std::uint32_t eggs = 0;
+  for (int day = 0; day < 30; ++day) {
+    eggs += hens.tick_day(1.0f).eggs;
+  }
+  REQUIRE(hens.size() == 1);
+  REQUIRE(hens.find(ent(5))->health01 == 1.0f);
+  REQUIRE(hens.find(ent(5))->hunger01 == 0.0f);
+  REQUIRE(eggs == 30);
+
+  nd::AnimalSystem starved_hens(params);
+  REQUIRE(starved_hens.add(make_animal(6, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
+  for (int day = 0; day < 30; ++day) {
+    starved_hens.tick_day(1.0f);
+  }
+  REQUIRE(starved_hens.empty());
 }
 
 TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]") {

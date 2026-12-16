@@ -1,0 +1,20 @@
+task: M44-ANIMALS-06
+check: test
+command: ctest --test-dir build/tasks/M44-ANIMALS-06 -R animals --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:05
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M44-ANIMALS-06
+    Start 52: animals
+1/1 Test #52: animals ..........................   Passed    0.03 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+perf    =   0.03 sec*proc (1 test)
+sim     =   0.03 sec*proc (1 test)
+unit    =   0.03 sec*proc (1 test)
+
+Total Test time (real) =   0.05 sec

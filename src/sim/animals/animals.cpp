@@ -188,7 +188,18 @@ bool AnimalSystem::graze(EntityId id, float pasture01) {
 
 bool AnimalSystem::graze(EntityId id, float pasture01, const AnimalPen& pen) {
   Animal* animal = find(id);
-  if (animal == nullptr || !pen.contains(animal->pos) || !is_grazer(*animal)) {
+  if (animal == nullptr) {
+    return false;
+  }
+  if (!is_grazer(*animal)) {
+    animal->pasture01 = 0.0f;
+    return false;
+  }
+  if (!pen.contains(animal->pos)) {
+    // M44-ANIMALS-06 (rev M44-ANIMALS-06-review): отказ загона должен
+    // ОТОЗВАТЬ уже назначенное пастбище, иначе скот, вынесенный из загона,
+    // продолжал бы кормиться в tick_day.
+    animal->pasture01 = 0.0f;
     return false;
   }
   animal->pasture01 = clamp01(pasture01);
@@ -214,7 +225,13 @@ std::uint32_t AnimalSystem::graze_all(float pasture01, const AnimalPen& pen) {
 
   std::uint32_t grazed = 0;
   for (Animal& animal : animals_) {
-    if (!is_grazer(animal) || !pen.contains(animal.pos)) {
+    if (!is_grazer(animal)) {
+      continue;
+    }
+    if (!pen.contains(animal.pos)) {
+      // Скот вне загона теряет пастбище (rev): иначе вышедшее стадо
+      // продолжало бы пастись по старому pasture01.
+      animal.pasture01 = 0.0f;
       continue;
     }
     animal.pasture01 = pasture;
