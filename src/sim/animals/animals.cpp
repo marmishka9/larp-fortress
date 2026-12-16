@@ -1,5 +1,5 @@
-// src/sim/animals/animals.cpp — животные: приручение, голод, охрана, выпас
-// (M31-ANIMALS-01 … M44-ANIMALS-06).
+// src/sim/animals/animals.cpp — животные: приручение, голод, охрана, выпас,
+// покрытие пастухами и корм стада (M31-ANIMALS-01 … M47-ANIMALS-01).
 //
 // Зона: src/sim/animals/** (AGENTS.md §2). Контракты: contracts/core.hpp
 // (EntityId, Vec3i). Ни RNG, ни скрытого/глобального состояния: при одинаковой
@@ -10,6 +10,8 @@
 
 #include "animals.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -115,9 +117,12 @@ bool AnimalSystem::add(const Animal& animal) {
   copy.health01 = clamp01(copy.health01);
   copy.hunger01 = clamp01(copy.hunger01);
   copy.tameness01 = clamp01(copy.tameness01);
+  // Покрытие пастухами (D-013) — только у скота; собака/волк всегда
+  // непокрыты. Непокрытый скот пастбища не имеет.
+  copy.covered = is_grazer(copy) ? copy.covered : false;
   // Пастбище — доля 0..1 и только у скота (M44-ANIMALS-06): собака/волк с
   // ненулевым pasture01 из сейва не должна «пастись» в tick_day.
-  copy.pasture01 = is_grazer(copy) ? clamp01(copy.pasture01) : 0.0f;
+  copy.pasture01 = (is_grazer(copy) && copy.covered) ? clamp01(copy.pasture01) : 0.0f;
   // Уже приручённое животное не «дичает»: tame только поднимается.
   if (copy.tameness01 >= params_.tame_threshold) {
     copy.tame = true;
@@ -168,6 +173,9 @@ bool AnimalSystem::feed(EntityId id, float amount) {
   if (animal->tameness01 >= params_.tame_threshold) {
     animal->tame = true;
   }
+  // M47-ANIMALS-01: кормление в эти сутки открывает выдачу продукции в
+  // ближайшем tick_day (1 корм = 1 продукт); флаг сбросит tick_day.
+  animal->fed_today = true;
   return true;
 }
 
@@ -177,7 +185,12 @@ bool in_pen(Vec3i pos, const AnimalPen& pen) noexcept {
 
 bool AnimalSystem::graze(EntityId id, float pasture01) {
   Animal* animal = find(id);
-  if (animal == nullptr || !is_grazer(*animal)) {
+  if (animal == nullptr) {
+    return false;
+  }
+  if (!is_grazer(*animal) || !animal->covered) {
+    // Не-скот и непокрытый скот (D-013) пастбища не имеют: отзываем остаток.
+    animal->pasture01 = 0.0f;
     return false;
   }
   // M44-ANIMALS-06: graze только назначает пастбище. Голод не трогаем — его
@@ -191,7 +204,7 @@ bool AnimalSystem::graze(EntityId id, float pasture01, const AnimalPen& pen) {
   if (animal == nullptr) {
     return false;
   }
-  if (!is_grazer(*animal)) {
+  if (!is_grazer(*animal) || !animal->covered) {
     animal->pasture01 = 0.0f;
     return false;
   }
@@ -214,6 +227,10 @@ std::uint32_t AnimalSystem::graze_all(float pasture01) {
     if (!is_grazer(animal)) {
       continue;
     }
+    if (!animal.covered) {
+      animal.pasture01 = 0.0f;
+      continue;
+    }
     animal.pasture01 = pasture;
     ++grazed;
   }
@@ -228,6 +245,10 @@ std::uint32_t AnimalSystem::graze_all(float pasture01, const AnimalPen& pen) {
     if (!is_grazer(animal)) {
       continue;
     }
+    if (!animal.covered) {
+      animal.pasture01 = 0.0f;
+      continue;
+    }
     if (!pen.contains(animal.pos)) {
       // Скот вне загона теряет пастбище (rev): иначе вышедшее стадо
       // продолжало бы пастись по старому pasture01.
@@ -238,6 +259,79 @@ std::uint32_t AnimalSystem::graze_all(float pasture01, const AnimalPen& pen) {
     ++grazed;
   }
   return grazed;
+}
+
+std::uint32_t AnimalSystem::coverage(std::uint32_t herders, std::uint32_t animals_per_herder) {
+  // D-013: covered_livestock = min(livestock, herders * animals_per_herder),
+  // детерминированно первые по сырому EntityId; собаки/волки не входят.
+  std::vector<std::size_t> grazers;
+  grazers.reserve(animals_.size());
+  for (std::size_t i = 0; i < animals_.size(); ++i) {
+    Animal& animal = animals_[i];
+    if (is_grazer(animal)) {
+      grazers.push_back(i);
+    } else {
+      animal.covered = false;
+      animal.pasture01 = 0.0f;
+    }
+  }
+  std::sort(grazers.begin(), grazers.end(), [this](std::size_t a, std::size_t b) {
+    return animal_raw_id(animals_[a].id) < animal_raw_id(animals_[b].id);
+  });
+
+  const std::uint64_t capacity =
+      static_cast<std::uint64_t>(herders) * static_cast<std::uint64_t>(animals_per_herder);
+  const std::size_t covered_count = static_cast<std::size_t>(
+      std::min<std::uint64_t>(capacity, static_cast<std::uint64_t>(grazers.size())));
+
+  for (std::size_t rank = 0; rank < grazers.size(); ++rank) {
+    Animal& animal = animals_[grazers[rank]];
+    if (rank < covered_count) {
+      animal.covered = true;
+    } else {
+      // Непокрытый скот не пасётся: отзываем пастбище (D-013).
+      animal.covered = false;
+      animal.pasture01 = 0.0f;
+    }
+  }
+  return static_cast<std::uint32_t>(covered_count);
+}
+
+std::uint32_t AnimalSystem::herd_feed_units_per_day() const noexcept {
+  if (animals_.empty()) {
+    return 0;
+  }
+  const double reduction = static_cast<double>(params_.feed_hunger_reduction);
+  const double hunger = static_cast<double>(params_.hunger_per_day);
+  const double graze = static_cast<double>(params_.graze_hunger_per_day);
+  // «NaN/отрицательные доли -> 0»: санитизированные параметры уже
+  // неотрицательны, но защищаемся и от нулевого/нечислового делителя, и от
+  // +inf после ручной правки params.
+  if (!(reduction > 0.0) || !std::isfinite(reduction) || !(hunger > 0.0) ||
+      !std::isfinite(hunger) || !std::isfinite(graze) || graze < 0.0) {
+    return 0;
+  }
+
+  double total = 0.0;
+  for (const Animal& animal : animals_) {
+    double pasture = 0.0;
+    if (is_grazer(animal) && animal.covered) {
+      pasture = static_cast<double>(clamp01(animal.pasture01));
+    }
+    const double need = hunger - graze * pasture;
+    if (need > 0.0) {
+      total += need / reduction;
+    }
+  }
+  if (!(total > 0.0) || !std::isfinite(total)) {
+    return 0;
+  }
+  const double units = std::ceil(total);
+  constexpr double kMaxUnits = static_cast<double>(std::numeric_limits<std::uint32_t>::max());
+  if (units >= kMaxUnits) {
+    return std::numeric_limits<std::uint32_t>::max();
+  }
+  return static_cast<std::uint32_t>(units);
 }
 
 AnimalDayResult AnimalSystem::tick_day(float days) {
@@ -258,7 +352,7 @@ AnimalDayResult AnimalSystem::tick_day(float days) {
     // прирост) на нижней границе «съедали» бы выпас и скот на полном пастбище
     // всё равно голодал бы, хотя graze_hunger_per_day >= hunger_per_day.
     float hunger = animal.hunger01 + hunger_gain;
-    if (animal.pasture01 > 0.0f && is_grazer(animal)) {
+    if (animal.covered && animal.pasture01 > 0.0f && is_grazer(animal)) {
       hunger -= graze_loss * animal.pasture01;
     }
     animal.hunger01 = clamp01(hunger);
@@ -267,16 +361,20 @@ AnimalDayResult AnimalSystem::tick_day(float days) {
     }
     animal.breed_cooldown_days = sanitize_nonnegative(animal.breed_cooldown_days - days);
 
-    // Продукция по виду и состоянию после обновления: сытая и здоровая коза
-    // даёт молоко, курица — яйца. Собаки/волки не дают ничего.
-    if (units > 0 && animal.health01 > kAnimalProduceHealth01 &&
-        animal.hunger01 < kAnimalProduceHunger01) {
+    // Продукция по виду и состоянию после обновления (M47-ANIMALS-01):
+    // только приручённая и кормлённая в эти сутки, покрытая пастухами, сытая
+    // и здоровая коза даёт молоко, курица — яйца. Собаки/волки не дают ничего.
+    // 1 корм = 1 продукт; без кормления продукции 0.
+    if (units > 0 && animal.tame && animal.fed_today && animal.covered &&
+        animal.health01 > kAnimalProduceHealth01 && animal.hunger01 < kAnimalProduceHunger01) {
       if (animal.kind == AnimalKind::Goat) {
         saturating_add(result.milk, units);
       } else if (animal.kind == AnimalKind::Chicken) {
         saturating_add(result.eggs, units);
       }
     }
+    // Флаг кормления действует только на эти сутки: сбрасываем после выдачи.
+    animal.fed_today = false;
   }
 
   // Уплотнение на месте: погибшие (health01 <= 0) удаляются без аллокаций,
@@ -318,6 +416,12 @@ bool AnimalSystem::breed(EntityId a, EntityId b, EntityId child_id) {
   if (parent_a->kind != parent_b->kind || parent_a->kind == AnimalKind::Wolf) {
     return false;
   }
+  // D-013: размножается только покрытый скот (собаки — не скот, им покрытие
+  // не нужно).
+  if ((is_grazer(*parent_a) && !parent_a->covered) ||
+      (is_grazer(*parent_b) && !parent_b->covered)) {
+    return false;
+  }
   if (parent_a->hunger01 > params_.breed_hunger_max ||
       parent_b->hunger01 > params_.breed_hunger_max) {
     return false;
@@ -331,6 +435,8 @@ bool AnimalSystem::breed(EntityId a, EntityId b, EntityId child_id) {
   child.kind = parent_a->kind;
   child.role = child.kind == AnimalKind::Dog ? AnimalRole::Guard : AnimalRole::Livestock;
   child.tameness01 = kAnimalChildTameness01;
+  // Новорождённый скот не покрыт пастухами до ближайшего coverage().
+  child.covered = false;
   child.pos = parent_a->pos;
   if (!add(child)) {
     return false;

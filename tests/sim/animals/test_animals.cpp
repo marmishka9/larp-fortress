@@ -12,9 +12,18 @@
 //     удаляется из системы; days <= 0 — no-op;
 //   * охрана: ближайший хищник в радиусе, tie-break по меньшему EntityId,
 //     вне радиуса/мёртвые/не-охранники не находятся;
-//   * продукция (M33-ANIMALS-04): коза даёт молоко, курица — яйца, собаки и
-//     волки не дают; голодное (hunger01 >= 0.8) и слабое (health01 <= 0.3)
-//     животное продукции не даёт; дробный день не даёт единиц;
+//   * продукция (M33-ANIMALS-04, M47-ANIMALS-01): коза даёт молоко, курица —
+//     яйца, собаки и волки не дают; продукцию даёт только tame && fed_today &&
+//     covered && hunger01 < 0.8 && health01 > 0.3; feed() выставляет
+//     fed_today, tick_day сбрасывает его после выдачи; без кормления продукции
+//     0; 1 корм = 1 продукт; дробный день единиц не даёт;
+//   * корм стада и покрытие пастухами (M47-ANIMALS-01, D-012/D-013):
+//     herd_feed_units_per_day: 4 покрытых + 2 собаки -> 2; 4 непокрытых -> 2;
+//     пустое стадо/NaN/отрицательные доли -> 0; coverage = min(livestock,
+//     herders * 8) первыми по сырому id (собаки не входят); пасётся,
+//     плодится и даёт продукцию только покрытый скот; graze(0.8) при
+//     hunger/graze 0.25 даёт net +0.05 голода/сутки; загон вне границ
+//     обнуляет pasture01 (D-001);
 //   * разведение: пара домашних одного вида (не Wolf) даёт потомка с
 //     tameness01 = 0.2; отказы на не-домашних, разные виды, Wolf, голодных,
 //     занятый child_id, совпадающие id и лимит max_animals; кулдаун
@@ -80,7 +89,8 @@ bool same_animal(const nd::Animal& a, const nd::Animal& b) {
   return a.id == b.id && a.kind == b.kind && a.role == b.role && a.health01 == b.health01 &&
          a.hunger01 == b.hunger01 && a.pasture01 == b.pasture01 && a.tameness01 == b.tameness01 &&
          a.breed_cooldown_days == b.breed_cooldown_days && a.tame == b.tame &&
-         a.guarding == b.guarding && a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.pos.z == b.pos.z;
+         a.guarding == b.guarding && a.fed_today == b.fed_today && a.covered == b.covered &&
+         a.pos.x == b.pos.x && a.pos.y == b.pos.y && a.pos.z == b.pos.z;
 }
 
 } // namespace
@@ -390,43 +400,75 @@ TEST_CASE("sim_animals: milk and eggs depend on kind and condition", "[sim_anima
   nd::AnimalParams params;
   params.hunger_per_day = 0.0f; // состояние не меняется между днями
   params.health_loss_hungry = 0.0f;
+  params.feed_hunger_reduction = 0.5f;
   nd::AnimalSystem animals(params);
 
-  // Сытые и здоровые на границах включительно по условиям продукции.
+  // Сытые, приручённые и кормлённые в эти сутки на границах условий продукции.
   nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
   goat.hunger01 = 0.79f;
   goat.health01 = 0.31f;
+  goat.tame = true;
   REQUIRE(animals.add(goat));
 
   nd::Animal chicken = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
   chicken.hunger01 = 0.0f;
   chicken.health01 = 0.31f;
+  chicken.tame = true;
   REQUIRE(animals.add(chicken));
 
-  // Голодная коза и слабая курица продукции не дают.
+  // Голодная (hunger01 >= 0.8 после кормления) коза и слабая курица продукции
+  // не дают даже сытыми/кормлёнными.
   nd::Animal hungry_goat = make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
-  hungry_goat.hunger01 = 0.8f;
+  hungry_goat.hunger01 = 1.0f; // feed 0.2 -> 0.9 >= 0.8
+  hungry_goat.tame = true;
   REQUIRE(animals.add(hungry_goat));
 
   nd::Animal weak_chicken = make_animal(4, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
-  weak_chicken.health01 = 0.3f;
+  weak_chicken.health01 = 0.3f; // граница не включительна
+  weak_chicken.tame = true;
   REQUIRE(animals.add(weak_chicken));
 
-  // Собаки и волки не производят ничего.
-  REQUIRE(animals.add(make_guard(5)));
+  // Собаки и волки не производят ничего даже приручёнными и кормлёнными.
+  nd::Animal dog = make_guard(5);
+  REQUIRE(animals.add(dog));
   nd::Animal wolf = make_animal(6, nd::AnimalKind::Wolf, nd::AnimalRole::Wild);
   wolf.tame = true;
   REQUIRE(animals.add(wolf));
+
+  // Без кормления продукции 0, хотя все условия кроме fed_today выполнены.
+  REQUIRE(animals.tick_day(1.0f) == nd::AnimalDayResult{});
+
+  // Кормим: 1 порция -> 1 продукт, fed_today сбрасывается после выдачи.
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.feed(ent(2), 1.0f));
+  REQUIRE(animals.feed(ent(3), 0.2f));
+  REQUIRE(animals.feed(ent(4), 1.0f));
+  REQUIRE(animals.feed(ent(5), 1.0f));
+  REQUIRE(animals.feed(ent(6), 1.0f));
+  REQUIRE(animals.find(ent(1))->fed_today);
+  REQUIRE(animals.find(ent(2))->fed_today);
 
   const nd::AnimalDayResult day = animals.tick_day(1.0f);
   REQUIRE(day.milk == 1);
   REQUIRE(day.eggs == 1);
   REQUIRE(day.births == 0);
+  // Флаг сброшен у всех, в том числе у не давших продукцию.
+  for (const nd::Animal& animal : animals.animals()) {
+    REQUIRE_FALSE(animal.fed_today);
+  }
 
-  // Дробный день единиц не даёт.
+  // Без нового кормления следующая сутки продукции не дают.
+  REQUIRE(animals.tick_day(1.0f) == nd::AnimalDayResult{});
+
+  // Дробный день единиц не даёт даже при fed_today.
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.feed(ent(2), 1.0f));
   REQUIRE(animals.tick_day(0.5f) == nd::AnimalDayResult{});
+  REQUIRE_FALSE(animals.find(ent(1))->fed_today);
 
-  // Два дня — две единицы с каждого подходящего животного.
+  // Два дня — две единицы с каждого покормленного подходящего животного.
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.feed(ent(2), 1.0f));
   const nd::AnimalDayResult two_days = animals.tick_day(2.0f);
   REQUIRE(two_days.milk == 2);
   REQUIRE(two_days.eggs == 2);
@@ -435,16 +477,21 @@ TEST_CASE("sim_animals: milk and eggs depend on kind and condition", "[sim_anima
 TEST_CASE("sim_animals: hunger grown during the tick suppresses production", "[sim_animals]") {
   nd::AnimalParams params;
   params.hunger_per_day = 0.25f;
+  params.feed_hunger_reduction = 0.5f;
   nd::AnimalSystem animals(params);
 
   nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
   goat.hunger01 = 0.6f; // 0.6 + 0.25 = 0.85 >= 0.8 после дня
+  goat.tame = true;
   REQUIRE(animals.add(goat));
 
   nd::Animal chicken = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
   chicken.hunger01 = 0.0f; // 0.25 < 0.8 — яйца остаются
+  chicken.tame = true;
   REQUIRE(animals.add(chicken));
 
+  REQUIRE(animals.feed(ent(1), 0.01f)); // fed_today, голод ~0.595 + 0.25 = 0.845
+  REQUIRE(animals.feed(ent(2), 0.01f));
   const nd::AnimalDayResult day = animals.tick_day(1.0f);
   REQUIRE(day.milk == 0);
   REQUIRE(day.eggs == 1);
@@ -891,12 +938,16 @@ TEST_CASE("sim_animals: pen bounds are inclusive and gate pasture assignment", "
 TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed",
           "[sim_animals]") {
   // M44-ANIMALS-06, инвариант выживания: полное пастбище >= дневного голода,
-  // поэтому скот жив и даёт продукт, а без пастбища (или на половине) гибнет.
+  // поэтому скот жив, а без пастбища (или на половине) гибнет.
+  // M47-ANIMALS-01: без кормления (fed_today == false) продукции нет даже на
+  // полном пастбище.
   nd::AnimalParams params; // дефолты: hunger_per_day 0.5, graze_hunger_per_day 0.6
   REQUIRE(params.graze_hunger_per_day >= params.hunger_per_day);
 
   nd::AnimalSystem animals(params);
-  REQUIRE(animals.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  goat.tame = true;
+  REQUIRE(animals.add(goat));
   REQUIRE(animals.graze(ent(1), 1.0f)); // пастбище назначается один раз
 
   std::uint32_t milk = 0;
@@ -908,14 +959,16 @@ TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed
   REQUIRE(fed != nullptr);
   REQUIRE(fed->health01 == 1.0f);
   REQUIRE(fed->hunger01 == 0.0f);
-  REQUIRE(milk == 30);
+  REQUIRE(milk == 0); // без кормления продукции 0
 
-  // Один длинный тик даёт тот же результат: 30 дней × 1 единица молока.
+  // Один длинный тик: скот жив, но без кормления молока нет.
   nd::AnimalSystem long_tick(params);
-  REQUIRE(long_tick.add(make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  nd::Animal long_goat = make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  long_goat.tame = true;
+  REQUIRE(long_tick.add(long_goat));
   REQUIRE(long_tick.graze(ent(2), 1.0f));
   const nd::AnimalDayResult month = long_tick.tick_day(30.0f);
-  REQUIRE(month.milk == 30);
+  REQUIRE(month.milk == 0);
   REQUIRE(long_tick.size() == 1);
 
   // Без пастбища тот же скот голодает и гибнет.
@@ -935,10 +988,11 @@ TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed
   }
   REQUIRE(half.empty());
 
-  // Курица на полном пастбище тоже живёт месяц и несёт яйца, а без пастбища
-  // голодает и гибнет.
+  // Курица на полном пастбище тоже живёт месяц, но без кормления яиц не даёт.
   nd::AnimalSystem hens(params);
-  REQUIRE(hens.add(make_animal(5, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
+  nd::Animal hen = make_animal(5, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  hen.tame = true;
+  REQUIRE(hens.add(hen));
   REQUIRE(hens.graze(ent(5), 1.0f));
   std::uint32_t eggs = 0;
   for (int day = 0; day < 30; ++day) {
@@ -947,7 +1001,7 @@ TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed
   REQUIRE(hens.size() == 1);
   REQUIRE(hens.find(ent(5))->health01 == 1.0f);
   REQUIRE(hens.find(ent(5))->hunger01 == 0.0f);
-  REQUIRE(eggs == 30);
+  REQUIRE(eggs == 0);
 
   nd::AnimalSystem starved_hens(params);
   REQUIRE(starved_hens.add(make_animal(6, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock)));
@@ -955,6 +1009,242 @@ TEST_CASE("sim_animals: full pasture sustains livestock for 30 days without feed
     starved_hens.tick_day(1.0f);
   }
   REQUIRE(starved_hens.empty());
+}
+
+TEST_CASE("sim_animals: fed_today requires taming, coverage and condition for production",
+          "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.feed_tameness_gain = 0.0f; // не приручаем кормлением
+  params.tame_threshold = 1.0f;
+  params.feed_hunger_reduction = 0.5f;
+
+  // Дикая (не tame) коза: feed выставляет fed_today, но продукции нет.
+  nd::AnimalSystem wild_system(params);
+  REQUIRE(wild_system.add(make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(wild_system.feed(ent(1), 1.0f));
+  REQUIRE(wild_system.find(ent(1))->fed_today);
+  REQUIRE_FALSE(wild_system.find(ent(1))->tame);
+  REQUIRE(wild_system.tick_day(1.0f) == nd::AnimalDayResult{});
+  REQUIRE_FALSE(wild_system.find(ent(1))->fed_today);
+
+  // Приручённая, но непокрытая пастухами коза: кормление есть, продукции нет.
+  nd::AnimalSystem uncovered_system(params);
+  nd::Animal uncovered = make_animal(2, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  uncovered.tame = true;
+  REQUIRE(uncovered_system.add(uncovered));
+  REQUIRE(uncovered_system.coverage(0) == 0);
+  REQUIRE_FALSE(uncovered_system.find(ent(2))->covered);
+  REQUIRE(uncovered_system.feed(ent(2), 1.0f));
+  REQUIRE(uncovered_system.find(ent(2))->fed_today);
+  REQUIRE(uncovered_system.tick_day(1.0f) == nd::AnimalDayResult{});
+  REQUIRE_FALSE(uncovered_system.find(ent(2))->fed_today);
+
+  // Покрытая приручённая коза: 1 корм -> 1 молоко, на следующий день без
+  // кормления — снова 0.
+  nd::AnimalSystem covered_system(params);
+  nd::Animal covered_goat = make_animal(3, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  covered_goat.tame = true;
+  REQUIRE(covered_system.add(covered_goat));
+  REQUIRE(covered_system.coverage(1) == 1);
+  REQUIRE(covered_system.find(ent(3))->covered);
+  REQUIRE_FALSE(covered_system.find(ent(3))->fed_today);
+  REQUIRE(covered_system.feed(ent(3), 1.0f));
+  REQUIRE(covered_system.find(ent(3))->fed_today);
+  REQUIRE(covered_system.tick_day(1.0f).milk == 1);
+  REQUIRE_FALSE(covered_system.find(ent(3))->fed_today);
+  REQUIRE(covered_system.tick_day(1.0f) == nd::AnimalDayResult{});
+}
+
+TEST_CASE("sim_animals: herd_feed_units_per_day matches the spec", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.25f;
+  params.graze_hunger_per_day = 0.25f; // D-001: не ниже hunger_per_day
+  params.feed_hunger_reduction = 0.5f;
+  REQUIRE(params.graze_hunger_per_day == 0.25f);
+
+  // 4 покрытых скота на выпасе 0.8 + 2 собаки:
+  // ceil(4 * (0.25 - 0.25*0.8)/0.5 + 2 * 0.25/0.5) = ceil(0.4 + 1.0) == 2.
+  nd::AnimalSystem covered(params);
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    REQUIRE(covered.add(make_animal(10 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  }
+  REQUIRE(covered.add(make_guard(50)));
+  REQUIRE(covered.add(make_guard(51)));
+  REQUIRE(covered.coverage(1) == 4); // собак в livestock не считает
+  REQUIRE_FALSE(covered.find(ent(50))->covered);
+  REQUIRE_FALSE(covered.find(ent(51))->covered);
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    REQUIRE(covered.graze(ent(10 + i), 0.8f));
+  }
+  REQUIRE_FALSE(covered.graze(ent(50), 0.8f));
+  REQUIRE(covered.herd_feed_units_per_day() == 2u);
+
+  // 4 непокрытых: ceil(4 * 0.25/0.5) == ceil(2.0) == 2, выпас отзывается.
+  nd::AnimalSystem uncovered(params);
+  for (std::uint32_t i = 0; i < 4; ++i) {
+    REQUIRE(uncovered.add(make_animal(20 + i, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  }
+  REQUIRE(uncovered.coverage(0) == 0);
+  REQUIRE(uncovered.graze_all(0.8f) == 0);
+  REQUIRE(uncovered.herd_feed_units_per_day() == 2u);
+
+  // Пустое стадо — 0.
+  nd::AnimalSystem empty(params);
+  REQUIRE(empty.herd_feed_units_per_day() == 0u);
+
+  // NaN/отрицательные/нулевые доли -> 0.
+  nd::AnimalParams negative_hunger = params;
+  negative_hunger.hunger_per_day = -1.0f;
+  nd::AnimalSystem negative_system(negative_hunger);
+  REQUIRE(negative_system.add(make_animal(30, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(negative_system.herd_feed_units_per_day() == 0u);
+
+  nd::AnimalParams nan_hunger = params;
+  nan_hunger.hunger_per_day = std::numeric_limits<float>::quiet_NaN();
+  nd::AnimalSystem nan_system(nan_hunger);
+  REQUIRE(nan_system.add(make_animal(31, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(nan_system.herd_feed_units_per_day() == 0u);
+
+  nd::AnimalParams zero_reduction = params;
+  zero_reduction.feed_hunger_reduction = 0.0f;
+  nd::AnimalSystem zero_system(zero_reduction);
+  REQUIRE(zero_system.add(make_animal(32, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(zero_system.herd_feed_units_per_day() == 0u);
+
+  nd::AnimalParams nan_reduction = params;
+  nan_reduction.feed_hunger_reduction = std::numeric_limits<float>::quiet_NaN();
+  nd::AnimalSystem nan_reduction_system(nan_reduction);
+  REQUIRE(
+      nan_reduction_system.add(make_animal(33, nd::AnimalKind::Goat, nd::AnimalRole::Livestock)));
+  REQUIRE(nan_reduction_system.herd_feed_units_per_day() == 0u);
+}
+
+TEST_CASE("sim_animals: graze(0.8) gives net +0.05 hunger per day at D-001 rates",
+          "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.25f;
+  params.graze_hunger_per_day = 0.1f; // санитизация D-001 -> 0.25
+  nd::AnimalSystem animals(params);
+  REQUIRE(animals.params().graze_hunger_per_day == 0.25f);
+
+  nd::Animal goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  REQUIRE(animals.add(goat));
+  REQUIRE(animals.graze(ent(1), 0.8f));
+  REQUIRE(animals.find(ent(1))->pasture01 == 0.8f);
+  REQUIRE(animals.find(ent(1))->hunger01 == 0.0f);
+  animals.tick_day(1.0f);
+  REQUIRE(animals.find(ent(1))->hunger01 > 0.049f);
+  REQUIRE(animals.find(ent(1))->hunger01 < 0.051f);
+
+  // Собака/волк/не-скот не пасутся.
+  REQUIRE(animals.add(make_guard(2)));
+  REQUIRE(animals.add(make_animal(3, nd::AnimalKind::Wolf, nd::AnimalRole::Wild)));
+  REQUIRE(animals.add(make_animal(4, nd::AnimalKind::Dog, nd::AnimalRole::Livestock)));
+  REQUIRE_FALSE(animals.graze(ent(2), 0.8f));
+  REQUIRE_FALSE(animals.graze(ent(3), 0.8f));
+  REQUIRE_FALSE(animals.graze(ent(4), 0.8f));
+  REQUIRE(animals.find(ent(2))->pasture01 == 0.0f);
+  REQUIRE(animals.find(ent(3))->pasture01 == 0.0f);
+  REQUIRE(animals.find(ent(4))->pasture01 == 0.0f);
+
+  // AnimalPen вне границ обнуляет pasture01 (D-001): после отзыва голод
+  // растёт на полные 0.25, а не на 0.05.
+  nd::AnimalSystem penned(params);
+  nd::Animal lifer = make_animal(10, nd::AnimalKind::Goat, nd::AnimalRole::Livestock, 2, 2, 0);
+  REQUIRE(penned.add(lifer));
+  const nd::AnimalPen pen{nd::Vec3i{0, 0, 0}, nd::Vec3i{4, 4, 1}};
+  REQUIRE(penned.graze(ent(10), 0.8f));
+  REQUIRE(penned.find(ent(10))->pasture01 == 0.8f);
+  penned.find(ent(10))->pos = nd::Vec3i{9, 9, 0};
+  REQUIRE_FALSE(penned.graze(ent(10), 0.8f, pen));
+  REQUIRE(penned.find(ent(10))->pasture01 == 0.0f);
+  penned.tick_day(1.0f);
+  REQUIRE(penned.find(ent(10))->hunger01 > 0.249f);
+  REQUIRE(penned.find(ent(10))->hunger01 < 0.251f);
+}
+
+TEST_CASE("sim_animals: herder coverage marks deterministic first livestock and gates actions",
+          "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.graze_hunger_per_day = 0.0f;
+  params.breed_cooldown_days = 0.0f;
+  params.breed_hunger_max = 1.0f;
+  params.feed_hunger_reduction = 0.5f;
+  nd::AnimalSystem animals(params);
+
+  // Сырые id добавлены вразнобой; собаки с меньшими id не входят в livestock.
+  const std::uint32_t goat_ids[4] = {30, 10, 50, 20};
+  for (std::uint32_t id : goat_ids) {
+    nd::Animal goat = make_animal(id, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+    goat.tame = true;
+    REQUIRE(animals.add(goat));
+  }
+  REQUIRE(animals.add(make_guard(5)));
+  REQUIRE(animals.add(make_guard(6)));
+
+  // herders=1, 2 головы на пастуха -> покрыты первые по сырому id: 10 и 20.
+  REQUIRE(animals.coverage(1, 2) == 2);
+  REQUIRE(animals.find(ent(10))->covered);
+  REQUIRE(animals.find(ent(20))->covered);
+  REQUIRE_FALSE(animals.find(ent(30))->covered);
+  REQUIRE_FALSE(animals.find(ent(50))->covered);
+  REQUIRE_FALSE(animals.find(ent(5))->covered);
+  REQUIRE_FALSE(animals.find(ent(6))->covered);
+
+  // Непокрытый скот не пасётся; покрытый — пасётся.
+  REQUIRE(animals.graze_all(0.8f) == 2);
+  REQUIRE(animals.find(ent(10))->pasture01 == 0.8f);
+  REQUIRE(animals.find(ent(20))->pasture01 == 0.8f);
+  REQUIRE(animals.find(ent(30))->pasture01 == 0.0f);
+  REQUIRE(animals.find(ent(50))->pasture01 == 0.0f);
+  REQUIRE_FALSE(animals.graze(ent(30), 0.8f));
+  REQUIRE(animals.find(ent(30))->pasture01 == 0.0f);
+
+  // Непокрытый скот не размножается; покрытый — размножается.
+  REQUIRE_FALSE(animals.breed(ent(30), ent(50), ent(90)));
+  REQUIRE(animals.breed(ent(10), ent(20), ent(91)));
+  REQUIRE_FALSE(animals.find(ent(91))->covered); // новорождённый до coverage()
+
+  // Пересчёт покрытия вниз отзывает пастбище у вышедших из покрытия.
+  REQUIRE(animals.coverage(0) == 0);
+  REQUIRE(animals.find(ent(10))->pasture01 == 0.0f);
+  REQUIRE(animals.find(ent(20))->pasture01 == 0.0f);
+  REQUIRE_FALSE(animals.find(ent(10))->covered);
+
+  // 2 пастуха по 8 голов покрывают весь скот (4 исходных + потомок 91 = 5),
+  // собаки остаются непокрыты.
+  REQUIRE(animals.coverage(2) == 5);
+  REQUIRE(animals.find(ent(91))->covered);
+  REQUIRE_FALSE(animals.find(ent(5))->covered);
+  REQUIRE_FALSE(animals.find(ent(6))->covered);
+}
+
+TEST_CASE("sim_animals: uncovered livestock does not produce milk or eggs", "[sim_animals]") {
+  nd::AnimalParams params;
+  params.hunger_per_day = 0.0f;
+  params.feed_hunger_reduction = 0.5f;
+  nd::AnimalSystem animals(params);
+
+  nd::Animal uncovered_goat = make_animal(1, nd::AnimalKind::Goat, nd::AnimalRole::Livestock);
+  uncovered_goat.tame = true;
+  nd::Animal uncovered_hen = make_animal(2, nd::AnimalKind::Chicken, nd::AnimalRole::Livestock);
+  uncovered_hen.tame = true;
+  REQUIRE(animals.add(uncovered_goat));
+  REQUIRE(animals.add(uncovered_hen));
+  REQUIRE(animals.coverage(0) == 0);
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.feed(ent(2), 1.0f));
+  REQUIRE(animals.tick_day(1.0f) == nd::AnimalDayResult{});
+
+  // Покрытые тем же кормом дают по 1 продукту.
+  REQUIRE(animals.coverage(1) == 2);
+  REQUIRE(animals.feed(ent(1), 1.0f));
+  REQUIRE(animals.feed(ent(2), 1.0f));
+  const nd::AnimalDayResult day = animals.tick_day(1.0f);
+  REQUIRE(day.milk == 1);
+  REQUIRE(day.eggs == 1);
 }
 
 TEST_CASE("sim_animals: 1000 animals tick_day under 2 ms", "[sim_animals][perf]") {
