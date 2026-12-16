@@ -1,0 +1,20 @@
+id: M47-UI-WORKSTATUS
+owner: coder
+milestone: M47
+title: "UI: статус работ Blocked/Unreachable в панели K/правом меню"
+goal: "Закрыть acceptance #4 M47-WORK-FOLLOWUP: показать в godot/ui/** счётчик/статус Blocked и Unreachable (и idle_count) из get_status, чтобы игрок видел застрявшие назначения и не считал их выполнением."
+zone:
+  - "godot/ui/**"
+contracts: []
+depends_on: ["M47-MAIN-WORK"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug -j 2"
+  test: "GODOT_BIN=${GODOT_BIN:-godot} \"$GODOT_BIN\" --headless --path godot -s res://ui/selftest_panels.gd"
+acceptance:
+  - "панель K и/или правое меню показывают blocked/unreachable/idle из get_status с прочерком при отсутствии ключа"
+  - "selftest_panels.gd проверяет отображение статусов и остаётся зелёным (SELFTEST OK, без SCRIPT ERROR/WARNING)"
+  - "новые ключи документированы в docs/STATUS.md при следующей синхронизации; UI-строка не ломает 18 панелей"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-WORK-FOLLOWUP", "M46-WORK-01"]

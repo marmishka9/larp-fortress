@@ -1,0 +1,22 @@
+id: M47-MAIN-WORK
+owner: integrator
+milestone: M47
+title: "Витрина: счётчик created работ и учёт Blocked/Unreachable"
+goal: "Закрыть acceptance #4 M47-WORK-FOLLOWUP: в src/main.cpp корректно считать созданные/завершённые работы с учётом отмены/повторов (created не растёт при повторной разметке и возврате Unreachable) и не терять статус Blocked/Unreachable в дневной статистике."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M47-WORK-FOLLOWUP"]
+parallel_safe: false
+reason: "Общая зона src/main.cpp — только одна интеграционная задача за раз."
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "ctest --test-dir build/debug -R 'work|sim_integration' --output-on-failure"
+acceptance:
+  - "sc_jobs_created/sc_completed_jobs в get_status не увеличиваются при повторном add_dig/add_build существующего назначения и при возврате Unreachable в Queued"
+  - "после отмены назначения и повторной разметки счётчик соответствует фактически созданным джобам"
+  - "сборка/тесты зоны и integration зелёные, save v13 не ломается"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-WORK-FOLLOWUP", "M46-WORK-01"]

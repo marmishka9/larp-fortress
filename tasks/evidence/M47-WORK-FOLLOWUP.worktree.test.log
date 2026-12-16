@@ -2,19 +2,19 @@ task: M47-WORK-FOLLOWUP
 check: test
 command: ctest --test-dir build/tasks/M47-WORK-FOLLOWUP -R work --output-on-failure
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T21:44:51
+date: 2026-12-16T21:55:03
 rc: 0
 
 ## output (tail 40)
 Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-WORK-FOLLOWUP
     Start 65: sim_work
-1/1 Test #65: sim_work .........................   Passed    0.09 sec
+1/1 Test #65: sim_work .........................   Passed    0.62 sec
 
 100% tests passed out of 1
 
 Label Time Summary:
-perf    =   0.09 sec*proc (1 test)
-sim     =   0.09 sec*proc (1 test)
-unit    =   0.09 sec*proc (1 test)
+perf    =   0.62 sec*proc (1 test)
+sim     =   0.62 sec*proc (1 test)
+unit    =   0.62 sec*proc (1 test)
 
-Total Test time (real) =   0.12 sec
+Total Test time (real) =   0.65 sec

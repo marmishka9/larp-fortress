@@ -2,16 +2,16 @@ task: M47-WORK-FOLLOWUP
 check: bench
 command: ./build/tasks/M47-WORK-FOLLOWUP/bin/sim_work_tests '[perf]'
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T21:44:51
+date: 2026-12-16T21:55:04
 rc: 0
 
 ## output (tail 40)
 Filters: [perf]
-Randomness seeded to: 384556388
-sim_work perf: p95=0.000 ms/tick, median=0.000 ms/tick (100 residents)
-sim_work scale perf: p95=0.761 ms/tick, median=0.618 ms/tick (1000 jobs x 1000 workers)
-sim_work designate perf: p95=0.0006 ms/add, median=0.0005 ms/add (10000 live jobs, 512 adds)
-sim_work haul perf: p95=0.157 ms/tick, median=0.078 ms/tick (512 trips x 512 workers)
+Randomness seeded to: 1485839743
+sim_work perf: p95=0.000 ms/tick, median=0.000 ms/tick (100 residents, config=Debug)
+sim_work scale perf: p95=0.634 ms/tick, median=0.615 ms/tick (1000 jobs x 1000 workers, config=Debug)
+sim_work designate perf: p95=0.0006 ms/add, median=0.0005 ms/add (10000 live jobs, 512 adds, config=Debug)
+sim_work haul perf: p95=0.155 ms/tick, median=0.078 ms/tick (512 trips x 512 workers, config=Debug)
 ===============================================================================
 All tests passed (44826 assertions in 4 test cases)
 

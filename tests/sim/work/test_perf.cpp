@@ -29,6 +29,15 @@
 #include "stockpile.hpp"
 #include "work_system.hpp"
 
+namespace {
+constexpr const char* kBuildConfig =
+#if defined(NDEBUG)
+    "Release(NDEBUG)";
+#else
+    "Debug";
+#endif
+} // namespace
+
 #if defined(NEON_TESTS_USE_CATCH2)
 #include <catch2/catch_test_macros.hpp>
 #else
@@ -97,8 +106,8 @@ TEST_CASE("sim_work: 100 residents x 100 ticks within budget and without leaks",
   std::sort(samples.begin(), samples.end());
   const std::size_t p95_index = (kTicks * 95u) / 100u;
   const double p95 = samples[p95_index];
-  std::printf("sim_work perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu residents)\n", p95,
-              samples[kTicks / 2], kResidents);
+  std::printf("sim_work perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu residents, config=%s)\n",
+              p95, samples[kTicks / 2], kResidents, kBuildConfig);
   REQUIRE(p95 < kBudgetMsPerTick);
 }
 
@@ -156,8 +165,8 @@ TEST_CASE("sim_work: 1000 jobs x 1000 workers stay indexed and within budget", "
   const std::size_t p95_index = (samples.size() * 95u) / 100u;
   const double p95 = samples[p95_index];
   std::printf("sim_work scale perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu jobs x %zu "
-              "workers)\n",
-              p95, samples[samples.size() / 2], kWorkers, kWorkers);
+              "workers, config=%s)\n",
+              p95, samples[samples.size() / 2], kWorkers, kWorkers, kBuildConfig);
   REQUIRE(p95 < kBudgetMsPerTick);
 }
 
@@ -224,8 +233,8 @@ TEST_CASE("sim_work: designating 512 tiles with 10k live jobs stays within budge
   const std::size_t p95_index = (samples.size() * 95u) / 100u;
   const double p95 = samples[p95_index];
   std::printf("sim_work designate perf: p95=%.4f ms/add, median=%.4f ms/add (%zu live jobs, "
-              "%zu adds)\n",
-              p95, samples[samples.size() / 2], kLive, kAdds);
+              "%zu adds, config=%s)\n",
+              p95, samples[samples.size() / 2], kLive, kAdds, kBuildConfig);
   REQUIRE(p95 < kBudgetMsPerCall);
 }
 
@@ -287,7 +296,7 @@ TEST_CASE("sim_work: 512 haul trips x 512 workers stay indexed and within budget
   const std::size_t p95_index = (samples.size() * 95u) / 100u;
   const double p95 = samples[p95_index];
   std::printf("sim_work haul perf: p95=%.3f ms/tick, median=%.3f ms/tick (%zu trips x %zu "
-              "workers)\n",
-              p95, samples[samples.size() / 2], kTrips, kTrips);
+              "workers, config=%s)\n",
+              p95, samples[samples.size() / 2], kTrips, kTrips, kBuildConfig);
   REQUIRE(p95 < kBudgetMsPerTick);
 }
