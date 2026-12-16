@@ -49,9 +49,16 @@ namespace nd {
 // компактным и не даёт «делу века» из сотни записей раздувать следствие.
 // kMaxEvidence — жёсткий предел для всех типов, включая Theft (M44-JUSTICE-07):
 // запись с большим числом улик невалидна и не сохраняется. Для Theft повторы
-// DefId разрешены в пределах этого лимита.
+// DefId разрешены в пределах этого лимита. Повторы считаются отдельными
+// уликами (каждое вхождение), а не сворачиваются в количество предметов (qty):
+// это принятое решение D-003, источник краж D-016 передаёт ровно 1 улику.
+// kMaxEvidence = 8 согласован с sidecar v11, где evidence_count пишется как u8
+// (D-003/D-017): поднимать предел без u16 counts и новой версии sidecar нельзя.
 inline constexpr std::size_t kMaxWitnesses = 8;
 inline constexpr std::size_t kMaxEvidence = 8;
+static_assert(kMaxEvidence <= 255,
+              "sidecar v11 stores evidence_count as u8; raising kMaxEvidence requires "
+              "u16 counts and a new sidecar version (D-003, D-017)");
 
 // Шкала подозрения 0..100 (как opinion в контрактах). Порог вины — 50:
 // ниже следствие считает доказательств недостаточными.
@@ -67,6 +74,7 @@ inline constexpr int kEvidenceWeight = 20; // вклад одной улики
 // Свидетель кражи — прямой очевидец: одного показания достаточно, чтобы
 // перевести кражу через порог вины (15 + 35 = 50). Для прочих типов действует
 // общий kWitnessWeight; вес улики kEvidenceWeight един для всех типов.
+// Менять kTheftWitnessWeight можно только новой записью D-0NN (D-003).
 inline constexpr int kTheftWitnessWeight = 35;
 
 // Тип преступления. Значения стабильны для save/replay: добавлять перед

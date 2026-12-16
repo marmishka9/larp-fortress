@@ -1,0 +1,19 @@
+task: M47-JUSTICE-FOLLOWUP
+check: test
+command: ctest --test-dir build/tasks/M47-JUSTICE-FOLLOWUP -R justice --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:44:51
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-JUSTICE-FOLLOWUP
+    Start 58: justice
+1/1 Test #58: justice ..........................   Passed    0.05 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+sim     =   0.05 sec*proc (1 test)
+unit    =   0.05 sec*proc (1 test)
+
+Total Test time (real) =   0.09 sec

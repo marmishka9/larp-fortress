@@ -9,7 +9,12 @@
 //   * для Theft повторяющиеся DefId в evidence допустимы и считаются каждое
 //     вхождение (3 одинаковые улики -> дело, 15 + 60 = 75, Guilty);
 //   * 9+ улик для Theft отвергаются (kNoCase), как и для остальных типов;
-//     restore_case с таким делом тоже возвращает kNoCase;
+//     restore_case с таким делом тоже возвращает kNoCase; граница «8 повторов
+//     одного DefId приняты + 9-я улика-повтор -> kNoCase» (M47-JUSTICE-FOLLOWUP);
+//   * повторы DefId — отдельные улики (не qty-свёртка), kTheftWitnessWeight=35
+//     и kMaxEvidence=8 (sidecar v11 u8 count) не меняются без D-0NN;
+//   * модульный save->load round-trip Theft с 8 уликами-повторами сохраняет
+//     дело, evidence_count и результат через restore_case;
 //   * recommended_verdict/evaluate_case для Theft: Guilty -> Fine, недостаток
 //     улик -> Acquit; штраф fine_value > 0;
 //   * 1000 краж разбираются меньше чем за 2 мс Debug.
@@ -186,6 +191,128 @@ TEST_CASE("sim_justice: theft with 9 evidence is rejected", "[sim_justice]") {
   REQUIRE(system.record_crime(crime) == nd::JusticeSystem::kNoCase);
   REQUIRE(system.restore_case(crime, nd::Verdict::Fine) == nd::JusticeSystem::kNoCase);
   REQUIRE(system.case_count() == 1);
+}
+
+TEST_CASE("sim_justice: theft with 8 repeated evidence accepts and 9th repeat is rejected",
+          "[sim_justice]") {
+  // D-003/M47-JUSTICE-FOLLOWUP: повторы одного DefId — отдельные улики в
+  // пределах kMaxEvidence=8 (не qty-свёртка). Порядок проверок size vs
+  // uniqueness не должен пропустить 9-ю копию того же DefId.
+  REQUIRE(nd::kMaxEvidence == 8);
+  REQUIRE(nd::kTheftWitnessWeight == 35); // менять только новой D-0NN (D-003)
+
+  nd::JusticeSystem system;
+
+  // 8 повторов одного DefId: 15 + 8 * 20 = 175 -> потолок 100, Guilty -> Fine.
+  const std::vector<nd::DefId> eight_repeats(nd::kMaxEvidence, static_cast<nd::DefId>(7));
+  const nd::CaseId id =
+      system.report_theft(entity(10), entity(11), {entity(20)}, eight_repeats, 300);
+  REQUIRE(id != nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+
+  const nd::CrimeRecord* crime = system.crime(id);
+  REQUIRE(crime != nullptr);
+  REQUIRE(crime->type == nd::CrimeType::Theft);
+  REQUIRE(crime->evidence.size() == nd::kMaxEvidence);
+  REQUIRE(nd::is_valid_crime(*crime));
+  for (const nd::DefId evidence : crime->evidence) {
+    REQUIRE(evidence == 7);
+  }
+
+  const nd::Investigation investigation = system.investigate(id);
+  REQUIRE(investigation.evidence_count == 8); // каждое вхождение, не qty=1
+  REQUIRE(investigation.suspicion == nd::kMaxSuspicion);
+  REQUIRE(investigation.outcome == nd::InvestigationOutcome::Guilty);
+  REQUIRE(system.auto_trial(id).verdict == nd::Verdict::Fine);
+
+  // 9-я улика — повтор того же DefId: весь список отвергается целиком.
+  const std::vector<nd::DefId> nine_repeats(nd::kMaxEvidence + 1, static_cast<nd::DefId>(7));
+  REQUIRE(nine_repeats.size() > nd::kMaxEvidence);
+  REQUIRE(system.report_theft(entity(30), entity(31), {entity(32)}, nine_repeats, 301) ==
+          nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+
+  nd::CrimeRecord repeated_crime;
+  repeated_crime.type = nd::CrimeType::Theft;
+  repeated_crime.accused = entity(30);
+  repeated_crime.victim = entity(31);
+  repeated_crime.witnesses.push_back(entity(32));
+  repeated_crime.evidence = nine_repeats;
+  repeated_crime.tick = 302;
+  REQUIRE_FALSE(nd::is_valid_crime(repeated_crime));
+  REQUIRE(system.record_crime(repeated_crime) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.restore_case(repeated_crime, nd::Verdict::Fine) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+}
+
+TEST_CASE("sim_justice: theft save->load round-trip keeps 8 repeated evidence", "[sim_justice]") {
+  // Модульный round-trip, повторяющий путь sidecar v11 (u8 evidence_count):
+  // суд над кражей с 8 уликами-повторами, перечисление judged-дел
+  // (crime + verdict) и восстановление в новый JusticeSystem через
+  // restore_case. Полный round-trip файла sidecar живёт в src/main.cpp и
+  // tests/integration (вне зоны этой задачи) — D-003/M47-JUSTICE-FOLLOWUP.
+  REQUIRE(nd::kMaxEvidence == 8);
+  REQUIRE(nd::kMaxEvidence <= 255); // sidecar v11: u8 evidence_count
+
+  nd::JusticeSystem source;
+  const std::vector<nd::DefId> evidence{7, 7, 7, 8, 8, 9, 9, 9};
+  REQUIRE(evidence.size() == nd::kMaxEvidence);
+  const nd::CaseId source_id =
+      source.report_theft(entity(10), entity(11), {entity(20)}, evidence, 900);
+  REQUIRE(source_id != nd::JusticeSystem::kNoCase);
+  REQUIRE(source.auto_trial(source_id).verdict == nd::Verdict::Fine);
+  REQUIRE(source.case_count() == 1);
+
+  // Сохранение: перечисляем только judged-дела, как writer sidecar v11.
+  std::vector<nd::CrimeRecord> saved_crimes;
+  std::vector<nd::Verdict> saved_verdicts;
+  for (nd::CaseId case_id = 0; case_id < source.case_count(); ++case_id) {
+    const nd::CrimeRecord* stored_crime = source.crime(case_id);
+    const nd::CaseResult* stored_result = source.result(case_id);
+    REQUIRE(stored_crime != nullptr);
+    REQUIRE(stored_result != nullptr);
+    REQUIRE(stored_result->judged);
+    REQUIRE(static_cast<std::uint8_t>(stored_crime->evidence.size()) == 8);
+    saved_crimes.push_back(*stored_crime);
+    saved_verdicts.push_back(stored_result->verdict);
+  }
+  REQUIRE(saved_crimes.size() == 1);
+
+  // Загрузка: новый JusticeSystem восстанавливает дело из сохранённых полей.
+  nd::JusticeSystem loaded;
+  const nd::CaseId loaded_id = loaded.restore_case(saved_crimes[0], saved_verdicts[0]);
+  REQUIRE(loaded_id != nd::JusticeSystem::kNoCase);
+  REQUIRE(loaded_id == 0);
+  REQUIRE(loaded.case_count() == 1);
+
+  const nd::CrimeRecord* loaded_crime = loaded.crime(loaded_id);
+  REQUIRE(loaded_crime != nullptr);
+  REQUIRE(loaded_crime->type == nd::CrimeType::Theft);
+  REQUIRE(loaded_crime->accused == entity(10));
+  REQUIRE(loaded_crime->victim == entity(11));
+  REQUIRE(loaded_crime->witnesses.size() == 1);
+  REQUIRE(loaded_crime->witnesses[0] == entity(20));
+  REQUIRE(loaded_crime->evidence == evidence);
+  REQUIRE(loaded_crime->evidence.size() == nd::kMaxEvidence);
+  REQUIRE(loaded_crime->damage == 0.0f);
+  REQUIRE(loaded_crime->tick == 900);
+
+  const nd::Investigation loaded_investigation = loaded.investigate(loaded_id);
+  REQUIRE(loaded_investigation.evidence_count == 8);
+  REQUIRE(loaded_investigation.witness_count == 1);
+  REQUIRE(loaded_investigation.suspicion == nd::kMaxSuspicion);
+  REQUIRE(loaded_investigation.outcome == nd::InvestigationOutcome::Guilty);
+
+  const nd::CaseResult* loaded_result = loaded.result(loaded_id);
+  REQUIRE(loaded_result != nullptr);
+  REQUIRE(loaded_result->judged);
+  REQUIRE(loaded_result->just);
+  REQUIRE(loaded_result->verdict == nd::Verdict::Fine);
+  check_same_result(*loaded_result, nd::evaluate_case(saved_crimes[0], saved_verdicts[0]));
+
+  // Повторный load того же дела идемпотентен и не плодит записи.
+  REQUIRE(loaded.restore_case(saved_crimes[0], saved_verdicts[0]) == loaded_id);
+  REQUIRE(loaded.case_count() == 1);
 }
 
 TEST_CASE("sim_justice: theft with 300 evidence does not create a case", "[sim_justice]") {
