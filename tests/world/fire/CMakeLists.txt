@@ -13,7 +13,11 @@
 # Собирать: cmake --build build/tasks/M9-FIRE-02 --target world_fire_tests
 # Тест:     ctest --test-dir build/tasks/M9-FIRE-02 -R world_fire
 
-add_executable(world_fire_tests test_fire.cpp test_fire_wind.cpp test_fire_suppression.cpp)
+add_executable(world_fire_tests
+               test_fire.cpp
+               test_fire_wind.cpp
+               test_fire_suppression.cpp
+               test_fire_cooling.cpp)
 
 target_include_directories(
     world_fire_tests

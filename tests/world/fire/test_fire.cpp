@@ -10,8 +10,9 @@
 //   * 1 Гц-аккумулятор и ограничение шагов на один update();
 //   * 10k активных тайлов за шаг укладываются в бюджет (1 мс Release —
 //     docs/PERFORMANCE.md §2 «Огонь и дым», 10 мс Debug); то же с заполненными
-//     damp_ (16384 через douse()) и tile_fuel_ (16384 через set_tile_fuel())
-//     (M46-FIRE-01);
+//     damp_ (16384 через douse()), hot_ (16384 через douse() по горячим тайлам
+//     при cooldown 100 dk/s) и tile_fuel_ (16384 через set_tile_fuel())
+//     (M46-FIRE-01, M47-FIRE-01);
 //   * повторное создание/уничтожение не течёт (проверяется ASan-сборкой).
 
 #include <algorithm>
@@ -280,7 +281,8 @@ TEST_CASE("world_fire: 10k burning tiles fit the 1 Hz budget", "[world_fire]") {
   REQUIRE(fire.active_tiles() == 10'000u); // ни одна ячейка не потерялась
 }
 
-TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "[world_fire]") {
+TEST_CASE("world_fire: 10k burning with filled damp, hot and fuel fit 10 ms Debug",
+          "[world_fire]") {
   nd::World world;
   world.size = {128, 128, 4};
 
@@ -293,6 +295,7 @@ TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "
   fire.set_material(kWood, make_props(200.0f, 1.0e6f, 1.0f, 100.0f, 0.0f));
   nd::FireOptions options = fire.options();
   options.damp_evaporation_per_tick = 0.0f; // мокрость живёт все 30 тиков
+  options.cooldown_dk_per_s = 100.0f;       // горячие тайлы остывают каждый шаг
   fire.set_options(options);
 
   // 16384 переопределения топлива: весь слой z=0, ровно предел списка.
@@ -306,13 +309,18 @@ TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "
   REQUIRE(fire.tile_fuel_overrides() == 16384u);
 
   // 16384 мокрых тайла через реальные вызовы douse() — тот же слой z=0.
+  // Тайлы заранее раскалены: douse() регистрирует их в hot_ (ровно 16384);
+  // за 30 шагов при 100 dk/s они остаются выше комнаты, так что список не
+  // пустеет и охлаждение реально проходит по всем 16384 записям каждый шаг.
   for (int y = 0; y < 128; ++y) {
     for (int x = 0; x < 128; ++x) {
       const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 0};
+      world.at(pos).temperature_dk = 60000;
       REQUIRE(fire.douse(world, pos, 2.0f));
     }
   }
   REQUIRE(fire.damp_tiles() == 16384u);
+  REQUIRE(fire.hot_tiles() == 16384u);
   REQUIRE(fire.damp_water(world, {50, 50, 0}) == 2.0f);
   REQUIRE(fire.tile_fuel(world, {50, 50, 0}) == 50.0f);
 
@@ -356,13 +364,14 @@ TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "
   constexpr double kBudgetMs = 10.0;
 #endif
 
-  std::printf("world_fire: 10k filled damp+fuel avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n",
+  std::printf("world_fire: 10k filled damp+hot+fuel avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n",
               avg_ms, p95_ms, kBudgetMs);
 
   REQUIRE(avg_ms < kBudgetMs);
   REQUIRE(p95_ms < kBudgetMs);
   REQUIRE(fire.active_tiles() == 10'000u);
   REQUIRE(fire.damp_tiles() == 16384u);          // ни один мокрый тайл не испарился
+  REQUIRE(fire.hot_tiles() == 16384u);           // горячий список заполнен и цел
   REQUIRE(fire.tile_fuel_overrides() == 16384u); // переопределения топлива целы
 }
 

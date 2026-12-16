@@ -1,0 +1,10 @@
+task: M47-FIRE-01
+check: build
+command: cmake --build build/tasks/M47-FIRE-01 --target world_fire world_fire_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:36:53
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+ninja: no work to do.

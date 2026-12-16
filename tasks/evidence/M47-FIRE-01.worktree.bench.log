@@ -1,0 +1,42 @@
+task: M47-FIRE-01
+check: bench
+command: ctest --test-dir build/tasks/M47-FIRE-01 -R '^world_fire$' --output-on-failure -V
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:36:56
+rc: 0
+
+## output (tail 40)
+UpdateCTestConfiguration  from :/Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01/DartConfiguration.tcl
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 69
+    Start 69: world_fire
+
+69: Test command: /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01/bin/world_fire_tests
+69: Working Directory: /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01/tests/world/fire
+69: Test timeout computed to be: 120
+69: Randomness seeded to: 2345107270
+69: world_fire: 10k tiles avg 4.366 ms, p95 4.814 ms (budget 10.0 ms)
+69: world_fire: 10k filled damp+hot+fuel avg 4.689 ms, p95 4.764 ms (budget 10.0 ms)
+69: world_fire wind+smoke: 10k tiles avg 4.586 ms, p95 5.058 ms (budget 10.0 ms)
+69: ===============================================================================
+69: All tests passed (67199 assertions in 31 test cases)
+69: 
+1/1 Test #69: world_fire .......................   Passed    2.83 sec
+
+The following tests passed:
+	world_fire
+
+100% tests passed out of 1
+
+Label Time Summary:
+perf     =   2.83 sec*proc (1 test)
+unit     =   2.83 sec*proc (1 test)
+world    =   2.83 sec*proc (1 test)
+
+Total Test time (real) =   2.85 sec

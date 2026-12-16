@@ -73,9 +73,26 @@
 //     ячейки, как было до M46-FIRE-01. Периодический ожог — opt-in: без
 //     потребителя он только забивает очередь событий.
 //
+// M47-FIRE-01 добавляет (внутренний API, контракт world.hpp не меняется):
+//   * остывание прогретых тайлов: FireOptions::cooldown_dk_per_s (dk/s,
+//     default 0 — прежнее поведение M9/M46, тайл остаётся горячим) и
+//     max_hot_tiles (default 16384, 0 — остывание выключено); список hot_
+//     хранит негорящие тайлы выше kRoomTemperatureDk (прогретые conduct,
+//     выгоревшие/потушенные, политые douse) и охлаждает их на
+//     cooldown_dk_per_s * dt за шаг до комнаты; горящие ячейки (index_ != 0)
+//     остывание не трогает;
+//   * O(1) доступ к damp_/hot_/tile_fuel_ в горячем пути соседей: плотные
+//     векторы + открытая адресация SlotMap (без binary search в цикле);
+//   * пустой шаг (0 ячеек, 0 мокрости, 0 горячих, 0 рассеиваемого дыма,
+//     0 переопределений топлива) выходит до ensure_grid(): index_ не
+//     выделяется до первого ignite()/douse()/set_tile_fuel(), ticks_ растёт.
+//
 // Память: индекс «тайл -> ячейка» — плотный массив int32 по размеру сетки
 // (4 байта на тайл: 50 МБ для 256x256x192). Ячейки — компактный вектор,
-// который растёт только под активные тайлы. После прогрева шаг не аллоцирует.
+// который растёт только под активные тайлы; горячие тайлы — плотный вектор
+// HotEntry + SlotMap (не более max_hot_tiles); битовые карты damp/fuel-zero и
+// dirty-чанков — 1 бит на тайл/чанк (растут вместе с index_ в ensure_grid).
+// После прогрева шаг не аллоцирует.
 //
 // Сборка: cmake --build build/tasks/M9-FIRE-02 --target world_fire
 // Тесты:  ctest --test-dir build/tasks/M9-FIRE-02 -R world_fire
@@ -124,6 +141,11 @@ inline constexpr std::size_t kFireMaxFadingSmoke = 16384;
 // разреженный и отсортированный по slot: без пожарных он пуст и ничего не
 // стоит, а верхняя граница не даёт пожарной команде залить весь мир.
 inline constexpr std::size_t kFireMaxDampTiles = 16384;
+
+// Предел списка горячих негорящих тайлов, которые остывают к комнатной
+// температуре (M47-FIRE-01). При переполнении новые тайлы не регистрируются
+// (не остывают), список не растёт.
+inline constexpr std::size_t kFireMaxHotTiles = 16384;
 
 // Ветер в мировых осях x/y, м/с — те же единицы и знаки, что у
 // WeatherSystem::wind() (src/world/weather). z не учитывается: ветер задаёт
@@ -198,6 +220,13 @@ struct FireOptions {
   // Предел числа мокрых тайлов; при переполнении новый douse() возвращает
   // DouseResult::Full (bool douse() — false), уже мокрые тайлы можно доливать.
   std::size_t max_damp_tiles = kFireMaxDampTiles;
+  // --- остывание прогретых тайлов (M47-FIRE-01) -----------------------------
+  // Скорость остывания негорящего тайла к kRoomTemperatureDk, dk/s.
+  // 0 (по умолчанию) — прежнее поведение M9/M46: тайл остаётся горячим.
+  float cooldown_dk_per_s = 0.0f;
+  // Предел списка горячих негорящих тайлов; 0 — остывание выключено (новые
+  // тайлы не регистрируются), при переполнении список не растёт.
+  std::size_t max_hot_tiles = kFireMaxHotTiles;
   // --- ожоги (M46-FIRE-01) -------------------------------------------------
   // Пока тайл горячее burn_hazard_dk, BurnHazard повторяется с этим интервалом
   // (в шагах автомата). 0 (по умолчанию) — событие уходит один раз за жизнь
@@ -349,6 +378,11 @@ public:
     return damp_.size();
   }
 
+  // Число негорящих горячих тайлов, которые остывают к комнате (<= max_hot_tiles).
+  std::size_t hot_tiles() const noexcept {
+    return hot_.size();
+  }
+
   // --- запуск --------------------------------------------------------------
   // Зажигает тайл, если его материал горюч (или force). false — вне сетки,
   // уже горит или материал не горит без force.
@@ -432,6 +466,15 @@ private:
     float water = 0.0f;
   };
 
+  // Горячий негорящий тайл (M47-FIRE-01). Dense-вектор + открытая адресация
+  // slot -> index+1: добавление/удаление O(1), без двоичного поиска в шаге;
+  // позиция хранится рядом со slot, чтобы охлаждение не пересчитывало linear().
+  struct HotEntry {
+    std::size_t slot = 0;
+    Tile* tile = nullptr;
+    std::uint32_t chunk = 0;
+  };
+
   // Хеш-индекс slot -> index+1 (0 = нет записи). Открытая адресация с
   // линейным пробированием и backward-shift удалением: без std::map и без
   // аллокаций в горячем пути (ёмкость растёт на вставках, не на тике).
@@ -443,6 +486,7 @@ private:
 
     static std::size_t hash_key(std::size_t key) noexcept;
     void clear() noexcept;
+    void reserve(std::size_t expected);
     std::uint32_t find(std::size_t key) const noexcept;
     void put(std::size_t key, std::uint32_t value);
     bool erase(std::size_t key) noexcept;
@@ -454,14 +498,26 @@ private:
 
   void step_once(World& world, float dt_seconds);
   void ensure_grid(const World& world);
+  // Внутри шага dirty-флаг чанка ставится один раз (chunk-level bitset):
+  // mark_dirty() дорогой, а 10k ячеек и их соседи делят десятки чанков.
+  void mark_tile_dirty(World& world, Vec3i pos);
 
   bool in_grid(Vec3i p) const noexcept;
   std::size_t linear(Vec3i p) const noexcept;
 
   float lookup_tile_fuel(std::size_t slot) const noexcept;
+  bool tile_fuel_zero_at(std::size_t slot) const noexcept;
+  void set_tile_fuel_zero(std::size_t slot, bool zero) noexcept;
   float damp_water_at(std::size_t slot) const noexcept;
+  bool damp_present_at(std::size_t slot) const noexcept;
+  void set_damp_present(std::size_t slot, bool present) noexcept;
   void evaporate_damp(float dt_seconds);
   void erase_damp_at(std::size_t index);
+  void cool_hot(World& world, float dt_seconds);
+  void add_hot(Vec3i pos, std::size_t slot, Tile* tile);
+  void remove_hot(std::size_t slot);
+  void erase_hot_at(std::size_t index);
+  void sync_hot(Vec3i pos, std::size_t slot, Tile& tile);
   bool blocking(const Tile& tile) const noexcept;
   // Множитель вероятности распространения для горизонтального соседа (dx,dy):
   // 1 + gain * dot * speed_norm, зажатый в [wind_min_factor, wind_max_factor].
@@ -506,11 +562,34 @@ private:
   // Топливо тайлов, заданное снаружи; dense-вектор, индекс — tile_fuel_map_.
   std::vector<TileFuelEntry> tile_fuel_;
   SlotMap tile_fuel_map_;
+  // Битовая карта тайлов с переопределением топлива ровно 0: сосед в горячем
+  // пути отсекается проверкой бита без hash-поиска (M47-FIRE-01).
+  std::vector<std::uint64_t> tile_fuel_zero_bits_;
 
   // Мокрость после douse(); dense-вектор, индекс — damp_map_; пуста, если
   // пожарных нет.
   std::vector<DampEntry> damp_;
   SlotMap damp_map_;
+  // Битовая карта присутствия мокрости: в горячем пути соседей достаточно
+  // одного бита (все записи damp_ имеют water > 0) вместо hash-поиска.
+  std::vector<std::uint64_t> damp_bits_;
+
+  // Негорящие тайлы выше комнатной температуры (M47-FIRE-01); dense-вектор,
+  // индекс — hot_map_; не больше max_hot_tiles. Tile* в HotEntry живёт, пока
+  // жива сетка (смена размера/сброс очищают hot_), поэтому охлаждение не
+  // зовёт World::at() на каждый тайл.
+  std::vector<HotEntry> hot_;
+  SlotMap hot_map_;
+  // Список чанков, в которых есть hot_-тайлы: охлаждение помечает dirty
+  // один раз на чанк, а не на каждый тайл (маркеры dirty у чанка общие).
+  std::vector<std::uint32_t> hot_chunks_;
+  std::vector<std::uint32_t> hot_chunk_counts_;
+  std::vector<std::uint32_t> hot_chunk_slots_; // chunk -> index+1 в hot_chunks_
+  std::size_t hot_chunks_x_ = 0;
+  std::size_t hot_chunks_y_ = 0;
+  std::size_t hot_chunks_z_ = 0;
+  std::vector<std::uint64_t> dirty_bits_;
+  bool in_step_ = false;
 
   // Активное множество и плотный индекс. index_[linear(p)] == cell index + 1,
   // 0 = тайл не горит.

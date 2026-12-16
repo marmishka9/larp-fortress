@@ -82,6 +82,22 @@ void FireSystem::SlotMap::clear() noexcept {
   count_ = 0;
 }
 
+void FireSystem::SlotMap::reserve(std::size_t expected) {
+  std::size_t capacity = 16;
+  while (capacity < expected * 2) {
+    capacity <<= 1;
+  }
+  if (keys_.size() >= capacity) {
+    return;
+  }
+  if (count_ != 0) {
+    rehash(capacity);
+    return;
+  }
+  keys_.assign(capacity, kEmpty);
+  values_.assign(capacity, 0);
+}
+
 std::uint32_t FireSystem::SlotMap::find(std::size_t key) const noexcept {
   if (keys_.empty()) {
     return 0;
@@ -132,7 +148,7 @@ void FireSystem::SlotMap::rehash(std::size_t min_capacity) {
 void FireSystem::SlotMap::put(std::size_t key, std::uint32_t value) {
   if (keys_.empty()) {
     rehash(16);
-  } else if ((count_ + 1) * 2 >= keys_.size() && find(key) == 0) {
+  } else if ((count_ + 1) * 2 > keys_.size() && find(key) == 0) {
     rehash(keys_.size() * 2);
   }
   place(key, value);
@@ -278,6 +294,25 @@ float FireSystem::lookup_tile_fuel(std::size_t slot) const noexcept {
   return tile_fuel_[index - 1].fuel;
 }
 
+bool FireSystem::tile_fuel_zero_at(std::size_t slot) const noexcept {
+  const std::size_t word = slot >> 6;
+  return word < tile_fuel_zero_bits_.size() &&
+         (tile_fuel_zero_bits_[word] & (std::uint64_t{1} << (slot & 63))) != 0;
+}
+
+void FireSystem::set_tile_fuel_zero(std::size_t slot, bool zero) noexcept {
+  const std::size_t word = slot >> 6;
+  if (word >= tile_fuel_zero_bits_.size()) {
+    return;
+  }
+  const std::uint64_t bit = std::uint64_t{1} << (slot & 63);
+  if (zero) {
+    tile_fuel_zero_bits_[word] |= bit;
+  } else {
+    tile_fuel_zero_bits_[word] &= ~bit;
+  }
+}
+
 void FireSystem::set_tile_fuel(const World& world, Vec3i pos, float fuel) {
   if (!world.in_bounds(pos)) {
     return;
@@ -296,16 +331,19 @@ void FireSystem::set_tile_fuel(const World& world, Vec3i pos, float fuel) {
         tile_fuel_map_.put(tile_fuel_[index].slot, static_cast<std::uint32_t>(index + 1));
       }
       tile_fuel_.pop_back();
+      set_tile_fuel_zero(slot, false);
     }
     return;
   }
   if (found != 0) {
     tile_fuel_[static_cast<std::size_t>(found - 1)].fuel = fuel;
+    set_tile_fuel_zero(slot, fuel == 0.0f);
     return;
   }
   const std::size_t index = tile_fuel_.size();
   tile_fuel_.push_back(TileFuelEntry{slot, fuel});
   tile_fuel_map_.put(slot, static_cast<std::uint32_t>(index + 1));
+  set_tile_fuel_zero(slot, fuel == 0.0f);
 }
 
 float FireSystem::tile_fuel(const World& world, Vec3i pos) const noexcept {
@@ -320,8 +358,29 @@ float FireSystem::tile_fuel(const World& world, Vec3i pos) const noexcept {
 // Пожарные: тушение и firebreak (M46-FIRE-01)
 // ---------------------------------------------------------------------------
 
+bool FireSystem::damp_present_at(std::size_t slot) const noexcept {
+  const std::size_t word = slot >> 6;
+  return word < damp_bits_.size() && (damp_bits_[word] & (std::uint64_t{1} << (slot & 63))) != 0;
+}
+
+void FireSystem::set_damp_present(std::size_t slot, bool present) noexcept {
+  const std::size_t word = slot >> 6;
+  if (word >= damp_bits_.size()) {
+    return;
+  }
+  const std::uint64_t bit = std::uint64_t{1} << (slot & 63);
+  if (present) {
+    damp_bits_[word] |= bit;
+  } else {
+    damp_bits_[word] &= ~bit;
+  }
+}
+
 float FireSystem::damp_water_at(std::size_t slot) const noexcept {
   if (damp_.empty()) {
+    return 0.0f;
+  }
+  if (!damp_present_at(slot)) {
     return 0.0f;
   }
   // O(1) по хеш-индексу вместо binary search по 16k мокрых тайлов.
@@ -343,11 +402,133 @@ float FireSystem::damp_water(const World& world, Vec3i pos) const noexcept {
 void FireSystem::erase_damp_at(std::size_t index) {
   const std::size_t slot = damp_[index].slot;
   damp_map_.erase(slot);
+  set_damp_present(slot, false);
   if (index + 1 != damp_.size()) {
     damp_[index] = damp_.back();
     damp_map_.put(damp_[index].slot, static_cast<std::uint32_t>(index + 1));
   }
   damp_.pop_back();
+}
+
+void FireSystem::erase_hot_at(std::size_t index) {
+  const std::size_t slot = hot_[index].slot;
+  const std::uint32_t chunk = hot_[index].chunk;
+  hot_map_.erase(slot);
+  if (chunk < hot_chunk_counts_.size() && --hot_chunk_counts_[chunk] == 0) {
+    const std::uint32_t list_pos = hot_chunk_slots_[chunk];
+    if (list_pos != 0) {
+      const std::size_t list_index = static_cast<std::size_t>(list_pos - 1);
+      const std::uint32_t moved = hot_chunks_.back();
+      hot_chunks_[list_index] = moved;
+      hot_chunk_slots_[moved] = list_pos;
+      hot_chunks_.pop_back();
+      hot_chunk_slots_[chunk] = 0;
+    }
+  }
+  if (index + 1 != hot_.size()) {
+    hot_[index] = hot_.back();
+    hot_map_.put(hot_[index].slot, static_cast<std::uint32_t>(index + 1));
+  }
+  hot_.pop_back();
+}
+
+void FireSystem::add_hot(Vec3i pos, std::size_t slot, Tile* tile) {
+  // Переполнение: список не растёт, новые горячие тайлы не остывают. Уже
+  // зарегистрированный тайл при этом не дублируется.
+  if (hot_.size() >= options_.max_hot_tiles) {
+    return;
+  }
+  if (hot_map_.find(slot) != 0) {
+    return;
+  }
+  if (hot_.empty()) {
+    // Первый горячий тайл: резервируем под предел списка, чтобы переполнение
+    // в первом же шаге не делало серию rehash/аллокаций в горячем пути.
+    const std::size_t reserve_count = std::min(options_.max_hot_tiles, kFireMaxHotTiles);
+    hot_.reserve(reserve_count);
+    hot_map_.reserve(reserve_count);
+  }
+  const std::size_t cx = static_cast<std::size_t>(pos.x) >> 4;
+  const std::size_t cy = static_cast<std::size_t>(pos.y) >> 4;
+  const std::size_t cz = static_cast<std::size_t>(pos.z) >> 4;
+  const std::uint32_t chunk =
+      static_cast<std::uint32_t>((cz * hot_chunks_y_ + cy) * hot_chunks_x_ + cx);
+  if (chunk < hot_chunk_counts_.size()) {
+    if (hot_chunk_counts_[chunk]++ == 0) {
+      hot_chunks_.push_back(chunk);
+      hot_chunk_slots_[chunk] = static_cast<std::uint32_t>(hot_chunks_.size());
+    }
+  }
+  const std::size_t index = hot_.size();
+  hot_.push_back(HotEntry{slot, tile, chunk});
+  hot_map_.put(slot, static_cast<std::uint32_t>(index + 1));
+}
+
+void FireSystem::remove_hot(std::size_t slot) {
+  if (hot_.empty()) {
+    return;
+  }
+  const std::uint32_t found = hot_map_.find(slot);
+  if (found != 0) {
+    erase_hot_at(static_cast<std::size_t>(found - 1));
+  }
+}
+
+void FireSystem::sync_hot(Vec3i pos, std::size_t slot, Tile& tile) {
+  if (normalize_temperature_dk(tile.temperature_dk) > kRoomTemperatureDk) {
+    add_hot(pos, slot, &tile);
+  } else {
+    remove_hot(slot);
+  }
+}
+
+void FireSystem::cool_hot(World& world, float dt_seconds) {
+  if (hot_.empty() || options_.max_hot_tiles == 0 || !(options_.cooldown_dk_per_s > 0.0f) ||
+      !(dt_seconds > 0.0f)) {
+    return;
+  }
+  const float drop = options_.cooldown_dk_per_s * dt_seconds;
+  const float room = static_cast<float>(kRoomTemperatureDk);
+  // dirty-флаг у чанка один, а mark_dirty() дорогой (ensure_storage/LRU):
+  // помечаем каждый чанк с hot_-тайлами один раз за шаг.
+  for (const std::uint32_t chunk : hot_chunks_) {
+    const std::size_t cx = chunk % hot_chunks_x_;
+    const std::size_t rest = chunk / hot_chunks_x_;
+    const std::size_t cy = rest % hot_chunks_y_;
+    const std::size_t cz = rest / hot_chunks_y_;
+    mark_tile_dirty(world,
+                    Vec3i{static_cast<std::int16_t>(cx * 16), static_cast<std::int16_t>(cy * 16),
+                          static_cast<std::int16_t>(cz * 16)});
+  }
+  std::size_t i = 0;
+  while (i < hot_.size()) {
+    const std::size_t slot = hot_[i].slot;
+    // Горящая (или мёртвая до compact()) ячейка: остывание её не трогает.
+    if (!index_.empty() && index_[slot] != 0) {
+      ++i;
+      continue;
+    }
+    Tile* tile = hot_[i].tile;
+    if (tile == nullptr) {
+      erase_hot_at(i);
+      continue;
+    }
+    const std::uint16_t current = tile->temperature_dk;
+    // kInvalidTemperatureDk ("not tracked") не convert'им в комнату: просто
+    // убираем из горячих, ничего не записывая в тайл.
+    if (current == kInvalidTemperatureDk || current <= kRoomTemperatureDk) {
+      erase_hot_at(i);
+      continue;
+    }
+    const float cooled = static_cast<float>(current) - drop;
+    if (cooled <= room) {
+      tile->temperature_dk = kRoomTemperatureDk;
+      erase_hot_at(i);
+      continue;
+    }
+    tile->temperature_dk = static_cast<std::uint16_t>(cooled + 0.5f);
+    ++i;
+  }
 }
 
 DouseResult FireSystem::douse_with_result(World& world, Vec3i pos, float units) {
@@ -370,6 +551,7 @@ DouseResult FireSystem::douse_with_result(World& world, Vec3i pos, float units) 
     index = damp_.size();
     damp_.push_back(DampEntry{slot, 0.0f});
     damp_map_.put(slot, static_cast<std::uint32_t>(index + 1));
+    set_damp_present(slot, true);
   } else {
     index = static_cast<std::size_t>(found - 1);
   }
@@ -390,7 +572,7 @@ DouseResult FireSystem::douse_with_result(World& world, Vec3i pos, float units) 
     cooled = static_cast<float>(kRoomTemperatureDk);
   }
   tile.temperature_dk = round_dk(cooled);
-  world.mark_dirty(pos);
+  mark_tile_dirty(world, pos);
 
   // Накопленной воды хватило на струю — горящий тайл тушится сразу. Ячейка
   // может быть уже dead (тушение вне шага), поэтому проверяем alive.
@@ -409,6 +591,9 @@ DouseResult FireSystem::douse_with_result(World& world, Vec3i pos, float units) 
   if (entry.water <= 0.0f) {
     erase_damp_at(index);
   }
+  // Политый тайл выше комнаты остывает дальше; если вода (или тушение) уже
+  // остудили его до комнаты — убираем из hot_, чтобы не копить мёртвые записи.
+  sync_hot(pos, slot, tile);
   return DouseResult::Ok;
 }
 
@@ -502,17 +687,48 @@ void FireSystem::tick(World& world) {
   step_once(world, step_seconds);
 }
 
+void FireSystem::mark_tile_dirty(World& world, Vec3i pos) {
+  if (!in_step_) {
+    world.mark_dirty(pos);
+    return;
+  }
+  const std::size_t cx = static_cast<std::size_t>(pos.x) >> 4;
+  const std::size_t cy = static_cast<std::size_t>(pos.y) >> 4;
+  const std::size_t cz = static_cast<std::size_t>(pos.z) >> 4;
+  const std::size_t chunk = (cz * hot_chunks_y_ + cy) * hot_chunks_x_ + cx;
+  const std::size_t word = chunk >> 6;
+  const std::uint64_t bit = std::uint64_t{1} << (chunk & 63);
+  if (word < dirty_bits_.size() && (dirty_bits_[word] & bit) == 0) {
+    dirty_bits_[word] |= bit;
+    world.mark_dirty(pos);
+  }
+}
+
 void FireSystem::step_once(World& world, float dt_seconds) {
+  // Пустой шаг не трогает сетку: ensure_grid() не выделяет index_ до первого
+  // ignite()/douse()/set_tile_fuel() (M47-FIRE-01), ticks_ при этом растёт.
+  if (cells_.empty() && damp_.empty() && hot_.empty() && tile_fuel_.empty() &&
+      fading_smoke_.empty()) {
+    ++ticks_;
+    return;
+  }
   ensure_grid(world);
   ++ticks_;
+  if (!dirty_bits_.empty()) {
+    std::fill(dirty_bits_.begin(), dirty_bits_.end(), std::uint64_t{0});
+  }
+  in_step_ = true;
 
   // Дым рассеивается независимо от того, остались ли горящие ячейки: после
   // выгорания пожар закончился, а концентрация должна успеть скатиться.
   decay_smoke(world);
   // Мокрость пожарных сохнет даже без огня: firebreak — временная мера.
   evaporate_damp(dt_seconds);
+  // Горячие негорящие тайлы остывают к комнате; горящие ячейки пропускаются.
+  cool_hot(world, dt_seconds);
 
   if (cells_.empty()) {
+    in_step_ = false;
     return;
   }
 
@@ -564,7 +780,7 @@ void FireSystem::step_once(World& world, float dt_seconds) {
     // поэтому смена таблицы материалов не «перезапускает» пожар.
     raise_temperature(tile, cells_[i].heat_dk_per_s * cells_[i].intensity * dt_seconds);
     if (add_smoke(tile, options_.smoke_per_tick)) {
-      world.mark_dirty(pos);
+      mark_tile_dirty(world, pos);
     }
 
     // Ожог: первый раз сразу, дальше — по интервалу, пока тайл горячий.
@@ -585,7 +801,7 @@ void FireSystem::step_once(World& world, float dt_seconds) {
         }
       }
     }
-    world.mark_dirty(pos);
+    mark_tile_dirty(world, pos);
 
     // Соседи: дым, тепло, воспламенение.
     const std::uint16_t source_dk = normalize_temperature_dk(tile.temperature_dk);
@@ -627,19 +843,34 @@ void FireSystem::step_once(World& world, float dt_seconds) {
           add_smoke(neighbour, static_cast<std::uint8_t>(smoke_amount > 255 ? 255 : smoke_amount));
       if (conduct(neighbour, source_dk)) {
         changed = true;
+        // Прогретый сосед попадает в hot_ (O(1)); при переполнении списка
+        // добавление не делается вовсе — лишний поиск в горячем пути не нужен.
+        if (hot_.size() < options_.max_hot_tiles) {
+          sync_hot(next, neighbour_slot, neighbour);
+        }
       }
       if (changed) {
-        world.mark_dirty(next);
+        mark_tile_dirty(world, next);
       }
 
-      // Мокрый тайл не зажигается: вода забирает тепло и глушит огонь, поэтому
-      // сквозь воду пожар не проходит (M9-FIRE-02).
+      // Отсекаем то, что не может загореться, до чтения материала/топлива:
+      // вода, пустой материал (kInvalidDef = 0 — entry_for не горюч), мокрый
+      // firebreak и тайл без топлива (`set_tile_fuel(..., 0)`). Порядок
+      // проверок не меняет исход (все ветки ведут в continue), зато горячий
+      // путь соседей не делает лишних hash-поисков и копий MaterialEntry.
       if (liquid_extinguishes(neighbour)) {
         continue;
       }
-
-      // Тайл без топлива (`set_tile_fuel(..., 0)`) не принимает огонь.
-      if (lookup_tile_fuel(neighbour_slot) == 0.0f) {
+      if (neighbour.material == kInvalidDef) {
+        continue;
+      }
+      // Мокрый сосед — firebreak: douse() не даёт огню перепрыгнуть. В damp_
+      // только записи с water > 0, поэтому хватает бита присутствия (без
+      // hash-поиска в цикле соседей).
+      if (!damp_.empty() && damp_present_at(neighbour_slot)) {
+        continue;
+      }
+      if (!tile_fuel_.empty() && tile_fuel_zero_at(neighbour_slot)) {
         continue;
       }
 
@@ -649,10 +880,6 @@ void FireSystem::step_once(World& world, float dt_seconds) {
       const std::uint16_t neighbour_dk = normalize_temperature_dk(neighbour.temperature_dk);
       const MaterialEntry next_entry = entry_for(static_cast<DefId>(neighbour.material));
       if (!next_entry.flammable() || neighbour_dk < next_entry.ignition_dk) {
-        continue;
-      }
-      // Мокрый сосед — firebreak: douse() не даёт огню перепрыгнуть.
-      if (damp_water_at(neighbour_slot) > 0.0f) {
         continue;
       }
       float chance = clampf(next_entry.props.flammability * options_.spread_chance, 0.0f, 1.0f);
@@ -702,6 +929,7 @@ void FireSystem::step_once(World& world, float dt_seconds) {
   }
 
   compact();
+  in_step_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -746,8 +974,20 @@ void FireSystem::reset() {
   size_ = {};
   tile_fuel_.clear();
   tile_fuel_map_.clear();
+  tile_fuel_zero_bits_.clear();
   damp_.clear();
   damp_map_.clear();
+  damp_bits_.clear();
+  hot_.clear();
+  hot_map_.clear();
+  hot_chunks_.clear();
+  hot_chunk_counts_.clear();
+  hot_chunk_slots_.clear();
+  hot_chunks_x_ = 0;
+  hot_chunks_y_ = 0;
+  hot_chunks_z_ = 0;
+  dirty_bits_.clear();
+  in_step_ = false;
   fading_smoke_.clear();
   events_.clear();
   dropped_events_ = 0;
@@ -774,12 +1014,26 @@ void FireSystem::ensure_grid(const World& world) {
   tile_fuel_map_.clear();
   damp_.clear();
   damp_map_.clear();
+  hot_.clear();
+  hot_map_.clear();
+  hot_chunks_.clear();
   fading_smoke_.clear();
+  hot_chunks_x_ = size_.x > 0 ? (static_cast<std::size_t>(size_.x) + 15) / 16 : 0;
+  hot_chunks_y_ = size_.y > 0 ? (static_cast<std::size_t>(size_.y) + 15) / 16 : 0;
+  hot_chunks_z_ = size_.z > 0 ? (static_cast<std::size_t>(size_.z) + 15) / 16 : 0;
+  const std::size_t hot_chunks = hot_chunks_x_ * hot_chunks_y_ * hot_chunks_z_;
+  hot_chunk_counts_.assign(hot_chunks, 0);
+  hot_chunk_slots_.assign(hot_chunks, 0);
   std::size_t count = 0;
   if (size_.x > 0 && size_.y > 0 && size_.z > 0) {
     count = static_cast<std::size_t>(size_.x) * static_cast<std::size_t>(size_.y) *
             static_cast<std::size_t>(size_.z);
   }
+  const std::size_t bit_words = (count + 63) / 64;
+  tile_fuel_zero_bits_.assign(bit_words, 0);
+  damp_bits_.assign(bit_words, 0);
+  dirty_bits_.assign((hot_chunks + 63) / 64, 0);
+  in_step_ = false;
   index_.assign(count, 0);
 }
 
@@ -912,13 +1166,13 @@ void FireSystem::decay_smoke(World& world) {
     if (tile.gas_conc <= fade) {
       tile.gas_conc = 0;
       tile.gas = 0;
-      world.mark_dirty(pos);
+      mark_tile_dirty(world, pos);
       fading_smoke_[i] = fading_smoke_.back();
       fading_smoke_.pop_back();
       continue;
     }
     tile.gas_conc = static_cast<std::uint8_t>(tile.gas_conc - fade);
-    world.mark_dirty(pos);
+    mark_tile_dirty(world, pos);
     ++i;
   }
 }
@@ -939,8 +1193,9 @@ void FireSystem::extinguish(World& world, std::size_t cell_index, Tile& tile, bo
     cooled = static_cast<float>(kRoomTemperatureDk);
   }
   tile.temperature_dk = round_dk(cooled);
+  sync_hot(pos, linear(pos), tile);
 
-  world.mark_dirty(pos);
+  mark_tile_dirty(world, pos);
   ++extinguishments_;
   schedule_smoke_fade(pos);
   push_event(FireEvent{pos, FireEventKind::Extinguished, tile.temperature_dk, 0.0f});
@@ -955,8 +1210,9 @@ void FireSystem::burnout(World& world, std::size_t cell_index, Tile& tile) {
   if (options_.consume_on_burnout) {
     tile.material = 0;
     tile.type = 0;
-    world.mark_dirty(pos);
+    mark_tile_dirty(world, pos);
   }
+  sync_hot(pos, linear(pos), tile);
   push_event(FireEvent{pos, FireEventKind::BurnedOut, tile.temperature_dk, 0.0f});
   if (structural && options_.collapse_on_burnout) {
     push_event(FireEvent{pos, FireEventKind::Collapsed, tile.temperature_dk, 0.0f});
@@ -971,6 +1227,9 @@ bool FireSystem::ignite_cell(World& world, Vec3i pos, const MaterialEntry& entry
   if (index_[slot] != 0) {
     return false;
   }
+  // Загоревшийся тайл больше не «горячий негорящий»: его тепло ведёт ячейка,
+  // а остывание не должно трогать горящие ячейки.
+  remove_hot(slot);
 
   FireCell cell;
   cell.pos = pos;
@@ -987,7 +1246,7 @@ bool FireSystem::ignite_cell(World& world, Vec3i pos, const MaterialEntry& entry
   index_[slot] = static_cast<std::int32_t>(cells_.size());
   ++ignitions_;
 
-  world.mark_dirty(pos);
+  mark_tile_dirty(world, pos);
   push_event(FireEvent{pos, FireEventKind::Ignited, temperature_dk, cell.fuel});
   return true;
 }

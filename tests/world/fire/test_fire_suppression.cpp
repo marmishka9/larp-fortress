@@ -487,3 +487,39 @@ TEST_CASE("world_fire: hazard_repeat_does_not_starve_event_queue", "[world_fire]
   REQUIRE(count_events(fire, nd::FireEventKind::BurnHazard) == 10'000u - kEarlyBurn);
   REQUIRE(fire.active_tiles() == 10'000u - kEarlyBurn);
 }
+
+TEST_CASE("world_fire: repeat hazard queue keeps 10k burned-out events (M47-FIRE-01)",
+          "[world_fire]") {
+  nd::World world;
+  world.size = {128, 128, 4};
+
+  nd::FireSystem fire;
+  fire.set_seed(4242);
+  // Короткое топливо (выгорает за ~7 шагов) и периодический ожог каждые 4
+  // шага: 10k ячеек дают 1–2 BurnHazard каждая, поток событий укладывается в
+  // kFireMaxQueuedEvents без вытеснения Ignited/BurnedOut/Collapsed.
+  fire.set_material(kWood, make_props(300.0f, 4.0f, 1.0f, 2000.0f, 0.0f));
+  nd::FireOptions options = fire.options();
+  options.burn_hazard_repeat_ticks = 4;
+  fire.set_options(options);
+
+  constexpr int kSide = 100; // 100 * 100 = 10 000 тайлов
+  for (int y = 0; y < kSide; ++y) {
+    for (int x = 0; x < kSide; ++x) {
+      const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 1};
+      world.at(pos).material = kWood;
+      REQUIRE(fire.ignite(world, pos));
+    }
+  }
+  REQUIRE(fire.active_tiles() == 10'000u);
+
+  for (int t = 0; t < 600; ++t) {
+    fire.tick(world);
+  }
+
+  REQUIRE(fire.dropped_events() == 0u);
+  REQUIRE(count_events(fire, nd::FireEventKind::Ignited) == 10'000u);
+  REQUIRE(count_events(fire, nd::FireEventKind::BurnedOut) == 10'000u);
+  REQUIRE(count_events(fire, nd::FireEventKind::Collapsed) == 10'000u);
+  REQUIRE(fire.active_tiles() == 0u);
+}
