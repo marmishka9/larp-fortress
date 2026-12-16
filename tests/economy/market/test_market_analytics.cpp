@@ -12,6 +12,7 @@
 //   * рынок без истории торгуется с базовым kHalfSpread — прежнее поведение.
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 
 #include "market.hpp"
@@ -167,4 +168,69 @@ TEST_CASE("economy_market: analytics are read-only", "[economy_market]") {
   REQUIRE(market.supply(kGood) == supply);
   REQUIRE(market.demand(kGood) == demand);
   REQUIRE(market.volume(kGood) == volume);
+}
+
+TEST_CASE("economy_market: history_ring_wraps_40_days", "[economy_market]") {
+  // M47-ECON-LATE: 40 записанных дней переполняют кольцо kHistoryDays = 30;
+  // среднее/vol по kVolatilityDays = 14 свежим точкам считаются по последним
+  // 14 дням (26..39), а не по первым, и по 30 свежим — по дням 10..39.
+  constexpr GoodCategory kGood = GoodCategory::Ore; // season_bias 0, base 3.0
+  constexpr int kDays = 40;
+  constexpr float kBase = 3.0f;
+  constexpr float kElasticity = 0.5f; // GoodCategory::Ore
+  constexpr float kSupply = 100.0f;
+
+  MarketSystem market;
+  market.set_smoothing(kGood, 1.0f); // цена закрытия дня == target
+  std::array<float, kDays> series{};
+  for (int day = 0; day < kDays; ++day) {
+    const float desired = 2.0f + 0.35f * static_cast<float>((day * 7) % 11);
+    series[static_cast<std::size_t>(day)] = desired;
+    // target = unit_scale * (1 + elasticity * (demand/(supply+eps) - 1));
+    // unit_scale = base_price (весна, war=0, deficit=0, regional=1).
+    const float pressure = desired / kBase;
+    const float ratio = 1.0f + (pressure - 1.0f) / kElasticity;
+    market.set_supply(kGood, kSupply);
+    market.set_demand(kGood, (kSupply + market::kSupplyEpsilon) * ratio);
+    market.update_daily();
+
+    std::array<float, 1> latest{};
+    REQUIRE(market.history(kGood, latest.data(), latest.size()) == 1u);
+    REQUIRE(close(latest[0], desired, 2e-3f)); // ряд известен и записан как задан
+  }
+
+  std::array<float, market::kHistoryDays> history{};
+  REQUIRE(market.history(kGood, history.data(), history.size()) == market::kHistoryDays);
+  REQUIRE(close(history[0], series[39], 2e-3f));                        // свежая — день 39
+  REQUIRE(close(history[market::kHistoryDays - 1], series[10], 2e-3f)); // старая — день 10
+
+  // Ручной расчёт по известному ряду: последние 14 дней (26..39).
+  double sum14 = 0.0;
+  for (int i = 0; i < 14; ++i) {
+    sum14 += static_cast<double>(series[26 + i]);
+  }
+  const double mean14 = sum14 / 14.0;
+  double variance14 = 0.0;
+  for (int i = 0; i < 14; ++i) {
+    const double delta = static_cast<double>(series[26 + i]) - mean14;
+    variance14 += delta * delta;
+  }
+  variance14 /= 14.0;
+  const double cv14 = std::sqrt(variance14) / mean14;
+  REQUIRE(mean14 > 0.0);
+  REQUIRE(cv14 > 0.0);
+  REQUIRE(cv14 < static_cast<double>(market::kMaxVolatility)); // не упираемся в clamp
+  REQUIRE(close(market.moving_average(kGood, market::kVolatilityDays), static_cast<float>(mean14),
+                2e-3f));
+  REQUIRE(
+      close(market.volatility(kGood, market::kVolatilityDays), static_cast<float>(cv14), 3e-3f));
+
+  // 30-дневное окно после переполнения — дни 10..39.
+  double sum30 = 0.0;
+  for (int i = 0; i < static_cast<int>(market::kHistoryDays); ++i) {
+    sum30 += static_cast<double>(series[kDays - static_cast<int>(market::kHistoryDays) + i]);
+  }
+  const double mean30 = sum30 / static_cast<double>(market::kHistoryDays);
+  REQUIRE(
+      close(market.moving_average(kGood, market::kHistoryDays), static_cast<float>(mean30), 2e-3f));
 }

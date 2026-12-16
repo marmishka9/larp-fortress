@@ -627,6 +627,32 @@ TEST_CASE("economy_trade: loaded cargo raises robbery risk without breaking guar
           clamped.robbery_chance(*clamped.caravan(d)));
 }
 
+TEST_CASE("economy_trade: cargo_risk_weight_cap_above_one", "[economy_trade]") {
+  // M47-ECON-LATE: вес выше kMaxCargoRiskWeight (1.0) зажимается сверху —
+  // полный трюм даёт ровно множитель 2.0, а не уходит в общий потолок max_robbery.
+  TradeSystem::Config config;
+  config.robbery_base = 0.2f;
+  config.max_robbery = 0.95f;
+  config.cargo_risk_weight = 5.0f;
+  TradeSystem clamped(config);
+  const std::uint32_t empty_id = clamped.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  const std::uint32_t full_id = clamped.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(clamped.add_cargo(full_id, make_stack(5, 40))); // Pack capacity 40: полный
+  const float empty_chance = clamped.robbery_chance(*clamped.caravan(empty_id));
+  const float full_chance = clamped.robbery_chance(*clamped.caravan(full_id));
+  REQUIRE(empty_chance > 0.0f);
+  REQUIRE(full_chance < config.max_robbery); // не упираемся в общий потолок
+  REQUIRE(close(full_chance, empty_chance * (1.0f + trade::kMaxCargoRiskWeight), 1e-4f));
+
+  // Ровно kMaxCargoRiskWeight = 1.0 даёт тот же потолок 2×.
+  TradeSystem::Config unit_config = config;
+  unit_config.cargo_risk_weight = trade::kMaxCargoRiskWeight;
+  TradeSystem unit(unit_config);
+  const std::uint32_t unit_full_id = unit.spawn_caravan(CaravanKind::Pack, 1, make_route(100), 0);
+  REQUIRE(unit.add_cargo(unit_full_id, make_stack(5, 40)));
+  REQUIRE(close(unit.robbery_chance(*unit.caravan(unit_full_id)), full_chance, 1e-6f));
+}
+
 TEST_CASE("economy_trade: late arrival costs faction reputation exactly once", "[economy_trade]") {
   constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
 
@@ -698,8 +724,8 @@ TEST_CASE("economy_trade: npc_late_caravan_keeps_reputation", "[economy_trade]")
 TEST_CASE("economy_trade: main daily tempo never marks caravans late", "[economy_trade]") {
   // Темп main.cpp:3173-3188 и 3866-3879: караваны спавнятся на старте с
   // route.days 1 и 2, advance_day вызывается ровно раз в сутки на границе дня
-  // (1200 тиков). ETA кратен суткам, поэтому late_days всегда 0 и штраф за
-  // опоздание в живой петле не срабатывает.
+  // (1200 тиков). ETA кратен суткам, поэтому без delay_caravan (буря/снег)
+  // late_days == 0; достижимость штрафа проверяет соседний delay_caravan-тест.
   constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
   TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
   const std::uint32_t pack_id = system.spawn_caravan(CaravanKind::Pack, 1, make_route(1), 0);
@@ -715,6 +741,86 @@ TEST_CASE("economy_trade: main daily tempo never marks caravans late", "[economy
   }
   REQUIRE(close(system.reputation(1), 0.0f));
   REQUIRE(close(system.reputation(2), 0.0f));
+}
+
+TEST_CASE("economy_trade: delay_caravan makes late penalty reachable in daily tempo",
+          "[economy_trade]") {
+  // M47-ECON-LATE/D-014: буря в день прибытия вызывает delay_caravan(id, 1)
+  // до advance_day; караван приходит на сутки позже ETA, late_days == 1 и
+  // штраф репутации срабатывает на обычном суточном шаге.
+  constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t id = system.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  REQUIRE(link_escort_contract(system, id, 3));
+  REQUIRE(system.delay_caravan(id, 1));
+  REQUIRE(system.caravan(id)->stall_days == 1u);
+  REQUIRE(system.eta_ticks_remaining(id, kDay) == kDay);
+
+  system.advance_day(kDay); // ETA был 1 день, но задержка +1 день
+  REQUIRE(system.caravan(id)->status == CaravanStatus::EnRoute);
+  REQUIRE(system.caravan(id)->late_days == 0u);
+  REQUIRE(close(system.reputation(3), 0.0f));
+
+  system.advance_day(2u * kDay);
+  REQUIRE(system.caravan(id)->status == CaravanStatus::Arriving);
+  REQUIRE(system.caravan(id)->late_days == 1u);
+  REQUIRE(close(system.reputation(3), -0.05f));
+  REQUIRE(close(system.caravan(id)->price_factor, 0.85f));
+
+  // NPC-караван (без контракта) не задерживается.
+  TradeSystem npc(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t npc_id = npc.spawn_caravan(CaravanKind::Pack, 4, make_route(1), 0);
+  REQUIRE_FALSE(npc.delay_caravan(npc_id, 1));
+  REQUIRE(npc.caravan(npc_id)->stall_days == 0u);
+  npc.advance_day(kDay);
+  REQUIRE(npc.caravan(npc_id)->late_days == 0u);
+  REQUIRE(close(npc.reputation(4), 0.0f));
+
+  // Кап max_delay_days = 3: четвёртый день отклоняется без изменения состояния.
+  TradeSystem capped(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t slow_id = capped.spawn_caravan(CaravanKind::Pack, 5, make_route(1), 0);
+  REQUIRE(link_escort_contract(capped, slow_id, 5));
+  REQUIRE(capped.delay_caravan(slow_id, 1));
+  REQUIRE(capped.delay_caravan(slow_id, 1));
+  REQUIRE(capped.delay_caravan(slow_id, 1));
+  REQUIRE(capped.caravan(slow_id)->stall_days == 3u);
+  REQUIRE_FALSE(capped.delay_caravan(slow_id, 1));
+  REQUIRE(capped.caravan(slow_id)->stall_days == 3u);
+  REQUIRE_FALSE(capped.delay_caravan(slow_id, 0));
+  capped.advance_day(4u * kDay); // ETA 1 день + 3 дня задержки
+  REQUIRE(capped.caravan(slow_id)->status == CaravanStatus::Arriving);
+  REQUIRE(capped.caravan(slow_id)->late_days == 3u);
+  REQUIRE(close(capped.reputation(5), -0.15f));
+
+  // После прибытия задерживать нечего.
+  REQUIRE_FALSE(capped.delay_caravan(slow_id, 1));
+}
+
+TEST_CASE("economy_trade: late arrival after failed deadline is not fined twice",
+          "[economy_trade]") {
+  // M47-ECON-LATE: если дедлайн контракта уже провалил его (fail_contract
+  // списал penalty_reputation = 0.20), опоздание не списывает ещё 0.05/день.
+  constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t caravan_id = system.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  TradeContract contract;
+  contract.kind = nd::ContractKind::Escort;
+  contract.faction = 3;
+  contract.required = 1;
+  contract.deadline = kDay; // срок истекает в день планового прибытия
+  contract.penalty_reputation = 0.20f;
+  const std::uint32_t contract_id = system.add_contract(contract);
+  REQUIRE(system.link_contract(caravan_id, contract_id));
+  REQUIRE(system.delay_caravan(caravan_id, 1));
+
+  system.advance_day(kDay); // караван ещё в пути, срок прошёл -> провал
+  REQUIRE(system.contract(contract_id)->failed);
+  REQUIRE(close(system.reputation(3), -0.20f));
+
+  system.advance_day(2u * kDay); // прибытие с late_days == 1, контракт уже failed
+  REQUIRE(system.caravan(caravan_id)->status == CaravanStatus::Arriving);
+  REQUIRE(system.caravan(caravan_id)->late_days == 1u);
+  REQUIRE(close(system.reputation(3), -0.20f)); // не -0.25
 }
 
 TEST_CASE("economy_trade: repeated construction releases state (RAII)", "[economy_trade]") {

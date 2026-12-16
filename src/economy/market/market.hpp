@@ -185,10 +185,26 @@ inline constexpr std::size_t kHistoryDays = 30;
 // Аналитика цен и волатильный спред (M46-ECON-01).
 // Окно волатильности короче полной истории: реакция на свежие шоки, а не на
 // месяц назад. Оба значения — чистые функции кольца, без состояния.
+//
+// Численное обоснование (M47-ECON-LATE, D-014):
+//   * kVolatilityDays = 14 — половина 30-дневной истории: 14 точек уже гасят
+//     однодневный шум, но ещё помнят недавний шок (месяц назад — нет);
+//   * множитель полуспреда = min(1 + kVolatilitySpreadGain * vol, kMaxSpreadFactor).
+//     Спокойный рынок (CV ~0.05..0.10) даёт 1.075..1.15, то есть полуспред
+//     0.06 → 0.0645..0.069 (+7.5..15% к спреду), дневной шок ±20% на окне 14
+//     даёт CV ~0.20 → 1.30 (полуспред 0.078); kVolatilitySpreadGain = 1.5 —
+//     это 1.5 единицы множителя на единицу CV;
+//   * потолок kMaxSpreadFactor = 2.0 достигается при vol = (2.0 - 1.0) / 1.5
+//     = 0.6667: выше спред уже не растёт. При этом kHalfSpread * 2 = 0.12 < 1,
+//     поэтому bid остаётся положительным (static_assert ниже);
+//   * kMaxVolatility = 2.0 — потолок возврата volatility() (отображение и
+//     защита от вырожденного CV), а НЕ второй предел спреда: он не влияет на
+//     half_spread, потому что потолок спреда наступает уже при vol ≈ 0.667.
+//     Осмысленных ручек спреда две — gain и cap; kMaxVolatility только clamp.
 inline constexpr std::size_t kVolatilityDays = 14;
-inline constexpr float kMaxVolatility = 2.0f;        // потолок коэффициента вариации
-inline constexpr float kVolatilitySpreadGain = 1.5f; // прирост полуспреда на единицу vol
-inline constexpr float kMaxSpreadFactor = 2.0f;      // потолок множителя полуспреда
+inline constexpr float kMaxVolatility = 2.0f; // clamp возврата volatility(), не предел спреда
+inline constexpr float kVolatilitySpreadGain = 1.5f; // ×CV: при vol 0.667 упирается в cap 2.0
+inline constexpr float kMaxSpreadFactor = 2.0f;      // потолок множителя полуспреда (×2)
 static_assert(kHalfSpread * kMaxSpreadFactor < 1.0f,
               "max spread must stay below price: bid stays positive");
 

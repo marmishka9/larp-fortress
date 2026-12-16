@@ -22,7 +22,14 @@
 //     delivered_value = gross * price_factor. Опоздание один раз вычитает из
 //     репутации фракции min(late_days * late_reputation_penalty,
 //     max_late_reputation_penalty) только у каравана игрока (linked_contract
-//     той же фракции); NPC/чужой контракт репутацию не меняют (M46-ECON-01);
+//     той же фракции, контракт указывает обратно на этот караван); NPC/чужой
+//     контракт репутацию не меняют (M46-ECON-01). Задержка в пути
+//     (delay_caravan, M47) копится в stall_days, прибытие не раньше eta_tick +
+//     stall_days * день, поэтому на суточном шаге late_days == stall_days —
+//     штраф достижим без пропуска суток. Если контракт уже failed/claimed/
+//     completed или его дедлайн наступил к прибытию, штраф за опоздание
+//     пропускается (fail_contract уже списал penalty_reputation; двойного
+//     штрафа нет);
 //   * ограбление: chance = robbery_base * risk_factor * (1 - guard/guard_required)
 //     * (1 + cargo_risk_weight * fill), при guard >= guard_required — 0.
 //     Загрузка трюма повышает риск, пустой трюм — нет (M46-ECON-01).
@@ -422,6 +429,20 @@ bool TradeSystem::set_guard(std::uint32_t id, std::uint32_t guard) noexcept {
   return true;
 }
 
+bool TradeSystem::delay_caravan(std::uint32_t id, std::uint32_t days) noexcept {
+  TradeCaravan* caravan = caravan_mut(id);
+  if (caravan == nullptr || caravan->status != CaravanStatus::EnRoute || days == 0 ||
+      caravan->linked_contract == 0) {
+    return false; // NPC-караван не задерживается (D-014)
+  }
+  const std::uint32_t cap = config_.max_delay_days;
+  if (cap == 0 || caravan->stall_days >= cap || days > cap - caravan->stall_days) {
+    return false; // 0 отключает задержку; сверх капа состояние не меняем
+  }
+  caravan->stall_days += days;
+  return true;
+}
+
 bool TradeSystem::link_contract(std::uint32_t caravan_id, std::uint32_t contract_id) noexcept {
   TradeCaravan* caravan = caravan_mut(caravan_id);
   TradeContract* contract = contract_mut(contract_id);
@@ -435,10 +456,15 @@ bool TradeSystem::link_contract(std::uint32_t caravan_id, std::uint32_t contract
 
 Tick TradeSystem::eta_ticks_remaining(std::uint32_t id, Tick now) const noexcept {
   const TradeCaravan* caravan = this->caravan(id);
-  if (caravan == nullptr || caravan->status != CaravanStatus::EnRoute || caravan->eta_tick <= now) {
+  if (caravan == nullptr || caravan->status != CaravanStatus::EnRoute) {
     return 0;
   }
-  return caravan->eta_tick - now;
+  const Tick effective_eta =
+      caravan->eta_tick + static_cast<Tick>(caravan->stall_days) * kTradeTicksPerDay;
+  if (effective_eta <= now) {
+    return 0;
+  }
+  return effective_eta - now;
 }
 
 Tick TradeSystem::reserve_arrival(PostId post, Tick desired) {
@@ -502,6 +528,7 @@ bool TradeSystem::reroute_caravan(std::uint32_t id, const TradeRoute& route, Tic
   caravan->world_pos = route.origin;
   caravan->arrival_tick = 0;
   caravan->late_days = 0;
+  caravan->stall_days = 0;
   caravan->price_factor = 1.0f;
   caravan->cargo_delivered = false;
 
@@ -742,19 +769,26 @@ void TradeSystem::begin_arrival(TradeCaravan& caravan, const PriceSource* prices
 
   // M46-ECON-01: опоздание бьёт по репутации ровно один раз — здесь, в момент
   // первого наблюдения прибытия. Штраф применяется только к каравану игрока:
-  // у каравана должен быть контракт (linked_contract != 0), и контракт должен
-  // принадлежать той же фракции, что и караван. Пустой/NPC-караван или чужой
+  // у каравана должен быть контракт (linked_contract != 0), контракт должен
+  // принадлежать той же фракции, что и караван, и указывать обратно на этот
+  // караван (linked_caravan == caravan.id). Пустой/NPC-караван или чужой
   // контракт репутацию не меняет. Штраф линеен по дням и ограничен сверху,
   // чтобы одна очень поздняя доставка не обнуляла репутацию целиком.
-  // В суточном темпе main (advance_day раз в 1200 тиков, ETA кратен суткам)
-  // late_days == 0, поэтому в живой петле штраф не срабатывает; он остаётся
-  // для вызовов с пропуском суток/сдвигом ETA.
-  bool player_caravan = false;
-  if (caravan.linked_contract != 0) {
-    const TradeContract* linked = contract(caravan.linked_contract);
-    player_caravan = linked != nullptr && linked->faction == caravan.faction;
-  }
-  if (player_caravan && caravan.late_days > 0u) {
+  // Задержка достижима через delay_caravan (stall_days): на суточном шаге
+  // late_days == stall_days. Без вызова delay_caravan в темпе main (ETA кратна
+  // суткам) late_days == 0.
+  const TradeContract* linked =
+      caravan.linked_contract != 0 ? contract(caravan.linked_contract) : nullptr;
+  const bool player_caravan = linked != nullptr && linked->linked_caravan == caravan.id &&
+                              linked->faction == caravan.faction;
+  // Двойной штраф «дедлайн + опоздание» не допускаем: если контракт уже
+  // провален/закрыт или его дедлайн наступил к этому тику (fail_contract в
+  // том же advance_day спишет penalty_reputation), штраф за опоздание
+  // пропускается.
+  const bool contract_open =
+      linked != nullptr && !linked->failed && !linked->claimed && !linked->completed;
+  const bool deadline_hit = linked != nullptr && linked->deadline != 0 && now >= linked->deadline;
+  if (player_caravan && contract_open && !deadline_hit && caravan.late_days > 0u) {
     const float raw_penalty =
         static_cast<float>(caravan.late_days) * config_.late_reputation_penalty;
     const float cap =
@@ -835,7 +869,9 @@ void TradeSystem::rob(TradeCaravan& caravan, Tick now) {
 void TradeSystem::advance_day(Tick now, const PriceSource* prices) {
   for (TradeCaravan& caravan : caravans_) {
     if (caravan.status == CaravanStatus::EnRoute) {
-      if (caravan.eta_tick <= now) {
+      const Tick stall_ticks =
+          static_cast<Tick>(caravan.stall_days) * static_cast<Tick>(kTradeTicksPerDay);
+      if (caravan.eta_tick + stall_ticks <= now) {
         begin_arrival(caravan, prices, now);
       } else {
         update_world_pos(caravan, now);
