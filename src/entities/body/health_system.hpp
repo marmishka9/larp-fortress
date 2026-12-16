@@ -31,22 +31,33 @@
 // вектор в реаллокацию.
 //
 // Шрамы (M43-BODY-01). heal() — явное закрытие заживших (ушитых) ран, не тик:
-//   * рана закрывается, только если кровотечение остановлено (bleeding == 0)
-//     и инфекция ниже heal_max_infection; иначе рана остаётся и попадает в
-//     HealOutcome::deferred;
+//   * рана закрывается, только если кровотечение остановлено (bleeding не
+//     выше min_bleeding) и инфекция ниже heal_max_infection; иначе рана
+//     остаётся и попадает в HealOutcome::deferred;
 //   * severed-рана не закрывается никогда: она и есть признак отделённой
 //     части (part_severed/part_detached), а не открытая рана;
 //   * глубокая рана или перелом (см. ScarRules) оставляет постоянный Scar в
 //     BodyState::scars: один шрам на часть, повторная рана усиливает severity;
+//   * решение о шраме считается по геометрии раны НА МОМЕНТ РАНЕНИЯ
+//     (BodyState::wound_origins), а не по мутируемой Wound::depth/size:
+//     медицинское заживление (MedicalSystem::tick) уменьшает depth/size прямо
+//     в Health::wounds и обнуляет size, поэтому эрозия раны не должна стирать
+//     шрам от изначально глубокой раны. Перегрузка heal(Body&, Health&, ...)
+//     без снимков вынуждена читать текущую геометрию — для интеграции
+//     использовать перегрузку с BodyState;
 //   * шрам не лечится: heal его не удаляет и не уменьшает, а эффективность
 //     функций части считает body_factory (part_efficiency/effective_functions);
 //   * шрам не убивает: death_cause() считает только кровь, шок и ткани.
 // Закрытие раны не восстанавливает integrity слоёв — рубец и есть остаточный
 // ущерб, который виден через шрам.
+// heal() — низкоуровневая операция «закрыть всё зажившее разом» без стоимости
+// и времени; это не кнопка мгновенного лечения. Вызывать её должен
+// медицинский проход с длительностью лечения, а не игрок напрямую.
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "body_factory.hpp"
@@ -103,18 +114,36 @@ struct HealthParams {
 
   // Заживление и шрамы (M43-BODY-01).
   float heal_max_infection = 0.5f; // рана с infection не ниже порога не закрывается
+  float min_bleeding = 1.0e-4f;    // не выше порога кровотечение считается остановленным
   ScarRules scar_rules{};          // пороги «закрытая рана оставляет шрам»
 
   std::uint32_t max_wounds = 64;
 };
 
+// Геометрия раны на момент ранения (M43-BODY-01). Wound — save-format и
+// контракт, поэтому «исходные» depth/size/tissue_layer хранятся рядом, в
+// BodyState, параллельно health.wounds (индекс в индекс). `captured == false`
+// означает, что снимка нет (рана пришла извне, например от medical::amputate
+// или из старого сейва) — решение о шраме падает на текущую геометрию раны.
+struct WoundOrigin {
+  float depth = 0.0f;
+  float size = 0.0f;
+  std::uint8_t tissue_layer = kNoTissueLayer;
+  bool captured = false;
+};
+
 // Тело + здоровье + признак смерти. Контракты остаются чистыми: BodyState —
 // удобная обёртка модуля для систем и тестов. `scars` — постоянные шрамы
 // (Scar из body_factory.hpp): heal() их только добавляет/усиливает.
+// `wound_origins` — снимки геометрии ран на момент ранения, поддерживаются в
+// паре с health.wounds (apply_damage добавляет/обновляет, heal компактизирует).
+// Если external-код (medical) меняет размер health.wounds, размеры
+// расходятся: heal один раз использует текущую геометрию и сбрасывает снимки.
 struct BodyState {
   Body body;
   Health health;
   std::vector<Scar> scars;
+  std::vector<WoundOrigin> wound_origins;
   Tick tick = 0;
   bool dead = false;
   DeathCause cause = DeathCause::None;
@@ -164,8 +193,11 @@ public:
   std::uint32_t stop_bleeding(BodyState& state, BodyPartId part = kAllBodyParts) const;
 
   // Закрывает зажившие раны и оставляет шрамы от глубоких (M43-BODY-01).
-  // Закрываются только неотделённые раны с остановленным кровотечением и
-  // инфекцией ниже heal_max_infection; шрамы не удаляются никогда.
+  // Закрываются только неотделённые раны с остановленным кровотечением
+  // (bleeding <= min_bleeding) и инфекцией ниже heal_max_infection; шрамы не
+  // удаляются никогда. Перегрузка без BodyState читает текущую геометрию
+  // Wound (после медицинской эрозии шрам может не появиться) — предпочитать
+  // перегрузку с BodyState, которая помнит геометрию на момент ранения.
   HealOutcome heal(Body& body, Health& health, std::vector<Scar>& scars,
                    BodyPartId part = kAllBodyParts) const;
   HealOutcome heal(BodyState& state, BodyPartId part = kAllBodyParts) const;
@@ -175,6 +207,16 @@ private:
   void refresh_vitals(Health& health, float dt) const;
   float consciousness_of(const Health& health) const;
   std::size_t merge_slot(const Health& health) const;
+
+  // Обновляет снимок геометрии раны после apply_damage(BodyState&).
+  void record_wound_origin(BodyState& state, std::size_t wounds_before,
+                           std::size_t wound_index) const;
+
+  // Общая часть heal: если compacted != nullptr и origins.size() совпадает с
+  // health.wounds.size(), снимки читаются и компактизируются параллельно ранам.
+  HealOutcome heal_impl(Body& body, Health& health, std::vector<Scar>& scars,
+                        std::span<const WoundOrigin> origins, std::vector<WoundOrigin>* compacted,
+                        BodyPartId part) const;
 
   HealthParams params_;
 };

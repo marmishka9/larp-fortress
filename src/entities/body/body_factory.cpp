@@ -344,7 +344,12 @@ bool part_destroyed(const Body& body, const Health& health, std::span<const Scar
   if (part_destroyed(body, health, id, destroyed_integrity)) {
     return true;
   }
-  return part_efficiency(body, health, scars, id) <= lost_efficiency;
+  const float efficiency = part_efficiency(body, health, scars, id);
+  if (lost_efficiency > 0.0f) {
+    // Совпадает с effective_functions: функция есть, пока efficiency >= порога.
+    return efficiency < lost_efficiency;
+  }
+  return efficiency <= 0.0f; // нулевая эффективность нерабочая всегда
 }
 
 // Версии без шрамов: пустой список даёт эффективность 1 у целой части и 0 у

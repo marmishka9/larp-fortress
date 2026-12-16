@@ -190,12 +190,14 @@ int function_count(const Body& body, const Health& health, std::span<const Scar>
                    BodyFunction function,
                    float min_efficiency = kScarFunctionLostEfficiency) noexcept;
 
-// Как part_destroyed, но часть с полностью потерянной функцией (эффективность
-// не выше lost_efficiency) тоже считается нерабочей. Смерть использует
-// версию без шрамов: сам шрам не убивает.
+// Как part_destroyed, но часть с потерянной функцией (эффективность ниже
+// lost_efficiency; порог по умолчанию совпадает с kScarFunctionLostEfficiency,
+// т.е. с effective_functions) тоже считается нерабочей. Часть с нулевой
+// эффективностью нерабочая всегда, даже при lost_efficiency == 0. Смерть
+// использует версию без шрамов: сам шрам не убивает.
 bool part_destroyed(const Body& body, const Health& health, std::span<const Scar> scars,
                     BodyPartId id, float destroyed_integrity = kLayerDestroyedIntegrity,
-                    float lost_efficiency = 0.0f) noexcept;
+                    float lost_efficiency = kScarFunctionLostEfficiency) noexcept;
 
 // Перелом v0.2: тупая/раздавливающая рана дошла до внутреннего (структурного)
 // слоя части, т.е. до кости в порядке v0.1. Отдельного ConditionDef

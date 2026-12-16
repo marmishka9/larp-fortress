@@ -11,9 +11,9 @@
 //   * кровопотеря до смерти (BloodLoss), смерть органа и мозга;
 //   * лечение: stop_bleeding стабилизирует blood;
 //   * OOB tissue_layer и неизвестная часть — no-op без изменения Health;
-//   * 1000 тел × 100 тиков: 0 аллокаций в тике, < 3 мс на тик (минимум из
-//     трёх прогонов, чтобы не флейкать на загруженной машине); половина тел
-//     несёт постоянный шрам (M43-BODY-01).
+//   * 1000 тел × 10k тиков: 0 аллокаций в тике, p95 < 1.0 мс на тик в
+//     release (бюджет «Раны, кровотечение, медицина» из docs/PERFORMANCE.md
+//     §2; в debug — 20 мс); половина тел несёт постоянный шрам (M43-BODY-01).
 
 #include <algorithm>
 #include <array>
@@ -421,10 +421,10 @@ TEST_CASE("health: OOB tissue layer is a no-op", "[entities][body]") {
   CHECK(state.health.wounds.empty());
 }
 
-TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[entities][body]") {
+TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[entities][body]") {
   constexpr int kBodies = 1000;
-  constexpr int kTicks = 100;
-  constexpr int kRuns = 3;
+  constexpr int kTicks = 10000;
+  constexpr int kRuns = 1;
 
   nd::body::HealthSystem system;
 
@@ -449,7 +449,9 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
     REQUIRE(states[i].health.wounds.empty());
   }
 
-  std::array<double, kRuns * kTicks> samples{};
+  // Вектор сэмплов выделяется до замера: в цикле тиков аллокаций быть не
+  // должно, поэтому пишем по индексу, а не push_back.
+  std::vector<double> samples(static_cast<std::size_t>(kRuns) * kTicks, 0.0);
   std::size_t sample_count = 0;
   bool allocations_ok = true;
 
@@ -462,7 +464,6 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
         system.tick(state);
       }
       const auto finish = std::chrono::steady_clock::now();
-      // std::array, а не push_back: измерение не должно само аллоцировать.
       samples[sample_count++] = std::chrono::duration<double, std::milli>(finish - start).count();
     }
     const std::size_t allocations = g_allocation_count;
@@ -478,13 +479,14 @@ TEST_CASE("health: 1000 bodies x 100 ticks, no allocations, < 3 ms per tick", "[
   std::sort(samples.begin(), samples.end());
   const double p95_ms = samples[samples.size() * 95 / 100];
 #ifdef NDEBUG
-  constexpr double kBodyBudgetMs = 3.0;
+  // docs/PERFORMANCE.md §2: «Раны, кровотечение, медицина» — 1.0 мс на тик.
+  constexpr double kBodyBudgetMs = 1.0;
 #else
   constexpr double kBodyBudgetMs = 20.0;
 #endif
   CHECK(p95_ms < kBodyBudgetMs);
 
-  // Тик не портит тела и не плодит раны; шрамы переживают 100 тиков.
+  // Тик не портит тела и не плодит раны; шрамы переживают 10k тиков.
   for (std::size_t i = 0; i < states.size(); ++i) {
     const nd::body::BodyState& state = states[i];
     REQUIRE(state.body.parts.size() == 24);

@@ -1,0 +1,13 @@
+task: M43-BODY-01
+check: bench
+command: ./build/tasks/M43-BODY-01/bin/entities_body_tests *10k*
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+Filters: "*10k*"
+Randomness seeded to: 701904590
+===============================================================================
+All tests passed (8503 assertions in 1 test case)
+

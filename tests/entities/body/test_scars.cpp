@@ -14,7 +14,14 @@
 //     остаётся None, effective_functions теряет функцию только при полной
 //     потере эффективности;
 //   * один шрам на часть: add_scar усиливает существующий (severity кап 1.0);
-//   * мёртвое тело heal не трогает.
+//   * мёртвое тело heal не трогает;
+//   * медицинская эрозия раны (depth/size уменьшены/обнулены до закрытия) не
+//     стирает шрам и не занижает severity: решение считается по геометрии на
+//     момент ранения (BodyState::wound_origins);
+//   * естественное свёртывание до порога min_bleeding считается остановкой
+//     кровотечения: heal закрывает рану без stop_bleeding;
+//   * порог part_destroyed со шрамами по умолчанию совпадает с
+//     effective_functions (kScarFunctionLostEfficiency).
 
 #include <array>
 #include <cmath>
@@ -73,6 +80,27 @@ nd::BodyPlanDef small_plan(bool two_arms = true) {
     plan.parts.push_back(part(3, 1, 0.1f, bit(BodyFunction::Grip), false));
   }
   plan.parts.push_back(part(4, 1, 0.01f, bit(BodyFunction::Circulation), true));
+  return plan;
+}
+
+// Одна рука с толстыми тканями (по 1 см на слой): глубокая резаная рана
+// доходит до 5-го слоя (не структурного), т.е. шрам решает доля depth/size,
+// а не сам факт перелома. Так эрозия глубины/ширины реально переключает
+// leaves_scar.
+nd::BodyPlanDef thick_tissue_plan() {
+  nd::BodyPlanDef plan;
+  plan.id = 12;
+  plan.key = "body:test_scars_thick";
+  nd::BodyPartDef arm;
+  arm.id = 2;
+  arm.parent = 0;
+  arm.relative_size = 0.1f;
+  arm.functions = bit(nd::BodyFunction::Grip);
+  arm.has_fast_tissues = true;
+  for (std::size_t i = 0; i < 6; ++i) {
+    arm.fast_tissue_thickness_m[i] = 0.01f;
+  }
+  plan.parts.push_back(arm);
   return plan;
 }
 
@@ -357,4 +385,136 @@ TEST_CASE("scar: heal scope and dead body boundaries", "[entities][body][scar]")
   CHECK(after_death.new_scars == 0);
   CHECK(dead.scars.empty());
   CHECK(dead.health.wounds.size() == 2); // обе раны остались как были
+}
+
+TEST_CASE("scar: medical erosion before heal does not erase the scar", "[entities][body][scar]") {
+  // Рана глубокая (depth 0.55 части), но не до структурного слоя: шрам
+  // держится на доле depth/size. MedicalSystem::tick эродирует depth/size
+  // прямо в Health::wounds и обнуляет size закрывшейся раны — после этого
+  // leaves_scar по текущей геометрии сказал бы «нет». Снимок на момент
+  // ранения обязан сохранить шрам и ту же severity.
+  const nd::BodyPlanDef plan = thick_tissue_plan();
+  nd::body::HealthSystem system;
+
+  nd::body::BodyState control = make_state(plan);
+  const auto control_hit = system.apply_damage(
+      control, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer));
+  REQUIRE(control_hit.applied);
+  REQUIRE(system.stop_bleeding(control) >= 1);
+  const nd::body::HealOutcome control_healed = system.heal(control);
+  CHECK(control_healed.closed == 1);
+  REQUIRE(control_healed.new_scars == 1);
+  REQUIRE(control.scars.size() == 1);
+  CHECK(control.scars[0].part == 2);
+  CHECK(control.scars[0].severity > 0.5f);
+
+  nd::body::BodyState eroded = make_state(plan);
+  const auto eroded_hit = system.apply_damage(
+      eroded, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer));
+  REQUIRE(eroded_hit.applied);
+  REQUIRE(eroded_hit.wound_index < eroded.health.wounds.size());
+  const nd::Wound& wound = eroded.health.wounds[eroded_hit.wound_index];
+  const float origin_depth = wound.depth;
+  const float origin_size = wound.size;
+  CHECK(origin_depth > 0.0f);
+  CHECK(origin_size > 0.0f);
+  CHECK_FALSE(wound.severed);
+  // Не структурный слой: шрам решает только доля глубины/ширины.
+  const std::uint8_t origin_layer = wound.tissue_layer;
+  CHECK(origin_layer != 5);
+
+  // Эмуляция медицинского заживления: depth/size уменьшены до нуля, size
+  // обнулён (closed_wound_size_m), кровотечение остановлено.
+  eroded.health.wounds[0].depth = 0.0f;
+  eroded.health.wounds[0].size = 0.0f;
+  eroded.health.wounds[0].bleeding = 0.0f;
+  // Контроль: по эродированной геометрии leaves_scar действительно false.
+  CHECK_FALSE(nd::body::leaves_scar(eroded.body, eroded.health.wounds[0], {}));
+
+  const nd::body::HealOutcome healed = system.heal(eroded);
+  CHECK(healed.closed == 1);
+  CHECK(healed.deferred == 0);
+  CHECK(healed.new_scars == 1);
+  CHECK(healed.worsened_scars == 0);
+  CHECK(eroded.health.wounds.empty());
+  REQUIRE(eroded.scars.size() == 1);
+  const nd::body::Scar& scar = eroded.scars[0];
+  CHECK(scar.part == 2);
+  CHECK(scar.permanent);
+  CHECK(scar.source == nd::WoundType::Cut);
+  CHECK(scar.tissue_layer == origin_layer);
+  CHECK(scar.severity > 0.5f);
+  CHECK(scar.severity <= 1.0f);
+  // Та же тяжесть, что у неэродированной раны: часть и severity верные.
+  CHECK(std::fabs(scar.severity - control.scars[0].severity) < 1e-6f);
+  const float efficiency = nd::body::part_efficiency(eroded.body, eroded.health, eroded.scars, 2);
+  CHECK(efficiency < 1.0f);
+  CHECK(efficiency > nd::body::kScarFunctionLostEfficiency);
+  CHECK(system.death_cause(eroded.body, eroded.health) == nd::body::DeathCause::None);
+  CHECK_FALSE(eroded.dead);
+}
+
+TEST_CASE("scar: naturally clotted bleeding counts as stopped", "[entities][body][scar]") {
+  // В чистом HealthSystem::advance кровотечение убывает асимптотически и до
+  // ровного нуля не доходит. Ниже min_bleeding оно обязано считаться
+  // остановленным, иначе heal() без stop_bleeding вечно уходит в deferred.
+  const nd::BodyPlanDef plan = small_plan();
+  nd::body::HealthParams params;
+  params.natural_clot_per_s = 0.5f; // быстрый естественный тромбоз для теста
+  nd::body::HealthSystem system(params);
+  nd::body::BodyState state = make_state(plan);
+
+  const auto outcome = system.apply_damage(
+      state, make_damage(2, nd::WoundType::Cut, 20.0f, 0.01f, nd::kNoTissueLayer));
+  REQUIRE(outcome.applied);
+  REQUIRE_FALSE(state.health.wounds[0].severed);
+  REQUIRE(state.health.wounds[0].bleeding > params.min_bleeding);
+
+  // Пока кровь ещё течёт выше порога — рана отложена.
+  const nd::body::HealOutcome early = system.heal(state);
+  CHECK(early.closed == 0);
+  CHECK(early.deferred == 1);
+  REQUIRE(state.health.wounds.size() == 1);
+
+  int ticks = 0;
+  while (state.health.wounds[0].bleeding > 0.0f && ticks < 5000) {
+    REQUIRE(system.tick(state));
+    ++ticks;
+  }
+  CHECK(ticks < 5000);
+  CHECK(state.health.wounds[0].bleeding == 0.0f);
+  CHECK_FALSE(state.dead);
+
+  const nd::body::HealOutcome healed = system.heal(state);
+  CHECK(healed.closed == 1);
+  CHECK(healed.deferred == 0);
+  CHECK(state.health.wounds.empty());
+}
+
+TEST_CASE("scar: default destroyed threshold matches lost-function threshold",
+          "[entities][body][scar]") {
+  const nd::BodyPlanDef plan = small_plan();
+  nd::body::BodyState state = make_state(plan);
+  nd::body::HealthSystem system;
+
+  // efficiency 0.25 (выше порога 0.2): функция ещё есть, часть не destroyed.
+  REQUIRE(nd::body::add_scar(state.scars, 2, 0.75f, nd::WoundType::Cut, 4));
+  const float above_threshold = nd::body::part_efficiency(state.body, state.health, state.scars, 2);
+  CHECK(above_threshold > nd::body::kScarFunctionLostEfficiency);
+  CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, state.scars, 2));
+  CHECK((nd::body::effective_functions(state.body, state.health, state.scars) &
+         bit(nd::BodyFunction::Grip)) != 0u);
+  CHECK(nd::body::function_count(state.body, state.health, state.scars, nd::BodyFunction::Grip) ==
+        2);
+
+  // efficiency 0.1 (ниже порога): функция потеряна, и part_destroyed по
+  // умолчанию это видит — согласовано с effective_functions.
+  REQUIRE_FALSE(nd::body::add_scar(state.scars, 2, 0.15f, nd::WoundType::Cut, 4));
+  CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, 2) <
+        nd::body::kScarFunctionLostEfficiency);
+  CHECK(nd::body::part_destroyed(state.body, state.health, state.scars, 2));
+  CHECK(nd::body::function_count(state.body, state.health, state.scars, nd::BodyFunction::Grip) ==
+        1);
+  CHECK(nd::body::function_count(state.body, state.health, nd::BodyFunction::Grip) == 2);
+  CHECK(system.death_cause(state.body, state.health) == nd::body::DeathCause::None);
 }

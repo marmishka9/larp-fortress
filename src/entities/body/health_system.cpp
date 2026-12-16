@@ -317,13 +317,63 @@ DamageOutcome HealthSystem::apply_damage(BodyState& state, const DamageEvent& ev
     out.reject = DamageReject::DeadBody;
     return out;
   }
+  const std::size_t wounds_before = state.health.wounds.size();
   DamageOutcome out = apply_damage(state.body, state.health, event, state.tick);
+  if (out.applied) {
+    record_wound_origin(state, wounds_before, out.wound_index);
+  }
   if (out.lethal) {
     state.dead = true;
     state.cause = out.cause;
     state.death_tick = state.tick;
   }
   return out;
+}
+
+void HealthSystem::record_wound_origin(BodyState& state, std::size_t wounds_before,
+                                       std::size_t wound_index) const {
+  if (wound_index >= state.health.wounds.size()) {
+    return;
+  }
+  // Снимки обязаны идти индекс-в-индекс с health.wounds. Если внешний код
+  // (medical) добавил/убрал раны в обход body, недостающие помечаем
+  // captured = false: heal возьмёт для них текущую геометрию.
+  if (state.wound_origins.size() != wounds_before) {
+    state.wound_origins.resize(wounds_before);
+  }
+  const Wound& wound = state.health.wounds[wound_index];
+  if (state.health.wounds.size() > wounds_before) {
+    // apply_damage добавил рану в конец.
+    WoundOrigin origin;
+    origin.depth = wound.depth;
+    origin.size = wound.size;
+    origin.tissue_layer = wound.tissue_layer;
+    origin.captured = true;
+    if (state.wound_origins.size() < wound_index) {
+      state.wound_origins.resize(wound_index);
+    }
+    state.wound_origins.push_back(origin);
+    return;
+  }
+  // merge в существующий слот: исходная геометрия — максимум из прежней и
+  // новой (рана после merge хранит максимум, эрозия его не увеличивает).
+  if (wound_index >= state.wound_origins.size()) {
+    return;
+  }
+  WoundOrigin& origin = state.wound_origins[wound_index];
+  if (!origin.captured) {
+    origin.depth = wound.depth;
+    origin.size = wound.size;
+    origin.tissue_layer = wound.tissue_layer;
+    origin.captured = true;
+    return;
+  }
+  origin.depth = std::max(origin.depth, wound.depth);
+  origin.size = std::max(origin.size, wound.size);
+  if (wound.tissue_layer != kNoTissueLayer &&
+      (origin.tissue_layer == kNoTissueLayer || wound.tissue_layer > origin.tissue_layer)) {
+    origin.tissue_layer = wound.tissue_layer;
+  }
 }
 
 bool HealthSystem::tick(Body& body, Health& health, float dt) const {
@@ -394,35 +444,72 @@ std::uint32_t HealthSystem::stop_bleeding(BodyState& state, BodyPartId part) con
 
 HealOutcome HealthSystem::heal(Body& body, Health& health, std::vector<Scar>& scars,
                                BodyPartId part) const {
+  return heal_impl(body, health, scars, {}, nullptr, part);
+}
+
+HealOutcome HealthSystem::heal(BodyState& state, BodyPartId part) const {
+  if (state.dead) {
+    return {};
+  }
+  // Снимки геометрии на момент ранения: решение о шраме не должно зависеть
+  // от того, что medical успел уменьшить в depth/size. При рассинхроне
+  // (внешний код менял health.wounds) падаем на текущую геометрию и сбрасываем
+  // снимки, чтобы не сопоставить их не той ране.
+  if (state.wound_origins.size() != state.health.wounds.size()) {
+    state.wound_origins.clear();
+    return heal_impl(state.body, state.health, state.scars, {}, nullptr, part);
+  }
+  std::vector<WoundOrigin> compacted;
+  compacted.reserve(state.wound_origins.size());
+  HealOutcome out =
+      heal_impl(state.body, state.health, state.scars, state.wound_origins, &compacted, part);
+  state.wound_origins.swap(compacted);
+  return out;
+}
+
+HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar>& scars,
+                                    std::span<const WoundOrigin> origins,
+                                    std::vector<WoundOrigin>* compacted, BodyPartId part) const {
   HealOutcome out;
+  const std::size_t count = health.wounds.size();
+  const bool track_origins = compacted != nullptr && origins.size() == count;
   // Компактизация на месте: закрытые раны выпадают, порядок остальных
   // сохраняется. Аллокаций нет — wounds уже принадлежат Health.
   std::size_t keep = 0;
-  const std::size_t count = health.wounds.size();
   for (std::size_t i = 0; i < count; ++i) {
     const Wound wound = health.wounds[i];
     const bool in_scope = part == kAllBodyParts || wound.part == part;
     // Отделённая часть не заживает: severed-рана — это отсутствие части, а не
     // открытая рана. Убирать её нельзя, иначе part_severed «пришьёт» часть.
-    const bool closable = in_scope && !wound.severed && wound.bleeding <= 0.0f &&
+    const bool closable = in_scope && !wound.severed && wound.bleeding <= params_.min_bleeding &&
                           wound.infection < params_.heal_max_infection;
     if (!closable) {
       if (in_scope && !wound.severed) {
         ++out.deferred;
       }
       health.wounds[keep++] = wound;
+      if (track_origins) {
+        compacted->push_back(origins[i]);
+      }
       continue;
     }
 
     ++out.closed;
-    if (!leaves_scar(body, wound, params_.scar_rules)) {
+    // Оценка шрама — по геометрии на момент ранения, если снимок есть.
+    Wound judged = wound;
+    if (track_origins && origins[i].captured) {
+      judged.depth = origins[i].depth;
+      judged.size = origins[i].size;
+      judged.tissue_layer = origins[i].tissue_layer;
+    }
+    if (!leaves_scar(body, judged, params_.scar_rules)) {
       continue;
     }
-    const float severity = scar_severity(body, wound, params_.scar_rules);
+    const float severity = scar_severity(body, judged, params_.scar_rules);
     if (severity < params_.scar_rules.min_severity) {
       continue;
     }
-    if (add_scar(scars, wound.part, severity, wound.type, wound.tissue_layer)) {
+    if (add_scar(scars, judged.part, severity, wound.type, judged.tissue_layer)) {
       ++out.new_scars;
     } else {
       ++out.worsened_scars;
@@ -437,13 +524,6 @@ HealOutcome HealthSystem::heal(Body& body, Health& health, std::vector<Scar>& sc
   return out;
 }
 
-HealOutcome HealthSystem::heal(BodyState& state, BodyPartId part) const {
-  if (state.dead) {
-    return {};
-  }
-  return heal(state.body, state.health, state.scars, part);
-}
-
 void HealthSystem::advance(Health& health, float dt) const {
   if (!(dt > 0.0f)) {
     return;
@@ -455,6 +535,12 @@ void HealthSystem::advance(Health& health, float dt) const {
     if (wound.bleeding > 0.0f) {
       const float keep = 1.0f - std::min(1.0f, params_.natural_clot_per_s * dt);
       wound.bleeding = std::max(0.0f, wound.bleeding * keep);
+      // Асимптотическое затухание не доходит до ровного нуля; ниже порога
+      // кровотечение считаем остановленным (как medical::min_bleeding), иначе
+      // heal() без stop_bleeding вечно уходил бы в deferred.
+      if (wound.bleeding <= params_.min_bleeding) {
+        wound.bleeding = 0.0f;
+      }
     }
     if (wound.infection > 0.0f && wound.infection < 1.0f) {
       wound.infection =
