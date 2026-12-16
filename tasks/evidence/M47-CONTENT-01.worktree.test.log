@@ -1,0 +1,21 @@
+task: M47-CONTENT-01
+check: test
+command: ctest --test-dir build/tasks/M47-DATA-FOLLOWUP -R 'data_loc|data_validate' --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:12:59
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-DATA-FOLLOWUP
+    Start 16: data_loc
+1/2 Test #16: data_loc .........................   Passed    0.55 sec
+    Start 19: data_validate
+2/2 Test #19: data_validate ....................   Passed    0.11 sec
+
+100% tests passed out of 2
+
+Label Time Summary:
+data    =   0.66 sec*proc (2 tests)
+unit    =   0.66 sec*proc (2 tests)
+
+Total Test time (real) =   0.68 sec

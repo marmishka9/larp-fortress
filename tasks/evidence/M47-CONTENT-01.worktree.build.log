@@ -1,0 +1,48 @@
+task: M47-CONTENT-01
+check: build
+command: cmake --build build/tasks/M47-DATA-FOLLOWUP --target data_loc_tests data_validate_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:12:55
+rc: 0
+
+## output (tail 40)
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/colony_events
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/culture
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/family
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/food
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/jobs
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/justice
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/memorial
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/mood
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/needs
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/relations
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/schedule
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/skills
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/work
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/spike/core
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/spike/e2e
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/ui_bridge
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/fire
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/gas
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/path
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/pressure
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/radiation
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/tile
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/weather
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/zones
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/global
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/history
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/legends
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/ruins
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/site
+-- neon: tools отключены (NEON_BUILD_TOOLS=OFF)
+-- neon: build type   = Debug
+-- neon: godot        = OFF (контракты/модули без godot-cpp)
+-- Configuring done (1.0s)
+-- Generating done (0.3s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/tasks/M47-DATA-FOLLOWUP
+[0/4] Re-checking globbed directories...
+[1/7] Building CXX object tests/data/loc/CMakeFiles/data_loc_tests.dir/test_locale_table.cpp.o
+[2/7] Building CXX object src/data/loc/CMakeFiles/data_loc.dir/locale_table.cpp.o
+[3/7] Linking CXX static library src/data/loc/libdata_loc.a
+[4/7] Linking CXX executable bin/data_loc_tests
