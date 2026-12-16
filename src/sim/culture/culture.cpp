@@ -131,11 +131,10 @@ CultureSystem::CultureSystem(CultureTuning tuning) noexcept : tuning_(sanitize(t
 
 void CultureSystem::set_tuning(CultureTuning tuning) noexcept {
   tuning_ = sanitize(tuning);
-  // Бюджет мог сжаться: израсходованное не оставляем больше бюджета.
-  const float budget = attendance_budget();
-  if (attendance_used_ > budget) {
-    attendance_used_ = budget;
-  }
+  // Намеренно не клампим attendance_used_ вниз под сжавшийся бюджет: иначе
+  // set_tuning(max вниз) → set_tuning(max вверх) в те же сутки выдал бы
+  // бюджет посещаемости второй раз. attendance_used()/remaining() сами
+  // показывают 0, пока сжатый max меньше уже выданного.
 }
 
 // --- регистрация ----------------------------------------------------------
@@ -275,7 +274,7 @@ Venue* CultureSystem::find_venue(VenueId id) noexcept {
 
 // --- ежедневный вклад -----------------------------------------------------
 
-CultureBonus CultureSystem::daily_bonus(std::uint32_t pop) const noexcept {
+CultureBonus CultureSystem::compute_daily_bonus(std::uint32_t pop) const noexcept {
   CultureBonus bonus;
   if (pop == 0 || active_count_ == 0) {
     return bonus;
@@ -284,6 +283,19 @@ CultureBonus CultureSystem::daily_bonus(std::uint32_t pop) const noexcept {
       cap_bonus(tuning_.mood_bonus_per_quality * mood_quality_sum_, tuning_.max_mood_bonus);
   bonus.social_delta =
       cap_bonus(tuning_.social_bonus * social_quality_sum_, tuning_.max_mood_bonus);
+  return bonus;
+}
+
+CultureBonus CultureSystem::daily_bonus(std::uint32_t pop) noexcept {
+  const CultureBonus bonus = compute_daily_bonus(pop);
+  // Регистрируем применённый дневной mood: именно он ограничивает
+  // посещаемость, даже если после этого игрок отключит/снесёт место или
+  // поменяет тюнинг. Максимум за окно до старта дня: лишний вызов после
+  // мутации (например, из сводки/статуса) не поднимет бюджет задним числом.
+  if (!booked_daily_valid_ || bonus.mood_delta > booked_daily_mood_) {
+    booked_daily_mood_ = bonus.mood_delta;
+  }
+  booked_daily_valid_ = true;
   return bonus;
 }
 
@@ -296,17 +308,33 @@ void CultureSystem::ensure_day(std::uint32_t day) noexcept {
   attendance_day_ = day;
   attendance_day_started_ = true;
   attendance_used_ = 0.0f;
+  // Фиксируем дневной mood на старте дня. Если daily_bonus(pop) уже звали в
+  // этом тике, берём его результат; иначе (вызывающий не звал daily_bonus) —
+  // текущий расчёт, чтобы старые вызовы без daily_bonus работали как прежде.
+  attendance_day_daily_mood_ =
+      booked_daily_valid_ ? booked_daily_mood_ : compute_daily_bonus(1).mood_delta;
+  booked_daily_valid_ = false;
+  booked_daily_mood_ = 0.0f;
 }
 
 void CultureSystem::begin_day(std::uint32_t day) noexcept {
   ensure_day(day);
 }
 
+float CultureSystem::budget_daily_mood() const noexcept {
+  if (attendance_day_started_) {
+    return attendance_day_daily_mood_;
+  }
+  if (booked_daily_valid_) {
+    return booked_daily_mood_;
+  }
+  return compute_daily_bonus(1).mood_delta;
+}
+
 float CultureSystem::attendance_budget() const noexcept {
-  // daily_bonus(pop) при любом pop > 0 возвращает один и тот же mood_delta,
-  // поэтому берём канонический pop = 1: бюджет = max − уже выданный за день
-  // daily_bonus mood. Суммарный mood культуры за сутки <= max_mood_bonus.
-  const float daily_mood = daily_bonus(1).mood_delta;
+  // Бюджет = max − зафиксированный (применённый) дневной mood. Суммарный mood
+  // культуры за сутки <= max_mood_bonus при любых мутациях мест/тюнинга.
+  const float daily_mood = budget_daily_mood();
   if (!(tuning_.max_mood_bonus > daily_mood)) {
     return 0.0f;
   }
@@ -474,6 +502,9 @@ void CultureSystem::clear() noexcept {
   attendance_day_ = 0;
   attendance_used_ = 0.0f;
   attendance_day_started_ = false;
+  attendance_day_daily_mood_ = 0.0f;
+  booked_daily_mood_ = 0.0f;
+  booked_daily_valid_ = false;
 }
 
 // --- содержание -----------------------------------------------------------

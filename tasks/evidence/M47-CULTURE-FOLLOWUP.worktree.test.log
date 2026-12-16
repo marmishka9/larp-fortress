@@ -1,0 +1,20 @@
+task: M47-CULTURE-FOLLOWUP
+check: test
+command: ctest --test-dir build/tasks/M47-CULTURE-FOLLOWUP -R culture --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:48:19
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-CULTURE-FOLLOWUP
+    Start 54: culture
+1/1 Test #54: culture ..........................   Passed    0.03 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+perf    =   0.03 sec*proc (1 test)
+sim     =   0.03 sec*proc (1 test)
+unit    =   0.03 sec*proc (1 test)
+
+Total Test time (real) =   0.05 sec

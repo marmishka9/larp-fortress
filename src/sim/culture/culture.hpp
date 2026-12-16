@@ -17,7 +17,12 @@
 //   * daily_bonus(pop) — вклад активных мест в настроение и социалку за день.
 //     Вклад каждого места пропорционален quality01 и весу вида; сумма
 //     ограничена CultureTuning::max_mood_bonus. pop == 0 или нет активных
-//     мест — нулевой бонус. Вызов чистый (const) и не аллоцирует;
+//     мест — нулевой бонус. Вызов не аллоцирует и регистрирует mood_delta как
+//     дневной бонус, применённый к жителям: именно он (а не пересчёт по
+//     мутировавшим позже местам) задаёт остаток бюджета посещаемости. Порядок
+//     в тике фиксирован: daily_bonus(pop) → возможные мутации мест/тюнинга →
+//     attendance_for_day(day, visitors); мутация между ними не расширяет
+//     бюджет задним числом;
 //   * maybe_festival(day, pop, rng) — редкий праздник. Не проводится, если
 //     население ниже festival_min_pop или не прошёл festival_cooldown_days с
 //     прошлого праздника. Один вызов Rng только в момент, когда праздник
@@ -42,15 +47,17 @@
 //     attendance_for_day(day, visitors) при смене day сбрасывают израсходованное
 //     и списывают из остатка (begin_day(day) — явный сброс до первого
 //     начисления; тихого автостарта «дня 0» нет). Бюджет посещаемости на день:
-//     max_mood_bonus − daily_bonus(pop).mood_delta. daily_bonus при любом
-//     pop > 0 даёт один и тот же mood_delta, поэтому бюджет считается как
-//     max_mood_bonus − daily_bonus(1).mood_delta и не зависит от того, какое
-//     ненулевое население передаст вызывающая сторона. Итог: суммарный mood
-//     культуры за сутки (daily_bonus + посещаемость) не превышает
-//     CultureTuning::max_mood_bonus. Выбран именно бюджет, а не охват
-//     min(1, sum(capacity)/pop): охват менял бы daily_bonus и штрафовал
-//     маленькие колонии дважды (за население и за вместимость); бюджет же
-//     ограничивает ровно посещаемость.
+//     max_mood_bonus − зафиксированный на день daily_bonus(pop).mood_delta.
+//     Зафиксированное значение — mood_delta последнего daily_bonus(pop),
+//     вызванного до старта дня (или до расчёта бюджета до старта дня); оно не
+//     пересчитывается от мутаций set_active/remove_venue/set_tuning между
+//     daily_bonus и посещаемостью. Поэтому суммарный mood культуры за сутки
+//     (daily_bonus + посещаемость) не превышает CultureTuning::max_mood_bonus
+//     при любых мутациях; при смене max_mood_bonus вниз→вверх в тот же день
+//     израсходованное не сбрасывается и бюджет не выдаётся дважды. Выбран
+//     именно бюджет, а не охват min(1, sum(capacity)/pop): охват менял бы
+//     daily_bonus и штрафовал маленькие колонии дважды (за население и за
+//     вместимость); бюджет же ограничивает ровно посещаемость.
 //
 // Веса видов (доли quality01, складываются по активным местам):
 //   * Shrine: mood 1.00, social 0.25;
@@ -203,8 +210,10 @@ public:
 
   // --- ежедневный вклад --------------------------------------------------
   // Бонус активных мест за день. pop == 0 или нет активных мест — нули.
-  // Чистый, O(1), без аллокаций.
-  CultureBonus daily_bonus(std::uint32_t pop) const noexcept;
+  // O(1), без аллокаций. Регистрирует mood_delta как применённый за сутки
+  // дневной бонус: он становится базой бюджета посещаемости до старта дня.
+  // Вызывать в начале суток до мутаций мест/тюнинга и до attendance_for_day.
+  CultureBonus daily_bonus(std::uint32_t pop) noexcept;
 
   // --- посещаемость и дневной бюджет (M41-CULTURE-02 / M44-CULTURE-03) ----
   // Явно начинает день: сбрасывает израсходованный бюджет посещаемости.
@@ -219,11 +228,14 @@ public:
   bool attendance_day_started() const noexcept {
     return attendance_day_started_;
   }
-  // Дневной бюджет посещаемости: max_mood_bonus − daily_bonus(pop).mood_delta
-  // для pop > 0 (daily_bonus не зависит от конкретного ненулевого pop).
+  // Дневной бюджет посещаемости: max_mood_bonus − зафиксированный на день
+  // daily_bonus(pop).mood_delta. До старта дня берётся зарегистрированный
+  // вызовом daily_bonus результат (или текущий расчёт, если его не было).
   // Неотрицателен; при пустой/нулевой культуре равен max_mood_bonus.
   float attendance_budget() const noexcept;
-  // Израсходовано за текущий день, 0..attendance_budget().
+  // Израсходовано за текущий день, 0..attendance_budget(). При сжатии
+  // max_mood_bonus через set_tuning отчёт клампится, но накопленное не
+  // забывается: возврат max вверх не выдаёт бюджет второй раз.
   float attendance_used() const noexcept;
   // Остаток дневного бюджета. После set_tuning с меньшим max_mood_bonus
   // может стать 0, но не отрицательным.
@@ -233,7 +245,8 @@ public:
   // возвращает выданную часть: min(preview, attendance_remaining()). При
   // смене day бюджет сбрасывается. Сумма посещаемости за день не превышает
   // attendance_budget(), то есть daily_bonus(pop).mood_delta + посещаемость
-  // <= max_mood_bonus. Неактивное/неизвестное место, capacity == 0 или
+  // <= max_mood_bonus; мутации мест/тюнинга после daily_bonus(pop) этот
+  // потолок не расширяют. Неактивное/неизвестное место, capacity == 0 или
   // visitors == 0 — 0 и бюджет не тратит.
   float attendance_bonus(std::uint32_t day, VenueId id, std::uint32_t visitors) noexcept;
 
@@ -281,6 +294,11 @@ private:
   Venue* find_venue(VenueId id) noexcept;
   // Прибавляет (add == true) или вычитает вклад активного места из кеша.
   void apply_active_contribution(const Venue& venue, bool add) noexcept;
+  // Чистый расчёт дневного бонуса (для бюджета-фолбэка до старта дня).
+  CultureBonus compute_daily_bonus(std::uint32_t pop) const noexcept;
+  // mood_delta, уже применённый за сутки для расчёта бюджета посещаемости:
+  // зафиксированный на день или зарегистрированный daily_bonus до старта дня.
+  float budget_daily_mood() const noexcept;
   // Начинает день day, если он ещё не начат или отличается от текущего.
   void ensure_day(std::uint32_t day) noexcept;
   // Списывает raw из дневного бюджета и возвращает выданную часть.
@@ -300,6 +318,13 @@ private:
   std::uint32_t attendance_day_ = 0;
   float attendance_used_ = 0.0f;
   bool attendance_day_started_ = false;
+  // Зафиксированный на текущий день mood_delta daily_bonus (не зависит от
+  // последующих мутаций мест/тюнинга).
+  float attendance_day_daily_mood_ = 0.0f;
+  // Зарегистрированный daily_bonus mood_delta для следующего старта дня.
+  // Хранится максимум за окно: лишний вызов после мутации не поднимет бюджет.
+  float booked_daily_mood_ = 0.0f;
+  bool booked_daily_valid_ = false;
 };
 
 // Сумма upkeep активных мест за день (M41-CULTURE-02). Неактивные места в

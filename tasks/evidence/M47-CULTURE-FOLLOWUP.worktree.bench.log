@@ -1,0 +1,14 @@
+task: M47-CULTURE-FOLLOWUP
+check: bench
+command: ./build/tasks/M47-CULTURE-FOLLOWUP/bin/sim_culture_tests '*all 1000 venues x 1000 days*'
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:48:19
+rc: 0
+
+## output (tail 40)
+Filters: "*all 1000 venues x 1000 days*"
+Randomness seeded to: 3326896566
+sim_culture all-venues perf: 4.5720 ms (1000 venues x 1000 days, best of 5, budget 8.0 ms)
+===============================================================================
+All tests passed (1013 assertions in 1 test case)
+

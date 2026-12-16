@@ -15,9 +15,16 @@
 //     превышает дневной бюджет max_mood_bonus − daily_bonus(pop).mood_delta
 //     (включая max_mood_bonus == 5), смена day сбрасывает бюджет, неактивные
 //     места бюджет не тратят, daily_bonus + посещаемость <= max_mood_bonus;
+//   * M47-CULTURE-FOLLOWUP: мутации set_active/remove_venue/set_tuning между
+//     daily_bonus(pop) и attendance_for_day не расширяют дневной бюджет;
+//     set_tuning вниз->вверх в один день не выдаёт бюджет дважды; visitors из
+//     pop -> attendance_for_day -> mood дают 20 при 3 стартовых местах
+//     (бюджет 6.6, D-002/M47);
 //   * set_upkeep пересчитывает кеш daily_upkeep; +inf и NaN клампятся;
-//   * перф-тест обходит все 1000 мест через attendance_for_day: best-of-5,
-//     8 мс Debug (20 мс под ASAN_ENABLED).
+//   * O(1) daily_bonus проверяется отдельно (без своего бюджета), а один
+//     перф-бюджет зоны — «all 1000 venues x 1000 days stay under budget»:
+//     best-of-5, 8 мс Debug (30 мс под ASAN_ENABLED — общий CI доходит до
+//     ~20.2 мс, запас на шум раннера).
 
 #include <chrono>
 #include <cmath>
@@ -270,19 +277,12 @@ TEST_CASE("sim_culture: quality and upkeep are clamped at the boundaries", "[sim
   REQUIRE(culture.add_venue(nd::VenueKind::Count, 1.0f) == nd::kNoVenue);
 }
 
-TEST_CASE("sim_culture: 1000 venues over 1000 days stay under 5 ms", "[sim_culture][perf]") {
+TEST_CASE("sim_culture: daily_bonus stays O(1) and cached", "[sim_culture][perf]") {
   constexpr std::uint32_t kVenues = 1000;
-  constexpr std::uint32_t kDays = 1000;
-  // 1000 мест × 1000 дней — дневной бюджет. Под ASan всё в разы дороже,
-  // поэтому бюджет санитайзера отдельный; Debug — 8 мс с запасом на CI.
-#if defined(ASAN_ENABLED)
-  // На общем CI под ASan лучший из 5 прогонов доходит до ~20.2 мс — 30 мс
-  // оставляет запас на шум раннера.
-  constexpr double kBudgetMs = 30.0;
-#else
-  constexpr double kBudgetMs = 8.0;
-#endif
-
+  constexpr std::uint32_t kCalls = 1000;
+  // O(1) daily_bonus: 1000 вызовов по кешу активных мест, не проход по
+  // 1000 местам. Отдельного жёсткого бюджета здесь нет — единственный
+  // перф-бюджет зоны проверяет «all 1000 venues ... stay under budget».
   nd::CultureSystem culture;
   for (std::uint32_t i = 0; i < kVenues; ++i) {
     const nd::VenueKind kind = static_cast<nd::VenueKind>(i % 3u);
@@ -291,27 +291,36 @@ TEST_CASE("sim_culture: 1000 venues over 1000 days stay under 5 ms", "[sim_cultu
   }
   REQUIRE(culture.venue_count() == kVenues);
 
-  culture.daily_bonus(100); // прогрев кеша
+  culture.daily_bonus(100); // прогрев и регистрация дневного mood
 
+  double best_ms = std::numeric_limits<double>::max();
   double mood_sum = 0.0;
   double social_sum = 0.0;
-  const auto start = std::chrono::steady_clock::now();
-  for (std::uint32_t day = 0; day < kDays; ++day) {
-    const nd::CultureBonus bonus = culture.daily_bonus(100u + (day % 2u));
-    mood_sum += static_cast<double>(bonus.mood_delta);
-    social_sum += static_cast<double>(bonus.social_delta);
+  for (int run = 0; run < 5; ++run) {
+    double run_mood = 0.0;
+    double run_social = 0.0;
+    const auto start = std::chrono::steady_clock::now();
+    for (std::uint32_t call = 0; call < kCalls; ++call) {
+      const nd::CultureBonus bonus = culture.daily_bonus(100u + (call % 2u));
+      run_mood += static_cast<double>(bonus.mood_delta);
+      run_social += static_cast<double>(bonus.social_delta);
+    }
+    const double elapsed_ms =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (elapsed_ms < best_ms) {
+      best_ms = elapsed_ms;
+    }
+    mood_sum = run_mood;
+    social_sum = run_social;
   }
-  const double elapsed_ms =
-      std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
   // Результат наблюдаем: цикл нельзя выкинуть как мёртвый.
   REQUIRE(mood_sum > 0.0);
   REQUIRE(social_sum > 0.0);
   REQUIRE(near(culture.daily_bonus(100).mood_delta, 20.0f));
 
-  std::printf("sim_culture perf: %.4f ms (%u venues x %u days)\n", elapsed_ms,
-              static_cast<unsigned>(kVenues), static_cast<unsigned>(kDays));
-  REQUIRE(elapsed_ms < kBudgetMs);
+  std::printf("sim_culture daily_bonus O(1): %.4f ms (%u venues x %u calls, best of 5)\n", best_ms,
+              static_cast<unsigned>(kVenues), static_cast<unsigned>(kCalls));
 
   REQUIRE(culture.memory_bytes() < 1u * 1024u * 1024u);
 }
@@ -603,11 +612,14 @@ TEST_CASE("sim_culture: attendance_for_day scans all venues and respects the bud
   REQUIRE(culture.attendance_used() == 0.0f);
   REQUIRE(culture.attendance_day() == 13);
 
-  // Неактивное место в проходе не даёт вклада: у 3 мест бюджет 2,
+  // Неактивное место в проходе не даёт вклада. Мутация внутри дня 13 не
+  // расширяет уже зафиксированный бюджет (daily 4 -> бюджет 1); новый день 14
+  // стартует от текущего daily_bonus (3 активных места -> 3, бюджет 2), и
   // raw 3 * 0.5 == 1.5 — выдаётся 1.5.
   REQUIRE(culture.set_active(0, false));
-  REQUIRE(near(culture.attendance_budget(), 2.0f));
+  REQUIRE(near(culture.attendance_budget(), 1.0f));
   culture.begin_day(14);
+  REQUIRE(near(culture.attendance_budget(), 2.0f));
   REQUIRE(near(culture.attendance_for_day(14, all_full), 1.5f));
   REQUIRE(near(culture.attendance_used(), 1.5f));
 }
@@ -660,6 +672,155 @@ TEST_CASE("sim_culture: daily_bonus plus attendance stays under max", "[sim_cult
   const float next_attendance = culture.attendance_for_day(22, visitors);
   REQUIRE(near(next_attendance, 7.5f));
   REQUIRE(near(culture.daily_bonus(30).mood_delta + next_attendance, 20.0f));
+}
+
+TEST_CASE("sim_culture: mutations after daily_bonus keep the day within max", "[sim_culture]") {
+  const std::vector<std::uint32_t> all_full{8, 8};
+
+  // set_active(false) между daily_bonus(pop) и attendance_for_day: бюджет
+  // остаётся от применённого daily (12.5), а не пересчитывается от 2.5.
+  {
+    nd::CultureSystem culture(test_tuning()); // max_mood_bonus == 20
+    const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f);
+    const nd::VenueId tavern = culture.add_venue(nd::VenueKind::Tavern, 1.0f);
+    REQUIRE(shrine != nd::kNoVenue);
+    REQUIRE(tavern != nd::kNoVenue);
+
+    const float daily = culture.daily_bonus(30).mood_delta;
+    REQUIRE(near(daily, 12.5f));
+    REQUIRE(culture.set_active(shrine, false));
+    const float attendance = culture.attendance_for_day(1, all_full);
+    REQUIRE(near(attendance, 7.5f));
+    REQUIRE(near(culture.attendance_budget(), 7.5f));
+    REQUIRE(daily + attendance <= culture.tuning().max_mood_bonus + 1e-4f);
+    REQUIRE(near(daily + attendance, 20.0f));
+
+    // Новый день: daily_bonus(30) снова даёт 2.5 (только таверна), бюджет
+    // 17.5, и сумма за сутки снова ровно 20.
+    const float next_daily = culture.daily_bonus(30).mood_delta;
+    REQUIRE(near(next_daily, 2.5f));
+    const float next_attendance = culture.attendance_for_day(2, all_full);
+    REQUIRE(near(next_attendance, 17.5f));
+    REQUIRE(near(culture.attendance_budget(), 17.5f));
+    REQUIRE(next_daily + next_attendance <= culture.tuning().max_mood_bonus + 1e-4f);
+    REQUIRE(near(next_daily + next_attendance, 20.0f));
+  }
+
+  // remove_venue между daily_bonus и attendance_for_day.
+  {
+    nd::CultureSystem culture(test_tuning());
+    const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f);
+    const nd::VenueId art = culture.add_venue(nd::VenueKind::Art, 1.0f);
+    REQUIRE(shrine != nd::kNoVenue);
+    REQUIRE(art != nd::kNoVenue);
+
+    const float daily = culture.daily_bonus(20).mood_delta;
+    REQUIRE(near(daily, 17.5f));
+    REQUIRE(culture.remove_venue(art));
+    const float attendance = culture.attendance_for_day(3, all_full);
+    REQUIRE(near(attendance, 2.5f));
+    REQUIRE(near(culture.attendance_budget(), 2.5f));
+    REQUIRE(daily + attendance <= culture.tuning().max_mood_bonus + 1e-4f);
+    REQUIRE(near(daily + attendance, 20.0f));
+  }
+
+  // set_tuning вниз по mood_bonus_per_quality между daily_bonus и
+  // attendance_for_day: текущий daily стал 0, но применённый 12.5 не забыт.
+  {
+    nd::CultureSystem culture(test_tuning());
+    const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f);
+    const nd::VenueId tavern = culture.add_venue(nd::VenueKind::Tavern, 1.0f);
+    REQUIRE(shrine != nd::kNoVenue);
+    REQUIRE(tavern != nd::kNoVenue);
+
+    const float daily = culture.daily_bonus(20).mood_delta;
+    REQUIRE(near(daily, 12.5f));
+    nd::CultureTuning lower = culture.tuning();
+    lower.mood_bonus_per_quality = 0.0f;
+    culture.set_tuning(lower);
+    const float attendance = culture.attendance_for_day(4, all_full);
+    REQUIRE(near(attendance, 7.5f));
+    REQUIRE(near(culture.attendance_budget(), 7.5f));
+    REQUIRE(daily + attendance <= culture.tuning().max_mood_bonus + 1e-4f);
+    REQUIRE(near(daily + attendance, 20.0f));
+  }
+}
+
+TEST_CASE("sim_culture: set_tuning down and up in one day does not grant twice", "[sim_culture]") {
+  nd::CultureSystem culture(test_tuning()); // max_mood_bonus == 20
+  const nd::VenueId shrine = culture.add_venue(nd::VenueKind::Shrine, 1.0f);
+  REQUIRE(shrine != nd::kNoVenue);
+  const std::vector<std::uint32_t> full{8};
+
+  const float daily = culture.daily_bonus(20).mood_delta;
+  REQUIRE(near(daily, 10.0f)); // бюджет посещаемости == 10
+  culture.begin_day(5);
+  REQUIRE(near(culture.attendance_bonus(5, shrine, 2), 5.0f)); // 2/8 от 20
+  REQUIRE(near(culture.attendance_used(), 5.0f));
+  REQUIRE(near(culture.attendance_remaining(), 5.0f));
+
+  // Сжимаем max ниже daily: бюджет 0, отчёт об израсходованном клампится,
+  // но накопленные 5 не забыты.
+  nd::CultureTuning squeezed = culture.tuning();
+  squeezed.max_mood_bonus = 8.0f;
+  culture.set_tuning(squeezed);
+  REQUIRE(culture.attendance_budget() == 0.0f);
+  REQUIRE(culture.attendance_used() == 0.0f);
+  REQUIRE(culture.attendance_remaining() == 0.0f);
+
+  // Возврат max вверх в тот же день: остаток — только 5, а не полный бюджет.
+  nd::CultureTuning restored = culture.tuning();
+  restored.max_mood_bonus = 20.0f;
+  culture.set_tuning(restored);
+  REQUIRE(near(culture.attendance_budget(), 10.0f));
+  REQUIRE(near(culture.attendance_used(), 5.0f));
+  REQUIRE(near(culture.attendance_remaining(), 5.0f));
+
+  const float rest = culture.attendance_for_day(5, full);
+  REQUIRE(near(rest, 5.0f));
+  REQUIRE(near(culture.attendance_used(), 10.0f));
+  REQUIRE(near(culture.attendance_remaining(), 0.0f));
+  REQUIRE(culture.attendance_for_day(5, full) == 0.0f);
+  REQUIRE(near(daily + 5.0f + rest, 20.0f));
+  REQUIRE(culture.attendance_used() <= culture.tuning().max_mood_bonus);
+}
+
+TEST_CASE("sim_culture: pop visitors to attendance_for_day to mood matches M47 budget",
+          "[sim_culture]") {
+  // Стартовые 3 места витрины (0.9/0.7/0.8) и дефолтный тюнинг: daily mood
+  // 1.675 * 8 == 13.4, бюджет посещаемости 20 - 13.4 == 6.6 (D-002/M47).
+  nd::CultureSystem culture;
+  REQUIRE(culture.add_venue(nd::VenueKind::Shrine, 0.9f) != nd::kNoVenue);
+  REQUIRE(culture.add_venue(nd::VenueKind::Tavern, 0.7f) != nd::kNoVenue);
+  REQUIRE(culture.add_venue(nd::VenueKind::Art, 0.8f) != nd::kNoVenue);
+
+  const float day1_daily = culture.daily_bonus(20).mood_delta;
+  REQUIRE(near(day1_daily, 13.4f));
+  REQUIRE(near(culture.attendance_budget(), 6.6f));
+
+  // pop=20 распределён по 3 активным местам ровно по одному жителю на место
+  // (7, 7, 6; capacity 8 не превышен) — вход attendance_for_day из main.
+  const std::vector<std::uint32_t> visitors{7, 7, 6};
+  const float day1 = culture.attendance_for_day(10, visitors);
+  REQUIRE(near(day1, 6.6f));
+  REQUIRE(near(culture.attendance_used(), 6.6f));
+  REQUIRE(near(culture.attendance_remaining(), 0.0f));
+  REQUIRE(day1_daily + day1 <= culture.tuning().max_mood_bonus + 1e-4f);
+  REQUIRE(near(day1_daily + day1, 20.0f));
+
+  // Повторного начисления в те же сутки нет; новый день — снова 6.6.
+  REQUIRE(culture.attendance_for_day(10, visitors) == 0.0f);
+  const float day2_daily = culture.daily_bonus(20).mood_delta;
+  REQUIRE(near(day2_daily, 13.4f));
+  const float day2 = culture.attendance_for_day(11, visitors);
+  REQUIRE(near(day2, 6.6f));
+  REQUIRE(near(day2_daily + day2, 20.0f));
+
+  // pop=0 / пустая культура -> нули, без падения.
+  nd::CultureSystem empty;
+  REQUIRE(empty.daily_bonus(0).mood_delta == 0.0f);
+  REQUIRE(empty.attendance_for_day(0, {}) == 0.0f);
+  REQUIRE(empty.attendance_budget() == 20.0f);
 }
 
 TEST_CASE("sim_culture: set_upkeep inf is clamped", "[sim_culture]") {
