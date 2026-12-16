@@ -1,11 +1,12 @@
-# Статус проекта — 2026-12-14, 15:05
+# Статус проекта — 2026-12-16
 
 ## Коротко
 
-- **81/81 тестов** зелёные в Debug **и** под ASan/UBSan; ASan/UBSan
+- **85/85 тестов** зелёные в Debug **и** под ASan/UBSan; ASan/UBSan
   прогоняется через `scripts/ci.sh` (сборка, тесты, схемы, данные, задачи,
-  clang-format, Godot headless 0 ERROR). **312 дефов / 19 схем**, smoke
-  **PANELS18 OK**, проба `get_dialogue`.
+  clang-format, Godot headless 0 ERROR + headless selftest панелей
+  `SELFTEST OK`). **339 дефов / 19 схем**, smoke **PANELS18 OK**, проба
+  `get_dialogue`.
 - **Демо играбельно в DF-стиле**: мир **256×256×192** (surface z=160), tick
   20 Гц, save/load, назначения, стройка, добыча/лента/плавка, колония, семьи,
   домашние животные, культура, фауна, погода, события, торговля, аудио.
@@ -267,8 +268,8 @@
   (раньше рейдеры стояли у валуна и не доходили). Ограничения: 2 рейдера всё
   ещё могут застрять на сложной геометрии; алгоритм **без A***, только
   локальный обход.
-- Проверки M28–M39: CTest **81/81** Debug и ASan/UBSan (`scripts/ci.sh`
-  `== ok ==`), headless **0 ERROR**, smoke **PANELS18 OK**; **312 дефов /
+- Проверки M28–M39: CTest **85/85** Debug и ASan/UBSan (`scripts/ci.sh`
+  `== ok ==`), headless **0 ERROR**, smoke **PANELS18 OK**; **339 дефов /
   19 схем**, **18 панелей**. Проба `get_dialogue`: 3 реплики (индексы 0,1,2),
   тон cheerful, текст непустой; рейд меняет текст.
 - Проба культур: 90 грядок, зрелость на 13-й день, save/load growth 1.0
@@ -283,12 +284,66 @@
   domestic **6→18**, tamed **6→14**, births **0→12**, milk/eggs
   **114/114**; после load — **18/14/12**, ещё 30 дней births **12→32**.
 
+## M40–M46 (2026-12-14..16)
+
+Закрыто и смержено (логи проверок — `tasks/evidence/`, ревью —
+`tasks/reviews/`, решения — `docs/design/DECISIONS.md` D-001..D-005):
+
+- **M40 — труд и животные**: фермы/скот требуют рабочих (M40-LABOR-01),
+  панель `J` показывает фермеров/пастухов (M40-UI-04).
+- **M41 — модули и контент**: O(1)-индексы работ (M41-WORK-02), кражи и
+  штрафы в правосудии (M41-JUSTICE-06), содержание и посещаемость культуры
+  (M41-CULTURE-02), выпас и загон животных (M41-ANIMALS-05), второй пример
+  мода (M41-MODDING-03), `MlConfig`/offline fallback (M41-ML-02), репа/рожь/
+  серп — 321 деф (M41-DATA-01).
+- **M42 — интеграция культуры** (M42-INT-01): содержание культуры учитывается
+  в миграционном гейте, выплата излишков, обратимые места культуры.
+- **M43 — подсистемы**: расписание смен (M43-SCHEDULE-02, approve), ТО
+  станков (M43-MACHINES-02, approve); шрамы тела (M43-BODY-01, `needs work`,
+  D-004) и порча еды на единой `FoodDef::spoilage_s` (M43-FOOD-03,
+  `needs work`, ждёт аддитивной модели) — в доработке.
+- **M44 — правки по критике**: выпас без бесконечного корма (M44-ANIMALS-06,
+  D-001), единый дневной бюджет культуры (M44-CULTURE-03, D-002), семенной
+  цикл репы/серп (M44-DATA-03), жёсткий лимит улик кражи (M44-JUSTICE-07,
+  D-003), скрипты/кросс-мод hot reload (M44-MODDING-04).
+- **M46 — свободные улучшения** (`batch m46-rework`): контент (`M46-DATA-01`,
+  approve: дикий хмель → эль, 339 дефов / 19 схем), медицина (`M46-MED-01`,
+  approve), экономика (`M46-ECON-01`, approve), работа (`M46-WORK-01`,
+  approve), тесты/перф (`M46-TEST-01`, approve: 80→85 тестов),
+  валидатор данных без хардкода `338` (`M46-TESTDATA-01`). В доработке:
+  `M46-UI-01` (прокрутка панелей, `selftest_panels.gd`), `M46-FIRE-01`
+  (D-005: `burn_hazard_repeat_ticks = 0` по умолчанию, `douse()` освобождает
+  слот), `M43-BODY-01`/`M43-FOOD-03`.
+- **Save**: формат остаётся **v13**; v14 не начат (неразобранные дела и
+  очередь лечения по-прежнему не сохраняются).
+
+Открытые follow-up (честный список):
+
+- `M46-MAIN-01` (свободное улучшение витрины `src/main.cpp`) **не начат**.
+- В доработке: `M43-FOOD-03` (аддитивная порча, тест инвариантности к шагу),
+  `M43-BODY-01` (шрам на момент ранения, владение температурой), `M46-UI-01`
+  (pre-layout `_visible_lines`, подключение selftest в CI/`checks.test`),
+  `M46-FIRE-01` (слот `douse()`, опции ожога).
+- Интеграция в витрину/library→main: огонь (fire wind, ожоги), рынок/цены
+  (эластичность, история цен, решения по торговле), кражи
+  (`report_theft` из недостачи склада), шрамы (видимость/сейв/влияние на
+  работу), посещаемость культуры (visitors из `pop`), локализация `ru/en`
+  в `main.cpp` и `godot/ui/**` (сейчас строки интерфейса зашиты по-русски).
+- `docs/design/m47-player-loop-goals.md` — черновик спеки M47 (петля игрока,
+  стартовый экран, цели/обучение, язык; решения D-006..D-009 пока `proposed`,
+  в `DECISIONS.md` не заведены); задачи M47 не нарезаны.
+- Save **v14**: неразобранные justice-дела, очередь лечения, погода,
+  аудио-громкость; ускорение сохранения отношений при 1000 жителях (O(n²)).
+- **Гейт C**: 500–1000 жителей в витрине, полный 30-летний цикл истории,
+  `bench_1000`; остальные library-only зоны (`schedule`, `items`, `zones`,
+  world-подсистемы) и UI-решения по торговле.
+
 ## Запуск
 
 ```bash
-cd ~/Projects/neon-depths
+cd larp-fortress
 cmake --preset debug && cmake --build build/debug -j
-/Applications/Godot.app/Contents/MacOS/Godot --path godot
+godot --path godot   # или GODOT_BIN=/path/to/godot godot
 ```
 
 Управление в демо (DF-стиль): `1/2/3/4/5/6/7` (+ режим 8 — ферма) + драг ЛКМ —
@@ -315,7 +370,7 @@ ctest --test-dir build/check --output-on-failure
 | Слой | Модули/тесты | Факты |
 |---|---|---|
 | Ядро | ECS + views, events replay, work-stealing TaskPool, RNG streams, prof scopes, Clock, EventBus | 1000 сущностей × 1000 тиков, golden детерминизм, p95 в бюджете; replay событий и RNG-стримы детерминированы по seed |
-| Данные | RegistryStore (версии), TagIndex, LocaleTable (plural), DefLoader (hot reload), Validator (diagnostics) | **312 дефов**, 19 схем, 0 unresolved; validate-schemas 19/312; ru/en локализация; data_loader перф — best-of-3 |
+| Данные | RegistryStore (версии), TagIndex, LocaleTable (plural), DefLoader (hot reload), Validator (diagnostics) | **339 дефов**, 19 схем, 0 unresolved; validate-schemas 19/339; ru/en локализация; data_loader перф — best-of-3 |
 | Мир | TileGrid 16³, site gen (биомы/рельеф), ruins templates, global map, chunk residency, zones, path cache, ASCII renderer, save | витрина **256×256×192** (surface z=160): генерация ≈ 2.3 с, save 192 МБ ≈ 0.5 с, load ≈ 1 с, заставка генерации; 20k глифов 2.05 мс; path cache size/region g — исправлено |
 | Работы | Designations, construction, hauling, JobBoard | `designate_rect` (лимит 512): dig/chop/wall/door/floor/ramp/remove/farm; стена 2 камня, дверь/пол/лестница — 1 камень, снос возвращает материалы только за player-built; переноска на станки, p95 <1 мс |
 | Жители | Body/Health, Needs/Mood, NeedEffects, schedule, food, justice, family, memorial, mood breaks, skills gain/mentorship/rust, AI actions, colony events, Relationships, Utility AI | 1000 Body + 4000 рёбер/1000 воспоминаний p95 **0.524–0.529 мс** (Debug), p50 0.505–0.508, бюджет 5 мс, память не растёт; 1000 жителей p95 **0.67 мс** (Debug), AI 0.015 мс, family `tick_day` 0.08 мс, в перф-сценарии 0.021 мс/день; NeedEffects — 22 теста, p95 0.067 мс; в витрине `starving/dehydrated/exhausted`, приём пищи 40 тиков, питьё, **семьи** (M32-FAM-04: adult выходят из детей, вступают в пары, не растут, `max_children=512`); M30: направленные соцсобытия/забывание, затухание мыслей и доминирующая мысль, захват/истечение работ, обучение и ржавчина навыков — library-only; M36-INT-01: в витрине суточное затухание `opinion` (`decay(1, 0)`) и забывание памяти старше 7 суток, ссоры пишут Fight-память (70/40) и мнение через `apply_social_event` (10/6) |

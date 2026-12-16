@@ -53,6 +53,39 @@ if [[ -n "${NEON_SKIP_GODOT:-}" ]]; then
   echo "NEON_SKIP_GODOT=1 — проверка Godot пропущена явно"
 else
   scripts/check-godot.sh
+  selftest_script="godot/ui/selftest_panels.gd"
+  if [[ ! -f "$selftest_script" ]]; then
+    echo "check-godot: нет $selftest_script — headless-самопроверка UI недоступна" >&2
+    exit 1
+  fi
+  godot_bin="${GODOT_BIN:-godot}"
+  if ! command -v "$godot_bin" >/dev/null 2>&1; then
+    echo "check-godot: Godot не найден: '${godot_bin}'" >&2
+    exit 1
+  fi
+  selftest_log="$(mktemp "${TMPDIR:-/tmp}/neon-selftest.XXXXXX")"
+  set +e
+  "$godot_bin" --headless --path godot -s res://ui/selftest_panels.gd \
+    >"$selftest_log" 2>&1
+  selftest_status=$?
+  set -e
+  cat "$selftest_log"
+  if [[ "$selftest_status" -ne 0 ]]; then
+    echo "selftest_panels: Godot завершился с кодом ${selftest_status}" >&2
+    rm -f "$selftest_log"
+    exit 1
+  fi
+  if grep -q 'SELFTEST FAIL' "$selftest_log" || grep -q 'SCRIPT ERROR' "$selftest_log"; then
+    echo "selftest_panels: есть SELFTEST FAIL/SCRIPT ERROR — см. лог выше" >&2
+    rm -f "$selftest_log"
+    exit 1
+  fi
+  if ! grep -q 'SELFTEST OK' "$selftest_log"; then
+    echo "selftest_panels: в логе нет 'SELFTEST OK' — самопроверка не выполнилась" >&2
+    rm -f "$selftest_log"
+    exit 1
+  fi
+  rm -f "$selftest_log"
 fi
 
 step "format"
