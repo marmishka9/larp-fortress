@@ -1,0 +1,13 @@
+task: M44-CULTURE-03
+check: bench
+command: ./build/tasks/M44-CULTURE-03/bin/sim_culture_tests "*all 1000 venues x 1000 days*"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+Filters: "*all 1000 venues x 1000 days*"
+Randomness seeded to: 3198757787
+sim_culture all-venues perf: 6.3774 ms (1000 venues x 1000 days, best of 5, budget 8.0 ms)
+===============================================================================
+All tests passed (1013 assertions in 1 test case)

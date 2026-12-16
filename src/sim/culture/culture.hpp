@@ -37,15 +37,20 @@
 //     Неактивное или неизвестное место, capacity == 0 или visitors == 0 — 0.
 //     Ничего не списывает и пригоден для UI/прогноза;
 //   * дневной бюджет посещаемости (M44-CULTURE-03): посещаемость не
-//     стекается бесконечно. begin_day(day) сбрасывает израсходованное,
-//     attendance_bonus(id, visitors) списывает из остатка и возвращает
-//     выданную часть, attendance_for_day(visitors) делает то же одним
-//     проходом по venues(). Сумма бонусов посещаемости за день не превышает
-//     CultureTuning::max_mood_bonus. Если begin_day() не вызывали, первый
-//     вызов начисления сам стартует день 0, поэтому стек «без дня» невозможен.
-//     Выбран именно бюджет, а не охват min(1, sum(capacity)/pop): охват
-//     менял бы daily_bonus и штрафовал маленькие колонии дважды (за население
-//     и за вместимость); бюджет же ограничивает ровно посещаемость.
+//     стекается бесконечно, и у неё нет отдельного «второго» лимита. День —
+//     явный параметр: attendance_bonus(day, id, visitors) и
+//     attendance_for_day(day, visitors) при смене day сбрасывают израсходованное
+//     и списывают из остатка (begin_day(day) — явный сброс до первого
+//     начисления; тихого автостарта «дня 0» нет). Бюджет посещаемости на день:
+//     max_mood_bonus − daily_bonus(pop).mood_delta. daily_bonus при любом
+//     pop > 0 даёт один и тот же mood_delta, поэтому бюджет считается как
+//     max_mood_bonus − daily_bonus(1).mood_delta и не зависит от того, какое
+//     ненулевое население передаст вызывающая сторона. Итог: суммарный mood
+//     культуры за сутки (daily_bonus + посещаемость) не превышает
+//     CultureTuning::max_mood_bonus. Выбран именно бюджет, а не охват
+//     min(1, sum(capacity)/pop): охват менял бы daily_bonus и штрафовал
+//     маленькие колонии дважды (за население и за вместимость); бюджет же
+//     ограничивает ровно посещаемость.
 //
 // Веса видов (доли quality01, складываются по активным местам):
 //   * Shrine: mood 1.00, social 0.25;
@@ -53,8 +58,9 @@
 //   * Art:    mood 0.75, social 0.50.
 // Поэтому и настроение, и социалка растут и от числа, и от качества мест.
 //
-// Бюджет (docs/PERFORMANCE.md §2, acceptance M31-CULTURE-01): 1000 мест x
-// 1000 дней < 5 мс Debug. Суммы по активным местам кешируются при
+// Бюджет (docs/PERFORMANCE.md §2, acceptance M31-CULTURE-01 / M44-CULTURE-03):
+// перф-тест 1000 мест x 1000 дней — best-of-5, < 8 мс Debug (< 20 мс под
+// ASAN_ENABLED) с запасом на нагруженный CI. Суммы по активным местам кешируются при
 // add/remove/set_active/set_quality/set_upkeep, поэтому daily_bonus и
 // daily_upkeep — O(1) без аллокаций. attendance_for_day — один проход по
 // местам без поиска по id и без аллокаций. maybe_festival тоже не аллоцирует:
@@ -98,9 +104,10 @@ struct Venue {
   float upkeep = 0.0f;
   std::uint32_t capacity = 8;
   bool active = true;
-  // Кеш quality01 / capacity для бонуса посещаемости (0 при capacity == 0).
-  // Система обновляет его в add_venue/set_quality/set_capacity; наружу для
-  // чтения используйте attendance_preview(), а не это поле.
+  // Производный кеш quality01 / capacity для бонуса посещаемости (0 при
+  // capacity == 0). Поле только для чтения: писать в него напрямую нельзя,
+  // кеш обновляют сеттеры add_venue/set_quality/set_capacity/set_active.
+  // Наружу для чтения используйте attendance_preview(), а не это поле.
   float quality_per_capacity = 0.0f;
 };
 
@@ -116,6 +123,11 @@ struct CultureTuning {
   float festival_bonus = 12.0f;
   std::uint32_t festival_min_pop = 6;
 };
+
+// Верхняя граница upkeep места (п. set_upkeep/добавление): +inf клампится в
+// неё, чтобы daily_upkeep оставался конечным и каст в int64 в экономике не давал
+// UB.
+inline constexpr float kMaxUpkeep = 1000000.0f;
 
 // Итог дня: чистые дельты, которые вызывающая сторона применяет к Mood/Needs.
 // Оба поля в тех же единицах, что Mood::mood (-100..100), и неотрицательны.
@@ -139,9 +151,9 @@ public:
   void set_tuning(CultureTuning tuning) noexcept;
 
   // --- регистрация -------------------------------------------------------
-  // Добавляет место; quality01 клампится в 0..1, upkeep — в >= 0. Возвращает
-  // id или kNoVenue для невалидного вида (Count/вне enum). Место создаётся
-  // активным.
+  // Добавляет место; quality01 клампится в 0..1, upkeep — в 0..kMaxUpkeep
+  // (NaN -> 0, +inf -> kMaxUpkeep). Возвращает id или kNoVenue для
+  // невалидного вида (Count/вне enum). Место создаётся активным.
   VenueId add_venue(VenueKind kind, float quality01, Vec3i pos = {}, float upkeep = 0.0f);
 
   // То же, но сразу задаёт вместимость (capacity) для бонуса посещаемости.
@@ -163,9 +175,11 @@ public:
   // Меняет вместимость места для бонуса посещаемости. false: такого id нет.
   bool set_capacity(VenueId id, std::uint32_t capacity) noexcept;
 
-  // Меняет стоимость содержания места (клампится в >= 0). false: такого id
-  // нет. Кеш daily_upkeep пересчитывается сразу для активного места;
-  // неактивное место в кеш не входит и учтётся при set_active(true).
+  // Меняет стоимость содержания места (клампится в 0..kMaxUpkeep: NaN -> 0,
+  // +inf -> kMaxUpkeep, чтобы кеш не становился inf и каст в int64 в
+  // экономике не давал UB). false: такого id нет. Кеш daily_upkeep
+  // пересчитывается сразу для активного места; неактивное место в кеш не
+  // входит и учтётся при set_active(true).
   bool set_upkeep(VenueId id, float upkeep) noexcept;
 
   // --- чтение ------------------------------------------------------------
@@ -193,9 +207,11 @@ public:
   CultureBonus daily_bonus(std::uint32_t pop) const noexcept;
 
   // --- посещаемость и дневной бюджет (M41-CULTURE-02 / M44-CULTURE-03) ----
-  // Начинает день: сбрасывает израсходованный бюджет посещаемости. Повторный
-  // вызов с тем же днём — no-op (бюджет не возвращается). Любой другой день
-  // (в том числе меньший после перезагрузки часов) начинает день заново.
+  // Явно начинает день: сбрасывает израсходованный бюджет посещаемости.
+  // Повторный вызов с тем же днём — no-op (бюджет не возвращается). Любой
+  // другой день (в том числе меньший после перезагрузки часов) начинает день
+  // заново. Начисление (attendance_bonus/attendance_for_day) делает то же при
+  // смене переданного day, поэтому «забыть начать день» невозможно.
   void begin_day(std::uint32_t day) noexcept;
   std::uint32_t attendance_day() const noexcept {
     return attendance_day_;
@@ -203,26 +219,30 @@ public:
   bool attendance_day_started() const noexcept {
     return attendance_day_started_;
   }
-  // Израсходовано за текущий день, 0..max_mood_bonus.
-  float attendance_used() const noexcept {
-    return attendance_used_;
-  }
+  // Дневной бюджет посещаемости: max_mood_bonus − daily_bonus(pop).mood_delta
+  // для pop > 0 (daily_bonus не зависит от конкретного ненулевого pop).
+  // Неотрицателен; при пустой/нулевой культуре равен max_mood_bonus.
+  float attendance_budget() const noexcept;
+  // Израсходовано за текущий день, 0..attendance_budget().
+  float attendance_used() const noexcept;
   // Остаток дневного бюджета. После set_tuning с меньшим max_mood_bonus
   // может стать 0, но не отрицательным.
   float attendance_remaining() const noexcept;
 
-  // Начисляет бонус посещаемости с учётом дневного бюджета и возвращает
-  // выданную часть: min(preview, attendance_remaining()). Сумма за день не
-  // превышает max_mood_bonus. Неактивное/неизвестное место, capacity == 0 или
-  // visitors == 0 — 0 и бюджет не тратит. Первый вызов без begin_day()
-  // стартует день 0.
-  float attendance_bonus(VenueId id, std::uint32_t visitors) noexcept;
+  // Начисляет бонус посещаемости за день `day` с учётом дневного бюджета и
+  // возвращает выданную часть: min(preview, attendance_remaining()). При
+  // смене day бюджет сбрасывается. Сумма посещаемости за день не превышает
+  // attendance_budget(), то есть daily_bonus(pop).mood_delta + посещаемость
+  // <= max_mood_bonus. Неактивное/неизвестное место, capacity == 0 или
+  // visitors == 0 — 0 и бюджет не тратит.
+  float attendance_bonus(std::uint32_t day, VenueId id, std::uint32_t visitors) noexcept;
 
-  // То же для всех мест одним проходом по venues(): visitors[i] — число
-  // посетителей места venues()[i]. Если visitors короче, оставшиеся места
-  // считаются без посетителей. Возвращает суммарный выданный бонус дня
-  // (<= max_mood_bonus). O(venues()), без поиска по id и без аллокаций.
-  float attendance_for_day(std::span<const std::uint32_t> visitors) noexcept;
+  // То же для всех мест одним проходом по venues() за день `day`: visitors[i]
+  // — число посетителей места venues()[i]. Если visitors короче, оставшиеся
+  // места считаются без посетителей. При смене day бюджет сбрасывается.
+  // Возвращает суммарный выданный бонус дня (<= attendance_budget()).
+  // O(venues()), без поиска по id и без аллокаций.
+  float attendance_for_day(std::uint32_t day, std::span<const std::uint32_t> visitors) noexcept;
 
   // Чистый preview без списания бюджета (UI/прогноз): тот же расчёт, что
   // использует начисление. Ничего не меняет.
@@ -261,6 +281,8 @@ private:
   Venue* find_venue(VenueId id) noexcept;
   // Прибавляет (add == true) или вычитает вклад активного места из кеша.
   void apply_active_contribution(const Venue& venue, bool add) noexcept;
+  // Начинает день day, если он ещё не начат или отличается от текущего.
+  void ensure_day(std::uint32_t day) noexcept;
   // Списывает raw из дневного бюджета и возвращает выданную часть.
   float grant_attendance(float raw) noexcept;
 

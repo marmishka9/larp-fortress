@@ -28,6 +28,15 @@ float clamp_non_negative(float value) noexcept {
   return value > 0.0f ? value : 0.0f;
 }
 
+// Стоимость содержания: 0..kMaxUpkeep. NaN и отрицательные -> 0, +inf ->
+// kMaxUpkeep, чтобы кеш daily_upkeep не становился бесконечным.
+float clamp_upkeep(float value) noexcept {
+  if (!(value > 0.0f)) {
+    return 0.0f;
+  }
+  return value > kMaxUpkeep ? kMaxUpkeep : value;
+}
+
 CultureTuning sanitize(CultureTuning tuning) noexcept {
   tuning.mood_bonus_per_quality = clamp_non_negative(tuning.mood_bonus_per_quality);
   tuning.social_bonus = clamp_non_negative(tuning.social_bonus);
@@ -122,6 +131,11 @@ CultureSystem::CultureSystem(CultureTuning tuning) noexcept : tuning_(sanitize(t
 
 void CultureSystem::set_tuning(CultureTuning tuning) noexcept {
   tuning_ = sanitize(tuning);
+  // Бюджет мог сжаться: израсходованное не оставляем больше бюджета.
+  const float budget = attendance_budget();
+  if (attendance_used_ > budget) {
+    attendance_used_ = budget;
+  }
 }
 
 // --- регистрация ----------------------------------------------------------
@@ -136,7 +150,7 @@ VenueId CultureSystem::add_venue(VenueKind kind, float quality01, Vec3i pos, flo
   venue.kind = kind;
   venue.pos = pos;
   venue.quality01 = clamp_quality(quality01);
-  venue.upkeep = clamp_non_negative(upkeep);
+  venue.upkeep = clamp_upkeep(upkeep);
   venue.active = true;
   refresh_attendance_rate(venue);
 
@@ -219,7 +233,7 @@ bool CultureSystem::set_upkeep(VenueId id, float upkeep) noexcept {
   if (venue == nullptr) {
     return false;
   }
-  const float next = clamp_non_negative(upkeep);
+  const float next = clamp_upkeep(upkeep);
   if (venue->active) {
     // Кеш держит только активные места: корректируем его дельтой, не пересчётом
     // всех мест, чтобы set_upkeep оставался O(1).
@@ -275,7 +289,7 @@ CultureBonus CultureSystem::daily_bonus(std::uint32_t pop) const noexcept {
 
 // --- посещаемость и дневной бюджет ---------------------------------------
 
-void CultureSystem::begin_day(std::uint32_t day) noexcept {
+void CultureSystem::ensure_day(std::uint32_t day) noexcept {
   if (attendance_day_started_ && day == attendance_day_) {
     return;
   }
@@ -284,11 +298,32 @@ void CultureSystem::begin_day(std::uint32_t day) noexcept {
   attendance_used_ = 0.0f;
 }
 
-float CultureSystem::attendance_remaining() const noexcept {
-  if (!(tuning_.max_mood_bonus > attendance_used_)) {
+void CultureSystem::begin_day(std::uint32_t day) noexcept {
+  ensure_day(day);
+}
+
+float CultureSystem::attendance_budget() const noexcept {
+  // daily_bonus(pop) при любом pop > 0 возвращает один и тот же mood_delta,
+  // поэтому берём канонический pop = 1: бюджет = max − уже выданный за день
+  // daily_bonus mood. Суммарный mood культуры за сутки <= max_mood_bonus.
+  const float daily_mood = daily_bonus(1).mood_delta;
+  if (!(tuning_.max_mood_bonus > daily_mood)) {
     return 0.0f;
   }
-  return tuning_.max_mood_bonus - attendance_used_;
+  return tuning_.max_mood_bonus - daily_mood;
+}
+
+float CultureSystem::attendance_used() const noexcept {
+  const float budget = attendance_budget();
+  return attendance_used_ < budget ? attendance_used_ : budget;
+}
+
+float CultureSystem::attendance_remaining() const noexcept {
+  const float budget = attendance_budget();
+  if (!(budget > attendance_used_)) {
+    return 0.0f;
+  }
+  return budget - attendance_used_;
 }
 
 float CultureSystem::grant_attendance(float raw) noexcept {
@@ -312,10 +347,9 @@ float CultureSystem::attendance_preview(VenueId id, std::uint32_t visitors) cons
   return raw_attendance(tuning_, *venue, visitors);
 }
 
-float CultureSystem::attendance_bonus(VenueId id, std::uint32_t visitors) noexcept {
-  if (!attendance_day_started_) {
-    begin_day(0);
-  }
+float CultureSystem::attendance_bonus(std::uint32_t day, VenueId id,
+                                      std::uint32_t visitors) noexcept {
+  ensure_day(day);
   const Venue* venue = find_venue(id);
   if (venue == nullptr) {
     return 0.0f;
@@ -323,10 +357,9 @@ float CultureSystem::attendance_bonus(VenueId id, std::uint32_t visitors) noexce
   return grant_attendance(raw_attendance(tuning_, *venue, visitors));
 }
 
-float CultureSystem::attendance_for_day(std::span<const std::uint32_t> visitors) noexcept {
-  if (!attendance_day_started_) {
-    begin_day(0);
-  }
+float CultureSystem::attendance_for_day(std::uint32_t day,
+                                        std::span<const std::uint32_t> visitors) noexcept {
+  ensure_day(day);
   const float remaining = attendance_remaining();
   if (!(remaining > 0.0f)) {
     // Бюджет дня уже исчерпан — сканировать места незачем.
