@@ -5235,17 +5235,10 @@ void NeonDepths::tick_tamed_animals() {
   // пастбища получает 0 и ест со склада, иначе оно навсегда сохранило бы
   // последний pasture01 и перестало голодать. Непокрытый скот (D-013) graze не
   // получает и пастбище отзывается.
-  const int surface = static_cast<int>(site_surface_z(params_));
-  for (const Animal& animal : tamed_animals_.animals()) {
-    const bool pasture = tile_is_pasture(world_, animal.pos, surface);
-    if (!pasture) {
-      (void)tamed_animals_.graze(animal.id, 0.0f);
-      continue;
-    }
-    if (tamed_animals_.graze(animal.id, kAnimalGrazePasture01)) {
-      ++sc_grazed_;
-    }
-  }
+  // D-013/D-024: выпас отвязан от тайла (tile_is_pasture больше не гейт);
+  // graze_all назначает пастбище только покрытому скоту (coverage() в
+  // update_labor) и отзывает его у непокрытых/не-скота.
+  sc_grazed_ += static_cast<std::int64_t>(tamed_animals_.graze_all(kAnimalGrazePasture01));
   const AnimalDayResult products = tamed_animals_.tick_day(1.0f);
   const std::int64_t milk = static_cast<std::int64_t>(products.milk);
   const std::int64_t eggs = static_cast<std::int64_t>(products.eggs);
@@ -5821,8 +5814,10 @@ void NeonDepths::step_migration() {
     const char* reject_reason = nullptr;
     if (food_storage_.total() < reserve_food || sc_water_stock_ < reserve_water) {
       reject_reason = "reserve";
-    } else if (harvest_ema_.samples < kMigrationEmaWarmupDays ||
-               animal_food_ema_.samples < kMigrationEmaWarmupDays) {
+    } else if (harvest_ema_.samples <= kMigrationEmaWarmupDays ||
+               animal_food_ema_.samples <= kMigrationEmaWarmupDays) {
+      // step_migration идёт после дневного sample(): на 3-й волне samples==3,
+      // это ещё конец 3-х суток прогрева — гейт открывается с 4-х суток.
       reject_reason = "warmup";
     } else if (food_per_day < food_need) {
       reject_reason = "food";
