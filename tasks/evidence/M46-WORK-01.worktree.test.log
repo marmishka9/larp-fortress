@@ -1,0 +1,20 @@
+task: M46-WORK-01
+check: test
+command: ctest --test-dir build/tasks/M46-WORK-01 -R work --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M46-WORK-01
+    Start 65: sim_work
+1/1 Test #65: sim_work .........................   Passed    0.51 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+perf    =   0.51 sec*proc (1 test)
+sim     =   0.51 sec*proc (1 test)
+unit    =   0.51 sec*proc (1 test)
+
+Total Test time (real) =   0.55 sec

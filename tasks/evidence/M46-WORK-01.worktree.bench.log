@@ -1,0 +1,16 @@
+task: M46-WORK-01
+check: bench
+command: ./build/tasks/M46-WORK-01/bin/sim_work_tests "[perf]"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+Filters: [perf]
+Randomness seeded to: 3666613984
+sim_work perf: p95=0.001 ms/tick, median=0.000 ms/tick (100 residents)
+sim_work scale perf: p95=1.076 ms/tick, median=0.849 ms/tick (1000 jobs x 1000 workers)
+sim_work designate perf: p95=0.0009 ms/add, median=0.0006 ms/add (10000 live jobs, 512 adds)
+sim_work haul perf: p95=0.222 ms/tick, median=0.103 ms/tick (512 trips x 512 workers)
+===============================================================================
+All tests passed (44823 assertions in 4 test cases)
