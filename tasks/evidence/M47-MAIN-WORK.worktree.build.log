@@ -1,0 +1,285 @@
+-- neon: ccache не найден — сборка без кеша
+-- Populating godot-cpp
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug/_deps/godot-cpp-subbuild
+ninja: no work to do.
+-- Auto-detected 10 CPU cores available for build parallelism.
+-- If not already cached, setting CMAKE_MSVC_RUNTIME_LIBRARY.
+	For more information please read godot-cpp/cmake/windows.cmake
+-- Using all cores. You can override this at configure time by using -j <n> or --parallel <n> in the build command.
+--   eg. cmake --build . -j 7  ...
+-- GODOTCPP_GDEXTENSION_API_FILE = 'gdextension/extension_api-4-7.json'
+-- GODOTCPP_GDEXTENSION_INTERFACE_FILE = 'gdextension/gdextension_interface.json'
+-- There are 2135 Files to generate
+-- Populating entt
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug/_deps/entt-subbuild
+ninja: no work to do.
+-- Populating simdjson
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug/_deps/simdjson-subbuild
+ninja: no work to do.
+-- simdjson: C++26 static reflection not available with these compiler settings.
+-- Adding -Og to compile flag
+-- Populating httplib
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug/_deps/httplib-subbuild
+ninja: no work to do.
+-- neon: godot-cpp    @ 7d69bf214ce5f4bd2a75ce9047f606bdd536e679
+-- neon: EnTT         v3.16.0
+-- neon: Lua           v5.4.7
+-- neon: simdjson     v5.4.1
+-- neon: cpp-httplib  v0.70.0
+-- neon: contracts    14 заголовк(ов) → /Users/dupper/Projects/neon-depths/build/debug/generated/contracts_tu.cpp
+-- neon: godot version = 4.7.2 (API 4.7; lock, .gdextension, project.godot согласованы)
+-- neon: module /Users/dupper/Projects/neon-depths/src/combat
+-- neon: module /Users/dupper/Projects/neon-depths/src/core
+-- neon: module /Users/dupper/Projects/neon-depths/src/data
+-- neon: module /Users/dupper/Projects/neon-depths/src/economy
+-- neon: module /Users/dupper/Projects/neon-depths/src/entities
+-- neon: module /Users/dupper/Projects/neon-depths/src/industry
+-- neon: module /Users/dupper/Projects/neon-depths/src/ml
+-- neon: module /Users/dupper/Projects/neon-depths/src/modding
+-- neon: module /Users/dupper/Projects/neon-depths/src/registry
+-- neon: module /Users/dupper/Projects/neon-depths/src/render
+-- neon: module /Users/dupper/Projects/neon-depths/src/save
+-- neon: module /Users/dupper/Projects/neon-depths/src/sim
+-- neon: module /Users/dupper/Projects/neon-depths/src/spike
+-- neon: module /Users/dupper/Projects/neon-depths/src/ui_bridge
+-- neon: module /Users/dupper/Projects/neon-depths/src/world
+-- neon: module /Users/dupper/Projects/neon-depths/src/worldgen
+-- neon: tests
+-- Populating catch2
+-- Configuring done (0.1s)
+-- Generating done (0.0s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug/_deps/catch2-subbuild
+ninja: no work to do.
+-- neon tests: Catch2 v3.5.2 (FetchContent)
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/damage
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/hostile_ai
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/melee
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/projectile
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/squad
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/combat/threat
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/ecs
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/events
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/prof
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/rng
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/tasks
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/core/time
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/data/loader
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/data/loc
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/data/registry
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/data/tags
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/data/validate
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/economy/factions
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/economy/market
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/economy/trade
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/entities/body
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/entities/medical
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/golden/core
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/golden/sim
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/belts
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/fluids
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/items
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/logic
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/machines
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/mining
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/industry/power
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/integration/core
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/integration/sim
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/ml/classify
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/ml/client
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/ml/dialogue
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/modding
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/modding/lua
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/modding/mods
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/perf
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/render/glyph
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/save
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/save/world
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/ai
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/animals
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/colony_events
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/culture
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/family
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/food
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/jobs
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/justice
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/memorial
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/mood
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/needs
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/relations
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/schedule
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/skills
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/sim/work
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/spike/core
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/spike/e2e
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/ui_bridge
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/fire
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/gas
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/path
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/pressure
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/radiation
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/tile
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/weather
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/world/zones
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/global
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/history
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/legends
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/ruins
+-- neon tests: /Users/dupper/Projects/neon-depths/tests/worldgen/site
+-- neon: tool /Users/dupper/Projects/neon-depths/tools/bench
+-- neon: build type   = Debug
+-- neon: godot-cpp    = API 4.7, template_debug
+-- neon: extension    = /Users/dupper/Projects/neon-depths/godot/bin/libneon_depths.template_debug.dylib
+-- Configuring done (1.3s)
+-- Generating done (0.5s)
+-- Build files have been written to: /Users/dupper/Projects/neon-depths/build/debug
+ninja: warning: premature end of file; recovering
+[0/2] Re-checking globbed directories...
+[1/141] Building CXX object _deps/simdjson-build/CMakeFiles/simdjson.dir/cmake_pch.hxx.pch
+[2/141] Building CXX object src/data/registry/CMakeFiles/data_registry.dir/registry.cpp.o
+[3/141] Building CXX object _deps/simdjson-build/CMakeFiles/simdjson.dir/src/simdjson.cpp.o
+[4/141] Linking CXX static library _deps/simdjson-build/libsimdjson.a
+[5/141] Building CXX object src/data/tags/CMakeFiles/data_tags.dir/tag_table.cpp.o
+[6/141] Building CXX object src/data/tags/CMakeFiles/data_tags.dir/tag_index.cpp.o
+[7/141] Building CXX object src/core/ecs/CMakeFiles/core_ecs.dir/ecs.cpp.o
+[8/141] Building CXX object src/core/events/CMakeFiles/core_events.dir/event_bus.cpp.o
+[9/141] Building CXX object src/core/events/CMakeFiles/core_events.dir/event_journal.cpp.o
+[10/141] Building CXX object src/core/prof/CMakeFiles/core_prof.dir/prof.cpp.o
+[11/141] Building CXX object src/core/tasks/CMakeFiles/core_tasks.dir/task_pool.cpp.o
+[12/141] Building CXX object src/core/tasks/CMakeFiles/core_tasks.dir/task_graph.cpp.o
+[13/141] Building CXX object src/core/time/CMakeFiles/core_time.dir/time.cpp.o
+[14/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/hot_reloader.cpp.o
+[15/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/def_loader.cpp.o
+[16/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/json_fields.cpp.o
+[17/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/loader_util.cpp.o
+[18/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/parse_world.cpp.o
+[19/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/parse_simple.cpp.o
+[20/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/parse_actors.cpp.o
+[21/141] Linking CXX static library src/data/registry/libdata_registry.a
+[22/141] Linking CXX static library src/data/tags/libdata_tags.a
+[23/141] Building CXX object src/data/loader/CMakeFiles/data_loader.dir/parse_df.cpp.o
+[24/141] Linking CXX static library src/core/ecs/libcore_ecs.a
+[25/141] Linking CXX static library src/core/events/libcore_events.a
+[26/141] Linking CXX static library src/core/prof/libcore_prof.a
+[27/141] Building CXX object src/core/rng/CMakeFiles/core_rng.dir/rng.cpp.o
+[28/141] Building CXX object src/core/rng/CMakeFiles/core_rng.dir/rng_streams.cpp.o
+[29/141] Linking CXX static library src/core/tasks/libcore_tasks.a
+[30/141] Linking CXX static library src/core/time/libcore_time.a
+[31/141] Linking CXX static library src/data/loader/libdata_loader.a
+[32/141] Building CXX object src/data/validate/CMakeFiles/data_validate.dir/data_validator.cpp.o
+[33/141] Building CXX object src/data/loc/CMakeFiles/data_loc.dir/locale_table.cpp.o
+[34/141] Building CXX object src/core/CMakeFiles/core.dir/core.cpp.o
+[35/141] Linking CXX static library src/core/rng/libcore_rng.a
+[36/141] Building CXX object src/data/validate/CMakeFiles/data_validate.dir/validate_data.cpp.o
+[37/141] Linking CXX static library src/data/loc/libdata_loc.a
+[38/141] Linking CXX static library src/data/validate/libdata_validate.a
+[39/141] Linking CXX static library src/core/libcore.a
+[40/141] Building CXX object src/data/CMakeFiles/data.dir/data.cpp.o
+[41/141] Linking CXX static library src/data/libdata.a
+[42/141] Building CXX object src/world/fire/CMakeFiles/world_fire.dir/fire_system.cpp.o
+[43/141] Building CXX object src/world/gas/CMakeFiles/world_gas.dir/gas_system.cpp.o
+[44/141] Building CXX object src/world/path/CMakeFiles/world_path.dir/path_search.cpp.o
+[45/141] Building CXX object src/world/path/CMakeFiles/world_path.dir/path_service.cpp.o
+[46/141] Building CXX object src/world/path/CMakeFiles/world_path.dir/macro_router.cpp.o
+[47/141] Building CXX object src/world/path/CMakeFiles/world_path.dir/region_router.cpp.o
+[48/141] Building CXX object src/world/path/CMakeFiles/world_path.dir/path_cache.cpp.o
+[49/141] Building CXX object src/world/pressure/CMakeFiles/world_pressure.dir/pressure_system.cpp.o
+[50/141] Building CXX object src/world/tile/CMakeFiles/world_tile.dir/tile_grid.cpp.o
+[51/141] Building CXX object src/world/radiation/CMakeFiles/world_radiation.dir/radiation_system.cpp.o
+[52/141] Building CXX object src/world/weather/CMakeFiles/world_weather.dir/weather.cpp.o
+[53/141] Building CXX object src/world/zones/CMakeFiles/world_zones.dir/stockpile_zone.cpp.o
+[54/141] Linking CXX static library src/world/fire/libworld_fire.a
+[55/141] Linking CXX static library src/world/gas/libworld_gas.a
+[56/141] Linking CXX static library src/world/path/libworld_path.a
+[57/141] Linking CXX static library src/world/pressure/libworld_pressure.a
+[58/141] Linking CXX static library src/world/radiation/libworld_radiation.a
+[59/141] Linking CXX static library src/world/tile/libworld_tile.a
+[60/141] Linking CXX static library src/world/weather/libworld_weather.a
+[61/141] Linking CXX static library src/world/zones/libworld_zones.a
+[62/141] Building CXX object src/world/CMakeFiles/world.dir/world.cpp.o
+[63/141] Building CXX object src/industry/belts/CMakeFiles/industry_belts.dir/belts.cpp.o
+[64/141] Building CXX object src/industry/fluids/CMakeFiles/industry_fluids.dir/pipe_network.cpp.o
+[65/141] Building CXX object src/industry/fluids/CMakeFiles/industry_fluids.dir/fluid_system.cpp.o
+[66/141] Building CXX object src/industry/items/CMakeFiles/industry_items.dir/items.cpp.o
+[67/141] Building CXX object src/industry/logic/CMakeFiles/industry_logic.dir/logic_system.cpp.o
+[68/141] Building CXX object src/industry/logic/CMakeFiles/industry_logic.dir/logic.cpp.o
+[69/141] Building CXX object src/industry/mining/CMakeFiles/industry_mining.dir/mining.cpp.o
+[70/141] Building CXX object src/industry/machines/CMakeFiles/industry_machines.dir/machines.cpp.o
+[71/141] Building CXX object src/industry/power/CMakeFiles/industry_power.dir/power_system.cpp.o
+[72/141] Building CXX object src/industry/power/CMakeFiles/industry_power.dir/power_grid.cpp.o
+[73/141] Linking CXX static library src/world/libworld.a
+[74/141] Linking CXX static library src/industry/belts/libindustry_belts.a
+[75/141] Linking CXX static library src/industry/fluids/libindustry_fluids.a
+[76/141] Linking CXX static library src/industry/items/libindustry_items.a
+[77/141] Linking CXX static library src/industry/logic/libindustry_logic.a
+[78/141] Linking CXX static library src/industry/machines/libindustry_machines.a
+[79/141] Linking CXX static library src/industry/mining/libindustry_mining.a
+[80/141] Linking CXX static library src/industry/power/libindustry_power.a
+[81/141] Building CXX object src/industry/CMakeFiles/industry.dir/industry.cpp.o
+[82/141] Building CXX object src/sim/jobs/CMakeFiles/sim_jobs.dir/job_board.cpp.o
+[83/141] Building CXX object src/sim/relations/CMakeFiles/sim_relations.dir/relationship_graph.cpp.o
+[84/141] Building CXX object src/sim/skills/CMakeFiles/sim_skills.dir/skills.cpp.o
+[85/141] Building CXX object src/worldgen/history/CMakeFiles/worldgen_history.dir/history.cpp.o
+[86/141] Building CXX object src/worldgen/site/CMakeFiles/worldgen_site.dir/site_generator.cpp.o
+[87/141] Building CXX object src/entities/body/CMakeFiles/entities_body.dir/body_factory.cpp.o
+[88/141] Building CXX object src/economy/trade/CMakeFiles/economy_trade.dir/trade.cpp.o
+[89/141] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/medical_system.cpp.o
+[90/141] Building CXX object src/entities/body/CMakeFiles/entities_body.dir/health_system.cpp.o
+[91/141] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/medical_healing.cpp.o
+[92/141] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/treatment_queue.cpp.o
+[93/141] Linking CXX static library src/industry/libindustry.a
+[94/141] Building CXX object src/render/glyph/CMakeFiles/render_glyph.dir/glyph_renderer.cpp.o
+[95/141] Building CXX object src/ml/dialogue/CMakeFiles/ml_dialogue.dir/dialogue_service.cpp.o
+[96/141] Building CXX object src/render/glyph/CMakeFiles/render_glyph.dir/glyph_palette.cpp.o
+[97/141] Building CXX object src/save/world/CMakeFiles/save_world.dir/world_serializer.cpp.o
+[98/141] Building CXX object src/sim/animals/CMakeFiles/sim_animals.dir/animals.cpp.o
+[99/141] Building CXX object src/sim/colony_events/CMakeFiles/sim_colony_events.dir/colony_events.cpp.o
+[100/141] Building CXX object src/sim/culture/CMakeFiles/sim_culture.dir/culture.cpp.o
+[101/141] Building CXX object src/sim/family/CMakeFiles/sim_family.dir/family.cpp.o
+[102/141] Building CXX object src/sim/food/CMakeFiles/sim_food.dir/food.cpp.o
+[103/141] Linking CXX static library src/sim/jobs/libsim_jobs.a
+[104/141] Building CXX object src/sim/food/CMakeFiles/sim_food.dir/crop.cpp.o
+[105/141] Building CXX object src/sim/justice/CMakeFiles/sim_justice.dir/justice.cpp.o
+[106/141] Building CXX object src/sim/memorial/CMakeFiles/sim_memorial.dir/memorial.cpp.o
+[107/141] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/needs.cpp.o
+[108/141] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/need_effects.cpp.o
+[109/141] Linking CXX static library src/sim/relations/libsim_relations.a
+[110/141] Linking CXX static library src/sim/skills/libsim_skills.a
+[111/141] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/__/mood/mood.cpp.o
+[112/141] Building CXX object src/sim/work/CMakeFiles/sim_work.dir/stockpile.cpp.o
+[113/141] Building CXX object src/sim/work/CMakeFiles/sim_work.dir/construction.cpp.o
+[114/141] Building CXX object src/sim/work/CMakeFiles/sim_work.dir/work_system.cpp.o
+[115/141] Building CXX object src/sim/work/CMakeFiles/sim_work.dir/haul_system.cpp.o
+[116/141] Linking CXX static library src/worldgen/history/libworldgen_history.a
+[117/141] Building CXX object src/worldgen/global/CMakeFiles/worldgen_global.dir/world_generator.cpp.o
+[118/141] Building CXX object src/worldgen/legends/CMakeFiles/worldgen_legends.dir/legends.cpp.o
+[119/141] Linking CXX static library src/worldgen/site/libworldgen_site.a
+[120/141] Building CXX object src/worldgen/ruins/CMakeFiles/worldgen_ruins.dir/ruins_generator.cpp.o
+[121/141] Linking CXX static library src/economy/trade/libeconomy_trade.a
+[122/141] Linking CXX static library src/entities/body/libentities_body.a
+[123/141] Linking CXX static library src/entities/medical/libentities_medical.a
+[124/141] Linking CXX static library src/ml/dialogue/libml_dialogue.a
+[125/141] Linking CXX static library src/render/glyph/librender_glyph.a
+[126/141] Linking CXX static library src/save/world/libsave_world.a
+[127/141] Linking CXX static library src/sim/animals/libsim_animals.a
+[128/141] Linking CXX static library src/sim/colony_events/libsim_colony_events.a
+[129/141] Linking CXX static library src/sim/culture/libsim_culture.a
+[130/141] Linking CXX static library src/sim/family/libsim_family.a
+[131/141] Linking CXX static library src/sim/food/libsim_food.a
+[132/141] Linking CXX static library src/sim/justice/libsim_justice.a
+[133/141] Linking CXX static library src/sim/memorial/libsim_memorial.a
+[134/141] Linking CXX static library src/sim/needs/libsim_needs.a
+[135/141] Linking CXX static library src/sim/work/libsim_work.a
+[136/141] Linking CXX static library src/worldgen/global/libworldgen_global.a
+[137/141] Linking CXX static library src/worldgen/legends/libworldgen_legends.a
+[138/141] Linking CXX static library src/worldgen/ruins/libworldgen_ruins.a
+[139/141] Building CXX object CMakeFiles/neon_depths.dir/src/main.cpp.o
+[140/141] Linking CXX shared library /Users/dupper/Projects/neon-depths/godot/bin/libneon_depths.template_debug.dylib
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/industry/belts/libindustry_belts.a', 'src/industry/mining/libindustry_mining.a', 'src/industry/power/libindustry_power.a', 'src/world/libworld.a', 'src/worldgen/history/libworldgen_history.a', 'src/worldgen/site/libworldgen_site.a'

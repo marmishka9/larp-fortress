@@ -1809,6 +1809,12 @@ private:
   std::int64_t sc_player_builds_ = 0;
   std::int64_t sc_built_tiles_ = 0;
   std::int64_t sc_completed_jobs_ = 0;
+  // M47-MAIN-WORK: сколько назначений реально создано игроком (designate_rect).
+  // Повторная разметка уже размеченного тайла и возврат Blocked/Unreachable в
+  // очередь нового Job не создают и счётчик не растят; стартовые 24 копки
+  // витрины из setup_work() (showcase_job_ids_) тоже не считаются, чтобы
+  // created и completed считали одну и ту же «работу игрока».
+  std::int64_t sc_jobs_created_ = 0;
   std::int64_t sc_raid_survived_ = 0;
   bool raid_survived_credited_ = false;
   // M47-LOOP-01 (ревью): стартовые 24 копки витрины из setup_work() не
@@ -2124,6 +2130,7 @@ void NeonDepths::reset_player_progress_counters() {
   sc_player_builds_ = 0;
   sc_built_tiles_ = 0;
   sc_completed_jobs_ = 0;
+  sc_jobs_created_ = 0;
   sc_raid_survived_ = 0;
   raid_survived_credited_ = false;
 }
@@ -6459,6 +6466,10 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
       }
       if (job != 0 && is_new) {
         ++created;
+        // M47-MAIN-WORK: новый Job создан именно сейчас; повторная разметка
+        // (is_new == false) и возврат Blocked/Unreachable в очередь сюда не
+        // попадают и счётчик не увеличивают.
+        ++sc_jobs_created_;
       }
     }
   }
@@ -6648,6 +6659,32 @@ godot::Dictionary NeonDepths::get_status() const {
     // M47-LOOP-01: собственный счётчик завершённых заданий сохраняется в v14
     // (work_->completed_count() после load пересоздаётся с нуля).
     status["sc_completed_jobs"] = sc_completed_jobs_;
+    // M47-MAIN-WORK: фактически созданные назначения игрока (без showcase).
+    status["sc_jobs_created"] = sc_jobs_created_;
+    // M47-MAIN-WORK: застрявшие назначения для UI (M47-UI-WORKSTATUS).
+    // Blocked-работы отпущены на доску как open (assignee == kNoEntity),
+    // поэтому их видно через query; state/blocked уточняем в WorkSystem.
+    // sc_jobs_blocked — Blocked/Materials (без Unreachable), sc_jobs_unreachable
+    // — Blocked/Unreachable; множества не пересекаются.
+    std::int64_t blocked_jobs = 0;
+    std::int64_t unreachable_jobs = 0;
+    if (job_board_) {
+      std::vector<JobId> open_jobs;
+      job_board_->query(JobKind::Count, 0, JobRegion{}, open_jobs);
+      for (const JobId id : open_jobs) {
+        const work::Designation* designation = work_->designation(id);
+        if (designation == nullptr || designation->state != work::DesignationState::Blocked) {
+          continue;
+        }
+        if (designation->blocked == work::BlockReason::Unreachable) {
+          ++unreachable_jobs;
+        } else {
+          ++blocked_jobs;
+        }
+      }
+    }
+    status["sc_jobs_blocked"] = blocked_jobs;
+    status["sc_jobs_unreachable"] = unreachable_jobs;
     // M14-INT-01: открытые назначения (dig/chop/build/remove) и лимит
     // прямоугольника за один вызов designate_rect.
     status["sc_designations"] = static_cast<std::int64_t>(work_->job_count());

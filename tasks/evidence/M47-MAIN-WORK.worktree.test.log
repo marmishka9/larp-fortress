@@ -1,0 +1,19 @@
+Test project /Users/dupper/Projects/neon-depths/build/debug
+    Start  1: contracts
+1/3 Test  #1: contracts ........................   Passed    0.02 sec
+    Start 40: sim_integration
+2/3 Test #40: sim_integration ..................   Passed    3.70 sec
+    Start 65: sim_work
+3/3 Test #65: sim_work .........................   Passed    0.08 sec
+
+100% tests passed out of 3
+
+Label Time Summary:
+contracts      =   0.02 sec*proc (1 test)
+integration    =   3.70 sec*proc (1 test)
+perf           =   0.08 sec*proc (1 test)
+sim            =   3.79 sec*proc (2 tests)
+soak           =   3.70 sec*proc (1 test)
+unit           =   0.10 sec*proc (2 tests)
+
+Total Test time (real) =   3.84 sec
