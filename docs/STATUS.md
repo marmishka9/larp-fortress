@@ -343,12 +343,14 @@
   `M47-JUSTICE-FOLLOWUP` (8 повторов + 9-я улика, save→load Theft),
   `M47-SCHEDULE-CONTRACT` (architect: экспорт `assign_shift`/`ActivityQuery`),
   `M47-MODDING-CONTRACT` (architect: defs-binding в `LuaHost`).
-- **Замечания reviewer `batch-m46-rework.reviewer.md` (открытые)**:
-  синхронизация спек M47 с D-016/D-019/D-020 и правильными номерами
-  D-010..D-021 — designer; разделить в D-020 сделанное и follow-up;
-  закоммитить `tasks/batches/m46-rework.md` с disposition-таблицей и
-  атрибуцией `scripts/**`/`.gitignore`; переименовать evidence-логи
-  `*.fix.*`/`*.worktree.*` по схеме `tasks/evidence/README.md`.
+- **Замечания reviewer `batch-m46-rework.reviewer.md`**: blocker и majors
+  закрыты (re-review — `approve`): `M46-TESTDATA-01` имеет свой отчёт critic;
+  спеки M47 синхронизированы с D-016/D-019/D-020 и номерами D-010..D-021;
+  D-020 разделён на сделанное и follow-up; `tasks/batches/m46-rework.md` с
+  disposition-таблицей и атрибуцией `scripts/**`/`.gitignore` закоммичен;
+  остался только косметический пересъём evidence-логов `*.fix.*`/`*.worktree.*`
+  под имена `<task-id>.<sha>.<check>.log` и фиксация ослабленных CI-порогов
+  `items`/`family`/`trade`/`culture` отдельным perf-прогоном.
 - Интеграция в витрину/library→main: огонь (fire wind, ожоги), рынок/цены
   (эластичность, история цен, решения по торговле), кражи
   (`report_theft` из недостачи склада), шрамы (видимость/сейв/влияние на

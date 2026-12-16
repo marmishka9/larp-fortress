@@ -260,3 +260,43 @@ follow-up из approve-ревью. Кодовых блокеров/регрес�
    `skill:farming`, текст эля), M42-INT-01 (тесты upkeep/выпуск и UI),
    M46-TEST/UI/WORK и contract-requests M43-SCHEDULE-02/M44-MODDING-04;
    после CI положить ci-лог в `tasks/evidence/`.
+
+## Re-review — `m46-rework` после `ee571bf`
+
+- re-reviewed: `d4e5831..ee571bf` (фактический HEAD `ee571bf`, промежуточные
+  `84cbd57`, `5052b06`, `8f8c6fa`, `9c7ce92`, `051da32`)
+- working tree: чист
+- verdict: **`approve`**
+
+Закрыто:
+1. Blocker M46-TESTDATA-01: `tasks/reviews/M46-TESTDATA-01.6b79680.md`
+   (approve), `tasks/M46/testdata_fix.yaml` ссылается на него.
+2. `tasks/batches/m46-rework.md` в коммите, есть таблица Disposition и
+   раздел «Интеграторские файлы в батче».
+3. `docs/STATUS.md`/`README.md`: 18 задач approve/done, D-001..D-021,
+   M47-спеки — черновики, 10 draft follow-up, CI-лог `m46-rework.ci.log`.
+4. M47-спеки: кражи по D-016 (8/50/0.04/14/3, stress≥70, mood tie-break,
+   0x62000000, ≤3/≤8, 70/35), порча по D-019 (`FoodStack`/double, `spoil_amount`
+   stateless), корректные D-ссылки, D-020 разделён на реализованное и
+   follow-up `M47-MAIN-UPKEEP`.
+5. 10 draft follow-up в `tasks/M47/*.yaml` с `caused_by`, `M47-MAIN-UPKEEP`
+   покрывает колонки пробы, тесты upkeep и UI.
+6. `tasks/evidence/m46-rework.ci.log` (rc 0, Debug 85/85 + ASan 85/85),
+   шапка `tests/sim/food/test_spoil.cpp` исправлена.
+
+Новых блокеров (контракты/схемы/зоны) нет.
+
+Остаточные minor (не блокируют):
+```text
+[minor] tasks/batches/m46-rework.md — строки отчёта синхронизированы
+  (HEAD, отчёт M46-TESTDATA-01, 235 ok).
+[minor] docs/STATUS.md:346-351 — раздел переписан как «закрыто, кроме
+  косметического пересъёма evidence и фиксации CI-порогов».
+[minor] Коммиты 84cbd57/9c7ce92/051da32 ослабили 4 перф-порога после approve
+  (items 2→4 мс Debug, family 2→4 мс Debug, trade 0.2→0.3 мс Debug,
+  culture 20→30 мс ASan) с объяснением шума общего CI; docs/PERFORMANCE.md
+  не нарушен; вынести пересъём на простое / CI-допуск в follow-up.
+[minor] tasks/evidence/m46-rework.ci.log — tail-40 показывает Debug-сводку и
+  `== ok ==`; промежуточные шаги следуют из rc 0 при set -e.
+[nit] у draft-задач `tasks/M47/*.yaml` нет поля `batch`.
+```

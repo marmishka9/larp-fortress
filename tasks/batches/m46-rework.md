@@ -1,6 +1,6 @@
 # Батч `m46-rework` — закрытие ревью M42–M46
 
-Baseline: `6e584bb` (ветка `main` до батча). HEAD батча: `d4e5831`.
+Baseline: `6e584bb` (ветка `main` до батча). HEAD батча: `ee571bf` (после re-review — финальная синхронизация этого файла).
 
 ## Цель
 
@@ -23,7 +23,7 @@ Baseline: `6e584bb` (ветка `main` до батча). HEAD батча: `d4e58
 | M44-JUSTICE-07 | `src/sim/justice/**`, `tests/sim/justice/**` | approve | `tasks/reviews/M44-JUSTICE-07.95bc831.md` |
 | M44-MODDING-04 | `tests/modding/**`, `mods/**` | approve | `tasks/reviews/M44-MODDING-04.0127ac5.md` |
 | M46-DATA-01 | `data/**`, `locales/**` | approve | `tasks/reviews/M46-DATA-01.f7862a9.md` |
-| M46-TESTDATA-01 | `tests/data/validate/**` | approve (ревью M46-DATA-01) | `tasks/reviews/M46-DATA-01.f7862a9.md` |
+| M46-TESTDATA-01 | `tests/data/validate/**` | approve | `tasks/reviews/M46-TESTDATA-01.6b79680.md` |
 | M46-ECON-01 | `src/economy/**`, `tests/economy/**` | approve | `tasks/reviews/M46-ECON-01.e884932.md` |
 | M46-FIRE-01 | `src/world/fire/**`, `tests/world/fire/**` | approve | `tasks/reviews/M46-FIRE-01.2522db1.md` |
 | M46-MED-01 | `src/entities/medical/**`, `tests/entities/medical/**` | approve | `tasks/reviews/M46-MED-01.3e17995.md` |
@@ -31,7 +31,7 @@ Baseline: `6e584bb` (ветка `main` до батча). HEAD батча: `d4e58
 | M46-UI-01 | `godot/ui/**` | approve | `tasks/reviews/M46-UI-01.d822327.md` |
 | M46-WORK-01 | `src/sim/work/**`, `tests/sim/work/**` | approve | `tasks/reviews/M46-WORK-01.2674995.md` |
 
-Общий `reviewer` на батч: `tasks/reviews/batch-m46-rework.reviewer.md`.
+Общий `reviewer` на батч: `tasks/reviews/batch-m46-rework.reviewer.md` (первый вердикт `blockers` → re-review после исправлений: `approve`).
 
 ## Новые файлы
 
@@ -51,8 +51,8 @@ Baseline: `6e584bb` (ветка `main` до батча). HEAD батча: `d4e58
 - `PATH="$TMPDIR/nd-venv/bin:$PATH" ./scripts/validate-data.sh` → `data ok: 339 defs`;
 - `python3 scripts/validate-schemas.py` → 19 схем / 339 примеров ok;
 - `GODOT_BIN=... godot --headless --path godot -s res://ui/selftest_panels.gd` → `SELFTEST OK: 262 checks`;
-- `bash scripts/validate-tasks.sh --strict` → 225 ok;
-- полный `scripts/ci.sh` (Debug, scenario, nogodot, schemas, data, tasks, godot, format, clang-tidy, ASan) — запущен после коммитов.
+- `bash scripts/validate-tasks.sh --strict` → 235 ok;
+- полный `scripts/ci.sh` (Debug, scenario, nogodot, schemas, data, tasks, godot, format, clang-tidy, ASan) → rc 0, `tasks/evidence/m46-rework.ci.log` (Debug 85/85 + ASan 85/85).
 
 ## Замечания / follow-up
 
