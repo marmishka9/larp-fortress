@@ -119,6 +119,14 @@ struct Body {
 // designated aggregate initialization of existing call sites keeps its meaning.
 // Wounds live in the SBO hot container (docs/ARCHITECTURE.md §3), so the layout
 // stays flat and trivially copyable; sizeof is pinned as a save-format input.
+//
+// FROZEN (M47-ARCH-01, docs/adr/0017-*.md): sizeof(Wound) == 36 is a save-format
+// input and MUST NOT change. No wound-origin/geometry-at-wound-time fields are
+// added here: the raw Wound block of sidecar versions v2-v13 is read with this
+// exact layout. The snapshot of the wound geometry at the moment of injury
+// (`body::WoundOrigin`) and scars (`BodyState::scars`) are module-owned by
+// entities/body in src/entities/body/** (health_system.hpp / body_factory.hpp)
+// and are never stored in this contract type.
 struct Wound {
   WoundType type = WoundType::Blunt;
   BodyPartId part = 0;
@@ -156,6 +164,18 @@ struct Condition {
 // `temperature_dk` is the core body temperature in deci-kelvin; it decays
 // towards ambient under heat/cold and is never kInvalidTemperatureDk while the
 // creature is alive (0 dK is not a living value either).
+//
+// Ownership of `temperature_dk` (M47-ARCH-01, D-004/D-015, docs/adr/0017):
+//   * medical (src/entities/medical/**) may write ONLY inside the fever band
+//     [kBodyTemperatureDk=3101, 3120] dK (3120 = default
+//     medical::MedicalParams::fever_target_dk). In that band it raises the
+//     temperature towards 3120 while infection is above
+//     fever_infection_threshold and lets it fall back to 3101 as infection
+//     resolves, at explicit 1 dK/tick on the 20 Hz base tick (D-022);
+//   * values ABOVE 3120 dK (external overheat from fire/environment) and
+//     BELOW 3101 dK (hypothermia) are NOT owned by medical: medical reads them
+//     but must leave them unchanged. Ambient drift and external heating belong
+//     to the future thermal/environment system (a separate owner).
 // Per-wound data lives only in `wounds`; `conditions` holds def-driven
 // persistent states (ConditionDef).
 struct Health {
