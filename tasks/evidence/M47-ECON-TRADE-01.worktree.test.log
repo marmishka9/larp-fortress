@@ -1,0 +1,24 @@
+task: M47-ECON-TRADE-01
+check: test
+command: ctest --test-dir build/tasks/M47-ECON-TRADE-01 -R 'trade|economy_trade' --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:17:09
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-ECON-TRADE-01
+    Start 22: economy_trade
+1/3 Test #22: economy_trade ....................   Passed    0.41 sec
+    Start 23: trade
+2/3 Test #23: trade ............................   Passed    0.02 sec
+    Start 24: trade_perf
+3/3 Test #24: trade_perf .......................   Passed    0.38 sec
+
+100% tests passed out of 3
+
+Label Time Summary:
+bench      =   0.38 sec*proc (1 test)
+economy    =   0.80 sec*proc (3 tests)
+unit       =   0.42 sec*proc (2 tests)
+
+Total Test time (real) =   0.82 sec

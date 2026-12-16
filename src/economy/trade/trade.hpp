@@ -281,6 +281,12 @@ struct TradeContract {
   std::uint32_t linked_caravan = 0;
   ItemStack demand{};          // требуемый товар; def == 0 — любой товар
   bool goods_deducted = false; // товар по контракту уже списан
+  // M47-ECON-TRADE-01/D-014: флаги оффера. По умолчанию контракт считается
+  // принятым (accepted = true) — так все существующие контракты M8 работают
+  // без изменений; открытый оффер создаётся с accepted = false.
+  bool accepted = true;    // оффер принят (иначе — открытое предложение)
+  bool declined = false;   // оффер отклонён или истёк без принятия (без штрафа)
+  bool negotiated = false; // «торг» по офферу уже применён (ровно один раз)
 };
 
 // Внешний источник цен. TradeSystem не включает market.hpp; вызывающий
@@ -335,6 +341,15 @@ public:
     // max_delay_days == 0 отключает delay_caravan (опоздание недостижимо),
     // отрицательных значений тип не допускает.
     std::uint32_t max_delay_days = 3;
+    // M47-ECON-TRADE-01/D-014: «торг» (negotiate_contract) — ровно один раз на
+    // оффер. Награда: min(255, ceil(count * (1 + negotiate_reward_bonus)));
+    // репутация фракции −negotiate_reputation_cost сразу; принятие после торга
+    // сокращает срок на negotiate_deadline_penalty_days (минимум 0 дней).
+    // Числа — docs/design/m47-trade-market.md §4: 0.25 бонуса, 0.02 репутации,
+    // 1 день; вне диапазона (отрицательные/NaN) санитизируются в 0.
+    float negotiate_reward_bonus = 0.25f;
+    float negotiate_reputation_cost = 0.02f;
+    std::uint32_t negotiate_deadline_penalty_days = 1;
   };
 
   TradeSystem() = default;
@@ -393,6 +408,14 @@ public:
   // полном комплекте охраны. Чистая функция состояния каравана.
   float robbery_chance(const TradeCaravan& caravan) const noexcept;
 
+  // M47-ECON-TRADE-01: тот же дневной шанс ограбления без экземпляра каравана
+  // (UI/офферы/тесты): kind + guard + cargo_units. Совпадает с
+  // robbery_chance(caravan) при status == EnRoute. guard >= guard_required -> 0;
+  // cargo_units == 0 даёт базовый шанс, cargo_units == capacity умножает на
+  // (1 + cargo_risk_weight). NaN/отрицательные cargo_units санитизируются в 0
+  // (clamp_unit), загрузка выше capacity зажимается в 1.
+  float robbery_chance_for(CaravanKind kind, std::uint32_t guard, float cargo_units) const noexcept;
+
   std::size_t caravan_count() const noexcept {
     return caravans_.size();
   }
@@ -402,6 +425,28 @@ public:
   // --- Контракты ----------------------------------------------------------
   std::uint32_t add_contract(const TradeContract& contract);
   const TradeContract* contract(std::uint32_t id) const noexcept;
+
+  // --- Офферы контрактов (M47-ECON-TRADE-01/D-014) ------------------------
+  // Принимает открытый оффер (accepted == false): accepted = true, deadline =
+  // now + deadline_days * kTradeTicksPerDay. false — нет id, контракт уже
+  // accepted/declined/completed/claimed/failed или оффер истёк (deadline != 0
+  // && now >= deadline); состояние при false не меняется. deadline_days
+  // санитизируется: negotiated вычитает negotiate_deadline_penalty_days (пол 0),
+  // сумма тиков насыщается на максимуме Tick без переполнения.
+  bool accept_contract(std::uint32_t id, Tick now, std::uint32_t deadline_days);
+
+  // Отклоняет открытый оффер (accepted == false): declined = true, без
+  // изменения репутации и без события ContractFailed. false — нет id или
+  // оффер уже declined/accepted/completed/claimed/failed; принятые и
+  // завершённые контракты не отменяются.
+  bool decline_contract(std::uint32_t id) noexcept;
+
+  // «Торг» по открытому офферу ровно один раз: reward.count = min(255,
+  // ceil(count * (1 + negotiate_reward_bonus))), репутация фракции
+  // −negotiate_reputation_cost, negotiated = true. Повторный/принятый/
+  // отклонённый/завершённый/полученный/проваленный -> false без изменения
+  // награды и репутации.
+  bool negotiate_contract(std::uint32_t id);
 
   // Продвигает прогресс (клэмп в required). true — контракт стал выполнен.
   bool advance_progress(std::uint32_t id, std::uint32_t units);

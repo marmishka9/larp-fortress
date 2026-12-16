@@ -315,10 +315,12 @@ TEST_CASE("economy_trade: 100 caravans x 100 days fit the daily budget", "[econo
   std::printf("economy_trade: %zu caravans, %.4f ms/day (total %.3f ms / %d days)\n", kCaravans,
               per_day_ms, total_ms, kDays);
 
-#if defined(NDEBUG)
-  constexpr double kBudgetMsPerDay = 5.0;
+  // M47-ECON-TRADE-01 acceptance: 100 караванов × 100 дней <= 0.2 мс/день в
+  // Debug; для санитайзеров порог ослаблен (как в trade_perf.cpp).
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
+  constexpr double kBudgetMsPerDay = 5.0; // sanitizers: бюджет ослаблен
 #else
-  constexpr double kBudgetMsPerDay = 10.0; // Debug: без оптимизаций
+  constexpr double kBudgetMsPerDay = 0.2;
 #endif
   REQUIRE(per_day_ms < kBudgetMsPerDay);
 }

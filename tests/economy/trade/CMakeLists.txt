@@ -10,7 +10,7 @@
 # Фреймворк выбирается так же, как в tests/CMakeLists.txt: Catch2 при наличии,
 # иначе встроенный mini-раннер (tests/integration/mini_test.hpp).
 
-add_executable(economy_trade_tests test_trade.cpp test_trade_graph.cpp)
+add_executable(economy_trade_tests test_trade.cpp test_trade_graph.cpp test_trade_offers.cpp)
 
 # trade.hpp — приватный заголовок зоны (публичный API контракта — только
 # include/contracts/**), поэтому путь добавляется явно.

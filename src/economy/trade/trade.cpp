@@ -48,6 +48,7 @@
 #include "trade.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <queue>
 #include <utility>
@@ -542,22 +543,21 @@ bool TradeSystem::reroute_caravan(std::uint32_t id, const TradeRoute& route, Tic
   return true;
 }
 
-float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {
-  if (caravan.status != CaravanStatus::EnRoute) {
-    return 0.0f;
-  }
-  const CaravanProfile profile = caravan_profile(caravan.kind);
-  if (profile.guard_required == 0 || caravan.guard >= profile.guard_required) {
+float TradeSystem::robbery_chance_for(CaravanKind kind, std::uint32_t guard,
+                                      float cargo_units) const noexcept {
+  const CaravanProfile profile = caravan_profile(kind);
+  if (profile.guard_required == 0 || guard >= profile.guard_required) {
     return 0.0f;
   }
   const float openness =
-      1.0f - static_cast<float>(caravan.guard) / static_cast<float>(profile.guard_required);
+      1.0f - static_cast<float>(guard) / static_cast<float>(profile.guard_required);
   // Загрузка трюма (M46-ECON-01): полный трюм поднимает риск до (1 + weight),
   // пустой оставляет базовый шанс. Вес зажимается в [0, kMaxCargoRiskWeight].
+  // clamp_unit также санитизирует NaN/отрицательные cargo_units в 0 и
+  // зажимает загрузку выше capacity в 1.
   float cargo_factor = 1.0f;
   if (profile.capacity > 0) {
-    const float fill = clamp_unit(static_cast<float>(caravan.cargo_units()) /
-                                  static_cast<float>(profile.capacity));
+    const float fill = clamp_unit(cargo_units / static_cast<float>(profile.capacity));
     const float raw_weight = config_.cargo_risk_weight;
     const float weight =
         !(raw_weight > 0.0f)
@@ -566,13 +566,20 @@ float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {
     cargo_factor += weight * fill;
   }
   float chance = config_.robbery_base * profile.risk_factor * openness * cargo_factor;
-  if (chance < 0.0f) {
-    chance = 0.0f;
-  }
   if (chance > config_.max_robbery) {
     chance = config_.max_robbery;
   }
+  if (!(chance > 0.0f)) {
+    chance = 0.0f; // отрицательные и NaN -> 0
+  }
   return chance;
+}
+
+float TradeSystem::robbery_chance(const TradeCaravan& caravan) const noexcept {
+  if (caravan.status != CaravanStatus::EnRoute) {
+    return 0.0f;
+  }
+  return robbery_chance_for(caravan.kind, caravan.guard, static_cast<float>(caravan.cargo_units()));
 }
 
 std::size_t TradeSystem::arrived_count() const noexcept {
@@ -623,10 +630,92 @@ std::uint32_t TradeSystem::add_contract(const TradeContract& contract) {
   return contracts_.back().id;
 }
 
+bool TradeSystem::accept_contract(std::uint32_t id, Tick now, std::uint32_t deadline_days) {
+  TradeContract* contract = contract_mut(id);
+  if (contract == nullptr) {
+    return false;
+  }
+  // Принять можно только открытый оффер: уже принятый/отклонённый/закрытый/
+  // проваленный/истёкший контракт не переигрывается.
+  if (contract->accepted || contract->declined || contract->completed || contract->claimed ||
+      contract->failed) {
+    return false;
+  }
+  if (contract->deadline != 0 && now >= contract->deadline) {
+    return false; // оффер истёк
+  }
+  std::uint32_t days = deadline_days;
+  if (contract->negotiated) {
+    const std::uint32_t penalty = config_.negotiate_deadline_penalty_days;
+    days = penalty >= days ? 0u : days - penalty; // минимум 0 дней
+  }
+  // Санитизация срока: дни не переполняют Tick (насыщение на максимуме).
+  const std::uint64_t ticks =
+      static_cast<std::uint64_t>(days) * static_cast<std::uint64_t>(kTradeTicksPerDay);
+  const Tick max_tick = ~static_cast<Tick>(0);
+  if (ticks > max_tick - now) {
+    contract->deadline = max_tick;
+  } else {
+    contract->deadline = now + static_cast<Tick>(ticks);
+  }
+  contract->accepted = true;
+  return true;
+}
+
+bool TradeSystem::decline_contract(std::uint32_t id) noexcept {
+  TradeContract* contract = contract_mut(id);
+  if (contract == nullptr) {
+    return false;
+  }
+  // Отменить можно только открытый оффер: принятые и завершённые контракты
+  // не отменяются, повторный отказ — false.
+  if (contract->accepted || contract->declined || contract->completed || contract->claimed ||
+      contract->failed) {
+    return false;
+  }
+  contract->declined = true;
+  return true;
+}
+
+bool TradeSystem::negotiate_contract(std::uint32_t id) {
+  TradeContract* contract = contract_mut(id);
+  if (contract == nullptr) {
+    return false;
+  }
+  // Торг — ровно один раз и только по открытому офферу.
+  if (contract->accepted || contract->declined || contract->completed || contract->claimed ||
+      contract->failed || contract->negotiated) {
+    return false;
+  }
+  float bonus = config_.negotiate_reward_bonus;
+  if (!(bonus > 0.0f) || !std::isfinite(bonus)) {
+    bonus = 0.0f; // отрицательные/NaN/inf -> без бонуса
+  }
+  const float boosted = static_cast<float>(contract->reward.count) * (1.0f + bonus);
+  float rounded = std::ceil(boosted);
+  if (!(rounded > 0.0f)) {
+    rounded = 0.0f;
+  }
+  if (rounded > 255.0f) {
+    rounded = 255.0f;
+  }
+  contract->reward.count = static_cast<std::uint8_t>(rounded);
+
+  float cost = config_.negotiate_reputation_cost;
+  if (!(cost > 0.0f) || !std::isfinite(cost)) {
+    cost = 0.0f;
+  }
+  if (cost > 0.0f) {
+    apply_reputation(contract->faction, -cost);
+  }
+  contract->negotiated = true;
+  return true;
+}
+
 bool TradeSystem::advance_progress(std::uint32_t id, std::uint32_t units) {
   TradeContract* contract = contract_mut(id);
   if (contract == nullptr || contract->failed || contract->claimed || contract->completed ||
-      contract->required == 0) {
+      contract->declined || !contract->accepted || contract->required == 0) {
     return false;
   }
   // Delivery нельзя закрыть «бумажно»: товар должен быть реально списан из
@@ -649,7 +738,8 @@ bool TradeSystem::advance_progress(std::uint32_t id, std::uint32_t units) {
 
 bool TradeSystem::claim(std::uint32_t id, ItemStack* out_reward) {
   TradeContract* contract = contract_mut(id);
-  if (contract == nullptr || !contract->completed || contract->failed || contract->claimed) {
+  if (contract == nullptr || !contract->completed || contract->failed || contract->claimed ||
+      contract->declined || !contract->accepted) {
     return false;
   }
   // Защита от «выполненного» Delivery без фактического списания товара.
@@ -693,7 +783,8 @@ void TradeSystem::apply_reputation(FactionId faction, float delta) {
 }
 
 void TradeSystem::fail_contract(TradeContract& contract, Tick now) {
-  if (contract.failed || contract.claimed || contract.completed) {
+  if (contract.failed || contract.claimed || contract.completed || contract.declined ||
+      !contract.accepted) {
     return;
   }
   contract.failed = true;
@@ -728,7 +819,8 @@ void TradeSystem::fulfill_contract(TradeCaravan& caravan) {
     return;
   }
   TradeContract* contract = contract_mut(caravan.linked_contract);
-  if (contract == nullptr || contract->failed || contract->claimed || contract->completed) {
+  if (contract == nullptr || contract->failed || contract->claimed || contract->completed ||
+      contract->declined || !contract->accepted) {
     return;
   }
   if (contract->kind == ContractKind::Escort) {
@@ -785,8 +877,8 @@ void TradeSystem::begin_arrival(TradeCaravan& caravan, const PriceSource* prices
   // провален/закрыт или его дедлайн наступил к этому тику (fail_contract в
   // том же advance_day спишет penalty_reputation), штраф за опоздание
   // пропускается.
-  const bool contract_open =
-      linked != nullptr && !linked->failed && !linked->claimed && !linked->completed;
+  const bool contract_open = linked != nullptr && linked->accepted && !linked->declined &&
+                             !linked->failed && !linked->claimed && !linked->completed;
   const bool deadline_hit = linked != nullptr && linked->deadline != 0 && now >= linked->deadline;
   if (player_caravan && contract_open && !deadline_hit && caravan.late_days > 0u) {
     const float raw_penalty =
@@ -884,12 +976,19 @@ void TradeSystem::advance_day(Tick now, const PriceSource* prices) {
   }
 
   for (TradeContract& contract : contracts_) {
-    if (contract.failed || contract.completed || contract.claimed) {
+    if (contract.failed || contract.completed || contract.claimed || contract.declined) {
       continue;
     }
-    if (contract.deadline != 0 && now >= contract.deadline) {
-      fail_contract(contract, now);
+    if (contract.deadline == 0 || now < contract.deadline) {
+      continue;
     }
+    if (!contract.accepted) {
+      // Истёкший неакцептированный оффер просто исчезает: без штрафа
+      // репутации и без события ContractFailed (M47-ECON-TRADE-01/D-014).
+      contract.declined = true;
+      continue;
+    }
+    fail_contract(contract, now);
   }
 }
 
