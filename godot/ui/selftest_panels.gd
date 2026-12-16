@@ -89,14 +89,27 @@ func _sample_status() -> Dictionary:
 	}
 
 
-func _run() -> void:
-	root.size = Vector2i(VIEW_W, VIEW_H)
+## Создаёт панель в обычном Control-контейнере (как в игре), а не прямым
+## ребёнком Window: иначе Godot ругается WARNING'ом про anchors/size.
+## Возвращает [holder, panel]; holder освобождает панель вместе с собой.
+func _make_panel(holder_name: String) -> Array:
+	var holder := Control.new()
+	holder.name = holder_name
+	root.add_child(holder)
+	holder.position = Vector2.ZERO
+	holder.size = Vector2(VIEW_W, VIEW_H)
 	var panel: Variant = PANELS_SCRIPT.new()
 	panel.name = "PanelsSelftest"
-	root.add_child(panel)
+	holder.add_child(panel)
 	panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	panel.position = Vector2.ZERO
-	panel.size = Vector2(VIEW_W, VIEW_H)
+	return [holder, panel]
+
+
+func _run() -> void:
+	root.size = Vector2i(VIEW_W, VIEW_H)
+	var hub: Array = _make_panel("SelftestRoot")
+	var holder: Control = hub[0]
+	var panel: Variant = hub[1]
 	var status := _sample_status()
 	var fake := FakeSim.new()
 	panel._sim = fake
@@ -110,21 +123,53 @@ func _run() -> void:
 	for raw_name in order:
 		_check(panel.PANEL_TITLES.has(str(raw_name)), "PANEL_TITLES missing %s" % str(raw_name))
 
-	var line_h: float = panel._line_height()
-	var body_h: float = panel._label.size.y
 	var panel_font_size: int = panel._label.get_theme_font_size("font_size")
 	var font_h: float = panel._font.get_height(panel_font_size)
+	var line_h: float = panel._line_height()
 	_check(line_h > 0.0, "line_height=%.2f" % line_h)
-	_check(body_h > 1.0, "body label height=%.2f (layout not ready)" % body_h)
 	_check(line_h >= font_h, "line_height=%.2f < font height=%.2f" % [line_h, font_h])
-	print("SELFTEST metrics: body_h=%.2f line_h=%.2f font_h=%.2f page=%d" % [
-		body_h, line_h, font_h, panel._visible_lines(),
-	])
 
+	var metrics_printed := false
 	for raw_name in order:
 		var panel_name := str(raw_name)
 		panel.toggle(panel_name)
+		if panel_name == str(order[0]):
+			# Самая первая открытая в сессии панель: сразу после toggle, до
+			# layout и без update_status окно не должно схлопнуться в строку.
+			var first_pre_page: int = panel._visible_lines()
+			_check(first_pre_page >= 2,
+				"first %s: pre-layout page=%d" % [panel_name, first_pre_page])
+			var first_pre_shown: PackedStringArray = str(panel._label.text).split("\n", true)
+			_check(first_pre_shown.size() > 1,
+				"first %s: первая отрисовка однострочная" % panel_name)
 		await process_frame
+		if panel_name == str(order[0]):
+			# Тот же первый кадр после layout, ещё без update_status.
+			var first_line_h: float = panel._line_height()
+			var first_body_h: float = panel._label.size.y
+			var first_page: int = panel._visible_lines()
+			_check(first_line_h <= first_body_h + 0.001,
+				"first %s: line_h=%.2f > body_h=%.2f" % [panel_name, first_line_h, first_body_h])
+			_check(first_page >= 2,
+				"first %s: page=%d" % [panel_name, first_page])
+			_check(float(first_page) * first_line_h <= first_body_h + 0.001,
+				"first %s: page*line_h=%.2f > body=%.2f" % [
+					panel_name, float(first_page) * first_line_h, first_body_h,
+				])
+			var first_body: PackedStringArray = panel._body_lines
+			var first_shown: PackedStringArray = str(panel._label.text).split("\n", true)
+			_check(first_shown.size() > 1,
+				"first %s: тело однострочное (%d строк)" % [panel_name, first_shown.size()])
+			_check(first_shown.size() <= first_page,
+				"first %s: строк %d > page %d" % [panel_name, first_shown.size(), first_page])
+			_check(first_shown.size() > 0 and first_body.size() > 0
+				and first_shown[first_shown.size() - 1] == first_body[first_body.size() - 1],
+				"first %s: короткое тело не показано целиком" % panel_name)
+		if not metrics_printed:
+			metrics_printed = true
+			print("SELFTEST metrics: body_h=%.2f line_h=%.2f font_h=%.2f page=%d" % [
+				panel._label.size.y, panel._line_height(), font_h, panel._visible_lines(),
+			])
 		if panel_name != "dialogue":
 			panel.update_status(status)
 			await process_frame
@@ -226,9 +271,67 @@ func _run() -> void:
 	var map4: String = panel._text_minimap(tick_status)
 	_check(map4 != map1, "minimap: смена тика/точек не перестроила карту")
 
+	# Свежий экземпляр: первое открытие в сессии — справка, без update_status и
+	# без sim. До первого layout окно не должно быть однострочным; после
+	# layout справка обязана показать несколько строк и докрутиться до «колесо».
+	var fresh_hub: Array = _make_panel("SelftestFreshRoot")
+	var fresh_holder: Control = fresh_hub[0]
+	var fresh: Variant = fresh_hub[1]
+	await process_frame
+	fresh.toggle("help")
+	var fresh_pre_page: int = fresh._visible_lines()
+	_check(fresh_pre_page >= 2,
+		"fresh help: pre-layout page=%d" % fresh_pre_page)
+	var fresh_pre_shown: PackedStringArray = str(fresh._label.text).split("\n", true)
+	_check(fresh_pre_shown.size() > 1,
+		"fresh help: первая отрисовка однострочная (%d строк)" % fresh_pre_shown.size())
+	# Ждём реальный layout, намеренно не вызывая update_status.
+	await process_frame
+	var fresh_line_h: float = fresh._line_height()
+	var fresh_body_h: float = fresh._label.size.y
+	var fresh_page: int = fresh._visible_lines()
+	_check(fresh_line_h > 0.0, "fresh help: line_h=%.2f" % fresh_line_h)
+	_check(fresh_line_h <= fresh_body_h + 0.001,
+		"fresh help: line_h=%.2f > body_h=%.2f" % [fresh_line_h, fresh_body_h])
+	_check(fresh_page >= 2, "fresh help: page=%d, expected >= 2" % fresh_page)
+	_check(float(fresh_page) * fresh_line_h <= fresh_body_h + 0.001,
+		"fresh help: page*line_h=%.2f > body=%.2f" % [
+			float(fresh_page) * fresh_line_h, fresh_body_h,
+		])
+	var fresh_body: PackedStringArray = fresh._body_lines
+	var fresh_shown: PackedStringArray = str(fresh._label.text).split("\n", true)
+	_check(fresh_shown.size() > 1,
+		"fresh help: справка осталась однострочной (%d строк)" % fresh_shown.size())
+	_check(fresh_shown.size() <= fresh_page,
+		"fresh help: строк %d > page %d" % [fresh_shown.size(), fresh_page])
+	_check(fresh_shown.size() > 0 and fresh_body.size() > 0
+		and fresh_shown[0] == fresh_body[0],
+		"fresh help: первая строка тела не показана")
+	var fresh_guard := 0
+	while int(fresh._scroll) < int(fresh._max_scroll()) and fresh_guard < fresh_body.size() + 8:
+		fresh.handle_key(_key(KEY_PAGEDOWN))
+		fresh_guard += 1
+	_check(int(fresh._scroll) == int(fresh._max_scroll()),
+		"fresh help: PgDn не дошёл до конца (%d/%d)" % [
+			int(fresh._scroll), int(fresh._max_scroll()),
+		])
+	var fresh_end: PackedStringArray = str(fresh._label.text).split("\n", true)
+	_check(fresh_end.size() > 0 and fresh_body.size() > 0
+		and fresh_end[fresh_end.size() - 1] == fresh_body[fresh_body.size() - 1],
+		"fresh help: последняя строка тела не видна после PgDn")
+	_check(fresh_end.size() > 0
+		and fresh_end[fresh_end.size() - 1].find("колесо") != -1
+		and fresh_end[fresh_end.size() - 1].find("прокрутка панели") != -1,
+		"fresh help: последняя строка не про колесо")
+
 	panel.close()
 	await process_frame
 	_check(not bool(panel.is_open()), "close: панель осталась открытой")
+
+	# Освобождаем все узлы и FakeSim до quit, чтобы не было ObjectDB leak.
+	holder.free()
+	fresh_holder.free()
+	fake.free()
 
 	if _failures.is_empty():
 		print("SELFTEST OK: %d checks passed (18 panels, 1000 residents, 60 milestones)" % _passes)

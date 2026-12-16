@@ -116,6 +116,15 @@ var _minimap_label: Label = null
 var _box: VBoxContainer = null
 var _rule: ColorRect = null
 var _last_text: String = ""
+## Последние применённые к Label значения page/высоты тела: по ним окно
+## пересчитывается после первого layout или ресайза, даже если полный текст
+## не изменился и _render вышел бы по _last_text (M46-UI-01).
+var _last_page: int = -1
+var _last_body_h: float = -1.0
+## Явный признак готового layout тела: выставляется, когда контейнер уже
+## выдал Label настоящую высоту (сигнал resized при видимой панели), и
+## сбрасывается при ресайзе. До этого _body_height() считает по fallback.
+var _body_layout_ready: bool = false
 ## Тело открытой панели без заголовка и линии-разделителя; на экран попадает
 ## только окно [_scroll, _scroll + _visible_lines()).
 var _body_lines: PackedStringArray = PackedStringArray()
@@ -404,9 +413,24 @@ func _cycle_panel(direction: int) -> void:
 ## Окно тела зависит от высоты панели: при ресайзе пересчитываем только срез,
 ## полный текст (_body_lines) не перестраивается.
 func _on_resized() -> void:
+	# Размер панели изменился: до следующей сортировки контейнера верим только
+	# расчётной высоте (fallback), даже если Label сохранил старый размер.
+	_body_layout_ready = false
 	if active == "" or active == "minimap":
 		return
 	_apply_window()
+
+
+## Label тела получил настоящую высоту после первого layout/ресайза: если
+## page или высота тела разошлись с применёнными, пересчитываем срез окна.
+func _on_body_resized() -> void:
+	if _label == null or _panel == null:
+		return
+	if _panel.visible and _label.size.y >= _line_height():
+		_body_layout_ready = true
+	if active == "" or active == "minimap":
+		return
+	_apply_window_if_stale()
 
 
 ## У мини-карты своя плашка (другая ширина/шрифт), поэтому видимость панелей
@@ -505,6 +529,10 @@ func _build() -> void:
 	if _font != null:
 		_label.add_theme_font_override("font", _font)
 	_box.add_child(_label)
+	# Контейнер выставит Label фактическую высоту только после сортировки
+	# (первый показ панели/ресайз). Ловим это и пересчитываем окно, не
+	# дожидаясь update_status и не блокируясь на _last_text.
+	_label.resized.connect(_on_body_resized)
 
 
 ## Мини-карта — отдельная плашка по центру: сетка 60×24 не влезает в узкую
@@ -573,10 +601,14 @@ func _render(status: Dictionary) -> void:
 			_minimap_label.text = map_text
 		return
 	var text := _compose(data)
-	if text == _last_text:
+	if text != _last_text:
+		_last_text = text
+		_set_panel_text(text)
 		return
-	_last_text = text
-	_set_panel_text(text)
+	# Текст тот же (например, справка), но первый layout после показа панели
+	# мог изменить высоту тела и page: пересчитываем окно, не выходя по
+	# _last_text (M46-UI-01).
+	_apply_window_if_stale()
 
 
 ## Полный текст активной панели (заголовок + RULE + тело), как раньше; разбором
@@ -651,6 +683,8 @@ func _apply_window() -> void:
 	if _label == null:
 		return
 	var page := _visible_lines()
+	_last_page = page
+	_last_body_h = _body_height()
 	var limit := maxi(0, _body_lines.size() - page)
 	_scroll = clampi(_scroll, 0, limit)
 	var visible := PackedStringArray()
@@ -659,6 +693,18 @@ func _apply_window() -> void:
 		visible.append(_body_lines[index])
 	_label.text = "\n".join(visible)
 	_update_hint(page, limit)
+
+
+## Пересчитывает окно, только если page или высота тела изменились после
+## последнего применения. Дешёвая проверка для каждого кадра с тем же
+## текстом и для сигнала _label.resized.
+func _apply_window_if_stale() -> void:
+	if _label == null:
+		return
+	var page := _visible_lines()
+	if page == _last_page and is_equal_approx(_body_height(), _last_body_h):
+		return
+	_apply_window()
 
 
 ## Правая подсказка заголовка: «Esc» или «1–24/40 · Esc», если есть прокрутка.
@@ -680,12 +726,21 @@ func _visible_lines() -> int:
 	var line_h := _line_height()
 	if line_h <= 0.0:
 		return 1
-	if _label != null and _label.size.y > 1.0:
-		return maxi(1, int(floor(_label.size.y / line_h)))
-	var body_h := _fallback_body_height()
+	var body_h := _body_height()
 	if body_h <= 0.0:
 		return 1
 	return maxi(1, int(floor(body_h / line_h)))
+
+
+## Высота тела: Label считается источником истины только при готовом layout.
+## До сортировки контейнера Label имеет лишь минимальную высоту (~19 px при
+## line_h 22) — это не высота тела, поэтому берём _fallback_body_height().
+func _body_height() -> float:
+	var line_h := _line_height()
+	if (_body_layout_ready and _label != null and _panel != null
+			and _panel.size.y > 1.0 and _label.size.y >= line_h):
+		return _label.size.y
+	return _fallback_body_height()
 
 
 ## Высота тела до первого layout: высота панели минус content margins стиля,
