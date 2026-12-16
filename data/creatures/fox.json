@@ -9,7 +9,7 @@
   "diet": "omnivore",
   "need_rates": {
     "hunger_per_hour": 7,
-    "thirst_per_hour": 7,
+    "thirst_per_hour": 6,
     "sleep_per_hour": 6
   },
   "attacks": [
@@ -18,34 +18,22 @@
       "verb_plural": "bites",
       "skill": "skill:melee",
       "selector": { "by": "category", "category": "head" },
-      "contact_pct": 55,
-      "penetration_pct": 15,
-      "prepare_ticks": 4,
-      "recover_ticks": 6,
-      "priority": "main"
-    },
-    {
-      "verb": "claw",
-      "verb_plural": "claws",
-      "skill": "skill:melee",
-      "selector": { "by": "category", "category": "leg" },
-      "contact_pct": 40,
+      "contact_pct": 45,
       "penetration_pct": 8,
-      "prepare_ticks": 3,
-      "recover_ticks": 5,
-      "priority": "second",
-      "flags": ["edge"]
+      "prepare_ticks": 4,
+      "recover_ticks": 7,
+      "priority": "main"
     }
   ],
   "gaits": [
-    { "kind": "walk", "speed_m_s": [1.7, 6, 9, 0.2, 0.8, 0.7] }
+    { "kind": "walk", "speed_m_s": [1.7, 6, 9, 0.2, 0, 1.2] }
   ],
   "max_age": 8,
   "homeotherm_dk": 3120,
   "comfort_band_dk": { "min_dk": 2531, "max_dk": 2961 },
-  "vision": { "range_m": 60, "low_light_m": 55 },
+  "vision": { "range_m": 55, "low_light_m": 35 },
   "breath": { "medium": "air", "capacity_l": 2 },
-  "abilities": ["climb"],
-  "traits": ["trait:nocturnal", "trait:skittish"],
-  "tags": ["tag:animal", "tag:predator", "tag:game"]
+  "abilities": ["swim"],
+  "traits": ["trait:scavenger", "trait:skittish"],
+  "tags": ["tag:animal", "tag:game"]
 }

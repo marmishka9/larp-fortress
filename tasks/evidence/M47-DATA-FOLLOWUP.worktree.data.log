@@ -1,0 +1,9 @@
+task: M47-DATA-FOLLOWUP
+check: data
+command: ./scripts/validate-data.sh
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:44:43
+rc: 0
+
+## output (tail 40)
+data ok: 339 defs

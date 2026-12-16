@@ -6,5 +6,5 @@
   "category": "regional",
   "weight": 3,
   "cooldown_days": 45,
-  "tags": ["tag:weather", "tag:flood", "tag:seasonal"]
+  "tags": ["tag:weather", "tag:flood", "tag:hazard"]
 }

@@ -70,30 +70,31 @@ fs::path shipped_data() {
   return project_root() / "data";
 }
 
-// Минимальный размер shipped-набора: защищает от «валидатор молча вернул
-// пустой отчёт». Точное число не хардкодим — новый def в data/** не должен
-// ломать тест (M46-DATA-01 review, п.2).
-constexpr std::size_t kMinShippedDefs = 332u;
-
-// Каталоги дефов из data/ — те же, что сканирует validate_data()
-// (src/data/validate/validate_data.cpp, kDirectories). Считаем файлы, чтобы
-// тест ловил молчаливую потерю дефа загрузчиком без фиксации числа.
-constexpr const char* kDefDirectories[] = {
-    "materials", "items",      "recipes",   "machines",     "creatures", "bodies",
-    "factions",  "conditions", "thoughts",  "skills",       "fluids",    "gases",
-    "tools",     "events",     "syndromes", "interactions", "plants",
-};
-
+// Считаем все .json-файлы дефов под data/** (кроме data/schema/**): один
+// файл — один def (см. def_loader), поэтому число файлов должно совпадать с
+// report.defs_checked и ловить молчаливую потерю дефа без хардкода числа и
+// дублирования списка каталогов валидатора.
 std::size_t count_shipped_def_files() {
   std::size_t count = 0;
-  for (const char* directory : kDefDirectories) {
-    std::error_code error;
-    const fs::path dir = shipped_data() / directory;
-    if (!fs::is_directory(dir, error) || error) {
+  std::error_code error;
+  const fs::path root = shipped_data();
+  if (!fs::is_directory(root, error) || error) {
+    return 0;
+  }
+  for (const fs::directory_entry& dir_entry : fs::directory_iterator(root, error)) {
+    if (error) {
+      break;
+    }
+    std::error_code dir_error;
+    if (!dir_entry.is_directory(dir_error) || dir_error) {
       continue;
     }
-    for (const fs::directory_entry& entry : fs::directory_iterator(dir, error)) {
-      if (error) {
+    if (dir_entry.path().filename() == "schema") {
+      continue;
+    }
+    std::error_code iter_error;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir_entry.path(), iter_error)) {
+      if (iter_error) {
         break;
       }
       std::error_code entry_error;
@@ -166,10 +167,10 @@ TEST_CASE("data_validate: shipped data/** loads all defs, no unresolved refs, un
   const std::size_t def_files = count_shipped_def_files();
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked >= kMinShippedDefs);
+  CHECK(def_files > 0u);
   // Все def-файлы из data/ должны быть загружены: если файлов больше, чем
   // загружено дефов, загрузчик молча что-то пропустил.
-  CHECK(report.defs_checked >= def_files);
+  CHECK(report.defs_checked == def_files);
   CHECK(report.orphans.empty());
   CHECK(report.warnings.empty());
   // Бюджет M2-VAL-02: полный конвейер data/** в Debug < 250 мс.

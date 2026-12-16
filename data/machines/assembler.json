@@ -27,7 +27,8 @@
     "skill:tailoring",
     "skill:cooking",
     "skill:brewing",
-    "skill:medicine"
+    "skill:medicine",
+    "skill:farming"
   ],
   "queue": 10,
   "recipe_tags": ["tag:assembler"],
