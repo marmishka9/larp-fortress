@@ -32,6 +32,9 @@ extends Control
 ## D-009/D-014) и заголовки всех 18 идут через _t()/ui_text с фолбэком и
 ## прочерком при отсутствии ключа; панель O — 10 основных целей + 4 дальние
 ## вехи, панель H — [ПЕРВЫЕ ШАГИ] и F9; кэш U/O/мини-карты учитывает язык.
+## M47-UI-WORKSTATUS: панель K показывает sc_jobs_created, sc_jobs_blocked
+## (Blocked/Materials), sc_jobs_unreachable (Blocked/Unreachable) и idle_count
+## отдельными строками; отсутствующий ключ статуса/локали — прочерк.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
@@ -1147,7 +1150,13 @@ func _text_jobs(status: Dictionary) -> String:
 	lines.append(_panel_header("jobs", "РАБОТЫ [K]"))
 	lines.append(RULE)
 	lines.append("%s  %s" % [_t("ui.jobs.queued", "в очереди"), _num_text(status, "sc_jobs", 0)])
+	lines.append("%s  %s" % [_t("ui.jobs.created", "создано"), _num_text(status, "sc_jobs_created", 0)])
 	lines.append("%s  %s" % [_t("ui.jobs.completed", "выполнено"), _num_text(status, "sc_completed_jobs", 0)])
+	# Blocked/Materials («ждут материалы») и Blocked/Unreachable («нет пути») —
+	# разные сигналы, поэтому отдельные строки и разные ключи (M47-UI-WORKSTATUS).
+	lines.append("%s  %s" % [_t("ui.jobs.blocked", "ждут материалы"), _num_text(status, "sc_jobs_blocked", 0)])
+	lines.append("%s  %s" % [_t("ui.jobs.unreachable", "нет пути"), _num_text(status, "sc_jobs_unreachable", 0)])
+	lines.append("%s  %s" % [_t("ui.jobs.idle", "простаивают"), _num_text(status, "idle_count", 0)])
 	lines.append("")
 	lines.append("%s    %s" % [_t("ui.jobs.digs", "копаний"), _num_text(status, "dig_count", 0)])
 	lines.append("")

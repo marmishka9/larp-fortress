@@ -35,7 +35,10 @@ extends SceneTree
 ##     ([ПЕРВЫЕ ШАГИ] 7 шагов, F9, все 18 пар, «—» без шагов); locale=en —
 ##     в 15 переводимых панелях (кроме hardcoded T/I/L по D-009) и заголовках
 ##     всех 18 нет кириллицы, отсутствующий ключ даёт прочерк; F9 ru↔en
-##     перерисовывает открытую панель/цели/справку за один кадр.
+##     перерисовывает открытую панель/цели/справку за один кадр;
+##   * M47-UI-WORKSTATUS: панель K показывает sc_jobs_created/sc_jobs_blocked/
+##     sc_jobs_unreachable/idle_count, отсутствующий ключ статуса/локали даёт
+##     прочерк, с добавленными ключами ui.jobs.* строки переводятся ru/en.
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const VIEW_W := 1440
@@ -774,6 +777,88 @@ func _run() -> void:
 	var nt_body: PackedStringArray = panel._body_lines
 	_check(nt_body.size() > 1 and str(nt_body[0]) == "[ПЕРВЫЕ ШАГИ]" and str(nt_body[1]) == "  —",
 		"help empty tutorial: секция не показывает «—»")
+
+	# --- M47-UI-WORKSTATUS: панель K показывает created/blocked/unreachable/idle ---
+	panel.toggle("jobs")
+	await process_frame
+	var jobs_status := _sample_status()
+	jobs_status["sc_jobs"] = 5
+	jobs_status["sc_jobs_created"] = 17
+	jobs_status["sc_completed_jobs"] = 3
+	jobs_status["sc_jobs_blocked"] = 2
+	jobs_status["sc_jobs_unreachable"] = 1
+	jobs_status["idle_count"] = 4
+	jobs_status["dig_count"] = 6
+	panel.update_status(jobs_status)
+	await process_frame
+	var jobs_body: PackedStringArray = panel._body_lines
+	_check(str(panel.active) == "jobs", "jobs: панель K не открылась")
+	_check(jobs_body.size() >= 11, "jobs: тело=%d, ожидалось >=11" % jobs_body.size())
+	if jobs_body.size() >= 6:
+		_check(str(jobs_body[0]).ends_with(" 5"), "jobs: sc_jobs не 5: '%s'" % str(jobs_body[0]))
+		_check(str(jobs_body[1]).ends_with(" 17"), "jobs: sc_jobs_created не 17: '%s'" % str(jobs_body[1]))
+		_check(str(jobs_body[2]).ends_with(" 3"), "jobs: sc_completed_jobs не 3: '%s'" % str(jobs_body[2]))
+		_check(str(jobs_body[3]).ends_with(" 2"), "jobs: sc_jobs_blocked не 2: '%s'" % str(jobs_body[3]))
+		_check(str(jobs_body[4]).ends_with(" 1"), "jobs: sc_jobs_unreachable не 1: '%s'" % str(jobs_body[4]))
+		_check(str(jobs_body[5]).ends_with(" 4"), "jobs: idle_count не 4: '%s'" % str(jobs_body[5]))
+		# Ключей ui.jobs.* для новых строк пока нет в locales/ — подпись обязана
+		# быть прочерком, а не сырым ключом/кириллицей (D-024/§7.21).
+		for new_row in [1, 3, 4, 5]:
+			_check(str(jobs_body[new_row]).begins_with(str(panel.DASH)),
+				"jobs: подпись строки %d не прочерк: '%s'" % [new_row, str(jobs_body[new_row])])
+		# В ru старые строки (queued/completed) законно кириллические; новые
+		# строки без ключей обязаны быть прочерком без кириллицы.
+		for new_row in [1, 3, 4, 5]:
+			_check(not _has_cyrillic(str(jobs_body[new_row])),
+				"jobs: новая строка %d содержит кириллицу без ключа: '%s'" % [new_row, str(jobs_body[new_row])])
+	# Отсутствующие ключи статуса (старый sim/get_status) — прочерк в значении.
+	panel.update_status(_sample_status())
+	await process_frame
+	var empty_jobs_body: PackedStringArray = panel._body_lines
+	_check(empty_jobs_body.size() >= 6, "jobs empty: тело=%d" % empty_jobs_body.size())
+	if empty_jobs_body.size() >= 6:
+		for row_index in 6:
+			var row_text := str(empty_jobs_body[row_index])
+			_check(row_text.ends_with("  " + str(panel.DASH)),
+				"jobs empty: строка %d без прочерка: '%s'" % [row_index, row_text])
+	# С добавленными ключами ui.jobs.* локализация идёт через _t()/ui_text: ru/en.
+	var ru_table: Dictionary = fake._texts["ru"]
+	var en_table: Dictionary = fake._texts["en"]
+	var injected_keys: Array = [
+		"ui.jobs.created", "ui.jobs.blocked", "ui.jobs.unreachable", "ui.jobs.idle",
+	]
+	ru_table["ui.jobs.created"] = "создано"
+	ru_table["ui.jobs.blocked"] = "ждут материалы"
+	ru_table["ui.jobs.unreachable"] = "нет пути"
+	ru_table["ui.jobs.idle"] = "простаивают"
+	en_table["ui.jobs.created"] = "created"
+	en_table["ui.jobs.blocked"] = "waiting for materials"
+	en_table["ui.jobs.unreachable"] = "no path"
+	en_table["ui.jobs.idle"] = "idle"
+	panel.update_status(jobs_status)
+	await process_frame
+	var jobs_ru_text := _rendered_text(panel, "jobs")
+	for ru_label in ["создано", "ждут материалы", "нет пути", "простаивают"]:
+		_check(jobs_ru_text.find(ru_label) != -1,
+			"jobs ru: нет подписи '%s': '%s'" % [ru_label, jobs_ru_text])
+	fake.set_language("en")
+	var en_jobs_status := jobs_status.duplicate(true)
+	en_jobs_status["language"] = "en"
+	panel.update_status(en_jobs_status)
+	await process_frame
+	var jobs_en_text := _rendered_text(panel, "jobs")
+	for en_label in ["created", "waiting for materials", "no path", "idle"]:
+		_check(jobs_en_text.find(en_label) != -1,
+			"jobs en: нет подписи '%s': '%s'" % [en_label, jobs_en_text])
+	_check(not _has_cyrillic(jobs_en_text),
+		"jobs en: подписи с кириллицей: '%s'" % jobs_en_text)
+	# Возвращаем FakeSim к реальным locales/*.json и ru — дальше §7.21.
+	fake.set_language("ru")
+	for injected_key in injected_keys:
+		ru_table.erase(str(injected_key))
+		en_table.erase(str(injected_key))
+	panel.update_status(goals_status)
+	await process_frame
 
 	# --- §7.21: locale=en — 0 кириллицы в 15 переводимых панелях + заголовках ---
 	_check(bool(fake.set_language("en")), "locale: set_language(en) вернул false")
