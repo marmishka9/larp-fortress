@@ -356,15 +356,14 @@ TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "
   constexpr double kBudgetMs = 10.0;
 #endif
 
-  std::printf(
-      "world_fire: 10k filled damp+fuel avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n", avg_ms,
-      p95_ms, kBudgetMs);
+  std::printf("world_fire: 10k filled damp+fuel avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n",
+              avg_ms, p95_ms, kBudgetMs);
 
   REQUIRE(avg_ms < kBudgetMs);
   REQUIRE(p95_ms < kBudgetMs);
   REQUIRE(fire.active_tiles() == 10'000u);
-  REQUIRE(fire.damp_tiles() == 16384u);           // ни один мокрый тайл не испарился
-  REQUIRE(fire.tile_fuel_overrides() == 16384u);  // переопределения топлива целы
+  REQUIRE(fire.damp_tiles() == 16384u);          // ни один мокрый тайл не испарился
+  REQUIRE(fire.tile_fuel_overrides() == 16384u); // переопределения топлива целы
 }
 
 TEST_CASE("world_fire: repeated create/destroy and resize do not leak", "[world_fire]") {

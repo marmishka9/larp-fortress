@@ -152,8 +152,8 @@ TEST_CASE("world_fire: heat overshoot raises the ignition chance", "[world_fire]
   // Перегретый сосед зажигается чаще холодного, но не всегда: шанс не
   // насыщается единицей, поэтому отдельные seed'ы дают отказ.
   REQUIRE(hot_ignitions > cold_ignitions);
-  REQUIRE(hot_ignitions >= 64); // ожидание ~96 из 128
-  REQUIRE(hot_ignitions < kSeeds); // был хотя бы один отказ
+  REQUIRE(hot_ignitions >= 64);           // ожидание ~96 из 128
+  REQUIRE(hot_ignitions < kSeeds);        // был хотя бы один отказ
   REQUIRE(cold_ignitions <= kSeeds - 16); // ожидание ~64 из 128
   REQUIRE(saw_cold_failure);
 }

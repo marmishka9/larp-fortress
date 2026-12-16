@@ -123,7 +123,7 @@ struct HealthParams {
   // «кровь остановилась» одинаково, иначе heal закрывает/откладывает раны не по
   // правилу medical. При смене порога в медицине менять и здесь.
   float min_bleeding = 1.0e-4f;
-  ScarRules scar_rules{};          // пороги «закрытая рана оставляет шрам»
+  ScarRules scar_rules{}; // пороги «закрытая рана оставляет шрам»
 
   std::uint32_t max_wounds = 64;
 };
@@ -142,10 +142,10 @@ struct WoundOrigin {
   float depth = 0.0f;
   float size = 0.0f;
   std::uint8_t tissue_layer = kNoTissueLayer;
-  std::uint32_t created_tick = 0; // ключ раны: не меняется лечением
-  BodyPartId part = 0;            // ключ раны
+  std::uint32_t created_tick = 0;    // ключ раны: не меняется лечением
+  BodyPartId part = 0;               // ключ раны
   WoundType type = WoundType::Blunt; // ключ раны (merge берёт тип входящей)
-  bool severed = false;               // ключ раны
+  bool severed = false;              // ключ раны
   bool captured = false;
   // Транзиентный индекс сопоставления; kInvalidWoundIndex вне прохода.
   std::size_t match_index = kInvalidWoundIndex;

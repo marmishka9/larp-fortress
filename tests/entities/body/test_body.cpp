@@ -493,11 +493,10 @@ TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[
   constexpr double kBodyBudgetMs = 20.0;
   constexpr bool kDebugRelaxed = true;
 #endif
-  std::printf(
-      "[body][bench] bodies=%d ticks=%d config=%s p50_ms=%.4f p95_ms=%.4f "
-      "budget_ms=%.3f debug_relaxed=%s budget_source=docs/PERFORMANCE.md:38\n",
-      kBodies, kTicks, kBuildConfig, p50_ms, p95_ms, kBodyBudgetMs,
-      kDebugRelaxed ? "true" : "false");
+  std::printf("[body][bench] bodies=%d ticks=%d config=%s p50_ms=%.4f p95_ms=%.4f "
+              "budget_ms=%.3f debug_relaxed=%s budget_source=docs/PERFORMANCE.md:38\n",
+              kBodies, kTicks, kBuildConfig, p50_ms, p95_ms, kBodyBudgetMs,
+              kDebugRelaxed ? "true" : "false");
   std::fflush(stdout);
   CHECK(p95_ms < kBodyBudgetMs);
 
@@ -507,8 +506,7 @@ TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[
     nd::body::HealthSystem heal_system;
     nd::body::BodyState heal_state = make_state();
     REQUIRE(nd::body::add_scar(heal_state.scars, 1, 0.1f, nd::WoundType::Cut, 2));
-    REQUIRE(heal_system
-                .apply_damage(heal_state, make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2))
+    REQUIRE(heal_system.apply_damage(heal_state, make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2))
                 .applied);
     REQUIRE(heal_system.stop_bleeding(heal_state) >= 1);
     g_allocation_count = 0;
