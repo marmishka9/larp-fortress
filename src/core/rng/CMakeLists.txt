@@ -5,7 +5,11 @@ target_include_directories(
     PUBLIC "${PROJECT_SOURCE_DIR}/include"
     PRIVATE "${PROJECT_SOURCE_DIR}/include/contracts")
 
-target_link_libraries(core_rng PUBLIC neon_deps)
+# rng_streams.cpp использует Archive из core (src/core/core.cpp), а core
+# транзитивно линкует core_rng как подмодуль. Цикл статических библиотек:
+# CMake повторяет libcore.a в строке линковки, иначе GNU ld падает с
+# undefined reference к Archive::bytes.
+target_link_libraries(core_rng PUBLIC neon_deps PRIVATE "$<LINK_ONLY:core>")
 
 neon_set_warnings(core_rng)
 
