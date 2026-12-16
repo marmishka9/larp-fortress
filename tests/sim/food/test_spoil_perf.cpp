@@ -1,8 +1,8 @@
 // tests/sim/food/test_spoil_perf.cpp — бюджет порчи (M43-FOOD-03).
 //
 // Сценарий: склад из 250 позиций по 40 штук = 10 000 порций. Один вызов
-// spoil_food() / spoil_day() должен укладываться в 2 мс (Debug) — это бюджет
-// из acceptance задачи, а не перф-гейт всего тика.
+// spoil_food() / spoil_day() (доля от срока хранения) должен укладываться в
+// 2 мс (Debug) — это бюджет из acceptance задачи, а не перф-гейт всего тика.
 //
 // Склад пересоздаётся до замера (наполнение не входит в sample), замер — p95
 // по прогонам, чтобы разовый промах планировщика не маскировал хвост.
@@ -37,9 +37,11 @@ void fill_stock(nd::FoodStock& stock) {
   }
 }
 
-nd::Preservation half_preserved(nd::DefId item, const void* context) {
+// Чётные позиции — сушёные (10 суток), нечётные — консервы (1000 суток).
+float half_preserved_shelf(nd::DefId item, const void* context) {
   (void)context;
-  return (item % 2u) == 0u ? nd::Preservation::Dried : nd::Preservation::Canned;
+  constexpr float kDay = nd::kSecondsPerDay;
+  return (item % 2u) == 0u ? 10.0f * kDay : 1000.0f * kDay;
 }
 
 double p95_of(std::vector<double>& samples) {
@@ -67,7 +69,7 @@ TEST_CASE("sim_food: 10k portions spoil within 2 ms (debug)", "[sim_food][perf]"
     stock.clear();
     fill_stock(stock);
     start = std::chrono::steady_clock::now();
-    checksum += nd::spoil_day(stock, 0.5f, &half_preserved, nullptr);
+    checksum += nd::spoil_day(stock, 1.0f, &half_preserved_shelf, nullptr);
     end = std::chrono::steady_clock::now();
     preserved[run] = std::chrono::duration<double, std::milli>(end - start).count();
   }

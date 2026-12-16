@@ -13,8 +13,9 @@
 //   * Meal::eat_seconds — игровые/реальные секунды до конца приёма пищи;
 //   * Needs::hunger в контракте — байт 0..255, снаружи работаем с логической
 //     шкалой 0..100 через hunger_value()/add_hunger_points();
-//   * доля порчи за сутки — 0..1, потери позиции — floor(count * доля) штук
-//     (spoil_food/spoil_day, см. раздел «Порча и консервация»).
+//   * порча (spoil_food/spoil_day) — доля от срока хранения FoodDef::spoilage_s:
+//     за сутки теряется доля game_days * 86400 / shelf_life_s, потери позиции —
+//     floor(count * доля) штук (см. раздел «Порча и консервация»).
 //
 // Детерминизм: у модуля нет глобального состояния. Порядок ингредиентов склада
 // стабилен (сортировка по DefId), выбор блюда идёт по порядку каталога —
@@ -85,47 +86,45 @@ private:
 // ---------------------------------------------------------------------------
 // Порча и консервация (M43-FOOD-03).
 //
-// Модель простая и намеренно не физическая: за игровые сутки склад теряет долю
-// запаса, а класс консервации эту долю уменьшает. Множители фиксированы и не
-// зависят от реестра данных: модуль еды не читает теги и не знает про
-// `Registry`. Соответствие `DefId -> Preservation` задаёт вызывающая сторона
-// (content/data) через колбэк `PreservationLookup`, поэтому зона sim/food не
-// тянет зависимость от data.
+// Единая модель (согласована с M6-ITEMS-01 и data): срок хранения еды задаёт
+// FoodDef::spoilage_s из include/contracts/data.hpp — секунды при комнатной
+// температуре. Консервация уже отражена в этом сроке в данных (мясо ~2 суток,
+// сушёное ~90, пеммикан ~180, консервы ~10 лет; теги tag:preserved/tag:canned
+// стоят на тех же дефах), поэтому модуль не вводит второй набор фиксированных
+// множителей и не дублирует таблицу классов консервации. Модуль не читает
+// Registry: соответствие DefId -> spoilage_s передаёт вызывающая сторона
+// колбэком ShelfLifeLookup, поэтому зона sim/food не зависит от data.
 //
 // Единицы:
-//   * ratio/base_ratio — доля запаса за сутки, 0..1 (1 = портится всё);
-//   * preserve_factor() — множитель доли: 1.0 свежее, 0.25 сушёное/пеммикан,
-//     0.1 консервы;
-//   * потери позиции — floor(count * ratio): считаются целые штуки, поэтому
-//     последняя порция либо теряется целиком, либо остаётся.
+//   * kSecondsPerDay — секунд в игровых сутках (86400);
+//   * spoil_ratio_for_shelf_life() — доля запаса за game_days суток:
+//     game_days * kSecondsPerDay / shelf_life_s; spoil_amount зажимает её
+//     сверху в count;
+//   * непортящийся предмет, отсутствие данных или мусорный срок
+//     (<= 0, NaN, ±inf) дают долю 0 — «не портится», как в items;
+//   * потери позиции — floor(count * ratio) целых штук.
+//
+// spoil_food(stock, ratio) — низкоуровневый вход для уже посчитанной доли
+// (например, с поправкой на температуру/контейнер), а не вторая модель порчи.
 // ---------------------------------------------------------------------------
 
-// Класс консервации предмета. Значения стабильны (порядок задаёт таблицу
-// множителей), Count — граница.
-enum class Preservation : std::uint8_t {
-  Fresh = 0,  // свежее/сырое: портится с полной скоростью
-  Dried = 1,  // сушёное, вяленое, пеммикан: 0.25 доли
-  Canned = 2, // консервы, герметичная упаковка: 0.1 доли
-  Count = 3,
-};
+inline constexpr float kSecondsPerDay = 86400.0f;
 
-inline constexpr float kFreshPreserveFactor = 1.0f;
-inline constexpr float kDriedPreserveFactor = 0.25f;
-inline constexpr float kCannedPreserveFactor = 0.1f;
+// Доля порчи позиции за game_days игровых суток при сроке хранения
+// shelf_life_s секунд. game_days <= 0/NaN или shelf_life_s <= 0/NaN/±inf — 0.
+// Результат конечен и >= 0; для очень короткого срока может превышать 1
+// (spoil_amount зажимает потери в count).
+float spoil_ratio_for_shelf_life(float shelf_life_s, float game_days = 1.0f) noexcept;
 
-// Множитель доли порчи для класса консервации. Неизвестное значение (в том
-// числе Count) трактуется как свежее — защитно, чтобы мусорный DefId не
-// «консервировал» еду бесплатно.
-float preserve_factor(Preservation preservation) noexcept;
-
-// Колбэк `DefId -> Preservation`. `context` — заимствованный указатель
-// вызывающего (например, реестр тегов); модуль его не владеет и не хранит.
-// nullptr-колбэк означает «сведений нет» и трактуется как Preservation::Fresh.
+// Колбэк `DefId -> срок хранения в секундах` (FoodDef::spoilage_s).
+// `context` — заимствованный указатель вызывающего (например, реестр дефов);
+// модуль его не владеет и не хранит. nullptr-колбэк означает «сведений нет»:
+// позиции считаются непортящимися (доля 0), как неорганика в items.
 // noexcept здесь намеренно нет: колбэк приходит из content/data, и навязывать
 // ему спецификацию исключений — лишняя связность на границе зоны.
-using PreservationLookup = Preservation (*)(DefId item, const void* context);
+using ShelfLifeLookup = float (*)(DefId item, const void* context);
 
-// Сколько штук из count потеряет позиция за сутки при доле ratio (0..1):
+// Сколько штук из count потеряет позиция при доле ratio:
 // floor(count * ratio), но не больше count. ratio <= 0/NaN — 0; ratio >= 1 —
 // count. count == 0 — 0.
 std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept;
@@ -136,15 +135,17 @@ std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept;
 // ratio > 1 трактуется как 1, чтобы склад не ушёл в минус.
 std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept;
 
-// Одна операция игровых суток: каждая позиция теряет
-// floor(count * base_ratio * preserve_factor(preservation)). Возвращает
-// удалённое количество. base_ratio <= 0/NaN — no-op.
-std::uint32_t spoil_day(FoodStock& stock, float base_ratio, Preservation preservation) noexcept;
+// Одна операция за game_days игровых суток при одинаковом сроке хранения
+// shelf_life_s у всех позиций (например, один вид запаса): каждая позиция
+// теряет spoil_amount(count, spoil_ratio_for_shelf_life(shelf_life_s,
+// game_days)). Возвращает удалённое количество; game_days <= 0/NaN или
+// непортящийся срок — no-op.
+std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) noexcept;
 
-// То же, но класс консервации берётся из колбэка по DefId — так склад из
-// свежего мяса и пеммикана портится по-разному, а зона остаётся без
-// зависимости от data. lookup == nullptr — все позиции считаются свежими.
-std::uint32_t spoil_day(FoodStock& stock, float base_ratio, PreservationLookup lookup,
+// То же, но срок хранения берётся из колбэка по DefId — так склад из свежего
+// мяса и пеммикана портится по-разному (разные spoilage_s в данных), а зона
+// остаётся без зависимости от data. lookup == nullptr — no-op (сведений нет).
+std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
                         const void* context) noexcept;
 
 // Описание блюда. `item` — предмет на складе; `nutrition` — сколько пунктов

@@ -13,8 +13,9 @@
 //   * голод восстанавливается в той же единице хранения, что и sim/needs
 //     (байт 0..255), но без зависимости от чужой зоны: пересчёт локальный;
 //   * порча (M43-FOOD-03) — floor(count * доля) штук на позицию, опустевшие
-//     позиции уходят через take(); класс консервации приходит колбэком, чтобы
-//     зона не зависела от data registry.
+//     позиции уходят через take(); доля выводится из срока хранения
+//     FoodDef::spoilage_s, который приходит колбэком, чтобы зона не зависела
+//     от data registry и не дублировала таблицу консервации.
 
 #include "food.hpp"
 
@@ -184,17 +185,22 @@ void FoodStock::clear() noexcept {
   count_ = 0;
 }
 
-float preserve_factor(Preservation preservation) noexcept {
-  switch (preservation) {
-  case Preservation::Dried:
-    return kDriedPreserveFactor;
-  case Preservation::Canned:
-    return kCannedPreserveFactor;
-  case Preservation::Fresh:
-  case Preservation::Count:
-    break;
+float spoil_ratio_for_shelf_life(float shelf_life_s, float game_days) noexcept {
+  if (!(game_days > 0.0f) || !std::isfinite(game_days)) {
+    return 0.0f;
   }
-  return kFreshPreserveFactor;
+  if (!(shelf_life_s > 0.0f) || !std::isfinite(shelf_life_s)) {
+    return 0.0f;
+  }
+  // Считаем в double: сроки хранения — секунды вплоть до десятилетий, и
+  // произведение game_days * 86400 не должно терять точность до floor.
+  const double ratio = static_cast<double>(game_days) * static_cast<double>(kSecondsPerDay) /
+                       static_cast<double>(shelf_life_s);
+  if (!(ratio > 0.0)) {
+    return 0.0f;
+  }
+  constexpr double kFloatMax = static_cast<double>(std::numeric_limits<float>::max());
+  return ratio >= kFloatMax ? std::numeric_limits<float>::max() : static_cast<float>(ratio);
 }
 
 std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept {
@@ -222,25 +228,21 @@ std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept {
   return spoil_each(stock, [clamped](const FoodStack&) noexcept { return clamped; });
 }
 
-std::uint32_t spoil_day(FoodStock& stock, float base_ratio, Preservation preservation) noexcept {
-  if (!(base_ratio > 0.0f) || !std::isfinite(base_ratio)) {
+std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) noexcept {
+  const float ratio = spoil_ratio_for_shelf_life(shelf_life_s, game_days);
+  if (!(ratio > 0.0f)) {
     return 0;
   }
-  const float factor = preserve_factor(preservation);
-  return spoil_each(
-      stock, [base_ratio, factor](const FoodStack&) noexcept { return base_ratio * factor; });
+  return spoil_food(stock, ratio);
 }
 
-std::uint32_t spoil_day(FoodStock& stock, float base_ratio, PreservationLookup lookup,
+std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
                         const void* context) noexcept {
-  if (!(base_ratio > 0.0f) || !std::isfinite(base_ratio)) {
+  if (!(game_days > 0.0f) || !std::isfinite(game_days) || lookup == nullptr) {
     return 0;
   }
-  if (lookup == nullptr) {
-    return spoil_day(stock, base_ratio, Preservation::Fresh);
-  }
-  return spoil_each(stock, [base_ratio, lookup, context](const FoodStack& stack) noexcept {
-    return base_ratio * preserve_factor(lookup(stack.item, context));
+  return spoil_each(stock, [game_days, lookup, context](const FoodStack& stack) noexcept {
+    return spoil_ratio_for_shelf_life(lookup(stack.item, context), game_days);
   });
 }
 
