@@ -1,0 +1,16 @@
+task: M46-FIRE-01
+check: build
+command: cmake --build build/tasks/M46-FIRE-01 --target world_fire world_fire_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T17:04:21
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+[1/7] Building CXX object src/world/fire/CMakeFiles/world_fire.dir/fire_system.cpp.o
+[2/7] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire.cpp.o
+[3/7] Linking CXX static library src/world/fire/libworld_fire.a
+[4/7] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire_wind.cpp.o
+[5/7] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire_suppression.cpp.o
+[6/7] Linking CXX executable bin/world_fire_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/fire/libworld_fire.a'

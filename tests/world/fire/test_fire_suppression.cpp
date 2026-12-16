@@ -1,17 +1,21 @@
 // tests/world/fire/test_fire_suppression.cpp — тесты задачи M46-FIRE-01.
 //
 // Зона: tests/world/fire/** (AGENTS.md §2). Покрытие четырёх улучшений:
-//   * мягкое воспламенение: перегретый сосед зажигается при любом seed, а
-//     сосед ровно на пороге с той же flammability — не всегда;
+//   * мягкое воспламенение: перегретый сосед зажигается чаще соседа ровно на
+//     пороге, но шанс не насыщается единицей при flammability < 1; opt-out
+//     ignition_heat_gain/convective_up_gain возвращает базовый шанс M9;
 //   * конвекция: вверх огонь идёт при down_factor = 0, вниз — нет; дым
 //     поднимается сильнее, чем опускается;
 //   * пожарные: douse() тушит горящий тайл, остужает его, создаёт firebreak
 //     (мокрый тайл не зажигается), мокрость испаряется и огонь возвращается;
+//     douse_with_result() различает причину отказа (Invalid/Disabled/Full/
+//     Saturated);
+//   * kInvalidTemperatureDk в пути воспламенения нормализуется в комнатную;
 //   * ожог: BurnHazard повторяется с заданным интервалом, 0 — прежний режим
 //     «один раз за жизнь ячейки».
 //
 // Детерминизм: сценарии с броском Rng перебирают фиксированный диапазон seed
-// и проверяют инвариант (перегретый сосед горит всегда), а не конкретный
+// и проверяют статистический инвариант/направление вероятности, а не конкретный
 // исход одного броска.
 
 #include <algorithm>
@@ -101,9 +105,14 @@ ConvectionRun run_convection() {
 TEST_CASE("world_fire: heat overshoot raises the ignition chance", "[world_fire]") {
   // Порог 300 K (3000 dk) выше комнатной температуры, поэтому «ровно на
   // пороге» и «перегретый» соседи различимы. flammability 0.5: базовый шанс
-  // 0.5, перегрев на range (2000 dk) при gain 2 даёт ровно 1.0.
+  // 0.5; перегрев на 1000 dk из диапазона 2000 при gain 2 даёт
+  // g = 1, effect = 1/2, chance = 0.5 + 0.5 * 0.5 = 0.75 — оба исхода
+  // вероятностны, до 1 шанс не доходит (пожар может заглохнуть).
+  int hot_ignitions = 0;
+  int cold_ignitions = 0;
   bool saw_cold_failure = false;
-  for (std::uint64_t seed = 1; seed <= 32; ++seed) {
+  constexpr int kSeeds = 128;
+  for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
     nd::World world;
     world.size = {7, 3, 3};
 
@@ -120,7 +129,7 @@ TEST_CASE("world_fire: heat overshoot raises the ignition chance", "[world_fire]
     fire.set_options(options);
 
     const nd::Vec3i source{3, 1, 1};
-    const nd::Vec3i hot{4, 1, 1};  // +x: перегрев 1000 dk → шанс 0.5 * 2 = 1
+    const nd::Vec3i hot{4, 1, 1};  // +x: перегрев 1000 dk → шанс 0.75
     const nd::Vec3i cold{2, 1, 1}; // -x: ровно порог → шанс 0.5
     for (const nd::Vec3i pos : {source, hot, cold}) {
       world.at(pos).material = kWood;
@@ -131,14 +140,21 @@ TEST_CASE("world_fire: heat overshoot raises the ignition chance", "[world_fire]
     REQUIRE(fire.ignite(world, source));
     fire.tick(world);
 
-    // Перегретый сосед обязан загореться при любом seed: шанс дошёл до 1.
-    REQUIRE(fire.burning(hot));
-    // Сосед на пороге может не загореться: именно это отличает мягкую модель
-    // от прежней, где оба имели одинаковый шанс 0.5.
-    if (!fire.burning(cold)) {
+    if (fire.burning(hot)) {
+      ++hot_ignitions;
+    }
+    if (fire.burning(cold)) {
+      ++cold_ignitions;
+    } else {
       saw_cold_failure = true;
     }
   }
+  // Перегретый сосед зажигается чаще холодного, но не всегда: шанс не
+  // насыщается единицей, поэтому отдельные seed'ы дают отказ.
+  REQUIRE(hot_ignitions > cold_ignitions);
+  REQUIRE(hot_ignitions >= 64); // ожидание ~96 из 128
+  REQUIRE(hot_ignitions < kSeeds); // был хотя бы один отказ
+  REQUIRE(cold_ignitions <= kSeeds - 16); // ожидание ~64 из 128
   REQUIRE(saw_cold_failure);
 }
 
@@ -217,6 +233,123 @@ TEST_CASE("world_fire: douse_then_ignite_same_tile", "[world_fire]") {
   REQUIRE_FALSE(fire.ignite(world, pos));
   REQUIRE(fire.ignite(world, pos, true));
   REQUIRE(fire.burning(pos));
+}
+
+TEST_CASE("world_fire: invalid_temperature_tile_does_not_auto_ignite", "[world_fire]") {
+  nd::World world;
+  world.size = {5, 3, 3};
+
+  nd::FireSystem fire;
+  fire.set_seed(3);
+  fire.set_material(kWood, make_props(400.0f, 1.0e6f, 1.0f, 100.0f, 0.5f));
+  nd::FireOptions options = fire.options();
+  options.conduction = 0.0f; // сосед не прогревается — проверяем только порог
+  fire.set_options(options);
+
+  const nd::Vec3i source{2, 1, 1};
+  const nd::Vec3i neighbour{3, 1, 1};
+  world.at(source).material = kWood;
+  world.at(neighbour).material = kWood;
+  world.at(neighbour).temperature_dk = nd::kInvalidTemperatureDk;
+
+  REQUIRE(fire.ignite(world, source));
+  for (int i = 0; i < 8; ++i) {
+    fire.tick(world);
+  }
+  // 0xFFFF («not tracked») читается как комнатная температура, а не 6553 K,
+  // поэтому сосед не проходит порог 4000 dk и не загорается без прогрева.
+  REQUIRE_FALSE(fire.burning(neighbour));
+  REQUIRE(world.at(neighbour).temperature_dk == nd::kInvalidTemperatureDk);
+}
+
+TEST_CASE("world_fire: douse reports limit and saturation results", "[world_fire]") {
+  nd::World world;
+  world.size = {4, 4, 2};
+
+  nd::FireSystem fire;
+  fire.set_material(kWood, make_props(200.0f, 100.0f, 1.0f, 100.0f, 0.0f));
+  REQUIRE(fire.douse_with_result(world, {0, 0, 0}, 0.0f) == nd::DouseResult::Invalid);
+  REQUIRE(fire.douse_with_result(world, {-1, 0, 0}, 1.0f) == nd::DouseResult::Invalid);
+
+  nd::FireOptions options = fire.options();
+  options.damp_evaporation_per_tick = 0.0f;
+  options.douse_max_water = 0.0f;
+  fire.set_options(options);
+  REQUIRE(fire.douse_with_result(world, {0, 0, 0}, 1.0f) == nd::DouseResult::Disabled);
+
+  // Потолок мокрости: до douse_max_water, дальше Saturated и false.
+  options.douse_max_water = 4.0f;
+  fire.set_options(options);
+  const nd::Vec3i full{1, 1, 0};
+  REQUIRE(fire.douse_with_result(world, full, 3.0f) == nd::DouseResult::Ok);
+  REQUIRE(fire.douse_with_result(world, full, 3.0f) == nd::DouseResult::Ok);
+  REQUIRE(fire.damp_water(world, full) == 4.0f);
+  REQUIRE(fire.douse_with_result(world, full, 1.0f) == nd::DouseResult::Saturated);
+  REQUIRE_FALSE(fire.douse(world, full, 1.0f));
+  REQUIRE(fire.damp_tiles() == 1u);
+
+  // Лимит числа мокрых тайлов: сверх max_damp_tiles — Full (не молчаливый
+  // false), после испарения место освобождается.
+  options.max_damp_tiles = 2;
+  options.douse_max_water = 8.0f;
+  options.damp_evaporation_per_tick = 1.0f;
+  fire.set_options(options);
+  fire.reset();
+  REQUIRE(fire.douse_with_result(world, {0, 0, 0}, 1.0f) == nd::DouseResult::Ok);
+  REQUIRE(fire.douse_with_result(world, {1, 0, 0}, 1.0f) == nd::DouseResult::Ok);
+  REQUIRE(fire.douse_with_result(world, {2, 0, 0}, 1.0f) == nd::DouseResult::Full);
+  REQUIRE_FALSE(fire.douse(world, {2, 0, 0}, 1.0f));
+  REQUIRE(fire.damp_tiles() == 2u);
+  fire.tick(world); // испарение 1.0 за шаг
+  REQUIRE(fire.damp_tiles() == 0u);
+  REQUIRE(fire.douse_with_result(world, {2, 0, 0}, 1.0f) == nd::DouseResult::Ok);
+}
+
+TEST_CASE("world_fire: opt-out multipliers restore the M9 spread behaviour", "[world_fire]") {
+  // ignition_heat_gain = 0 и convective_up_gain = 0 должны вернуть базовый
+  // шанс flammability (0.5) независимо от температуры и вертикали. Если бы
+  // надбавки игнорировали opt-out, перегретый/верхний сосед зажигались бы
+  // всегда (chance >= 1) на всех seed'ах.
+  int east_ignitions = 0;
+  int up_ignitions = 0;
+  constexpr int kSeeds = 128;
+  for (std::uint64_t seed = 1; seed <= kSeeds; ++seed) {
+    nd::World world;
+    world.size = {5, 3, 4};
+
+    nd::FireSystem fire;
+    fire.set_seed(seed * 0x9E3779B97F4A7C15ull);
+    fire.set_material(kWood, make_props(300.0f, 1.0e6f, 1.0f, 0.0f, 0.5f));
+    nd::FireOptions options = fire.options();
+    options.conduction = 0.0f;
+    options.spread_chance = 1.0f;
+    options.ignition_heat_gain = 0.0f;
+    options.convective_up_gain = 0.0f;
+    options.convective_down_factor = 1.0f;
+    fire.set_options(options);
+
+    const nd::Vec3i source{2, 1, 2};
+    const nd::Vec3i east{3, 1, 2};
+    const nd::Vec3i up{2, 1, 3};
+    for (const nd::Vec3i pos : {source, east, up}) {
+      world.at(pos).material = kWood;
+    }
+    world.at(east).temperature_dk = 60000; // максимальный перегрев
+    world.at(up).temperature_dk = 3000;    // ровно порог 300 K
+
+    REQUIRE(fire.ignite(world, source));
+    fire.tick(world);
+    if (fire.burning(east)) {
+      ++east_ignitions;
+    }
+    if (fire.burning(up)) {
+      ++up_ignitions;
+    }
+  }
+  REQUIRE(east_ignitions > 16);
+  REQUIRE(east_ignitions <= 96); // ожидание ~64; chance = 1 дал бы 128
+  REQUIRE(up_ignitions > 16);
+  REQUIRE(up_ignitions <= 96);
 }
 
 TEST_CASE("world_fire: damp tiles are a firebreak until they dry out", "[world_fire]") {

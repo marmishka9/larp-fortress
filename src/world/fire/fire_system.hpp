@@ -53,17 +53,21 @@
 // M46-FIRE-01 добавляет (внутренний API, контракт world.hpp не меняется):
 //   * мягкое воспламенение: шанс соседа растёт с перегревом над ignition_k
 //     (ignition_heat_gain/ignition_heat_range_dk). Красный тайл зажигается
-//     охотнее, чем едва дошедший до порога; при flammability = 1 поведение
-//     прежнее (шанс всё равно >= 1);
-//   * конвекцию: вверх (z+) огонь идёт с множителем 1 + convective_up_gain,
-//     вниз — convective_down_factor; дым поднимается (smoke_rise_factor) и
-//     слабее опускается (smoke_sink_factor). Горизонталь по-прежнему зависит
-//     только от ветра;
+//     охотнее, чем едва дошедший до порога, но надбавка асимптотическая и не
+//     доводит шанс до 1 при flammability < 1; при flammability = 1 поведение
+//     прежнее (шанс всё равно 1);
+//   * конвекцию: вверх (z+) огонь идёт вероятнее (асимптотическая надбавка
+//     convective_up_gain), вниз — с множителем convective_down_factor; дым
+//     поднимается (smoke_rise_factor) и слабее опускается (smoke_sink_factor).
+//     Горизонталь по-прежнему зависит только от ветра;
 //   * пожарных: `douse()` льёт воду на тайл — остужает его, копит «мокрость»
 //     до douse_max_water и тушит горящий тайл, когда воды накопилось на
-//     douse_extinguish_water. Мокрый тайл не зажигается (firebreak) ни от
-//     соседа, ни ручным ignite() без force; мокрость испаряется по
-//     damp_evaporation_per_tick, список ограничен max_damp_tiles;
+//     douse_extinguish_water (эта порция списывается из мокрости: douse(1.0)
+//     при дефолтах тушит без остатка, douse(2.0) — тушит и оставляет 1.0
+//     firebreak). Мокрый тайл не зажигается (firebreak) ни от соседа, ни
+//     ручным ignite() без force; мокрость испаряется по
+//     damp_evaporation_per_tick, список ограничен max_damp_tiles; причина
+//     отказа douse() доступна в douse_with_result() (DouseResult);
 //   * повтор ожога: BurnHazard повторяется каждые burn_hazard_repeat_ticks,
 //     пока тайл остаётся горячее порога; 0 (по умолчанию) — один раз за жизнь
 //     ячейки, как было до M46-FIRE-01. Периодический ожог — opt-in: без
@@ -163,14 +167,20 @@ struct FireOptions {
   float wind_smoke_max_factor = 3.0f;   // верхняя граница множителя дыма
   std::uint8_t smoke_fade_per_tick = 4; // убыль gas_conc у тайлов без огня за шаг
   // --- мягкое воспламенение и конвекция (M46-FIRE-01) ----------------------
-  // Перегрев над ignition_k повышает шанс передачи огня:
-  //   1 + ignition_heat_gain * min(1, overshoot_dk / ignition_heat_range_dk).
+  // Перегрев над ignition_k повышает шанс передачи огня, не доводя его до 1
+  // при flammability < 1:
+  //   g = ignition_heat_gain * min(1, overshoot_dk / ignition_heat_range_dk);
+  //   chance += (1 - chance) * g / (1 + g).
+  // Дефолт 2.0: перегрев на полдиапазона (1000 dk) поднимает шанс 0.5 -> 0.75,
+  // на полный диапазон — до 0.833; пожар не становится неизбежным.
   // 0 в gain или range отключает надбавку (поведение M9-FIRE-02).
   float ignition_heat_gain = 2.0f;
   float ignition_heat_range_dk = 2000.0f;
-  // Конвекция по вертикали: вверх (z+) множитель 1 + up_gain, вниз — down.
+  // Конвекция по вертикали: вверх (z+) — chance += (1 - chance) * g/(1+g),
+  // где g = convective_up_gain (дефолт 1.0: 0.5 -> 0.75); вниз — chance *=
+  // down_factor. 0 в up_gain отключает надбавку, down_factor = 1 — M9.
   // Горизонтальные соседи от этих полей не зависят: ими управляет ветер.
-  float convective_up_gain = 1.0f;     // 1 = вверх вдвое вероятнее
+  float convective_up_gain = 1.0f;
   float convective_down_factor = 0.5f; // 0 = вниз огонь не идёт
   // Дым тянет вверх: множители к smoke_spread для z+ и z-.
   float smoke_rise_factor = 2.0f;
@@ -185,7 +195,8 @@ struct FireOptions {
   // Накопленная вода, достаточная, чтобы потушить горящий тайл. <= 0 —
   // douse() только остужает и создаёт firebreak, но не тушит.
   float douse_extinguish_water = 1.0f;
-  // Предел числа мокрых тайлов; при переполнении новые douse() отклоняются.
+  // Предел числа мокрых тайлов; при переполнении новый douse() возвращает
+  // DouseResult::Full (bool douse() — false), уже мокрые тайлы можно доливать.
   std::size_t max_damp_tiles = kFireMaxDampTiles;
   // --- ожоги (M46-FIRE-01) -------------------------------------------------
   // Пока тайл горячее burn_hazard_dk, BurnHazard повторяется с этим интервалом
@@ -213,6 +224,16 @@ struct FireEvent {
   FireEventKind kind = FireEventKind::Ignited;
   std::uint16_t temperature_dk = 0; // температура тайла в момент события
   float fuel_left = 0.0f;           // остаток топлива (0 для потушенных)
+};
+
+// Результат douse()/douse_with_result() (M46-FIRE-01). Ok — вода принята;
+// остальные значения объясняют, почему douse() вернул false.
+enum class DouseResult : std::uint8_t {
+  Ok = 0,        // вода принята (мокрость выросла и/или тайл потушен)
+  Invalid = 1,   // units <= 0/NaN или позиция вне сетки
+  Disabled = 2,  // douse_max_water <= 0 — тушение выключено настройками
+  Full = 3,      // исчерпан max_damp_tiles: новый мокрый тайл не создаётся
+  Saturated = 4, // тайл уже на потолке douse_max_water, вода ушла впустую
 };
 
 // Одна горящая ячейка. Вектор ячеек и есть активное множество тайлов.
@@ -311,9 +332,16 @@ public:
   // --- пожарные: тушение и firebreak (M46-FIRE-01) -------------------------
   // Вылить `units` воды на тайл. Вода остужает тайл, копится как «мокрость»
   // (мокрый тайл не зажигается) и тушит горящий тайл, когда её накопилось на
-  // douse_extinguish_water. false — вне сетки, units <= 0, douse отключён или
-  // исчерпан max_damp_tiles.
+  // douse_extinguish_water; эта порция списывается из мокрости. Поэтому при
+  // дефолтах douse(pos, 1.0) тушит тайл и не оставляет firebreak, а
+  // douse(pos, 2.0) тушит и оставляет 1.0 мокрости — явная цена «залить».
+  // false — вне сетки, units <= 0, douse отключён (douse_max_water <= 0),
+  // исчерпан max_damp_tiles или тайл уже на потолке мокрости; точная причина —
+  // в douse_with_result().
   bool douse(World& world, Vec3i pos, float units);
+  // Тот же вызов с причиной отказа (M46-FIRE-01): молчаливый предел
+  // max_damp_tiles и насыщение douse_max_water различимы вызывающим.
+  DouseResult douse_with_result(World& world, Vec3i pos, float units);
 
   // Текущая мокрость тайла; 0, если он сухой или вне текущей сетки.
   float damp_water(const World& world, Vec3i pos) const noexcept;
@@ -388,18 +416,40 @@ private:
   // поэтому ссылки через вызовы не держим.
   MaterialEntry entry_for(DefId material);
 
-  // Переопределение топлива тайла. Список отсортирован по `slot`, поэтому
-  // поиск — binary search, а пустой список ничего не стоит в горячем пути.
+  // Переопределение топлива тайла. Dense-вектор без порядка + открытая
+  // адресация slot -> index+1: поиск в горячем пути соседей O(1), а пустой
+  // список (без set_tile_fuel) отсекается одной проверкой.
   struct TileFuelEntry {
     std::size_t slot = 0;
     float fuel = 0.0f;
   };
 
-  // Мокрость тайла после douse(). Список отсортирован по slot (binary search),
-  // чтобы поиск в горячем пути соседей не стоил лишнего, когда пожарных нет.
+  // Мокрость тайла после douse(). Dense-вектор + открытая адресация
+  // slot -> index+1: поиск firebreak в горячем пути соседей O(1) (в отличие от
+  // binary search по 16k записей), испарение — линейный проход с swap-remove.
   struct DampEntry {
     std::size_t slot = 0;
     float water = 0.0f;
+  };
+
+  // Хеш-индекс slot -> index+1 (0 = нет записи). Открытая адресация с
+  // линейным пробированием и backward-shift удалением: без std::map и без
+  // аллокаций в горячем пути (ёмкость растёт на вставках, не на тике).
+  struct SlotMap {
+    static constexpr std::size_t kEmpty = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> keys_;
+    std::vector<std::uint32_t> values_;
+    std::size_t count_ = 0;
+
+    static std::size_t hash_key(std::size_t key) noexcept;
+    void clear() noexcept;
+    std::uint32_t find(std::size_t key) const noexcept;
+    void put(std::size_t key, std::uint32_t value);
+    bool erase(std::size_t key) noexcept;
+
+  private:
+    void rehash(std::size_t min_capacity);
+    void place(std::size_t key, std::uint32_t value) noexcept;
   };
 
   void step_once(World& world, float dt_seconds);
@@ -411,6 +461,7 @@ private:
   float lookup_tile_fuel(std::size_t slot) const noexcept;
   float damp_water_at(std::size_t slot) const noexcept;
   void evaporate_damp(float dt_seconds);
+  void erase_damp_at(std::size_t index);
   bool blocking(const Tile& tile) const noexcept;
   // Множитель вероятности распространения для горизонтального соседа (dx,dy):
   // 1 + gain * dot * speed_norm, зажатый в [wind_min_factor, wind_max_factor].
@@ -452,11 +503,14 @@ private:
 
   std::vector<MaterialEntry> by_material_;
 
-  // Топливо тайлов, заданное снаружи; отсортировано по slot.
+  // Топливо тайлов, заданное снаружи; dense-вектор, индекс — tile_fuel_map_.
   std::vector<TileFuelEntry> tile_fuel_;
+  SlotMap tile_fuel_map_;
 
-  // Мокрость после douse(), отсортирована по slot; пуста, если пожарных нет.
+  // Мокрость после douse(); dense-вектор, индекс — damp_map_; пуста, если
+  // пожарных нет.
   std::vector<DampEntry> damp_;
+  SlotMap damp_map_;
 
   // Активное множество и плотный индекс. index_[linear(p)] == cell index + 1,
   // 0 = тайл не горит.

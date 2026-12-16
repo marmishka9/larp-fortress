@@ -8,8 +8,10 @@
 //     жидкость не тушат;
 //   * события Ignited/BurnHazard/BurnedOut/Collapsed/Extinguished;
 //   * 1 Гц-аккумулятор и ограничение шагов на один update();
-//   * 10k активных тайлов за шаг укладываются в бюджет (2 мс Release, 10 мс
-//     Debug — docs/PERFORMANCE.md §2, acceptance M9-FIRE-01);
+//   * 10k активных тайлов за шаг укладываются в бюджет (1 мс Release —
+//     docs/PERFORMANCE.md §2 «Огонь и дым», 10 мс Debug); то же с заполненными
+//     damp_ (16384 через douse()) и tile_fuel_ (16384 через set_tile_fuel())
+//     (M46-FIRE-01);
 //   * повторное создание/уничтожение не течёт (проверяется ASan-сборкой).
 
 #include <algorithm>
@@ -263,9 +265,11 @@ TEST_CASE("world_fire: 10k burning tiles fit the 1 Hz budget", "[world_fire]") {
   // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
   constexpr double kBudgetMs = 100.0;
 #elif defined(NDEBUG)
-  constexpr double kBudgetMs = 2.0;
+  // docs/PERFORMANCE.md §2: огонь и дым — 1,0 мс на тик.
+  constexpr double kBudgetMs = 1.0;
 #else
-  constexpr double kBudgetMs = 20.0; // Debug-запас (acceptance: Debug 10 мс)
+  // Debug: тот же бюджет 10 мс, что в header и acceptance M46-FIRE-01.
+  constexpr double kBudgetMs = 10.0;
 #endif
 
   std::printf("world_fire: 10k tiles avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n", avg_ms, p95_ms,
@@ -274,6 +278,93 @@ TEST_CASE("world_fire: 10k burning tiles fit the 1 Hz budget", "[world_fire]") {
   REQUIRE(avg_ms < kBudgetMs);
   REQUIRE(p95_ms < kBudgetMs);
   REQUIRE(fire.active_tiles() == 10'000u); // ни одна ячейка не потерялась
+}
+
+TEST_CASE("world_fire: 10k burning with filled damp and fuel fit 10 ms Debug", "[world_fire]") {
+  nd::World world;
+  world.size = {128, 128, 4};
+
+  nd::FireSystem fire;
+  fire.set_seed(42);
+  fire.set_smoke_gas(kSmoke);
+  // Flammability 0 держит ровно 10k ячеек; ignition_k ниже комнатной, чтобы
+  // каждый незанятый сосед доходил до проверки firebreak (damp_water_at) в
+  // hot path, а не отсекался порогом материала.
+  fire.set_material(kWood, make_props(200.0f, 1.0e6f, 1.0f, 100.0f, 0.0f));
+  nd::FireOptions options = fire.options();
+  options.damp_evaporation_per_tick = 0.0f; // мокрость живёт все 30 тиков
+  fire.set_options(options);
+
+  // 16384 переопределения топлива: весь слой z=0, ровно предел списка.
+  for (int y = 0; y < 128; ++y) {
+    for (int x = 0; x < 128; ++x) {
+      const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 0};
+      world.at(pos).material = kWood;
+      fire.set_tile_fuel(world, pos, 50.0f);
+    }
+  }
+  REQUIRE(fire.tile_fuel_overrides() == 16384u);
+
+  // 16384 мокрых тайла через реальные вызовы douse() — тот же слой z=0.
+  for (int y = 0; y < 128; ++y) {
+    for (int x = 0; x < 128; ++x) {
+      const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 0};
+      REQUIRE(fire.douse(world, pos, 2.0f));
+    }
+  }
+  REQUIRE(fire.damp_tiles() == 16384u);
+  REQUIRE(fire.damp_water(world, {50, 50, 0}) == 2.0f);
+  REQUIRE(fire.tile_fuel(world, {50, 50, 0}) == 50.0f);
+
+  constexpr int kSide = 100; // 100 * 100 = 10 000 тайлов
+  for (int y = 0; y < kSide; ++y) {
+    for (int x = 0; x < kSide; ++x) {
+      const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 1};
+      world.at(pos).material = kWood;
+      REQUIRE(fire.ignite(world, pos));
+    }
+  }
+  REQUIRE(fire.active_tiles() == 10'000u);
+  fire.clear_events();
+
+  constexpr int kTicks = 30;
+  std::vector<double> samples;
+  samples.reserve(kTicks);
+  for (int t = 0; t < kTicks; ++t) {
+    const auto start = std::chrono::steady_clock::now();
+    fire.tick(world);
+    const auto end = std::chrono::steady_clock::now();
+    samples.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+  }
+
+  std::sort(samples.begin(), samples.end());
+  double sum = 0.0;
+  for (const double value : samples) {
+    sum += value;
+  }
+  const double avg_ms = sum / static_cast<double>(samples.size());
+  const double p95_ms = samples[static_cast<std::size_t>(samples.size() * 95 / 100)];
+
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
+  constexpr double kBudgetMs = 100.0;
+#elif defined(NDEBUG)
+  // docs/PERFORMANCE.md §2: огонь и дым — 1,0 мс на тик.
+  constexpr double kBudgetMs = 1.0;
+#else
+  // Debug — acceptance M46-FIRE-01: 10 мс.
+  constexpr double kBudgetMs = 10.0;
+#endif
+
+  std::printf(
+      "world_fire: 10k filled damp+fuel avg %.3f ms, p95 %.3f ms (budget %.1f ms)\n", avg_ms,
+      p95_ms, kBudgetMs);
+
+  REQUIRE(avg_ms < kBudgetMs);
+  REQUIRE(p95_ms < kBudgetMs);
+  REQUIRE(fire.active_tiles() == 10'000u);
+  REQUIRE(fire.damp_tiles() == 16384u);           // ни один мокрый тайл не испарился
+  REQUIRE(fire.tile_fuel_overrides() == 16384u);  // переопределения топлива целы
 }
 
 TEST_CASE("world_fire: repeated create/destroy and resize do not leak", "[world_fire]") {
