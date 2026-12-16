@@ -24,6 +24,10 @@ extends Control
 ## хоткеев. Полный текст строится в _body_lines, на экран попадает только
 ## окно — длинная справка и списки (жители, цели, хроника, легенды) больше не
 ## обрезаются молча: в окно влезает то, что влезает, остальное — прокруткой.
+## M47-UI-FOLLOWUP: _compose тяжёлых списков (U/O) кэшируется по дешёвому
+## ключу, кэш мини-карты учитывает seed/отпечатки точек и сбрасывается
+## invalidate_caches() (load/setup), окно ниже строки даёт page=0 без обрезки,
+## позиция N/18 в подсказке, признак layout готовится и по факту высоты Label.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
@@ -125,6 +129,18 @@ var _last_body_h: float = -1.0
 ## выдал Label настоящую высоту (сигнал resized при видимой панели), и
 ## сбрасывается при ресайзе. До этого _body_height() считает по fallback.
 var _body_layout_ready: bool = false
+## Сколько кадров ждать после ресайза/показа, прежде чем признать layout тела
+## готовым по факту _label.size.y >= line_h — даже если сигнал _label.resized
+## не пришёл (высота Label совпала с прежней). _process крутится только пока
+## счётчик > 0 (M47-UI-FOLLOWUP).
+var _layout_check_frames: int = 0
+## Кэш _compose тяжёлых панелей (U — 1000 жителей, O — цели): _render сверяет
+## дешёвый ключ (активная панель, тик, срез, камера, длины массивов и
+## отпечаток точек/целей) и не пересобирает полный текст, пока данные не
+## изменились. Сбрасывается при toggle/close/_cycle_panel/setup.
+var _compose_valid: bool = false
+var _compose_key: String = ""
+var _compose_active: String = ""
 ## Тело открытой панели без заголовка и линии-разделителя; на экран попадает
 ## только окно [_scroll, _scroll + _visible_lines()).
 var _body_lines: PackedStringArray = PackedStringArray()
@@ -140,16 +156,21 @@ var _slice_z: int = 0
 ## Клик по строке жителя в панели U: номер строки Label → индекс residents.
 var _resident_rows: Dictionary = {}
 var _resident_positions: Array = []
-## Кэш мини-карты: дешёвый O(1)-ключ (срез, камера, тик симуляции, длины
-## массивов точек) вместо поэлементного дампа позиций. Перестраиваем сетку
-## 60×24 только когда ключ изменился (M46-UI-01).
+## Кэш мини-карты: дешёвый ключ (срез, камера, тик, seed, длины массивов и
+## отпечатки точек) вместо поэлементного дампа позиций. Перестраиваем сетку
+## 60×24 только когда ключ изменился (M46-UI-01, M47-UI-FOLLOWUP).
 var _minimap_slice: int = -2147483647
 var _minimap_cam_x: int = 0
 var _minimap_cam_y: int = 0
 var _minimap_camera_shown: bool = false
 var _minimap_tick: int = -2147483647
+var _minimap_seed: int = -2147483647
 var _minimap_residents_len: int = -1
 var _minimap_raiders_len: int = -1
+## Отпечатки точек: ловят смену позиций при том же тике (load/start_demo/
+## телепорт), поэтому кэш мини-карты не отдаёт старую сетку (M47-UI-FOLLOWUP).
+var _minimap_residents_stamp: int = 0
+var _minimap_raiders_stamp: int = 0
 var _minimap_cache: String = ""
 
 
@@ -161,12 +182,17 @@ func _ready() -> void:
 	_build()
 	_build_minimap()
 	resized.connect(_on_resized)
+	# _process нужен только на пару кадров после ресайза/показа панели (см.
+	# _schedule_layout_check); в покое не крутим проверку каждый кадр.
+	set_process(false)
 
 
 ## Связывается из AsciiView.setup(): sim нужен только для чтения статуса при
 ## открытии панели, шрифт — чтобы не дублировать моноширинный подбор.
 func setup(sim: Object, font: Font = null) -> void:
 	_sim = sim
+	# Новый sim/загрузка состояния: прошлые кэши текста и мини-карты невалидны.
+	invalidate_caches()
 	if font != null:
 		_font = font
 		if _label != null:
@@ -192,6 +218,26 @@ func set_slice(z: int) -> void:
 
 func is_open() -> bool:
 	return active != ""
+
+
+## Сброс кэшей текста/мини-карты при смене состояния (load/start_demo/новый
+## sim). Ключи кэша и так покрывают данные, но явный сброс гарантирует свежий
+## кадр после загрузки сохранения (M47-UI-FOLLOWUP).
+func invalidate_caches() -> void:
+	_compose_valid = false
+	_compose_key = ""
+	_compose_active = ""
+	_minimap_cache = ""
+	_minimap_slice = -2147483647
+	_minimap_cam_x = 0
+	_minimap_cam_y = 0
+	_minimap_camera_shown = false
+	_minimap_tick = -2147483647
+	_minimap_seed = -2147483647
+	_minimap_residents_len = -1
+	_minimap_raiders_len = -1
+	_minimap_residents_stamp = 0
+	_minimap_raiders_stamp = 0
 
 
 ## true — клавиша обработана панелями и не должна идти в AsciiView.
@@ -340,6 +386,7 @@ func toggle(panel: String) -> void:
 		if panel == "dialogue":
 			_fetch_dialogue()
 			_last_text = ""
+			_compose_valid = false
 			_scroll = 0
 			_render({})
 			return
@@ -347,6 +394,7 @@ func toggle(panel: String) -> void:
 		return
 	active = panel
 	_last_text = ""
+	_compose_valid = false
 	_scroll = 0
 	if panel == "dialogue":
 		_fetch_dialogue()
@@ -357,6 +405,7 @@ func toggle(panel: String) -> void:
 func close() -> void:
 	active = ""
 	_last_text = ""
+	_compose_valid = false
 	_scroll = 0
 	_sync_visibility()
 
@@ -403,6 +452,7 @@ func _cycle_panel(direction: int) -> void:
 	var next: int = (index + direction + count) % count
 	active = str(PANEL_ORDER[next])
 	_last_text = ""
+	_compose_valid = false
 	_scroll = 0
 	if active == "dialogue":
 		_fetch_dialogue()
@@ -416,9 +466,37 @@ func _on_resized() -> void:
 	# Размер панели изменился: до следующей сортировки контейнера верим только
 	# расчётной высоте (fallback), даже если Label сохранил старый размер.
 	_body_layout_ready = false
+	# Даже если сигнал _label.resized не придёт (высота Label совпала с
+	# прежней), через пару кадров признаем layout готовым по факту
+	# _label.size.y >= line_h (minor M46-UI-01).
+	_schedule_layout_check()
 	if active == "" or active == "minimap":
 		return
 	_apply_window()
+
+
+## Планирует проверку готовности layout тела через _process (2 кадра): не
+## заводит корутин и не зависит от того, придёт ли _label.resized.
+func _schedule_layout_check() -> void:
+	_layout_check_frames = 2
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	if _layout_check_frames <= 0:
+		set_process(false)
+		return
+	_layout_check_frames -= 1
+	if _layout_check_frames > 0:
+		return
+	set_process(false)
+	if _label == null or _panel == null:
+		return
+	if _panel.visible and _label.size.y >= _line_height():
+		_body_layout_ready = true
+	if active == "" or active == "minimap":
+		return
+	_apply_window_if_stale()
 
 
 ## Label тела получил настоящую высоту после первого layout/ресайза: если
@@ -438,6 +516,8 @@ func _on_body_resized() -> void:
 func _sync_visibility() -> void:
 	if _panel != null:
 		_panel.visible = active != "" and active != "minimap"
+		if _panel.visible:
+			_schedule_layout_check()
 	if _minimap_panel != null:
 		_minimap_panel.visible = active == "minimap"
 
@@ -600,7 +680,19 @@ func _render(status: Dictionary) -> void:
 		if _minimap_label != null:
 			_minimap_label.text = map_text
 		return
+	var heavy := active == "residents" or active == "milestones"
+	var text_key := ""
+	if heavy:
+		text_key = _text_key(active, data)
+		if _compose_valid and active == _compose_active and text_key == _compose_key:
+			# Данные не изменились: 1000 строк не пересобираем (M47-UI-FOLLOWUP).
+			_apply_window_if_stale()
+			return
 	var text := _compose(data)
+	if heavy:
+		_compose_valid = true
+		_compose_active = active
+		_compose_key = text_key
 	if text != _last_text:
 		_last_text = text
 		_set_panel_text(text)
@@ -609,6 +701,89 @@ func _render(status: Dictionary) -> void:
 	# мог изменить высоту тела и page: пересчитываем окно, не выходя по
 	# _last_text (M46-UI-01).
 	_apply_window_if_stale()
+
+
+## Дешёвый ключ кэша _compose для тяжёлых панелей (U — жители, O — цели):
+## тик, срез, камера, длины массивов, отпечаток точек/целей и используемые
+## скаляры. Строится без форматирования текста, поэтому кэш-хит на 1000
+## жителях заметно дешевле полной сборки. Отпечаток ловит смену позиций при
+## том же тике (load/телепорт), чтобы строки не залипали (M47-UI-FOLLOWUP).
+func _text_key(panel: String, data: Dictionary) -> String:
+	var parts := PackedStringArray()
+	parts.append(panel)
+	parts.append(str(_int_of(data.get("tick", -2147483647))))
+	parts.append(str(_slice_of(data)))
+	parts.append(str(_int_of(data.get("camera_x", 0))))
+	parts.append(str(_int_of(data.get("camera_y", 0))))
+	if panel == "residents":
+		var positions: Variant = data.get("residents", null)
+		var length: int = -1
+		var stamp: int = 0
+		if positions is Array:
+			length = (positions as Array).size()
+			stamp = _points_stamp(positions as Array)
+		parts.append(str(length))
+		parts.append(str(stamp))
+		for key in [
+			"sc_residents", "sc_raiders", "sc_props", "sc_hunger",
+			"sc_thirst", "sc_sleep", "sc_stress",
+		]:
+			parts.append(_scalar_key(data, str(key)))
+		return "|".join(parts)
+	var texts_value: Variant = data.get("milestone_text", null)
+	var done_value: Variant = data.get("milestone_done", null)
+	var texts_len: int = -1
+	var done_len: int = -1
+	if texts_value is Array:
+		texts_len = (texts_value as Array).size()
+	if done_value is Array:
+		done_len = (done_value as Array).size()
+	parts.append(str(texts_len))
+	parts.append(str(done_len))
+	parts.append(str(_milestones_stamp(texts_value, done_value)))
+	parts.append(_scalar_key(data, "sc_milestones_done"))
+	return "|".join(parts)
+
+
+## Скаляр статуса для ключа кэша: отсутствие/null — "-", числа — строкой.
+func _scalar_key(data: Dictionary, key: String) -> String:
+	if not data.has(key):
+		return "-"
+	var value: Variant = data[key]
+	if value == null:
+		return "-"
+	var kind := typeof(value)
+	if kind == TYPE_INT or kind == TYPE_BOOL:
+		return str(int(value))
+	if kind == TYPE_FLOAT:
+		return "%.2f" % float(value)
+	return str(value)
+
+
+## Отпечаток массива точек (Vector3i/Vector3/[x,y,z]) для ключей кэша:
+## любая смена координат меняет сумму-хеш, стоимость — один проход без строк.
+func _points_stamp(entries: Array) -> int:
+	var h: int = 0
+	for entry in entries:
+		var parsed: Variant = _pos_of(entry)
+		if parsed == null:
+			h = (h * 31 + 7) & 0x7fffffff
+			continue
+		var pos: Vector3i = parsed
+		h = (h * 31 + ((pos.x * 73856093) ^ (pos.y * 19349663) ^ (pos.z * 83492791))) & 0x7fffffff
+	return h
+
+
+## Отпечаток целей: тексты (String.hash) и флаги выполнения.
+func _milestones_stamp(texts_value: Variant, done_value: Variant) -> int:
+	var h: int = 0
+	if texts_value is Array:
+		for entry in (texts_value as Array):
+			h = (h * 31 + (str(entry).hash() & 0x7fffffff)) & 0x7fffffff
+	if done_value is Array:
+		for entry in (done_value as Array):
+			h = (h * 31 + (1 if _truthy(entry) else 0)) & 0x7fffffff
+	return h
 
 
 ## Полный текст активной панели (заголовок + RULE + тело), как раньше; разбором
@@ -688,9 +863,10 @@ func _apply_window() -> void:
 	var limit := maxi(0, _body_lines.size() - page)
 	_scroll = clampi(_scroll, 0, limit)
 	var visible := PackedStringArray()
-	var stop := mini(_body_lines.size(), _scroll + page)
-	for index in range(_scroll, stop):
-		visible.append(_body_lines[index])
+	if page > 0:
+		var stop := mini(_body_lines.size(), _scroll + page)
+		for index in range(_scroll, stop):
+			visible.append(_body_lines[index])
 	_label.text = "\n".join(visible)
 	_update_hint(page, limit)
 
@@ -707,15 +883,23 @@ func _apply_window_if_stale() -> void:
 	_apply_window()
 
 
-## Правая подсказка заголовка: «Esc» или «1–24/40 · Esc», если есть прокрутка.
+## Правая подсказка заголовка: «3/18 · Esc» или «3/18 · 1–24/40 · Esc», если
+## есть прокрутка. Позиция N/18 помогает при Tab-листании не считать панели
+## вслепую (minor M46-UI-01).
 func _update_hint(page: int, limit: int) -> void:
 	if _hint_label == null:
 		return
-	if limit <= 0:
-		_hint_label.text = "Esc"
+	var pos_text := ""
+	var order_index := PANEL_ORDER.find(active)
+	if order_index >= 0:
+		pos_text = "%d/%d · " % [order_index + 1, PANEL_ORDER.size()]
+	if limit <= 0 or page <= 0:
+		_hint_label.text = pos_text + "Esc"
 		return
 	var stop := mini(_body_lines.size(), _scroll + page)
-	_hint_label.text = "%d–%d/%d · Esc" % [_scroll + 1, stop, _body_lines.size()]
+	_hint_label.text = "%s%d–%d/%d · Esc" % [
+		pos_text, _scroll + 1, stop, _body_lines.size(),
+	]
 
 
 ## Сколько строк тела влезает в панель. После layout берём фактическую высоту
@@ -725,11 +909,14 @@ func _update_hint(page: int, limit: int) -> void:
 func _visible_lines() -> int:
 	var line_h := _line_height()
 	if line_h <= 0.0:
-		return 1
+		return 0
 	var body_h := _body_height()
-	if body_h <= 0.0:
-		return 1
-	return maxi(1, int(floor(body_h / line_h)))
+	# Окно ниже одной строки (body_h < line_h или body_h <= 0): 0 строк, чтобы
+	# инвариант page * line_h <= body_h сохранялся и строка не обрезалась
+	# (minor M46-UI-01). _apply_window/_update_hint безопасно работают с page=0.
+	if body_h < line_h:
+		return 0
+	return int(floor(body_h / line_h))
 
 
 ## Высота тела: Label считается источником истины только при готовом layout.
@@ -1254,18 +1441,25 @@ func _text_minimap(status: Dictionary) -> String:
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
 	var cam_x: int = _int_of(status.get("camera_x", 0))
 	var cam_y: int = _int_of(status.get("camera_y", 0))
-	# Сетка 60×24 и склейка строк — самая дорогая часть оверлея. Ключ кэша
-	# дешёвый O(1): срез, камера, тик симуляции (позиции меняются только в
-	# tick) и длины массивов точек. Пока ключ тот же — отдаём прошлый текст
-	# (M46-UI-01); поэлементного дампа позиций каждый кадр больше нет.
+	# Сетка 60×24 и склейка строк — самая дорогая часть оверлея. Ключ кэша:
+	# срез, камера, тик симуляции, seed, длины массивов и отпечатки точек.
+	# Отпечатки ловят смену состояния/load/start_demo при совпавшем тике и
+	# длине (иначе после загрузки можно было получить старую сетку). Пока
+	# ключ тот же — отдаём прошлый текст (M46-UI-01, M47-UI-FOLLOWUP);
+	# поэлементного дампа позиций и пересборки сетки каждый кадр нет.
 	var tick: int = _int_of(status.get("tick", -2147483647))
+	var seed_value: int = _int_of(status.get("seed", -2147483647))
 	var residents_len: int = _array_len(status, "residents")
 	var raiders_len: int = _array_len(status, "raiders")
+	var residents_stamp: int = _array_stamp(status, "residents")
+	var raiders_stamp: int = _array_stamp(status, "raiders")
 	if (_minimap_cache != "" and slice == _minimap_slice and cam_x == _minimap_cam_x
 			and cam_y == _minimap_cam_y and camera_shown == _minimap_camera_shown
-			and tick == _minimap_tick
+			and tick == _minimap_tick and seed_value == _minimap_seed
 			and residents_len == _minimap_residents_len
-			and raiders_len == _minimap_raiders_len):
+			and raiders_len == _minimap_raiders_len
+			and residents_stamp == _minimap_residents_stamp
+			and raiders_stamp == _minimap_raiders_stamp):
 		return _minimap_cache
 	var cells: Array = _empty_grid()
 	var residents: int = _place_points(cells, status, "residents", MINIMAP_RESIDENT, slice, cam_x, cam_y, camera_shown)
@@ -1292,8 +1486,11 @@ func _text_minimap(status: Dictionary) -> String:
 	_minimap_cam_y = cam_y
 	_minimap_camera_shown = camera_shown
 	_minimap_tick = tick
+	_minimap_seed = seed_value
 	_minimap_residents_len = residents_len
 	_minimap_raiders_len = raiders_len
+	_minimap_residents_stamp = residents_stamp
+	_minimap_raiders_stamp = raiders_stamp
 	_minimap_cache = text
 	return text
 
@@ -1304,6 +1501,14 @@ func _array_len(status: Dictionary, key: String) -> int:
 	if not (value is Array):
 		return -1
 	return (value as Array).size()
+
+
+## Отпечаток массива точек status[key] для ключа кэша мини-карты; не массив — 0.
+func _array_stamp(status: Dictionary, key: String) -> int:
+	var value: Variant = status.get(key, null)
+	if not (value is Array):
+		return 0
+	return _points_stamp(value as Array)
 
 
 ## Сетка 60×24 из фоновых глифов; ячейки меняются точками юнитов.

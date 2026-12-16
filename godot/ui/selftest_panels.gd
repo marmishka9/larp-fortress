@@ -1,12 +1,12 @@
 extends SceneTree
-## Headless-самопроверка панелей и окна прокрутки (M46-UI-01).
+## Headless-самопроверка панелей и окна прокрутки (M46-UI-01, M47-UI-FOLLOWUP).
 ##
 ## Запуск из корня репозитория:
 ##   "${GODOT_BIN:-godot}" --headless --path godot -s res://ui/selftest_panels.gd
 ## Код возврата 0 — все проверки прошли, 1 — есть провал (строки FAIL в логе).
 ##
 ## Проверяет все 18 панелей из PANEL_ORDER:
-##   * toggle открывает панель, тело не пустое, в подсказке есть Esc;
+##   * toggle открывает панель, тело не пустое, в подсказке есть Esc и позиция N/18;
 ##   * page * line_height <= фактическая высота тела Label (_label.size.y),
 ##     line_height включает line_spacing;
 ##   * PgDn до конца доходит до _max_scroll(), последняя строка тела видна
@@ -17,7 +17,17 @@ extends SceneTree
 ##     по строке последнего жителя центрирует камеру на 1000-м жителе;
 ##   * 60 целей: все строки в _body_lines;
 ##   * мини-карта: одна строка «центр», кэш отдаёт тот же текст на том же тике
-##     и перестраивается при смене камеры/тика.
+##     и перестраивается при смене камеры/тика/позиций/seed/setup;
+##   * Tab/Shift+Tab: _cycle_panel идёт по PANEL_ORDER по кругу (с обёрткой),
+##     сбрасывает _scroll и заполняет тело; active_title() пуст у закрытой
+##     панели и равен PANEL_TITLES[active] у открытой;
+##   * кэш _compose панели U (1000 жителей) и O (цели): повторный update_status
+##     не пересобирает текст (замер cached/full печатается в лог), смена
+##     позиций при том же тике и смена флагов целей обновляют строки;
+##   * ресайз окна: holder 1440×200 пересчитывает _visible_lines() и окно,
+##     page * line_h <= _label.size.y; на крошечном окне (body_h < line_h)
+##     page = 0 и Label пуст (без обрезки одной строки), после возврата
+##     размера окно восстанавливается.
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const VIEW_W := 1440
@@ -270,6 +280,199 @@ func _run() -> void:
 	tick_status["residents"] = [Vector3i(12, 12, 5)]
 	var map4: String = panel._text_minimap(tick_status)
 	_check(map4 != map1, "minimap: смена тика/точек не перестроила карту")
+	# Смена состояния/load/start_demo при том же тике, камере и длине массива:
+	# другая позиция жителя обязана перестроить кэш (отпечаток точек).
+	var map_warm: String = panel._text_minimap(map_status)
+	_check(map_warm == map1, "minimap: тёплый кэш после смены тика не совпал")
+	var state_status := map_status.duplicate()
+	var state_residents: Array = (map_status["residents"] as Array).duplicate()
+	# Свободная от жителей клетка сетки (y=30 вне их диапазона y<=16): новая
+	# точка 'd' реально меняет сетку, даже если старая клетка занята другими.
+	state_residents[0] = Vector3i(30, 30, 5)
+	state_status["residents"] = state_residents
+	var map5: String = panel._text_minimap(state_status)
+	_check(map5 != map1, "minimap: смена позиций при том же тике не сбросила кэш")
+	# seed входит в ключ, а setup()/invalidate_caches() явно чистят кэш (load).
+	var seed_status := map_status.duplicate()
+	seed_status["seed"] = 99
+	panel._text_minimap(map_status)
+	panel._text_minimap(seed_status)
+	_check(int(panel._minimap_seed) == 99, "minimap: seed не попал в ключ кэша")
+	panel.setup(fake)
+	_check(str(panel._minimap_cache) == "", "minimap: setup не сбросил _minimap_cache")
+
+	# active_title(): пустой у закрытой панели, короткое имя у открытой.
+	panel.close()
+	_check(str(panel.active_title()) == "", "active_title: у закрытой панели не пусто")
+	panel.toggle("residents")
+	await process_frame
+	_check(str(panel.active_title()) == str(panel.PANEL_TITLES["residents"]),
+		"active_title: '%s' != '%s'" % [str(panel.active_title()), str(panel.PANEL_TITLES["residents"])])
+	_check(str(panel._hint_label.text).find("1/18") != -1,
+		"hint: нет позиции 1/18: '%s'" % str(panel._hint_label.text))
+
+	# Tab/Shift+Tab: _cycle_panel меняет active по PANEL_ORDER по кругу и
+	# сбрасывает _scroll (реальный путь навигации по 18 панелям).
+	panel.update_status(status)
+	await process_frame
+	panel.handle_key(_key(KEY_END))
+	_check(int(panel._scroll) > 0, "Tab: End не сдвинул scroll перед Tab")
+	panel.handle_key(_key(KEY_TAB))
+	await process_frame
+	_check(str(panel.active) == "jobs", "Tab: active=%s, expected jobs" % str(panel.active))
+	_check(int(panel._scroll) == 0, "Tab: scroll=%d не сброшен" % int(panel._scroll))
+	_check(str(panel._title_label.text) != "", "Tab: пустой заголовок после листания")
+	_check(panel._body_lines.size() > 0, "Tab: пустое тело после листания")
+	panel.handle_key(_key(KEY_TAB, true))
+	await process_frame
+	_check(str(panel.active) == "residents",
+		"Shift+Tab: active=%s, expected residents" % str(panel.active))
+	_check(int(panel._scroll) == 0, "Shift+Tab: scroll=%d не сброшен" % int(panel._scroll))
+	panel.update_status(status)
+	await process_frame
+	panel.handle_key(_key(KEY_END))
+	_check(int(panel._scroll) > 0, "Shift+Tab wrap: End не сдвинул scroll")
+	panel.handle_key(_key(KEY_TAB, true))
+	await process_frame
+	_check(str(panel.active) == str(order[order.size() - 1]),
+		"Shift+Tab wrap: active=%s, expected %s" % [
+			str(panel.active), str(order[order.size() - 1]),
+		])
+	_check(int(panel._scroll) == 0, "Shift+Tab wrap: scroll=%d не сброшен" % int(panel._scroll))
+	panel.update_status(status)
+	await process_frame
+	panel.handle_key(_key(KEY_END))
+	_check(int(panel._scroll) > 0, "Tab wrap: End не сдвинул scroll на help")
+	panel.handle_key(_key(KEY_TAB))
+	await process_frame
+	_check(str(panel.active) == "residents",
+		"Tab wrap: active=%s, expected residents" % str(panel.active))
+	_check(int(panel._scroll) == 0, "Tab wrap: scroll=%d не сброшен" % int(panel._scroll))
+
+	# Кэш _compose панели U (1000 жителей): повторный update_status тем же
+	# статусом не пересобирает строки (замер cached vs full), а смена позиций
+	# при том же тике обновляет строку (отпечаток точек в ключе).
+	panel.update_status(status)
+	await process_frame
+	var res_body_size: int = panel._body_lines.size()
+	_check(bool(panel._compose_valid), "residents: кэш _compose не активирован")
+	var cached_start: int = Time.get_ticks_usec()
+	for i in 50:
+		panel.update_status(status)
+	var cached_us: float = float(Time.get_ticks_usec() - cached_start) / 50.0
+	var full_start: int = Time.get_ticks_usec()
+	for i in 10:
+		panel._compose(status)
+	var full_us: float = float(Time.get_ticks_usec() - full_start) / 10.0
+	print("SELFTEST perf: residents 1000 cached=%.1f us/frame, full_compose=%.1f us/frame, speedup=%.1fx" % [
+		cached_us, full_us, full_us / maxf(cached_us, 0.001),
+	])
+	_check(cached_us < full_us,
+		"residents: кэш не быстрее полного compose (%.1f vs %.1f us)" % [cached_us, full_us])
+	_check(panel._body_lines.size() == res_body_size,
+		"residents: размер тела изменился после кэш-хитов")
+	var moved_residents: Array = (status["residents"] as Array).duplicate()
+	moved_residents[7] = Vector3i(59, 39, 5)
+	var moved_pos_status: Dictionary = status.duplicate()
+	moved_pos_status["residents"] = moved_residents
+	panel.update_status(moved_pos_status)
+	await process_frame
+	_check(panel._body_lines.size() == res_body_size,
+		"residents: смена позиций сломала размер тела")
+	_check(str(panel._body_lines[7 + 7]).find("x=59 y=39 z=5") != -1,
+		"residents: строка 8 не обновилась при смене позиции: '%s'" % str(panel._body_lines[7 + 7]))
+	panel.update_status(status)
+	await process_frame
+	_check(str(panel._body_lines[7 + 7]).find("x=7 y=0 z=5") != -1,
+		"residents: строка 8 не вернулась после восстановления: '%s'" % str(panel._body_lines[7 + 7]))
+
+	# Кэш _compose панели O (60 целей): смена флага при том же тике обновляет строку.
+	panel.toggle("milestones")
+	await process_frame
+	panel.update_status(status)
+	await process_frame
+	_check(bool(panel._compose_valid) and str(panel._compose_active) == "milestones",
+		"milestones: кэш _compose не активирован")
+	_check(panel._body_lines.size() == 2 + MILESTONE_COUNT,
+		"milestones: body=%d, expected %d" % [panel._body_lines.size(), 2 + MILESTONE_COUNT])
+	_check(str(panel._body_lines[2]).find("[x]") != -1,
+		"milestones: первая цель не отмечена [x]: '%s'" % str(panel._body_lines[2]))
+	var changed_done: Array = (status["milestone_done"] as Array).duplicate()
+	changed_done[0] = false
+	var changed_done_status: Dictionary = status.duplicate()
+	changed_done_status["milestone_done"] = changed_done
+	panel.update_status(changed_done_status)
+	await process_frame
+	_check(str(panel._body_lines[2]).find("[ ]") != -1,
+		"milestones: смена флага при том же тике не обновила строку: '%s'" % str(panel._body_lines[2]))
+	panel.update_status(status)
+	await process_frame
+	_check(str(panel._body_lines[2]).find("[x]") != -1,
+		"milestones: флаг не вернулся после восстановления: '%s'" % str(panel._body_lines[2]))
+
+	# Ресайз окна: holder 1440×200 уменьшает page, окно пересчитывается и
+	# инвариант page * line_h <= _label.size.y держится.
+	panel.toggle("help")
+	await process_frame
+	panel.update_status(status)
+	await process_frame
+	var big_page: int = panel._visible_lines()
+	_check(big_page >= 2, "resize: исходный page=%d" % big_page)
+	holder.size = Vector2(1440, 200)
+	await process_frame
+	await process_frame
+	await process_frame
+	var small_line_h: float = panel._line_height()
+	var small_page: int = panel._visible_lines()
+	var small_body_h: float = panel._label.size.y
+	_check(small_body_h < 300.0,
+		"resize 1440x200: Label не уменьшился (%.2f)" % small_body_h)
+	_check(small_page >= 1, "resize 1440x200: page=%d" % small_page)
+	_check(small_page < big_page,
+		"resize 1440x200: page=%d не уменьшился (было %d)" % [small_page, big_page])
+	_check(float(small_page) * small_line_h <= small_body_h + 0.001,
+		"resize 1440x200: page*line_h=%.2f > body=%.2f" % [
+			float(small_page) * small_line_h, small_body_h,
+		])
+	_check(bool(panel._body_layout_ready),
+		"resize 1440x200: _body_layout_ready не выставлен после layout")
+	var small_shown: PackedStringArray = str(panel._label.text).split("\n", true)
+	_check(small_shown.size() <= small_page,
+		"resize 1440x200: строк %d > page %d" % [small_shown.size(), small_page])
+
+	# Крошечное окно (body_h < line_h): page = 0, Label пуст, никакой
+	# обрезанной строки и инвариант page * line_h <= body_h.
+	holder.size = Vector2(1440, 60)
+	await process_frame
+	await process_frame
+	await process_frame
+	var tiny_line_h: float = panel._line_height()
+	var tiny_page: int = panel._visible_lines()
+	var tiny_body_h: float = panel._label.size.y
+	_check(tiny_page == 0, "tiny 1440x60: page=%d, expected 0" % tiny_page)
+	_check(float(tiny_page) * tiny_line_h <= tiny_body_h + 0.001,
+		"tiny 1440x60: page*line_h=%.2f > body=%.2f" % [
+			float(tiny_page) * tiny_line_h, tiny_body_h,
+		])
+	_check(str(panel._label.text) == "",
+		"tiny 1440x60: при page=0 в Label остался текст: '%s'" % str(panel._label.text))
+	panel.handle_key(_key(KEY_PAGEDOWN))
+	panel.handle_key(_key(KEY_HOME))
+	_check(panel._visible_lines() == 0, "tiny 1440x60: page изменился после клавиш")
+
+	# Возврат размера окна восстанавливает окно прокрутки.
+	holder.size = Vector2(VIEW_W, VIEW_H)
+	await process_frame
+	await process_frame
+	await process_frame
+	var restored_line_h: float = panel._line_height()
+	var restored_page: int = panel._visible_lines()
+	var restored_body_h: float = panel._label.size.y
+	_check(restored_page >= 2, "resize restore: page=%d" % restored_page)
+	_check(float(restored_page) * restored_line_h <= restored_body_h + 0.001,
+		"resize restore: page*line_h=%.2f > body=%.2f" % [
+			float(restored_page) * restored_line_h, restored_body_h,
+		])
 
 	# Свежий экземпляр: первое открытие в сессии — справка, без update_status и
 	# без sim. До первого layout окно не должно быть однострочным; после

@@ -679,6 +679,8 @@ func _input(event: InputEvent) -> void:
 	# закрыты, остальное (WASD, стрелки, Space, +/-, [ ], S) уходит в match ниже.
 	# M32-UI-05: L открывает правосудие, поэтому загрузка демо — Shift+L.
 	if key.keycode == KEY_L and key.shift_pressed:
+		if panels != null:
+			panels.invalidate_caches()
 		_host.load_demo()
 		return
 	if panels != null and panels.handle_key(key):
@@ -1436,6 +1438,8 @@ func _activate_menu(action: String) -> void:
 				_host.save_demo()
 		"load":
 			if _host != null:
+				if panels != null:
+					panels.invalidate_caches()
 				_host.load_demo()
 		"z_down":
 			_shift_slice(-1)

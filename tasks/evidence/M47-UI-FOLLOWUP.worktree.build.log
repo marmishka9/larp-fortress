@@ -1,0 +1,48 @@
+task: M47-UI-FOLLOWUP
+check: build
+command: cmake --build build/debug -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:50:19
+rc: 0
+
+## output (tail 40)
+[560/584] Linking CXX executable bin/sim_relations_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[561/584] Linking CXX executable bin/sim_needs_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[562/584] Linking CXX executable bin/sim_schedule_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[563/584] Linking CXX executable bin/sim_skills_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[564/584] Linking CXX executable bin/sim_work_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[565/584] Linking CXX executable bin/spike_core_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[566/584] Linking CXX executable bin/ui_bridge_tests
+[567/584] Linking CXX executable bin/spike_e2e
+[568/584] Linking CXX executable bin/world_gas_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/gas/libworld_gas.a'
+[569/584] Linking CXX executable bin/world_fire_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/fire/libworld_fire.a'
+[570/584] Linking CXX executable bin/world_pressure_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/pressure/libworld_pressure.a'
+[571/584] Linking CXX executable bin/world_path_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[572/584] Linking CXX executable bin/world_tile_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[573/584] Linking CXX executable bin/world_radiation_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/radiation/libworld_radiation.a'
+[574/584] Linking CXX executable bin/world_weather_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[575/584] Linking CXX executable bin/world_zones_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[576/584] Linking CXX executable bin/worldgen_global_tests
+[577/584] Linking CXX executable bin/worldgen_history_tests
+[578/584] Linking CXX executable bin/worldgen_history_perf_tests
+[579/584] Linking CXX executable bin/worldgen_legends_tests
+[580/584] Linking CXX executable bin/worldgen_ruins_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[581/584] Linking CXX executable bin/worldgen_legends_perf_tests
+[582/584] Linking CXX executable bin/bench
+[583/584] Linking CXX executable bin/worldgen_site_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
