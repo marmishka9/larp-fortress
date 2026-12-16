@@ -50,22 +50,6 @@ bool clear_tile(World& world, Vec3i target) {
   return true;
 }
 
-bool harvest_tile(World& world, Vec3i target) {
-  if (!world.in_bounds(target)) {
-    return false;
-  }
-  Tile& tile = world.at(target);
-  tile.type = kTileTypeFloor;
-  tile.flags = 0;
-  tile.material = 0;
-  tile.liquid = 0;
-  tile.liquid_level = 0;
-  tile.gas = 0;
-  tile.gas_conc = 0;
-  world.mark_dirty(target);
-  return true;
-}
-
 bool ConstructionSystem::affordable(const BuildSpec& spec) const noexcept {
   if (spec.item_count == 0) {
     return true;

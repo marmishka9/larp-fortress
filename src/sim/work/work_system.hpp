@@ -6,24 +6,28 @@
 // Зона: src/sim/work/**. Контракт: include/contracts/sim.hpp (JobBoard/Job).
 //
 // WorkSystem — единственный владелец очереди назначений поверх JobBoard:
-//   * add_dig/add_chop/add_build/add_remove/add_farm создают Job и запись
-//     Designation;
+//   * add_dig/add_chop/add_build/add_remove создают Job и запись Designation;
 //   * tick() раздаёт открытые работы свободным жителям, двигает их по тайлам
 //     (по одному тайлу за вызов, без телепортации), копит прогресс и
-//     применяет результат (пустой тайл / стена/пол/дверь / снос / урожай);
+//     применяет результат (пустой тайл / стена/пол/дверь / снос);
 //   * cancel() снимает работу и возвращает материалы постройки;
 //   * успешное завершение кладёт WorkCompletion (kind/target/material/item,
 //     снятые до изменения тайла) в ограниченную FIFO-очередь;
 //   * материальная цена Build живёт в ConstructionSystem (borrowed pointer).
 //
 // M46-WORK-01:
-//   * одна работа на пару (kind, target) — дубликаты не создаются;
+//   * одна работа на пару (kind, target): повторный add_* возвращает JobId уже
+//     существующего назначения (не молчаливый 0), поиск дубликата — O(1) через
+//     индекс (kind, target) -> JobId;
 //   * set_priority() меняет приоритет уже созданной работы (1..5, зажимается);
 //   * stuck-timeout: рабочий, который не смог сдвинуться set_stuck_timeout()
-//     тиков, отпускает работу; назначение уходит в Blocked/Unreachable и не
-//     перераздаётся само, пока его не вернёт retry();
-//   * cancel() освобождает исполнителя за O(1), не сканируя всех рабочих;
-//   * Farm собирает урожай, не снося грядку.
+//     тиков, отпускает работу; назначение уходит в Blocked/Unreachable и
+//     возвращается в очередь по backoff-таймеру (kUnreachableRetryTicks),
+//     чтобы прокопанный проход был подхвачен без ручного retry();
+//   * cancel() освобождает исполнителя за O(1), не сканируя всех рабочих.
+//
+// Farm — не Job (M27-INT-01): грядки обрабатывает src/sim/food, а не эта
+// система; JobKind::Farm в контракте остаётся зарезервированным.
 //
 // Почему прогресс не в Job::work_done: контракт отдаёт только `const Job*` и
 // не имеет сеттера. Прогресс хранится в Designation, а завершение вызывает
@@ -61,7 +65,9 @@ public:
   void set_construction(ConstructionSystem* construction) noexcept;
   ConstructionSystem* construction() const noexcept;
 
-  // Ставит назначение в очередь. 0 — команда не создана:
+  // Ставит назначение в очередь. Возвращает JobId существующего назначения,
+  // если работа на пару (kind, target) уже есть (повторная разметка не
+  // создаёт дубль). 0 — команда не создана:
   //   * Dig/Chop/Remove по пустому тайлу — no-op;
   //   * Build по занятому тайлу — no-op;
   //   * вне границ мира или невалидный JobBoard — no-op.
@@ -73,10 +79,8 @@ public:
   JobId add_remove(Vec3i target, const BuildSpec& spec, std::uint8_t priority = 3,
                    std::uint32_t work_total = 0);
 
-  // Сбор урожая (M46-WORK-01). Грядка — тайл kTileTypeFloor с material != 0.
-  // 0 — вне границ, тайл не пол или культура уже собрана (material == 0).
-  // Сбор оставляет возделанный пол, поэтому тайл не превращается в пустой.
-  JobId add_farm(Vec3i target, std::uint8_t priority = 3, std::uint32_t work_total = 0);
+  // JobId назначения на паре (kind, target); 0 — такого назначения нет.
+  JobId designation_at(DesignationKind kind, Vec3i target) const noexcept;
 
   // Снимает назначение. Если материалы постройки уже списаны — возвращает их.
   // false — назначение не найдено.
@@ -86,8 +90,9 @@ public:
   // false — назначение не найдено.
   bool set_priority(JobId id, std::uint8_t priority);
 
-  // Возвращает Blocked-назначение в очередь (например, после того как игрок
-  // открыл путь или привёз материалы). false — не найдено, не Blocked,
+  // Возвращает Blocked-назначение в очередь немедленно (например, после того
+  // как игрок открыл путь или привёз материалы). Материалы повторно не
+  // списываются, если уже зарезервированы. false — не найдено, не Blocked,
   // работа уже снята с доски или материалы всё ещё недоступны.
   bool retry(JobId id);
 
@@ -124,11 +129,6 @@ public:
   // WorkSystem не владеет реестром дефов, поэтому id задаёт вызывающий.
   void set_chop_item(DefId item) noexcept;
   DefId chop_item() const noexcept;
-
-  // Предмет, который выдаёт сбор урожая (в данных — еда/волокно). 0 — не
-  // выдавать; id так же задаёт вызывающий.
-  void set_farm_item(DefId item) noexcept;
-  DefId farm_item() const noexcept;
 
 private:
   struct Impl;

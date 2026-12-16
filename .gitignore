@@ -12,3 +12,6 @@ bench/results/
 .cache/
 .DS_Store
 *.log
+
+# Evidence проверок задач — часть DoD (tasks/evidence/README.md).
+!tasks/evidence/*.log

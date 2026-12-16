@@ -1,14 +1,16 @@
-// tests/sim/work/test_farm.cpp — M46-WORK-01: farm-jobs, приоритеты,
-// дубликаты назначений.
+// tests/sim/work/test_farm.cpp — M46-WORK-01: приоритеты, дубликаты назначений
+// и O(1)-индекс (kind, target) -> JobId.
 //
 // Зона: tests/sim/work/**. Покрытие:
-//   * Farm собирает урожай: тайл остаётся возделанным полом, а не пустым;
-//   * завершение Farm несёт материал грядки и настроенный item урожая;
-//   * Farm отклоняет тайл без культуры (пустой, стена, уже собранный пол);
 //   * приоритет решает, кому из свободных рабочих достанется работа, и
 //     меняется у уже созданной работы; значения зажимаются в 1..5;
-//   * на пару (kind, target) создаётся ровно одна работа, разные виды работ на
-//     том же тайле сосуществуют.
+//   * на пару (kind, target) создаётся ровно одна работа, повторный add_*
+//     возвращает JobId существующего назначения; разные виды работ на том же
+//     тайле сосуществуют;
+//   * designation_at(kind, target) находит существующее назначение и 0 для
+//     отсутствующего; отмена освобождает пару;
+//   * повторный add_build по уже размеченному тайлу возвращает тот же JobId и
+//     не списывает материалы второй раз.
 
 #include <cstdint>
 #include <vector>
@@ -25,6 +27,7 @@
 
 namespace {
 
+using nd::DefId;
 using nd::EntityId;
 using nd::JobId;
 using nd::Vec3i;
@@ -43,86 +46,15 @@ void make_world(nd::World& world, int x, int y, int z) {
   world.at(tile(0, 0, 0)).type = nd::work::kTileTypeEmpty; // форсирует аллокацию
 }
 
-// Грядка: возделанный пол с культурой (material != 0).
-void make_crop(nd::World& world, Vec3i pos, std::uint16_t material) {
-  world.at(pos).type = nd::work::kTileTypeFloor;
-  world.at(pos).material = material;
-}
-
-void run_ticks(nd::work::WorkSystem& system, nd::JobBoard& board, JobId id, int ticks) {
-  for (int i = 0; i < ticks && board.get(id) != nullptr; ++i) {
-    system.tick();
-  }
+nd::ItemStack item(DefId def, DefId material, std::uint8_t count) {
+  nd::ItemStack stack;
+  stack.def = def;
+  stack.material = material;
+  stack.count = count;
+  return stack;
 }
 
 } // namespace
-
-TEST_CASE("sim_work: farm harvests the crop, leaves cultivated floor and reports the produce",
-          "[sim_work]") {
-  nd::World world;
-  make_world(world, 8, 8, 4);
-  const Vec3i target = tile(3, 3, 0);
-  make_crop(world, target, 21);
-
-  nd::JobBoard board;
-  nd::work::WorkSystem system(world, board);
-  REQUIRE(system.farm_item() == nd::kInvalidDef);
-  system.set_farm_item(77);
-  REQUIRE(system.farm_item() == 77);
-  REQUIRE(system.add_worker(worker(1), tile(2, 3, 0)));
-
-  const JobId id = system.add_farm(target, 3, 1);
-  REQUIRE(id != 0);
-  REQUIRE(board.get(id) != nullptr);
-  REQUIRE(board.get(id)->kind == nd::JobKind::Farm); // мапится на контрактный вид
-
-  run_ticks(system, board, id, 8);
-
-  REQUIRE(board.get(id) == nullptr);
-  REQUIRE(system.designation(id) == nullptr);
-  // Грядка не сносится: сбор оставляет возделанный пол.
-  REQUIRE(world.at(target).type == nd::work::kTileTypeFloor);
-  REQUIRE(world.at(target).material == 0);
-
-  REQUIRE(system.completion_count() == 1);
-  nd::work::WorkCompletion completion;
-  REQUIRE(system.take_completion(completion));
-  REQUIRE(completion.job == id);
-  REQUIRE(completion.kind == nd::work::DesignationKind::Farm);
-  REQUIRE(completion.material == 21); // материал снят до обнуления тайла
-  REQUIRE(completion.item == 77);
-  REQUIRE(system.completed_count() == 1);
-
-  // Культуры больше нет — повторный сбор не назначается.
-  REQUIRE(system.add_farm(target) == 0);
-}
-
-TEST_CASE("sim_work: farm rejects tiles without a crop", "[sim_work]") {
-  nd::World world;
-  make_world(world, 8, 8, 4);
-
-  nd::JobBoard board;
-  nd::work::WorkSystem system(world, board);
-
-  // Пустой тайл.
-  REQUIRE(system.add_farm(tile(1, 1, 0)) == 0);
-
-  // Стена с material — не грядка.
-  const Vec3i wall = tile(2, 2, 0);
-  world.at(wall).type = nd::work::kTileTypeWall;
-  world.at(wall).material = 5;
-  REQUIRE(system.add_farm(wall) == 0);
-
-  // Пол без культуры (material == 0).
-  const Vec3i bare = tile(3, 3, 0);
-  world.at(bare).type = nd::work::kTileTypeFloor;
-  REQUIRE(system.add_farm(bare) == 0);
-
-  // Пол с культурой — валидная работа.
-  make_crop(world, tile(4, 4, 0), 5);
-  REQUIRE(system.add_farm(tile(4, 4, 0)) != 0);
-  REQUIRE(system.job_count() == 1);
-}
 
 TEST_CASE("sim_work: set_priority reorders assignment and clamps to 1..5", "[sim_work]") {
   nd::World world;
@@ -189,9 +121,11 @@ TEST_CASE("sim_work: one designation per kind and tile", "[sim_work]") {
 
   const JobId dig = system.add_dig(target);
   REQUIRE(dig != 0);
-  // Повторный приказ по тому же тайлу не создаёт вторую работу: иначе два
-  // рабочих завершали бы один тайл и второй completion был бы фиктивным.
-  REQUIRE(system.add_dig(target) == 0);
+  REQUIRE(system.designation_at(nd::work::DesignationKind::Dig, target) == dig);
+  REQUIRE(system.designation_at(nd::work::DesignationKind::Chop, target) == 0);
+  // Повторный приказ по тому же тайлу не создаёт вторую работу: он возвращает
+  // JobId уже существующего назначения (не молчаливый 0).
+  REQUIRE(system.add_dig(target) == dig);
   REQUIRE(system.job_count() == 1);
 
   // Другой вид работы на том же тайле допустим.
@@ -199,9 +133,44 @@ TEST_CASE("sim_work: one designation per kind and tile", "[sim_work]") {
   REQUIRE(chop != 0);
   REQUIRE(chop != dig);
   REQUIRE(system.job_count() == 2);
+  REQUIRE(system.designation_at(nd::work::DesignationKind::Chop, target) == chop);
 
-  // Отмена снимает запись — после неё тот же тайл снова назначается.
+  // Отмена снимает запись — после неё тот же тайл снова назначается новым id.
   REQUIRE(system.cancel(dig));
-  REQUIRE(system.add_dig(target) != 0);
+  REQUIRE(system.designation_at(nd::work::DesignationKind::Dig, target) == 0);
+  const JobId again = system.add_dig(target);
+  REQUIRE(again != 0);
+  REQUIRE(again != dig);
   REQUIRE(system.job_count() == 2);
+}
+
+TEST_CASE("sim_work: repeated build designation returns the same job and does not double charge",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(3, 3, 0);
+
+  nd::work::Stockpile store(tile(0, 0, 0));
+  REQUIRE(store.add(item(7, 9, 5)));
+  nd::work::ConstructionSystem construction(&store);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  system.set_construction(&construction);
+
+  nd::work::BuildSpec spec;
+  spec.tile_type = nd::work::kTileTypeWall;
+  spec.material = 9;
+  spec.item = 7;
+  spec.item_count = 3;
+
+  const JobId first = system.add_build(target, spec);
+  REQUIRE(first != 0);
+  REQUIRE(store.count_of(7) == 2); // списано один раз
+
+  // Повторная разметка того же тайла: тот же JobId, склад не тронут.
+  REQUIRE(system.add_build(target, spec) == first);
+  REQUIRE(system.designation_at(nd::work::DesignationKind::Build, target) == first);
+  REQUIRE(system.job_count() == 1);
+  REQUIRE(store.count_of(7) == 2);
 }

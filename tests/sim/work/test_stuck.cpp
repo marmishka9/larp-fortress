@@ -6,6 +6,10 @@
 //     не перераздаётся сама;
 //   * retry() возвращает назначение в очередь, если путь открыли, и работа
 //     действительно завершается;
+//   * Blocked/Unreachable сам возвращается в очередь по backoff-таймеру:
+//     прокопанный соседним жителем проход подхватывается без ручного retry();
+//   * retry() при Blocked/Materials не списывает уже зарезервированные
+//     материалы второй раз;
 //   * длинный, но открытый маршрут не считается «застреванием»;
 //   * stuck_timeout == 0 выключает проверку (старое поведение);
 //   * cancel() активной работы освобождает рабочего сразу и не оставляет
@@ -13,6 +17,8 @@
 
 #include <cstdint>
 
+#include "construction.hpp"
+#include "stockpile.hpp"
 #include "work_system.hpp"
 
 #if defined(NEON_TESTS_USE_CATCH2)
@@ -23,9 +29,18 @@
 
 namespace {
 
+using nd::DefId;
 using nd::EntityId;
 using nd::JobId;
 using nd::Vec3i;
+
+nd::ItemStack item(DefId def, DefId material, std::uint8_t count) {
+  nd::ItemStack stack;
+  stack.def = def;
+  stack.material = material;
+  stack.count = count;
+  return stack;
+}
 
 Vec3i tile(int x, int y = 0, int z = 0) {
   return Vec3i{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
@@ -193,4 +208,106 @@ TEST_CASE("sim_work: cancelling an active job frees the worker immediately", "[s
   // Работа снята — рабочий не продолжает старый маршрут.
   system.tick();
   REQUIRE(same_pos(system.worker(worker(1))->pos, before));
+}
+
+TEST_CASE("sim_work: unreachable dig resumes after blocker removed", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(5, 1, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+  make_barrier(world);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  REQUIRE(system.add_worker(worker(1), tile(1, 1, 0)));
+
+  const JobId id = system.add_dig(target, 3, 4);
+  REQUIRE(id != 0);
+
+  // 64 тика (дефолтный stuck-timeout): рабочий упирается в перегородку и
+  // назначение уходит в Blocked/Unreachable.
+  for (int i = 0; i < 100; ++i) {
+    system.tick();
+    const nd::work::Designation* designation = system.designation(id);
+    if (designation != nullptr && designation->state == nd::work::DesignationState::Blocked) {
+      break;
+    }
+  }
+  const nd::work::Designation* blocked = system.designation(id);
+  REQUIRE(blocked != nullptr);
+  REQUIRE(blocked->state == nd::work::DesignationState::Blocked);
+  REQUIRE(blocked->blocked == nd::work::BlockReason::Unreachable);
+  REQUIRE(system.worker(worker(1))->job == 0);
+
+  // Соседний житель копает стену-перегородку (3,1) — проход открывается.
+  REQUIRE(system.add_worker(worker(2), tile(2, 2, 0)));
+  const JobId wall = system.add_dig(tile(3, 1, 0), 3, 1);
+  REQUIRE(wall != 0);
+  REQUIRE(system.assign(wall, worker(2)));
+  system.tick(); // стена прокопана, проход открыт
+  REQUIRE(board.get(wall) == nullptr);
+  REQUIRE(world.at(tile(3, 1, 0)).type == nd::work::kTileTypeEmpty);
+
+  // Ручного retry() нет: назначение само возвращается в очередь по backoff и
+  // завершается, как только путь до цели стал проходим.
+  for (int i = 0; i < 200 && board.get(id) != nullptr; ++i) {
+    system.tick();
+  }
+  REQUIRE(board.get(id) == nullptr);
+  REQUIRE(world.at(target).type == nd::work::kTileTypeEmpty);
+  REQUIRE(system.completed_count() == 2);
+}
+
+TEST_CASE("sim_work: retry of a reserved build blocked by materials does not double charge",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(3, 3, 0);
+
+  nd::work::Stockpile store(tile(0, 0, 0));
+  REQUIRE(store.add(item(7, 9, 5)));
+  nd::work::ConstructionSystem construction(&store);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  system.set_construction(&construction);
+  REQUIRE(system.add_worker(worker(1), tile(2, 3, 0)));
+
+  nd::work::BuildSpec spec;
+  spec.tile_type = nd::work::kTileTypeWall;
+  spec.material = 9;
+  spec.item = 7;
+  spec.item_count = 3;
+
+  const JobId id = system.add_build(target, spec, 3, 1);
+  REQUIRE(id != 0);
+  REQUIRE(store.count_of(7) == 2); // материалы уже зарезервированы
+
+  // Мир «сжался» под работой: place_tile вернёт false, назначение уйдёт в
+  // Blocked/Materials с reserved == true и уже списанными материалами.
+  world.size = tile(2, 2, 1);
+  for (int i = 0; i < 8; ++i) {
+    system.tick();
+  }
+  const nd::work::Designation* blocked = system.designation(id);
+  REQUIRE(blocked != nullptr);
+  REQUIRE(blocked->state == nd::work::DesignationState::Blocked);
+  REQUIRE(blocked->blocked == nd::work::BlockReason::Materials);
+  REQUIRE(blocked->reserved);
+  REQUIRE(store.count_of(7) == 2);
+
+  // Мир снова доступен, retry() возвращает работу и не списывает материалы
+  // второй раз.
+  world.size = tile(8, 8, 4);
+  REQUIRE(system.retry(id));
+  REQUIRE(store.count_of(7) == 2);
+  REQUIRE(system.designation(id)->state == nd::work::DesignationState::Queued);
+
+  for (int i = 0; i < 16 && board.get(id) != nullptr; ++i) {
+    system.tick();
+  }
+  REQUIRE(board.get(id) == nullptr);
+  REQUIRE(world.at(target).type == nd::work::kTileTypeWall);
+  REQUIRE(store.count_of(7) == 2); // ровно одно списание за всю работу
+  REQUIRE(system.completed_count() == 1);
 }

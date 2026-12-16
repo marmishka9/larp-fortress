@@ -5,6 +5,10 @@
 //   * `designations` — плотный массив; удаление swap-remove последним. Порядок
 //     не важен: JobId -> слот ищется через `detail::IdIndex` за O(1) в среднем,
 //     а стабильный порядок для UI не требуется.
+//   * `targets` — индекс `(kind, target) -> JobId` (detail::TargetIndex) для
+//     O(1)-проверки дубликата на пути add_*: повторная разметка возвращает
+//     существующий JobId. Значение — стабильный JobId, поэтому swap-remove
+//     плотного массива индекс не ломает.
 //   * `workers` — плотный массив жителей; один житель — одна работа.
 //     EntityId -> слот ищется так же через `detail::IdIndex`.
 //   * `detail::IdIndex` (id_index.hpp) — компактная хеш-таблица открытой
@@ -17,17 +21,20 @@
 //     возвращаются в cancel(); прогресс копится в Designation::work_done.
 //
 // M46-WORK-01 (улучшения зоны):
-//   * Farm — сбор урожая с грядки (Floor + material != 0); грядка остаётся
-//     полом, а не сносится, поэтому тайл сохраняется под следующую посадку;
-//   * одна работа на пару (kind, target): дубликат не плодит второе
-//     завершение и не портит статистику;
+//   * одна работа на пару (kind, target) через O(1)-индекс: повторный add_*
+//     возвращает JobId уже существующего назначения, дубликат не плодит
+//     второе завершение и не портит статистику;
 //   * `set_priority` — приоритет 1..5 меняется у уже созданной работы;
 //   * `retry` — Blocked-назначение возвращается в очередь без пересоздания;
 //   * stuck-timeout: рабочий, стоящий на месте `stuck_timeout` тиков,
-//     отпускает работу (Blocked/Unreachable), а не держит её вечно и не
-//     перераздаётся на ту же отрезанную цель каждые несколько тиков;
+//     отпускает работу (Blocked/Unreachable); назначение возвращается в
+//     очередь по backoff-таймеру kUnreachableRetryTicks, чтобы прокопанный
+//     проход подхватывался без ручного retry() и работа не была тупиком;
 //   * `cancel` освобождает исполнителя за O(1) через Designation::assignee,
 //     а не сканируя всех рабочих.
+//
+// Farm в эту систему не входит: по M27-INT-01 грядки — разметка/система
+// src/sim/food, а не Job.
 
 #include "work_system.hpp"
 
@@ -60,10 +67,10 @@ struct WorkSystem::Impl {
   std::vector<WorkerState> workers;
   detail::IdIndex designation_slots; // JobId -> индекс в designations
   detail::IdIndex worker_slots;      // EntityId (uint32) -> индекс в workers
+  detail::TargetIndex target_slots;  // (kind, target) -> JobId
   std::vector<JobId> open_jobs;
   std::size_t completed = 0;
   DefId chop_item = kInvalidDef;
-  DefId farm_item = kInvalidDef;
   std::uint32_t stuck_timeout = kDefaultStuckTicks;
 
   // Кольцевой буфер завершений: O(1) push/pop, старые вытесняются при
@@ -121,6 +128,7 @@ struct WorkSystem::Impl {
   // иначе JobId/EntityId последнего указывал бы на stale позицию.
   void erase_designation(std::size_t index) noexcept {
     const std::size_t last = designations.size() - 1;
+    target_slots.erase(designation_key(designations[index].kind, designations[index].target));
     designation_slots.erase(designations[index].job);
     if (index != last) {
       designations[index] = designations[last];
@@ -139,8 +147,14 @@ struct WorkSystem::Impl {
     workers.pop_back();
   }
 
+  // Идемпотентно: если материалы уже списаны (reserved), повторный вызов
+  // ничего не берёт со склада. Это защищает retry()/tick() от двойного
+  // списания, когда Build заблокировался уже после резерва.
   bool reserve_materials(Designation& designation) {
     if (designation.kind != DesignationKind::Build) {
+      return true;
+    }
+    if (designation.reserved) {
       return true;
     }
     if (designation.build.item_count == 0) {
@@ -173,14 +187,6 @@ struct WorkSystem::Impl {
       designation.material = world->at(designation.target).material;
       designation.item = designation.kind == DesignationKind::Chop ? chop_item : kInvalidDef;
       return clear_tile(*world, designation.target);
-    case DesignationKind::Farm:
-      if (!world->in_bounds(designation.target)) {
-        return false;
-      }
-      designation.material = world->at(designation.target).material;
-      designation.item = farm_item;
-      // Грядка не сносится: после сбора остаётся возделанный пол с material 0.
-      return harvest_tile(*world, designation.target);
     case DesignationKind::Build:
       designation.material = designation.build.material;
       designation.item = designation.build.item;
@@ -204,22 +210,23 @@ struct WorkSystem::Impl {
   }
 
   // Дубликаты запрещены: вторая работа на тот же (kind, target) не добавляет
-  // ничего, но удваивает завершения и портит статистику. Проверка идёт только
-  // на пути постановки команды (игрок/UI), а не в tick(), поэтому линейного
-  // скана по назначениям достаточно: их число ограничено прямоугольником UI.
-  bool has_designation_at(DesignationKind kind, Vec3i target) const noexcept {
-    for (const Designation& designation : designations) {
-      if (designation.kind == kind && same_tile(designation.target, target)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
+  // ничего, но удваивает завершения и портит статистику. Поиск идёт через
+  // target_slots (detail::TargetIndex, 64-битный ключ) за O(1): живых
+  // назначений в мире может быть сколько угодно много (прямоугольники
+  // разметки по всему миру), линейный скан здесь был бы O(N) на клик.
   JobId queue(DesignationKind kind, Vec3i target, const BuildSpec& spec, std::uint8_t priority,
               std::uint32_t work_total) {
-    if (has_designation_at(kind, target)) {
-      return 0;
+    const std::uint64_t key = designation_key(kind, target);
+    const std::uint32_t existing = target_slots.find(key);
+    if (existing != detail::kNoSlot) {
+      const std::size_t existing_index = index_of(static_cast<JobId>(existing));
+      if (existing_index != kNoIndex) {
+        const Designation& record = designations[existing_index];
+        if (record.kind == kind && same_tile(record.target, target)) {
+          return record.job; // повторная разметка того же тайла — тот же приказ
+        }
+      }
+      target_slots.erase(key); // защита от устаревшей записи (не должна возникать)
     }
     Designation designation;
     designation.kind = kind;
@@ -246,6 +253,7 @@ struct WorkSystem::Impl {
     const std::uint32_t slot = static_cast<std::uint32_t>(designations.size());
     designations.push_back(designation);
     designation_slots.assign(designation.job, slot);
+    target_slots.assign(key, designation.job);
     return designation.job;
   }
 };
@@ -324,21 +332,19 @@ JobId WorkSystem::add_remove(Vec3i target, const BuildSpec& spec, std::uint8_t p
   return impl_->queue(DesignationKind::Remove, target, spec, priority, work_total);
 }
 
-JobId WorkSystem::add_farm(Vec3i target, std::uint8_t priority, std::uint32_t work_total) {
-  if (impl_ == nullptr || impl_->world == nullptr || impl_->board == nullptr) {
+JobId WorkSystem::designation_at(DesignationKind kind, Vec3i target) const noexcept {
+  if (impl_ == nullptr) {
     return 0;
   }
-  if (!impl_->world->in_bounds(target)) {
+  const std::uint32_t job = impl_->target_slots.find(designation_key(kind, target));
+  if (job == detail::kNoSlot) {
     return 0;
   }
-  const Tile& tile = impl_->world->at(target);
-  // Грядка — возделанный пол с культурой: material != 0. После сбора
-  // material обнуляется, поэтому тот же тайл повторно не назначается, пока
-  // контент не посадит новую культуру.
-  if (tile.type != kTileTypeFloor || tile.material == 0) {
+  const Designation* record = impl_->find(static_cast<JobId>(job));
+  if (record == nullptr || record->kind != kind || !same_tile(record->target, target)) {
     return 0;
   }
-  return impl_->queue(DesignationKind::Farm, target, BuildSpec{}, priority, work_total);
+  return record->job;
 }
 
 bool WorkSystem::cancel(JobId id) {
@@ -366,6 +372,7 @@ bool WorkSystem::cancel(JobId id) {
   designation.assignee = kNoEntity;
   designation.state = DesignationState::Cancelled;
   designation.blocked = BlockReason::None;
+  designation.unblock_ticks = 0;
   impl_->erase_designation(index);
   return true;
 }
@@ -405,6 +412,7 @@ bool WorkSystem::retry(JobId id) {
   }
   designation->blocked = BlockReason::None;
   designation->state = DesignationState::Queued;
+  designation->unblock_ticks = 0;
   return true;
 }
 
@@ -458,6 +466,7 @@ bool WorkSystem::remove_worker(EntityId id) {
       designation->assignee = kNoEntity;
       designation->state = DesignationState::Queued;
       designation->blocked = BlockReason::None;
+      designation->unblock_ticks = 0;
     }
   }
   impl_->erase_worker(index);
@@ -494,6 +503,7 @@ bool WorkSystem::assign(JobId id, EntityId who) {
   designation->state = DesignationState::Active;
   designation->assignee = who;
   designation->blocked = BlockReason::None;
+  designation->unblock_ticks = 0;
   worker->job = id;
   worker->stuck_ticks = 0;
   return true;
@@ -505,20 +515,47 @@ void WorkSystem::tick() {
   }
   Impl& state = *impl_;
 
-  // 1. Разблокировка Build: материалы появились на складе. Назначения,
-  //    заблокированные недостижимостью, сами не разблокируем — иначе рабочий
-  //    каждые stuck_timeout тиков заново упирался бы в ту же стену, а
-  //    retry()/изменение мира оставались бы бесполезны.
-  for (Designation& designation : state.designations) {
-    if (designation.kind != DesignationKind::Build ||
-        designation.state != DesignationState::Blocked || designation.build.item_count == 0 ||
-        designation.reserved || designation.blocked == BlockReason::Unreachable) {
+  // 1. Разблокировка Blocked:
+  //    * Materials — материалы появились на складе (reserve_materials
+  //      идемпотентен, уже зарезервированное не списывается второй раз);
+  //    * Unreachable — по backoff-таймеру kUnreachableRetryTicks назначение
+  //      возвращается в очередь, чтобы прокопанный проход или изменение
+  //      проходимости были подхвачены без ручного retry() и без перераздачи
+  //      на ту же отрезанную цель каждый тик.
+  //    Работа, снятая с доски в обход системы, удаляется из записей.
+  for (std::size_t i = 0; i < state.designations.size();) {
+    Designation& designation = state.designations[i];
+    if (designation.state != DesignationState::Blocked || designation.assignee != kNoEntity) {
+      ++i;
       continue;
     }
-    if (state.reserve_materials(designation)) {
+    if (state.board->get(designation.job) == nullptr) {
+      designation.state = DesignationState::Cancelled;
+      designation.blocked = BlockReason::None;
+      state.erase_designation(i);
+      continue;
+    }
+    if (designation.blocked == BlockReason::Unreachable) {
+      if (designation.unblock_ticks > 0) {
+        --designation.unblock_ticks;
+      }
+      if (designation.unblock_ticks == 0) {
+        designation.state = DesignationState::Queued;
+        designation.blocked = BlockReason::None;
+      }
+      ++i;
+      continue;
+    }
+    // Уже зарезервированный Build в Blocked/Materials ждёт retry(): повторный
+    // вход в ту же цель каждый тик ничего не изменит (мир/тайл не готовы), а
+    // материалы при этом не списываются второй раз (reserve_materials
+    // идемпотентен).
+    if (designation.blocked == BlockReason::Materials && !designation.reserved &&
+        state.reserve_materials(designation)) {
       designation.state = DesignationState::Queued;
       designation.blocked = BlockReason::None;
     }
+    ++i;
   }
 
   // 2. Движение и прогресс уже назначенных рабочих.
@@ -562,6 +599,7 @@ void WorkSystem::tick() {
           worker.job = 0;
           designation.state = DesignationState::Blocked;
           designation.blocked = BlockReason::Unreachable;
+          designation.unblock_ticks = kUnreachableRetryTicks;
           designation.assignee = kNoEntity;
           state.board->release(designation.job);
         }
@@ -572,11 +610,11 @@ void WorkSystem::tick() {
       continue;
     }
     worker.stuck_ticks = 0;
-    if (designation.kind == DesignationKind::Build && designation.build.item_count > 0 &&
-        !designation.reserved) {
+    if (designation.kind == DesignationKind::Build && designation.build.item_count > 0) {
       if (!state.reserve_materials(designation)) {
         designation.state = DesignationState::Blocked;
         designation.blocked = BlockReason::Materials;
+        designation.unblock_ticks = 0;
         designation.assignee = kNoEntity;
         worker.job = 0;
         state.board->release(designation.job);
@@ -592,6 +630,7 @@ void WorkSystem::tick() {
     if (!state.finish_designation(designation)) {
       designation.state = DesignationState::Blocked;
       designation.blocked = BlockReason::Materials;
+      designation.unblock_ticks = 0;
       designation.work_done = 0;
       designation.assignee = kNoEntity;
       worker.job = 0;
@@ -643,6 +682,7 @@ void WorkSystem::tick() {
       designation.state = DesignationState::Active;
       designation.assignee = worker.id;
       designation.blocked = BlockReason::None;
+      designation.unblock_ticks = 0;
       worker.job = id;
       worker.stuck_ticks = 0;
       assigned = true;
@@ -674,16 +714,6 @@ void WorkSystem::set_chop_item(DefId item) noexcept {
 
 DefId WorkSystem::chop_item() const noexcept {
   return impl_ == nullptr ? kInvalidDef : impl_->chop_item;
-}
-
-void WorkSystem::set_farm_item(DefId item) noexcept {
-  if (impl_ != nullptr) {
-    impl_->farm_item = item;
-  }
-}
-
-DefId WorkSystem::farm_item() const noexcept {
-  return impl_ == nullptr ? kInvalidDef : impl_->farm_item;
 }
 
 } // namespace work

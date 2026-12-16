@@ -10,9 +10,9 @@
 //   * designation kind/state — «назначение» игрока поверх контрактной работы;
 //   * BuildSpec — что именно строить/сносить и из чего;
 //   * WorkerState + движение по тайлам без телепортации;
-//   * M46-WORK-01: Farm-назначение (сбор урожая) и причина Blocked
-//     (материалы vs недостижимость), чтобы недостижимую работу не
-//     перераздавали бесконечно.
+//   * M46-WORK-01: причина Blocked (материалы vs недостижимость), чтобы
+//     недостижимую работу не перераздавали бесконечно, и backoff-возврат
+//     таких назначений в очередь после cooldown.
 //
 // Идентификаторы типов тайлов продублированы из src/world/path/path_cost.hpp:
 // include/contracts/world.hpp пока не фиксирует числовые значения `Tile::type`
@@ -61,7 +61,6 @@ inline constexpr std::uint32_t kDefaultDigWork = 8;
 inline constexpr std::uint32_t kDefaultChopWork = 12;
 inline constexpr std::uint32_t kDefaultBuildWork = 16;
 inline constexpr std::uint32_t kDefaultRemoveWork = 8;
-inline constexpr std::uint32_t kDefaultFarmWork = 10;
 
 // Сколько тиков подряд рабочий может не сдвинуться к цели, прежде чем работа
 // вернётся в пул как Blocked/Unreachable. 0 — таймаут выключен. Значение —
@@ -69,12 +68,17 @@ inline constexpr std::uint32_t kDefaultFarmWork = 10;
 // чтобы не списывать работу из-за случайного соседа, но не «вечно».
 inline constexpr std::uint32_t kDefaultStuckTicks = 64;
 
+// Backoff для Blocked/Unreachable: раз в столько тиков назначение возвращается
+// в очередь, чтобы рабочий проверил путь заново. Это даёт восстановление после
+// прокопанного прохода без ручного retry() и без optimistic-перераздачи каждый
+// тик; стоимость — один повторный проход к барьеру за период.
+inline constexpr std::uint32_t kUnreachableRetryTicks = 64;
+
 enum class DesignationKind : std::uint8_t {
   Dig = 0,
   Chop = 1,
   Build = 2,
   Remove = 3,
-  Farm = 4, // собрать урожай с грядки (Floor + material != 0)
 };
 
 enum class DesignationState : std::uint8_t {
@@ -135,10 +139,21 @@ struct Designation {
   EntityId assignee = kNoEntity;
   DesignationState state = DesignationState::Queued;
   BlockReason blocked = BlockReason::None; // причина Blocked (0 для остальных)
+  std::uint32_t unblock_ticks = 0;         // тиков до автоповтора Blocked/Unreachable
   bool reserved = false;                   // материалы постройки уже списаны со склада
   std::uint16_t material = 0;              // материал результата до очистки тайла
   DefId item = kInvalidDef;                // предмет результата (0 = нет)
 };
+
+// Ключ индекса «одна работа на (kind, target)»: координаты тайла (int16 x/y/z)
+// упакованы в младшие 48 бит, вид назначения — в старшие 16. Точное 64-битное
+// значение, поэтому коллизии хешей не смешивают разные тайлы.
+inline std::uint64_t designation_key(DesignationKind kind, Vec3i target) noexcept {
+  const std::uint64_t x = static_cast<std::uint16_t>(target.x);
+  const std::uint64_t y = static_cast<std::uint16_t>(target.y);
+  const std::uint64_t z = static_cast<std::uint16_t>(target.z);
+  return (static_cast<std::uint64_t>(kind) << 48) | (z << 32) | (y << 16) | x;
+}
 
 // Состояние жителя, привязанного к системе работ. Живёт в системе, а не в ECS:
 // M5-AI решит, какой системе отдать жителя; здесь достаточно id/позиции/работы.
@@ -238,8 +253,6 @@ inline JobKind job_kind_of(DesignationKind kind) noexcept {
     return JobKind::Build;
   case DesignationKind::Remove:
     return JobKind::Deconstruct;
-  case DesignationKind::Farm:
-    return JobKind::Farm;
   }
   return JobKind::Count;
 }
@@ -254,8 +267,6 @@ inline std::uint32_t designation_work_total(DesignationKind kind) noexcept {
     return kDefaultBuildWork;
   case DesignationKind::Remove:
     return kDefaultRemoveWork;
-  case DesignationKind::Farm:
-    return kDefaultFarmWork;
   }
   return kDefaultDigWork;
 }

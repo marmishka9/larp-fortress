@@ -161,6 +161,66 @@ TEST_CASE("sim_work: 1000 jobs x 1000 workers stay indexed and within budget", "
   REQUIRE(p95 < kBudgetMsPerTick);
 }
 
+TEST_CASE("sim_work: designating 512 tiles with 10k live jobs stays within budget",
+          "[sim_work][perf]") {
+  // M46-WORK-01: дубликат (kind,target) ищется через detail::TargetIndex за
+  // O(1). Линейный скан по всем назначениям на 10k живых работ давал ~10k
+  // сравнений на один клик разметки (прямоугольник 512 тайлов — 5M сравнений),
+  // это плавно уходит в многомиллисекундный подлаг UI. Бюджет — на один
+  // вызов add_dig при 10k уже живых назначениях.
+  constexpr std::size_t kLive = 10000;
+  constexpr std::size_t kAdds = 512;
+#if defined(NDEBUG)
+  constexpr double kBudgetMsPerCall = 0.05;
+#else
+  constexpr double kBudgetMsPerCall = 0.15;
+#endif
+
+  nd::World world;
+  world.size = tile(128, 88, 1);
+  world.at(tile(0, 0, 0)).type = nd::work::kTileTypeEmpty;
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+
+  const auto to_tile = [](std::size_t index) {
+    return tile(static_cast<int>(index % 128), static_cast<int>(index / 128), 0);
+  };
+  for (std::size_t i = 0; i < kLive; ++i) {
+    const Vec3i target = to_tile(i);
+    world.at(target).type = nd::work::kTileTypeFloor;
+    REQUIRE(system.add_dig(target, 3, 1) != 0);
+  }
+  REQUIRE(system.job_count() == kLive);
+
+  std::vector<double> samples;
+  samples.reserve(kAdds);
+  for (std::size_t i = 0; i < kAdds; ++i) {
+    const Vec3i target = to_tile(kLive + i);
+    world.at(target).type = nd::work::kTileTypeFloor;
+    const auto start = std::chrono::steady_clock::now();
+    const nd::JobId id = system.add_dig(target, 3, 1);
+    const auto end = std::chrono::steady_clock::now();
+    REQUIRE(id != 0);
+    samples.push_back(std::chrono::duration<double, std::milli>(end - start).count());
+  }
+  REQUIRE(system.job_count() == kLive + kAdds);
+
+  // Повторная разметка уже размеченного тайла тоже O(1) и возвращает тот же id.
+  const Vec3i existing = to_tile(0);
+  REQUIRE(system.add_dig(existing, 3, 1) ==
+          system.designation_at(nd::work::DesignationKind::Dig, existing));
+  REQUIRE(system.job_count() == kLive + kAdds);
+
+  std::sort(samples.begin(), samples.end());
+  const std::size_t p95_index = (samples.size() * 95u) / 100u;
+  const double p95 = samples[p95_index];
+  std::printf("sim_work designate perf: p95=%.4f ms/add, median=%.4f ms/add (%zu live jobs, "
+              "%zu adds)\n",
+              p95, samples[samples.size() / 2], kLive, kAdds);
+  REQUIRE(p95 < kBudgetMsPerCall);
+}
+
 TEST_CASE("sim_work: 512 haul trips x 512 workers stay indexed and within budget",
           "[sim_work][perf]") {
   // M46-WORK-01: HaulSystem ищет JobId/EntityId через detail::IdIndex. До этого
