@@ -7,7 +7,7 @@
 - date: 2026-12-16
 - decisions: `D-006`, `D-007`, `D-008`, `D-009` (accepted; см.
   `docs/design/DECISIONS.md`), `D-017` (политика sidecar); новые числа
-  меняются только новой записью D-022+
+  меняются только новой записью D-023+
 - related tasks: `M47-LOOP-01`, `M47-CONTENT-01`, `M47-UI-HUD-01`,
   `M47-UI-PANELS-01`, `M47-UI-START-01`, `M47-TEST-01` (YAML-задачи
   нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10)

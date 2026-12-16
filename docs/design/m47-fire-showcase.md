@@ -5,7 +5,7 @@
 - status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-010`, `D-011` (accepted; см. `docs/design/DECISIONS.md`), `D-017` (политика sidecar), `D-005` — repeat burn opt-in; новые числа меняются только новой записью D-022+
+- decisions: `D-010`, `D-011` (accepted; см. `docs/design/DECISIONS.md`), `D-017` (политика sidecar), `D-005` — repeat burn opt-in; новые числа меняются только новой записью D-023+
 - related tasks: `M47-FIRE-01`..`M47-FIRE-04` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10.2)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без

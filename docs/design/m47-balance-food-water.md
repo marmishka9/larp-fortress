@@ -5,7 +5,7 @@
 - status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-012`, `D-013`, `D-020`, `D-021` (accepted; см. `docs/design/DECISIONS.md`); `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище; новые числа меняются только новой записью D-022+
+- decisions: `D-012`, `D-013`, `D-020`, `D-021` (accepted; см. `docs/design/DECISIONS.md`); `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище; новые числа меняются только новой записью D-023+
 - related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
