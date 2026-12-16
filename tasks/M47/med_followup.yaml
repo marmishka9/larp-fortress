@@ -19,5 +19,12 @@ acceptance:
   - "amputate() проверяет ancestor-aware part_detached вместо part_severed; тест «ампутация родителя -> amputate(ребёнок) == Severed»; created_tick при ампутации — тик завершения операции или явно задокументирован"
   - "изменения только в зоне, контракты/схемы не менялись, старые тесты зелёные"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M46-MED-01"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-MED-FOLLOWUP.b6539dd.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-MED-FOLLOWUP.worktree.build.log"
+  - "tasks/evidence/M47-MED-FOLLOWUP.worktree.test.log"

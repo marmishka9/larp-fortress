@@ -19,5 +19,13 @@ acceptance:
   - "тесты cargo_risk_weight_cap_above_one (>1.0 -> множитель ровно 2.0) и history_ring_wraps_40_days (среднее/vol по 14 последним при 40 записанных днях)"
   - "подключение MarketSystem/FactionSystem к src/main.cpp и спред в данные котировки — отдельной задачей integrator (не в этой зоне); старые тесты зелёные"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M46-ECON-01"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-ECON-LATE.587f3be.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-ECON-LATE.worktree.bench.log"
+  - "tasks/evidence/M47-ECON-LATE.worktree.build.log"
+  - "tasks/evidence/M47-ECON-LATE.worktree.test.log"

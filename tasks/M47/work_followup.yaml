@@ -19,5 +19,13 @@ acceptance:
   - "bench sim_work переснят на незагруженной машине с явной пометкой build type (Debug/Release), perf не хуже бюджета"
   - "счётчик created в src/main.cpp и UI-статус Blocked/Unreachable вынесены отдельными задачами (зоны main.cpp и godot/ui/**), не в этой зоне"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M46-WORK-01"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-WORK-FOLLOWUP.0de9cfa0.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-WORK-FOLLOWUP.worktree.bench.log"
+  - "tasks/evidence/M47-WORK-FOLLOWUP.worktree.build.log"
+  - "tasks/evidence/M47-WORK-FOLLOWUP.worktree.test.log"

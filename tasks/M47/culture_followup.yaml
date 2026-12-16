@@ -19,5 +19,13 @@ acceptance:
   - "дублирующий перф-тест «1000 venues … under 5 ms» переименован/сведён: O(1) daily_bonus отдельно и один «all 1000 venues … under budget» (best-of-5, 8 мс Debug / 20 мс ASAN)"
   - "интеграция visitors из pop -> attendance_for_day -> mood и строка панели I согласованы с D-002 и M47-спекой; порядок вызова daily_bonus(pop) -> attendance_for_day зафиксирован, бюджет масштабируется по населению"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M44-CULTURE-03"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-CULTURE-FOLLOWUP.a669021.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-CULTURE-FOLLOWUP.worktree.bench.log"
+  - "tasks/evidence/M47-CULTURE-FOLLOWUP.worktree.build.log"
+  - "tasks/evidence/M47-CULTURE-FOLLOWUP.worktree.test.log"

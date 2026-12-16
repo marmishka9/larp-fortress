@@ -18,5 +18,12 @@ acceptance:
   - "кэш миникарты сбрасывается при смене состояния; panels.gd:725-732 безопасно при body_h < line_h; шапка selftest_panels.gd актуализирована"
   - "headless-прогон без SCRIPT ERROR/WARNING/ObjectDB leak; 18 панелей smoke, назначения/зум и main.gd целы"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M46-UI-01"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-UI-FOLLOWUP.7b70921.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-UI-FOLLOWUP.worktree.build.log"
+  - "tasks/evidence/M47-UI-FOLLOWUP.worktree.godot.log"

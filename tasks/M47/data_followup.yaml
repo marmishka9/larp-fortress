@@ -20,5 +20,12 @@ acceptance:
   - "data/items/ale.json + locales/{en,ru}.json: текст «months/месяцами» согласован с 30 сутками (spoilage_s ~60 суток или текст «a month/месяц»)"
   - "tests/data/validate/test_data_validator.cpp: нет дубля kDefDirectories с validate_data.cpp::kDirectories и магической 332 (единый источник или проверка полноты); схемы не менялись, ru/en паритет"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M46-DATA-01", "M44-DATA-03"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-DATA-FOLLOWUP.dcb66fe.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-DATA-FOLLOWUP.worktree.data.log"
+  - "tasks/evidence/M47-DATA-FOLLOWUP.worktree.test.log"

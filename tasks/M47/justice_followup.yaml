@@ -19,5 +19,12 @@ acceptance:
   - "интеграционный save->load для Theft с 8 уликами (включая повторы) сохраняет дело и evidence_count"
   - "старые тесты justice зелёные; лимит kMaxEvidence=8 согласован с sidecar v11 (u8 count)"
 report: "AGENTS.md §10"
-state: draft
 caused_by: ["M44-JUSTICE-07"]
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-JUSTICE-FOLLOWUP.db43623.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-JUSTICE-FOLLOWUP.worktree.build.log"
+  - "tasks/evidence/M47-JUSTICE-FOLLOWUP.worktree.test.log"
