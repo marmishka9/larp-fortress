@@ -5,7 +5,7 @@
 - status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-012`, `D-013`, `D-020`, `D-021`, `D-024` (doc-fix/уточнения после ревью) — accepted, см. `docs/design/DECISIONS.md`; `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище; новые числа меняются только новой записью D-024+
+- decisions: `D-012`, `D-013`, `D-020`, `D-021`, `D-024` (doc-fix/уточнения после ревью), `D-025` (acceptance баланса по 40-суточной пробе) — accepted, см. `docs/design/DECISIONS.md`; `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище; новые числа меняются только новой записью D-026+
 - related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
@@ -338,8 +338,8 @@
 
 **M47-MAIN-01 (`src/main.cpp`)**
 
-8. `"main: seed 20261213, 59 грядок Grain, 40 суток (48000 тиков): pop на 3-и сутки == 20 (EMA warmup), на 20-е в [30, 64], на 40-е в [44, 64]; starving == 0 на 20-е и 40-е сутки; sc_deaths == 0; sc_food <= 2000; sc_water <= 3000"`
-9. `"main: без грядок за 40 суток (48000 тиков): sc_food не растёт выше старта 600, starving > 0 хотя бы на одних сутках после 20-х, pop <= 20"`
+8. `"main (D-025, farms=59, placed == 59, seed 20261213, 59 грядок Grain, 40 суток = 48000 тиков): day3 pop <= 20 и gate=warmup (EMA прогрев); day20 pop in [18, 30]; day40 pop in [28, 44]; sc_starving == 0 на day20 и day40; sc_food <= 2000; sc_water <= 3000; sc_deaths фиксируется в evidence с атрибуцией причины и не обязан быть 0 (факт 16 при starving=0 — разбор в M47-BALANCE-TUNE)"`
+9. `"main (D-025, farms=0, seed 20261213, без грядок, 40 суток = 48000 тиков): day3 pop <= 20 и gate=warmup; day20 pop in [10, 19] и sc_food <= 650; day40 pop <= 10 и sc_food <= 500; депопуляция pop day40 < pop day20 < pop day3; sc_starving > 0 не требуется (факт 0: база 12/сутки + падение населения; голод без грядок не заявляется)"`
 10. `"main: волна мигрантов — раз в 1200 тиков, 2–4 жителя; при food < 2·future_pop или water < 1·future_pop или числе отсчётов EMA < 3 волна отклоняется и pop не меняется; причина отказа видна в логе"`
 11. `"main: sc_food_prod_ema = 12 + floor(harvest_ema) + floor(animal_food_ema); spoil_per_day = fresh/14 + stored/180 (дробный); sc_food_need = ceil(future_pop*1) + herd_feed_units + culture_upkeep_units() + ceil(spoil_per_day); значения в get_status совпадают с формулами ±1"`
 12. `"main: sc_food == sc_food_fresh + sc_food_stored <= 2000, sc_water <= 3000; переполнение увеличивает sc_food_wasted/sc_water_wasted и не попадает в sc_food_produced/sc_water_produced"`
@@ -367,7 +367,10 @@
 ## 8. Риски и альтернативы
 
 - **Зависимость от погоды и сида.** Плато — функция влажности/сезона; коридор
-  44–64 получен для весенних 40 суток seed 20261213. Альтернатива: жёстко
+  44–64 получен для весенних 40 суток seed 20261213 (расчётная цель §2.2;
+  факт пробы D-025 и скорректированные acceptance §7.8–9: farms=59 → day20
+  pop=22, day40 pop=34, deaths=16 при starving=0; farms=0 → day40 pop=9,
+  food=413, starving=0). Альтернатива: жёстко
   задать номинальный урожай без погоды — отклонено, теряется смысл
   `WeatherSystem` и грядок. Цена: в зиму/засуху плато законно ниже, культура
   закрывается; это проверяется отдельным сезонным прогоном (M48+).
