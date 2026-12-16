@@ -1,0 +1,1103 @@
+task: M47-MAIN-UPKEEP
+check: bench
+command: godot --headless --path godot --script "$PWD/scripts/probe_m42_culture.gd"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:19:20
+rc: 0
+
+## output (full, unfiltered)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+[neon-depths] demo world 256x256x192, seed 20261213, surface z=160
+[neon-depths] showcase: props=61, residents=20, raiders=8, ruins=5, ore=6, water=4, loot=10, power=5, demo world generated in 4524 ms
+[neon-depths] history: map=256x256, years=30, events=21, factions=7, settlements=6, wars=1, plagues=2, last=Y29 plague
+[neon-depths] trade: caravans=2, contracts=1, days=0
+[neon-depths] industry: power_gen=5000W, demand=1200W, served=1200W, battery=50%, mining=3, belt_segments=1, belt_unit_slot=16
+[neon-depths] fauna: animals=9, deer=4, boar=2, wolf=3, domestic=6, tamed=0, attacks=0, births=0
+[neon-depths] culture: venues=3, bonus=13, social=5, festivals=0
+[neon-depths] food: food=600 water=800 fed=0 watered=0 produced=0 eaten=0
+[neon-depths] production: ore=2 bars=2 smelted=2 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] ЦЕЛЬ ВЫПОЛНЕНА: Слитки
+[neon-depths] food: food=600 water=800 fed=0 watered=0 produced=0 eaten=0
+[neon-depths] production: ore=12 bars=12 smelted=12 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=600 water=800 fed=0 watered=0 produced=0 eaten=0
+[neon-depths] production: ore=22 bars=22 smelted=22 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=600 water=800 fed=0 watered=0 produced=0 eaten=0
+[neon-depths] production: ore=32 bars=32 smelted=32 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=600 water=800 fed=0 watered=0 produced=0 eaten=0
+[neon-depths] production: ore=42 bars=42 smelted=42 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: warmup
+[neon-depths] colony: pop=20 migrants=0 starving=0 dehydrated=0 exhausted=0
+[neon-depths] food: food=649 water=890 fed=0 watered=20 produced=12 eaten=0
+[neon-depths] production: ore=52 bars=52 smelted=52 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] ЦЕЛЬ ВЫПОЛНЕНА: Семьи
+[probe] day=1 tick=1200 pop=20 food=643 starving=0 grazed=4 upkeep=6.0 herders=1 deaths=0 migrants=0 raids=0 sc_tamed=0 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=643 water=890 fed=0 watered=20 produced=12 eaten=0
+[neon-depths] production: ore=62 bars=62 smelted=62 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] ЦЕЛЬ ВЫПОЛНЕНА: Камень 500
+[neon-depths] food: food=643 water=890 fed=0 watered=20 produced=12 eaten=0
+[neon-depths] production: ore=72 bars=72 smelted=72 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=643 water=890 fed=0 watered=20 produced=12 eaten=0
+[neon-depths] production: ore=82 bars=82 smelted=82 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=643 water=890 fed=0 watered=20 produced=12 eaten=0
+[neon-depths] production: ore=92 bars=92 smelted=92 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=623 water=870 fed=20 watered=40 produced=12 eaten=20
+[neon-depths] production: ore=98 bars=102 smelted=102 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: warmup
+[neon-depths] colony: pop=20 migrants=0 starving=0 dehydrated=0 exhausted=0
+[neon-depths] food: food=712 water=980 fed=20 watered=40 produced=24 eaten=20
+[neon-depths] production: ore=88 bars=112 smelted=112 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=2 tick=2400 pop=20 food=706 starving=0 grazed=8 upkeep=12.0 herders=1 deaths=0 migrants=0 raids=0 sc_tamed=0 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=706 water=980 fed=20 watered=40 produced=24 eaten=20
+[neon-depths] production: ore=78 bars=122 smelted=122 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=706 water=980 fed=20 watered=40 produced=24 eaten=20
+[neon-depths] production: ore=68 bars=132 smelted=132 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=706 water=980 fed=20 watered=40 produced=24 eaten=20
+[neon-depths] production: ore=58 bars=142 smelted=142 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=706 water=960 fed=20 watered=60 produced=24 eaten=20
+[neon-depths] production: ore=48 bars=152 smelted=152 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=706 water=960 fed=20 watered=60 produced=24 eaten=20
+[neon-depths] production: ore=38 bars=162 smelted=162 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 9 died at tick 3451 (shock)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=0
+[neon-depths] food: food=752 water=1070 fed=20 watered=60 produced=36 eaten=22
+[neon-depths] production: ore=28 bars=172 smelted=172 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] ЦЕЛЬ ВЫПОЛНЕНА: Торговля
+[probe] day=3 tick=3600 pop=19 food=746 starving=0 grazed=12 upkeep=18.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=0 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=746 water=1070 fed=20 watered=60 produced=36 eaten=22
+[neon-depths] production: ore=18 bars=182 smelted=182 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=727 water=1070 fed=39 watered=60 produced=36 eaten=41
+[neon-depths] production: ore=8 bars=192 smelted=192 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=727 water=1051 fed=39 watered=79 produced=36 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=727 water=1051 fed=39 watered=79 produced=36 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=727 water=1051 fed=39 watered=79 produced=36 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=735 water=1161 fed=39 watered=79 produced=48 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=4 tick=4800 pop=19 food=729 starving=0 grazed=16 upkeep=24.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=0 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=729 water=1161 fed=39 watered=79 produced=48 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=729 water=1161 fed=39 watered=79 produced=48 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=729 water=1142 fed=39 watered=98 produced=48 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=729 water=1142 fed=39 watered=98 produced=48 eaten=41
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=710 water=1142 fed=58 watered=98 produced=48 eaten=60
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=716 water=1252 fed=58 watered=98 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=5 tick=6000 pop=19 food=710 starving=0 grazed=20 upkeep=30.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=710 water=1252 fed=58 watered=98 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=710 water=1233 fed=58 watered=117 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=710 water=1233 fed=58 watered=117 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=710 water=1233 fed=58 watered=117 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=710 water=1233 fed=58 watered=117 produced=60 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=718 water=1343 fed=58 watered=117 produced=72 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=6 tick=7200 pop=19 food=712 starving=0 grazed=24 upkeep=36.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=712 water=1324 fed=58 watered=136 produced=72 eaten=62
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1324 fed=77 watered=136 produced=72 eaten=81
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1324 fed=77 watered=136 produced=72 eaten=81
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1324 fed=77 watered=136 produced=72 eaten=81
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1324 fed=77 watered=136 produced=72 eaten=81
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=699 water=1415 fed=77 watered=155 produced=84 eaten=83
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=7 tick=8400 pop=19 food=693 starving=0 grazed=28 upkeep=42.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=693 water=1415 fed=77 watered=155 produced=84 eaten=83
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1415 fed=77 watered=155 produced=84 eaten=83
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=693 water=1415 fed=77 watered=155 produced=84 eaten=83
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=674 water=1415 fed=96 watered=155 produced=84 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=674 water=1396 fed=96 watered=174 produced=84 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: вспышка болезни: теснота (день 8, человек 10, важность 5, фракция 2)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=682 water=1506 fed=96 watered=174 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=8 tick=9600 pop=19 food=676 starving=0 grazed=32 upkeep=48.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=676 water=1506 fed=96 watered=174 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=676 water=1506 fed=96 watered=174 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=676 water=1506 fed=96 watered=174 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=676 water=1506 fed=96 watered=174 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=676 water=1487 fed=96 watered=193 produced=96 eaten=102
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=682 water=1597 fed=96 watered=193 produced=108 eaten=104
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=9 tick=10800 pop=19 food=676 starving=0 grazed=36 upkeep=54.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=657 water=1597 fed=115 watered=193 produced=108 eaten=123
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=657 water=1597 fed=115 watered=193 produced=108 eaten=123
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=657 water=1597 fed=115 watered=193 produced=108 eaten=123
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=657 water=1578 fed=115 watered=212 produced=108 eaten=123
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=657 water=1578 fed=115 watered=212 produced=108 eaten=123
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=661 water=1688 fed=115 watered=212 produced=120 eaten=127
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=10 tick=12000 pop=19 food=655 starving=0 grazed=40 upkeep=60.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=655 water=1688 fed=115 watered=212 produced=120 eaten=127
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=655 water=1688 fed=115 watered=212 produced=120 eaten=127
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=655 water=1669 fed=115 watered=231 produced=120 eaten=127
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1669 fed=134 watered=231 produced=120 eaten=146
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1669 fed=134 watered=231 produced=120 eaten=146
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=642 water=1779 fed=134 watered=231 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=11 tick=13200 pop=19 food=636 starving=0 grazed=44 upkeep=66.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=636 water=1779 fed=134 watered=231 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1760 fed=134 watered=250 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1760 fed=134 watered=250 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1760 fed=134 watered=250 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=636 water=1760 fed=134 watered=250 produced=132 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=645 water=1870 fed=134 watered=250 produced=144 eaten=148
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=12 tick=14400 pop=19 food=639 starving=0 grazed=48 upkeep=72.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=620 water=1851 fed=153 watered=269 produced=144 eaten=167
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1851 fed=153 watered=269 produced=144 eaten=167
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1851 fed=153 watered=269 produced=144 eaten=167
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1851 fed=153 watered=269 produced=144 eaten=167
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1851 fed=153 watered=269 produced=144 eaten=167
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=626 water=1961 fed=153 watered=269 produced=156 eaten=169
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=13 tick=15600 pop=19 food=620 starving=0 grazed=52 upkeep=78.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=620 water=1942 fed=153 watered=288 produced=156 eaten=169
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1942 fed=153 watered=288 produced=156 eaten=169
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=620 water=1942 fed=153 watered=288 produced=156 eaten=169
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=601 water=1942 fed=172 watered=288 produced=156 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=601 water=1942 fed=172 watered=288 produced=156 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: предупреждение о рейде: жадность (день 14, человек 14, важность 5, фракция 6)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=19 migrants=0 starving=0 dehydrated=0 exhausted=19
+[neon-depths] food: food=609 water=2033 fed=172 watered=307 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=14 tick=16800 pop=19 food=603 starving=0 grazed=56 upkeep=84.0 herders=1 deaths=1 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=603 water=2033 fed=172 watered=307 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=603 water=2033 fed=172 watered=307 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 13 died at tick 17336 (shock)
+[neon-depths] food: food=603 water=2033 fed=172 watered=307 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=603 water=2033 fed=172 watered=307 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 8 died at tick 17755 (shock)
+[neon-depths] food: food=603 water=2015 fed=172 watered=325 produced=168 eaten=188
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=17 migrants=0 starving=0 dehydrated=0 exhausted=17
+[neon-depths] food: food=610 water=2125 fed=172 watered=325 produced=180 eaten=190
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=15 tick=18000 pop=17 food=604 starving=0 grazed=60 upkeep=90.0 herders=1 deaths=3 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] resident 14 died at tick 18153 (shock)
+[neon-depths] food: food=587 water=2125 fed=189 watered=325 produced=180 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=587 water=2125 fed=189 watered=325 produced=180 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=587 water=2125 fed=189 watered=325 produced=180 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=587 water=2109 fed=189 watered=341 produced=180 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=587 water=2109 fed=189 watered=341 produced=180 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=16 migrants=0 starving=0 dehydrated=0 exhausted=16
+[neon-depths] food: food=595 water=2219 fed=189 watered=341 produced=192 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=16 tick=19200 pop=16 food=589 starving=0 grazed=64 upkeep=96.0 herders=1 deaths=4 migrants=0 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=589 water=2219 fed=189 watered=341 produced=192 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=589 water=2219 fed=189 watered=341 produced=192 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=589 water=2203 fed=189 watered=357 produced=192 eaten=207
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 12 died at tick 19815 (shock)
+[neon-depths] food: food=574 water=2203 fed=204 watered=357 produced=192 eaten=222
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=574 water=2203 fed=204 watered=357 produced=192 eaten=222
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: торговое предложение: праздник (день 17, человек 4, важность 2, фракция 5)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=16 migrants=1 starving=0 dehydrated=0 exhausted=15
+[neon-depths] food: food=581 water=2313 fed=204 watered=357 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=17 tick=20400 pop=16 food=575 starving=0 grazed=68 upkeep=102.0 herders=1 deaths=5 migrants=1 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=575 water=2313 fed=204 watered=357 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=575 water=2313 fed=204 watered=357 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=575 water=2298 fed=204 watered=372 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=575 water=2298 fed=204 watered=372 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=575 water=2298 fed=204 watered=372 produced=204 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=16 migrants=1 starving=0 dehydrated=0 exhausted=15
+[neon-depths] food: food=583 water=2407 fed=204 watered=373 produced=216 eaten=224
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=18 tick=21600 pop=16 food=577 starving=0 grazed=72 upkeep=108.0 herders=1 deaths=5 migrants=1 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=562 water=2407 fed=219 watered=373 produced=216 eaten=239
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=562 water=2392 fed=219 watered=388 produced=216 eaten=239
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=562 water=2392 fed=219 watered=388 produced=216 eaten=239
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 5 died at tick 22271 (shock)
+[neon-depths] food: food=562 water=2392 fed=219 watered=388 produced=216 eaten=239
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=561 water=2391 fed=220 watered=389 produced=216 eaten=240
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=16 migrants=2 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=568 water=2501 fed=220 watered=389 produced=228 eaten=242
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=19 tick=22800 pop=16 food=562 starving=0 grazed=76 upkeep=114.0 herders=1 deaths=6 migrants=2 raids=0 sc_tamed=2 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=562 water=2487 fed=220 watered=403 produced=228 eaten=242
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=562 water=2487 fed=220 watered=403 produced=228 eaten=242
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=562 water=2487 fed=220 watered=403 produced=228 eaten=242
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=548 water=2486 fed=234 watered=404 produced=228 eaten=256
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=548 water=2486 fed=234 watered=404 produced=228 eaten=256
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=16 migrants=2 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=552 water=2581 fed=234 watered=419 produced=240 eaten=260
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=20 tick=24000 pop=16 food=546 starving=0 grazed=80 upkeep=120.0 herders=1 deaths=6 migrants=2 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=546 water=2581 fed=234 watered=419 produced=240 eaten=260
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=545 water=2581 fed=235 watered=419 produced=240 eaten=261
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=545 water=2580 fed=235 watered=420 produced=240 eaten=261
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 4 died at tick 24636 (shock)
+[neon-depths] food: food=545 water=2580 fed=235 watered=420 produced=240 eaten=261
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=544 water=2566 fed=236 watered=434 produced=240 eaten=262
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=15 migrants=2 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=555 water=2676 fed=236 watered=434 produced=256 eaten=264
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=21 tick=25200 pop=15 food=536 starving=0 grazed=84 upkeep=126.0 herders=1 deaths=7 migrants=2 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=536 water=2676 fed=249 watered=434 produced=256 eaten=277
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=536 water=2675 fed=249 watered=435 produced=256 eaten=277
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=536 water=2675 fed=249 watered=435 produced=256 eaten=277
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=536 water=2674 fed=249 watered=436 produced=256 eaten=277
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=535 water=2661 fed=250 watered=449 produced=256 eaten=278
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=15 migrants=2 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=544 water=2771 fed=250 watered=449 produced=268 eaten=278
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=22 tick=26400 pop=15 food=538 starving=0 grazed=90 upkeep=132.0 herders=1 deaths=7 migrants=2 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=538 water=2771 fed=250 watered=449 produced=268 eaten=278
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=537 water=2770 fed=251 watered=450 produced=268 eaten=279
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=524 water=2769 fed=264 watered=451 produced=268 eaten=292
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 2 died at tick 27036 (shock)
+[neon-depths] food: food=524 water=2757 fed=264 watered=463 produced=268 eaten=292
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=524 water=2757 fed=264 watered=463 produced=268 eaten=292
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=14 migrants=2 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=530 water=2867 fed=264 watered=463 produced=280 eaten=294
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=23 tick=27600 pop=14 food=524 starving=0 grazed=96 upkeep=138.0 herders=1 deaths=8 migrants=2 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=523 water=2866 fed=265 watered=464 produced=280 eaten=295
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=523 water=2865 fed=265 watered=465 produced=280 eaten=295
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=523 water=2853 fed=265 watered=477 produced=280 eaten=295
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=523 water=2853 fed=265 watered=477 produced=280 eaten=295
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=522 water=2853 fed=266 watered=477 produced=280 eaten=296
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=15 migrants=3 starving=0 dehydrated=0 exhausted=14
+[neon-depths] food: food=519 water=2962 fed=278 watered=478 produced=292 eaten=308
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=24 tick=28800 pop=15 food=513 starving=0 grazed=102 upkeep=144.0 herders=1 deaths=8 migrants=3 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=513 water=2962 fed=278 watered=478 produced=292 eaten=308
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=513 water=2949 fed=278 watered=491 produced=292 eaten=308
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=513 water=2949 fed=278 watered=491 produced=292 eaten=308
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 3 died at tick 29436 (shock)
+[neon-depths] food: food=512 water=2949 fed=279 watered=491 produced=292 eaten=309
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=512 water=2948 fed=279 watered=492 produced=292 eaten=309
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=14 migrants=3 starving=0 dehydrated=0 exhausted=13
+[neon-depths] food: food=519 water=3000 fed=279 watered=493 produced=304 eaten=311
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=25 tick=30000 pop=14 food=513 starving=0 grazed=110 upkeep=150.0 herders=1 deaths=9 migrants=3 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=512 water=2988 fed=280 watered=505 produced=304 eaten=312
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=512 water=2988 fed=280 watered=505 produced=304 eaten=312
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=501 water=2988 fed=291 watered=505 produced=304 eaten=323
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=501 water=2987 fed=291 watered=506 produced=304 eaten=323
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=500 water=2986 fed=292 watered=507 produced=304 eaten=324
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: слух о море: вспышка (день 26, человек 3, важность 3, фракция 5)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=14 migrants=3 starving=0 dehydrated=0 exhausted=13
+[neon-depths] food: food=509 water=3000 fed=292 watered=508 produced=316 eaten=324
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=26 tick=31200 pop=14 food=503 starving=0 grazed=118 upkeep=156.0 herders=1 deaths=9 migrants=3 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=502 water=2989 fed=293 watered=519 produced=316 eaten=325
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=502 water=2989 fed=293 watered=519 produced=316 eaten=325
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=502 water=2989 fed=293 watered=519 produced=316 eaten=325
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 6 died at tick 31836 (shock)
+[neon-depths] food: food=501 water=2987 fed=294 watered=521 produced=316 eaten=326
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=501 water=2986 fed=294 watered=522 produced=316 eaten=326
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=13 migrants=3 starving=0 dehydrated=0 exhausted=12
+[neon-depths] food: food=497 water=3000 fed=304 watered=532 produced=328 eaten=338
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=27 tick=32400 pop=13 food=491 starving=0 grazed=126 upkeep=162.0 herders=1 deaths=10 migrants=3 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=491 water=3000 fed=304 watered=532 produced=328 eaten=338
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=490 water=3000 fed=305 watered=532 produced=328 eaten=339
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=490 water=2998 fed=305 watered=534 produced=328 eaten=339
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=489 water=2997 fed=306 watered=535 produced=328 eaten=340
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=489 water=2987 fed=306 watered=545 produced=328 eaten=340
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=13 migrants=3 starving=0 dehydrated=0 exhausted=13
+[neon-depths] food: food=498 water=3000 fed=306 watered=545 produced=340 eaten=340
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=28 tick=33600 pop=13 food=492 starving=0 grazed=136 upkeep=168.0 herders=2 deaths=10 migrants=3 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=491 water=3000 fed=307 watered=545 produced=340 eaten=341
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=491 water=2998 fed=307 watered=547 produced=340 eaten=341
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=481 water=2998 fed=317 watered=547 produced=340 eaten=351
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 15 died at tick 34236 (shock)
+[neon-depths] food: food=481 water=2988 fed=317 watered=557 produced=340 eaten=351
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=480 water=2988 fed=318 watered=557 produced=340 eaten=352
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=13 migrants=4 starving=0 dehydrated=0 exhausted=12
+[neon-depths] food: food=487 water=3000 fed=318 watered=557 produced=352 eaten=354
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=29 tick=34800 pop=13 food=481 starving=0 grazed=146 upkeep=174.0 herders=2 deaths=11 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=480 water=2999 fed=319 watered=558 produced=352 eaten=355
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=480 water=2998 fed=319 watered=559 produced=352 eaten=355
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=480 water=2988 fed=319 watered=569 produced=352 eaten=355
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=479 water=2988 fed=320 watered=569 produced=352 eaten=356
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=479 water=2988 fed=320 watered=569 produced=352 eaten=356
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=13 migrants=4 starving=0 dehydrated=0 exhausted=12
+[neon-depths] food: food=475 water=3000 fed=329 watered=571 produced=364 eaten=369
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=30 tick=36000 pop=13 food=469 starving=0 grazed=156 upkeep=180.0 herders=2 deaths=11 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=468 water=2999 fed=330 watered=572 produced=364 eaten=370
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=468 water=2998 fed=330 watered=573 produced=364 eaten=370
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=468 water=2989 fed=330 watered=582 produced=364 eaten=370
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 16 died at tick 36636 (shock)
+[neon-depths] food: food=467 water=2989 fed=331 watered=582 produced=364 eaten=371
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=466 water=2988 fed=332 watered=583 produced=364 eaten=372
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=12 migrants=4 starving=0 dehydrated=0 exhausted=11
+[neon-depths] food: food=475 water=3000 fed=332 watered=585 produced=380 eaten=376
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=31 tick=37200 pop=12 food=469 starving=0 grazed=168 upkeep=186.0 herders=2 deaths=12 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=468 water=2999 fed=333 watered=586 produced=380 eaten=377
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=468 water=2991 fed=333 watered=594 produced=380 eaten=377
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=460 water=2991 fed=341 watered=594 produced=380 eaten=385
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=459 water=2990 fed=342 watered=595 produced=380 eaten=386
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=459 water=2988 fed=342 watered=597 produced=380 eaten=386
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=12 migrants=4 starving=0 dehydrated=0 exhausted=11
+[neon-depths] food: food=468 water=3000 fed=342 watered=598 produced=392 eaten=386
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=32 tick=38400 pop=12 food=462 starving=0 grazed=180 upkeep=192.0 herders=2 deaths=12 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=461 water=2992 fed=343 watered=606 produced=392 eaten=387
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=460 water=2992 fed=344 watered=606 produced=392 eaten=388
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=460 water=2991 fed=344 watered=607 produced=392 eaten=388
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 17 died at tick 39036 (shock)
+[neon-depths] food: food=459 water=2989 fed=345 watered=609 produced=392 eaten=389
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=459 water=2989 fed=345 watered=609 produced=392 eaten=389
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=11 migrants=4 starving=0 dehydrated=0 exhausted=11
+[neon-depths] food: food=459 water=3000 fed=352 watered=617 produced=404 eaten=398
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=33 tick=39600 pop=11 food=453 starving=0 grazed=192 upkeep=198.0 herders=2 deaths=13 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=452 water=3000 fed=353 watered=617 produced=404 eaten=399
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=452 water=2999 fed=353 watered=618 produced=404 eaten=399
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=452 water=2998 fed=353 watered=619 produced=404 eaten=399
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=451 water=2997 fed=354 watered=620 produced=404 eaten=400
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=450 water=2989 fed=355 watered=628 produced=404 eaten=401
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=11 migrants=4 starving=0 dehydrated=0 exhausted=11
+[neon-depths] food: food=457 water=3000 fed=355 watered=628 produced=416 eaten=403
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=34 tick=40800 pop=11 food=451 starving=0 grazed=206 upkeep=204.0 herders=2 deaths=13 migrants=4 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=450 water=3000 fed=356 watered=628 produced=416 eaten=404
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=450 water=2998 fed=356 watered=630 produced=416 eaten=404
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=443 water=2997 fed=363 watered=631 produced=416 eaten=411
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 19 died at tick 41436 (shock)
+[neon-depths] food: food=442 water=2996 fed=364 watered=632 produced=416 eaten=412
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=442 water=2990 fed=364 watered=638 produced=416 eaten=412
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=11 migrants=5 starving=0 dehydrated=0 exhausted=10
+[neon-depths] food: food=449 water=3000 fed=364 watered=638 produced=428 eaten=414
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=35 tick=42000 pop=11 food=443 starving=0 grazed=220 upkeep=210.0 herders=2 deaths=14 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=441 water=2999 fed=366 watered=639 produced=428 eaten=416
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=441 water=2997 fed=366 watered=641 produced=428 eaten=416
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=441 water=2996 fed=366 watered=642 produced=428 eaten=416
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=440 water=2990 fed=367 watered=648 produced=428 eaten=417
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=440 water=2990 fed=367 watered=648 produced=428 eaten=417
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=11 migrants=5 starving=0 dehydrated=0 exhausted=10
+[neon-depths] food: food=443 water=3000 fed=373 watered=650 produced=440 eaten=423
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=36 tick=43200 pop=11 food=437 starving=0 grazed=234 upkeep=216.0 herders=2 deaths=14 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=436 water=2998 fed=374 watered=652 produced=440 eaten=424
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=436 water=2997 fed=374 watered=653 produced=440 eaten=424
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=436 water=2991 fed=374 watered=659 produced=440 eaten=424
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 18 died at tick 43836 (shock)
+[neon-depths] food: food=434 water=2991 fed=376 watered=659 produced=440 eaten=426
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=433 water=2989 fed=377 watered=661 produced=440 eaten=427
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=10 migrants=5 starving=0 dehydrated=0 exhausted=9
+[neon-depths] food: food=438 water=3000 fed=377 watered=663 produced=452 eaten=431
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=37 tick=44400 pop=10 food=432 starving=0 grazed=250 upkeep=222.0 herders=2 deaths=15 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=431 water=3000 fed=378 watered=663 produced=452 eaten=432
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=426 water=2994 fed=383 watered=669 produced=452 eaten=437
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=426 water=2994 fed=383 watered=669 produced=452 eaten=437
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=425 water=2992 fed=384 watered=671 produced=452 eaten=438
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=425 water=2991 fed=384 watered=672 produced=452 eaten=438
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: порча урожая: вредители (день 38, человек 4, важность 2, фракция 5)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=10 migrants=5 starving=0 dehydrated=0 exhausted=9
+[neon-depths] food: food=433 water=3000 fed=385 watered=673 produced=464 eaten=439
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=38 tick=45600 pop=10 food=427 starving=0 grazed=266 upkeep=228.0 herders=2 deaths=15 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=426 water=2994 fed=386 watered=679 produced=464 eaten=440
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 7 died at tick 45994 (shock)
+[neon-depths] food: food=425 water=2994 fed=387 watered=679 produced=464 eaten=441
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=425 water=2993 fed=387 watered=680 produced=464 eaten=441
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=424 water=2991 fed=388 watered=682 produced=464 eaten=442
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=420 water=2990 fed=392 watered=683 produced=464 eaten=446
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=9 migrants=5 starving=0 dehydrated=0 exhausted=9
+[neon-depths] food: food=427 water=3000 fed=392 watered=684 produced=476 eaten=448
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=39 tick=46800 pop=9 food=421 starving=0 grazed=282 upkeep=234.0 herders=2 deaths=16 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=420 water=2996 fed=393 watered=688 produced=476 eaten=449
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=420 water=2995 fed=393 watered=689 produced=476 eaten=449
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=419 water=2994 fed=394 watered=690 produced=476 eaten=450
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=418 water=2992 fed=395 watered=692 produced=476 eaten=451
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=417 water=2991 fed=396 watered=693 produced=476 eaten=452
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=9 migrants=5 starving=0 dehydrated=0 exhausted=9
+[neon-depths] food: food=419 water=3000 fed=397 watered=697 produced=488 eaten=459
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=40 tick=48000 pop=9 food=413 starving=0 grazed=300 upkeep=240.0 herders=3 deaths=16 migrants=5 raids=0 sc_tamed=6 active=3 debt=0 opened=0 closed=0
+[neon-depths] resident 10 died at tick 48011 (shock)
+[neon-depths] food: food=413 water=3000 fed=397 watered=697 produced=488 eaten=459
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=410 water=2998 fed=400 watered=699 produced=488 eaten=462
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=410 water=2996 fed=400 watered=701 produced=488 eaten=462
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=409 water=2995 fed=401 watered=702 produced=488 eaten=463
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=409 water=2992 fed=401 watered=705 produced=488 eaten=463
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=8 migrants=5 starving=0 dehydrated=0 exhausted=8
+[neon-depths] food: food=417 water=3000 fed=402 watered=705 produced=504 eaten=468
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=41 tick=49200 pop=8 food=411 starving=0 grazed=318 upkeep=246.0 herders=3 deaths=17 migrants=5 raids=0 sc_tamed=8 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=409 water=2998 fed=404 watered=707 produced=504 eaten=470
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=409 water=2996 fed=404 watered=709 produced=504 eaten=470
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=408 water=2996 fed=405 watered=709 produced=504 eaten=471
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 0 died at tick 49901 (shock)
+[neon-depths] food: food=408 water=2993 fed=405 watered=712 produced=504 eaten=471
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=406 water=2993 fed=407 watered=712 produced=504 eaten=473
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: порча урожая: засуха (день 42, человек 1, важность 1, фракция 4)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=7 migrants=5 starving=0 dehydrated=0 exhausted=7
+[neon-depths] food: food=417 water=3000 fed=407 watered=714 produced=518 eaten=473
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=42 tick=50400 pop=7 food=411 starving=0 grazed=336 upkeep=252.0 herders=3 deaths=18 migrants=5 raids=0 sc_tamed=8 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=410 water=2999 fed=408 watered=715 produced=518 eaten=474
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=410 water=2998 fed=408 watered=716 produced=518 eaten=474
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=409 water=2995 fed=409 watered=719 produced=518 eaten=475
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=407 water=2995 fed=411 watered=719 produced=518 eaten=477
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=407 water=2994 fed=411 watered=720 produced=518 eaten=477
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=7 migrants=5 starving=0 dehydrated=0 exhausted=7
+[neon-depths] food: food=411 water=3000 fed=412 watered=722 produced=530 eaten=482
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=43 tick=51600 pop=7 food=405 starving=0 grazed=356 upkeep=258.0 herders=3 deaths=18 migrants=5 raids=0 sc_tamed=8 active=3 debt=0 opened=0 closed=0
+[neon-depths] resident 11 died at tick 51745 (shock)
+[neon-depths] food: food=405 water=2999 fed=412 watered=723 produced=530 eaten=482
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=404 water=2998 fed=413 watered=724 produced=530 eaten=483
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=404 water=2997 fed=413 watered=725 produced=530 eaten=483
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=403 water=2996 fed=414 watered=726 produced=530 eaten=484
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=403 water=2995 fed=414 watered=727 produced=530 eaten=484
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=6 migrants=5 starving=0 dehydrated=0 exhausted=6
+[neon-depths] food: food=409 water=3000 fed=415 watered=729 produced=542 eaten=487
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=44 tick=52800 pop=6 food=403 starving=0 grazed=376 upkeep=264.0 herders=3 deaths=19 migrants=5 raids=0 sc_tamed=10 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=401 water=2999 fed=417 watered=730 produced=542 eaten=489
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=401 water=2998 fed=417 watered=731 produced=542 eaten=489
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=400 water=2998 fed=418 watered=731 produced=542 eaten=490
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=400 water=2996 fed=418 watered=733 produced=542 eaten=490
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 1 died at tick 53712 (shock)
+[neon-depths] food: food=399 water=2994 fed=419 watered=735 produced=542 eaten=491
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: слух о море: вспышка (день 45, человек 4, важность 3, фракция 7)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=5 migrants=5 starving=0 dehydrated=0 exhausted=5
+[neon-depths] food: food=408 water=3000 fed=420 watered=736 produced=556 eaten=494
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=45 tick=54000 pop=5 food=402 starving=0 grazed=396 upkeep=270.0 herders=3 deaths=20 migrants=5 raids=0 sc_tamed=10 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=402 water=3000 fed=420 watered=736 produced=556 eaten=494
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=402 water=3000 fed=420 watered=736 produced=556 eaten=494
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=401 water=2998 fed=421 watered=738 produced=556 eaten=495
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=399 water=2996 fed=423 watered=740 produced=556 eaten=497
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=399 water=2996 fed=423 watered=740 produced=556 eaten=497
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=5 migrants=5 starving=0 dehydrated=0 exhausted=5
+[neon-depths] food: food=405 water=3000 fed=424 watered=741 produced=568 eaten=500
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=46 tick=55200 pop=5 food=399 starving=0 grazed=418 upkeep=276.0 herders=3 deaths=20 migrants=5 raids=0 sc_tamed=10 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=399 water=3000 fed=424 watered=741 produced=568 eaten=500
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=399 water=2998 fed=424 watered=743 produced=568 eaten=500
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=398 water=2997 fed=425 watered=744 produced=568 eaten=501
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=398 water=2996 fed=425 watered=745 produced=568 eaten=501
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 20 died at tick 56032 (shock)
+[neon-depths] food: food=398 water=2995 fed=425 watered=746 produced=568 eaten=501
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=4 migrants=5 starving=0 dehydrated=0 exhausted=4
+[neon-depths] food: food=402 water=3000 fed=425 watered=746 produced=580 eaten=505
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=47 tick=56400 pop=4 food=396 starving=0 grazed=440 upkeep=282.0 herders=3 deaths=21 migrants=5 raids=0 sc_tamed=12 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=394 water=2999 fed=427 watered=747 produced=580 eaten=507
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=394 water=2998 fed=427 watered=748 produced=580 eaten=507
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=393 water=2997 fed=428 watered=749 produced=580 eaten=508
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=393 water=2996 fed=428 watered=750 produced=580 eaten=508
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=393 water=2996 fed=428 watered=750 produced=580 eaten=508
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] event: предупреждение о рейде: жадность (день 48, человек 15, важность 5, фракция 7)
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=4 migrants=5 starving=0 dehydrated=0 exhausted=4
+[neon-depths] food: food=403 water=3000 fed=429 watered=751 produced=594 eaten=509
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=48 tick=57600 pop=4 food=397 starving=0 grazed=462 upkeep=288.0 herders=3 deaths=21 migrants=5 raids=0 sc_tamed=12 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=397 water=2999 fed=429 watered=752 produced=594 eaten=509
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=397 water=2998 fed=429 watered=753 produced=594 eaten=509
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=397 water=2997 fed=429 watered=754 produced=594 eaten=509
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] resident 22 died at tick 58357 (shock)
+[neon-depths] food: food=395 water=2997 fed=431 watered=754 produced=594 eaten=511
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=395 water=2997 fed=431 watered=754 produced=594 eaten=511
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=3 migrants=5 starving=0 dehydrated=0 exhausted=3
+[neon-depths] food: food=396 water=3000 fed=432 watered=756 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=49 tick=58800 pop=3 food=390 starving=0 grazed=478 upkeep=294.0 herders=2 deaths=22 migrants=5 raids=0 sc_tamed=12 active=3 debt=0 opened=0 closed=0
+[neon-depths] food: food=390 water=3000 fed=432 watered=756 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=390 water=2999 fed=432 watered=757 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=390 water=2999 fed=432 watered=757 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=390 water=2999 fed=432 watered=757 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] food: food=390 water=2997 fed=432 watered=759 produced=606 eaten=518
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[neon-depths] migration: gate: food
+[neon-depths] colony: pop=3 migrants=5 starving=0 dehydrated=0 exhausted=3
+[neon-depths] food: food=390 water=3000 fed=433 watered=759 produced=618 eaten=527
+[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
+[neon-depths] work jobs=0 done=24
+[probe] day=50 tick=60000 pop=3 food=384 starving=0 grazed=494 upkeep=300.0 herders=2 deaths=22 migrants=5 raids=0 sc_tamed=14 active=3 debt=0 opened=0 closed=0
+WARNING: 1 ObjectDB instance was leaked at exit (run with `--verbose` for details).
+   at: cleanup (core/object/object.cpp:2536)

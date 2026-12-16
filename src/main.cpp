@@ -160,12 +160,21 @@
 //     искусство 1), поэтому daily_upkeep() ненулевой; в sidecar v10 upkeep мест
 //     и раньше писался, теперь он реально расходуется. Раз в сутки (после
 //     кормления жителей, см. advance_clock) pay_culture_upkeep() списывает
-//     содержание из излишка еды над резервом (living * 2), остаток — из камня
-//     stockpile_.take; если не хватило и камня — последнее активное место
-//     закрывается (set_active(false)) и в журнал идёт строка о долге. Закрытие
+//     содержание только из излишка еды над резервом (living * 2), камень не
+//     тратится; если излишка не хватило — одно место закрывается
+//     (set_active(false)), неоплаченный остаток переносится долгом, в журнал
+//     идёт строка о долге. Закрытие
 //     обратимо: когда содержание активных мест оплачено и излишка хватает на
 //     следующее закрытое место, оно возвращается в строй (set_active(true)).
-//     sc_culture_upkeep_ — фактически оплаченное содержание (еда + камень).
+//     sc_culture_upkeep_ — фактически оплаченное содержание (только еда).
+//   * D-013/M47-MAIN-BALANCE: камень на содержание не тратится, закрытие
+//     таверна → храм → искусство, открытие искусство → храм → таверна с
+//     запасом (1 + cushion) = 2×.
+//   * D-020/M47-MAIN-UPKEEP: неоплаченный остаток переносится как долг
+//     (sc_culture_upkeep_debt_, гасится со следующим содержанием, в журнал
+//     пишется «долг N перенесён»); reopen выбирает последнее закрытое/самое
+//     дешёвое место и требует излишек на его стоимость с cushion 2×; потолок
+//     содержания места один с CultureSystem — nd::kMaxUpkeep (1e6).
 //   * Гейт миграции step_migration() учитывает содержание культуры в food_need
 //     и фактическую животную продукцию прошедших суток в food_per_day.
 //   * Оба счётчика сессионные: в sidecar v13 их нет (формат не менялся),
@@ -612,9 +621,10 @@ constexpr float kAnimalGrazePasture01 = 0.8f;
 constexpr float kShrineUpkeepPerDay = 2.0f;
 constexpr float kTavernUpkeepPerDay = 3.0f;
 constexpr float kArtUpkeepPerDay = 1.0f;
-// M42-INT-01 (ревью): потолок содержания одного места — защита от +inf/1e38 в
-// sidecar/моде (каст в int64 — UB). Валидация сейва клампит upkeep этим числом.
-constexpr float kMaxVenueUpkeepPerDay = 1000.0f;
+// M42-INT-01 (ревью) / D-020: потолок содержания одного места — один и тот же
+// с nd::kMaxUpkeep (CultureSystem, 1e6), чтобы мод-сейв с upkeep > 1000 не
+// терял значение при load и каст в int64 не давал UB.
+constexpr float kMaxVenueUpkeepPerDay = kMaxUpkeep;
 // Верхняя граница суммарного содержания за сутки (int64-каст в double до
 // округления): заведомо больше любого достижимого при потолке на место.
 constexpr double kMaxTotalUpkeepUnits = 1.0e7;
@@ -1769,6 +1779,13 @@ private:
   // содержание (только еда, D-013).
   std::int64_t sc_grazed_ = 0;
   double sc_culture_upkeep_ = 0.0;
+  // D-020: неоплаченный остаток содержания переносится на следующие сутки
+  // (сессионный долг, в sidecar не входит), счётчики закрытия/открытия мест за
+  // сессию и id последнего закрытого места для reopen-политики.
+  std::int64_t sc_culture_upkeep_debt_ = 0;
+  std::int64_t sc_culture_opened_ = 0;
+  std::int64_t sc_culture_closed_ = 0;
+  VenueId last_closed_venue_ = kNoVenue;
   // M42-INT-01: оплата содержания откладывается из дневной ветки (tick_culture)
   // до конца тика, когда жители уже прошли кормление (step_health).
   bool culture_upkeep_due_ = false;
@@ -3811,6 +3828,10 @@ void NeonDepths::reset_extra_systems() {
   // менялся); новая сессия/сброс начинают с нуля.
   sc_grazed_ = 0;
   sc_culture_upkeep_ = 0.0;
+  sc_culture_upkeep_debt_ = 0;
+  sc_culture_opened_ = 0;
+  sc_culture_closed_ = 0;
+  last_closed_venue_ = kNoVenue;
   culture_upkeep_due_ = false;
   // M40-LABOR-01: раскладка труда — статистика сессии; до первой смены суток
   // доли полные (нечего обслуживать), иначе старт показывал бы 0.
@@ -5612,20 +5633,30 @@ std::int64_t NeonDepths::culture_upkeep_units() const {
   return clamp_upkeep_units(static_cast<double>(daily_upkeep(culture_)));
 }
 
-// M42-INT-01 / M47-MAIN-BALANCE (D-013): фактическая оплата содержания
-// культуры. Вызывается из advance_clock после step_health(), чтобы жители
-// успели поесть в этот тик; еда берётся только из излишка над резервом
-// (2 * living_count() — тот же резерв, что у гейта миграции), камень не
-// тратится. При нехватке закрывается одно место в порядке худшей отдачи
-// таверна → храм → искусство; закрытие обратимо: при излишке
-// (1 + cushion) * upkeep (2×) открывается одно место в порядке лучшей отдачи
-// искусство → храм → таверна.
+// M42-INT-01 / M47-MAIN-BALANCE (D-013) / M47-MAIN-UPKEEP (D-020):
+// фактическая оплата содержания культуры. Вызывается из advance_clock после
+// step_health(), чтобы жители успели поесть в этот тик; еда берётся только из
+// излишка над резервом (2 * living_count() — тот же резерв, что у гейта
+// миграции), камень не тратится.
+//   * Неоплаченный остаток (включая долг прошлых суток) не теряется молча:
+//     он переносится в sc_culture_upkeep_debt_ и гасится со следующим
+//     содержанием; в журнал пишется «долг N перенесён».
+//   * При нехватке закрывается одно место в порядке худшей отдачи таверна →
+//     храм → искусство (D-013).
+//   * Закрытие обратимо: открывается одно место — последнее закрытое или
+//     самое дешёвое (tie-break: последнее закрытое, затем искусство → храм →
+//     таверна), и только если излишка после оплаты активных мест хватает на
+//     его стоимость с запасом (1 + cushion) = 2× (стоимость резервируется,
+//     без дребезга на границе излишка).
 void NeonDepths::pay_culture_upkeep() {
   if (culture_.empty()) {
     return;
   }
   const std::int64_t upkeep_units = culture_upkeep_units();
-  std::int64_t remaining = upkeep_units;
+  const std::int64_t carried_debt = std::max<std::int64_t>(0, sc_culture_upkeep_debt_);
+  const std::int64_t max_total = static_cast<std::int64_t>(kMaxTotalUpkeepUnits);
+  const std::int64_t due = std::min<std::int64_t>(upkeep_units + carried_debt, max_total);
+  std::int64_t remaining = due;
   const std::int64_t reserve = living_count() * kMigrantFoodReservePerResident;
   const std::int64_t food_surplus = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
   const std::int64_t from_food = std::min(food_surplus, remaining);
@@ -5636,6 +5667,9 @@ void NeonDepths::pay_culture_upkeep() {
   }
   sc_culture_upkeep_ += static_cast<double>(paid);
   if (remaining > 0) {
+    // D-020: остаток (неоплаченная часть содержания + прошлый долг) переносится
+    // на следующие сутки, а не сгорает. Потолок — защита int64 от мод-сейва.
+    sc_culture_upkeep_debt_ = std::min<std::int64_t>(remaining, max_total);
     // D-013: порядок закрытия таверна → храм → искусство (худшая отдача
     // «настроение/еда» первой). Закрываем не больше одного места в сутки.
     const VenueKind close_order[3] = {VenueKind::Tavern, VenueKind::Shrine, VenueKind::Art};
@@ -5654,44 +5688,70 @@ void NeonDepths::pay_culture_upkeep() {
       }
     }
     if (doomed != kNoVenue && culture_.set_active(doomed, false)) {
+      last_closed_venue_ = doomed;
+      ++sc_culture_closed_;
       std::string note = "[neon-depths] культура: содержание не оплачено (-";
       note += std::to_string(remaining);
       note += "), место закрыто (";
       note += doomed_kind == VenueKind::Tavern
                   ? "таверна"
                   : (doomed_kind == VenueKind::Shrine ? "храм" : "искусство");
-      note += ")";
+      note += "), долг ";
+      note += std::to_string(sc_culture_upkeep_debt_);
+      note += " перенесён";
       push_log_line(std::move(note));
     }
     return;
   }
-  // Содержание активных мест оплачено. Одно закрытое место возвращаем в строй
-  // в порядке лучшей отдачи искусство → храм → таверна, если излишка над
-  // резервом хватает с запасом (1 + cushion) × reopen_upkeep (2×).
+  sc_culture_upkeep_debt_ = 0;
+  // Содержание активных мест (и долг) оплачено. Одно закрытое место
+  // возвращаем в строй: выбираем самое дешёвое, при равенстве — последнее
+  // закрытое, затем порядок лучшей отдачи искусство → храм → таверна.
   const VenueKind reopen_order[3] = {VenueKind::Art, VenueKind::Shrine, VenueKind::Tavern};
-  VenueId reopen = kNoVenue;
-  VenueKind reopen_kind = VenueKind::Shrine;
-  double reopen_upkeep = 0.0;
-  for (const VenueKind kind : reopen_order) {
-    for (const Venue& venue : culture_.venues()) {
-      if (!venue.active && venue.kind == kind) {
-        reopen = venue.id;
-        reopen_kind = kind;
-        reopen_upkeep = static_cast<double>(venue.upkeep);
-        break;
+  auto reopen_rank = [&reopen_order](VenueKind kind) -> int {
+    for (int i = 0; i < 3; ++i) {
+      if (reopen_order[i] == kind) {
+        return i;
       }
     }
-    if (reopen != kNoVenue) {
-      break;
+    return 3;
+  };
+  const Venue* reopen_venue = nullptr;
+  for (const Venue& venue : culture_.venues()) {
+    if (venue.active) {
+      continue;
+    }
+    if (reopen_venue == nullptr) {
+      reopen_venue = &venue;
+      continue;
+    }
+    const bool cheaper = venue.upkeep < reopen_venue->upkeep;
+    const bool same_cost = venue.upkeep == reopen_venue->upkeep;
+    const bool prefer_last_closed =
+        venue.id == last_closed_venue_ && reopen_venue->id != last_closed_venue_;
+    const bool prefer_order = reopen_venue->id != last_closed_venue_ &&
+                              reopen_rank(venue.kind) < reopen_rank(reopen_venue->kind);
+    if (cheaper || (same_cost && (prefer_last_closed || prefer_order))) {
+      reopen_venue = &venue;
     }
   }
-  if (reopen == kNoVenue) {
+  if (reopen_venue == nullptr) {
     return;
   }
-  const std::int64_t reopen_cost = clamp_upkeep_units(reopen_upkeep);
-  const std::int64_t reopen_required = reopen_cost * (1 + kCultureReopenCushionDays);
+  const VenueId reopen = reopen_venue->id;
+  const VenueKind reopen_kind = reopen_venue->kind;
+  const std::int64_t reopen_cost = clamp_upkeep_units(static_cast<double>(reopen_venue->upkeep));
+  // D-020: стоимость возврата резервируется с cushion: излишек после оплаты
+  // активных мест должен покрыть (1 + cushion) × reopen_cost = 2×, иначе
+  // место закроется на следующие сутки — дребезг на границе излишка.
+  const std::int64_t reopen_required =
+      std::min<std::int64_t>(reopen_cost * (1 + kCultureReopenCushionDays), max_total);
   const std::int64_t surplus_after = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
   if (surplus_after >= reopen_required && culture_.set_active(reopen, true)) {
+    if (last_closed_venue_ == reopen) {
+      last_closed_venue_ = kNoVenue;
+    }
+    ++sc_culture_opened_;
     std::string note = "[neon-depths] культура: содержание оплачено, место открыто (";
     note += reopen_kind == VenueKind::Tavern
                 ? "таверна"
@@ -6939,6 +6999,10 @@ godot::Dictionary NeonDepths::get_status() const {
   // содержание культуры (только еда, D-013). Оба — статистика сессии.
   status["sc_grazed"] = sc_grazed_;
   status["sc_culture_upkeep"] = sc_culture_upkeep_;
+  // D-020: перенесённый долг содержания и счётчики закрытия/открытия мест.
+  status["sc_culture_upkeep_debt"] = sc_culture_upkeep_debt_;
+  status["sc_culture_opened"] = sc_culture_opened_;
+  status["sc_culture_closed"] = sc_culture_closed_;
   const std::int64_t culture_upkeep_now = culture_upkeep_units();
   status["sc_culture_upkeep_per_day"] = culture_upkeep_now;
   status["sc_culture_upkeep_units"] = culture_upkeep_now;
@@ -7336,6 +7400,10 @@ bool NeonDepths::load(godot::String path) {
   // после load счётчики начинаются с нуля.
   sc_grazed_ = 0;
   sc_culture_upkeep_ = 0.0;
+  sc_culture_upkeep_debt_ = 0;
+  sc_culture_opened_ = 0;
+  sc_culture_closed_ = 0;
+  last_closed_venue_ = kNoVenue;
   culture_upkeep_due_ = false;
   // M40-LABOR-01: труд сессионный (в v13 его нет): доли полные до первой смены
   // суток, счётчики работников нулевые.
@@ -8932,8 +9000,9 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   }
 
   // Места культуры: count <= 64, kind < VenueKind::Count, quality01 0..1,
-  // upkeep >= 0 (NaN отсекается тем же сравнением), active 0/1, позиция в
-  // границах мира. id не пишутся: add_venue() выдаст их по порядку файла.
+  // upkeep конечный 0..kMaxVenueUpkeepPerDay (NaN/отрицательный/+inf/выше
+  // потолка — reject sidecar, D-020), active 0/1, позиция в границах мира.
+  // id не пишутся: add_venue() выдаст их по порядку файла.
   std::uint32_t venue_count = 0;
   get(&venue_count, sizeof(venue_count));
   if (venue_count > kDemoStateMaxVenues) {
@@ -8954,13 +9023,13 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     if (!(venue.quality01 >= 0.0f && venue.quality01 <= 1.0f)) {
       return false; // качество вне 0..1 (включая NaN)
     }
-    if (!(venue.upkeep >= 0.0f)) {
-      return false; // содержание отрицательное или NaN
-    }
-    // M42-INT-01 (ревью): +inf/1e38 раньше проходили как >= 0 и затем давали
-    // UB при касте daily_upkeep в int64. Клампим к потолку одного места.
-    if (venue.upkeep > kMaxVenueUpkeepPerDay) {
-      venue.upkeep = kMaxVenueUpkeepPerDay;
+    // D-020: отрицательное/NaN/+inf и значение выше потолка одного места —
+    // битый sidecar (reject целиком). Потолок один с CultureSystem
+    // (kMaxUpkeep = 1e6), поэтому мод-сейв с upkeep > 1000 (в пределах
+    // потолка) загружается без потери значения.
+    if (!std::isfinite(venue.upkeep) || venue.upkeep < 0.0f ||
+        venue.upkeep > kMaxVenueUpkeepPerDay) {
+      return false;
     }
     if (venue.active > 1u) {
       return false; // active — только 0/1

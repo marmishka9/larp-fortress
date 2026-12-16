@@ -1,0 +1,209 @@
+task: M47-MAIN-UPKEEP
+check: test
+command: ctest --test-dir build/debug --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:19:20
+rc: 0
+
+## output (full)
+Test project /Users/dupper/Projects/neon-depths/build/debug
+      Start  1: contracts
+ 1/85 Test  #1: contracts ........................   Passed    0.56 sec
+      Start  2: golden_smoke
+ 2/85 Test  #2: golden_smoke .....................   Passed    0.71 sec
+      Start  3: combat_damage
+ 3/85 Test  #3: combat_damage ....................   Passed    0.04 sec
+      Start  4: combat_hostile_ai
+ 4/85 Test  #4: combat_hostile_ai ................   Passed    0.03 sec
+      Start  5: melee
+ 5/85 Test  #5: melee ............................   Passed    0.02 sec
+      Start  6: combat_projectile
+ 6/85 Test  #6: combat_projectile ................   Passed    0.33 sec
+      Start  7: combat_squad
+ 7/85 Test  #7: combat_squad .....................   Passed    0.03 sec
+      Start  8: combat_threat
+ 8/85 Test  #8: combat_threat ....................   Passed    0.01 sec
+      Start  9: core_ecs
+ 9/85 Test  #9: core_ecs .........................   Passed    0.06 sec
+      Start 10: core_events
+10/85 Test #10: core_events ......................   Passed    0.04 sec
+      Start 11: core_prof
+11/85 Test #11: core_prof ........................   Passed    0.27 sec
+      Start 12: core_rng
+12/85 Test #12: core_rng .........................   Passed    0.11 sec
+      Start 13: core_tasks
+13/85 Test #13: core_tasks .......................   Passed    0.02 sec
+      Start 14: core_time
+14/85 Test #14: core_time ........................   Passed    0.01 sec
+      Start 15: data_loader
+15/85 Test #15: data_loader ......................   Passed    0.30 sec
+      Start 16: data_loc
+16/85 Test #16: data_loc .........................   Passed    0.01 sec
+      Start 17: data_registry
+17/85 Test #17: data_registry ....................   Passed    0.01 sec
+      Start 18: data_tags
+18/85 Test #18: data_tags ........................   Passed    0.07 sec
+      Start 19: data_validate
+19/85 Test #19: data_validate ....................   Passed    0.05 sec
+      Start 20: economy_factions
+20/85 Test #20: economy_factions .................   Passed    0.02 sec
+      Start 21: economy_market
+21/85 Test #21: economy_market ...................   Passed    0.04 sec
+      Start 22: economy_trade
+22/85 Test #22: economy_trade ....................   Passed    0.01 sec
+      Start 23: trade
+23/85 Test #23: trade ............................   Passed    0.01 sec
+      Start 24: trade_perf
+24/85 Test #24: trade_perf .......................   Passed    0.03 sec
+      Start 25: entities_body
+25/85 Test #25: entities_body ....................   Passed   14.33 sec
+      Start 26: medical
+26/85 Test #26: medical ..........................   Passed    0.02 sec
+      Start 27: medical_perf
+27/85 Test #27: medical_perf .....................   Passed    0.39 sec
+      Start 28: core_golden
+28/85 Test #28: core_golden ......................   Passed    4.14 sec
+      Start 29: sim_golden
+29/85 Test #29: sim_golden .......................   Passed    1.68 sec
+      Start 30: sim_golden_day
+30/85 Test #30: sim_golden_day ...................   Passed    0.18 sec
+      Start 31: sim_golden_min
+31/85 Test #31: sim_golden_min ...................   Passed    0.06 sec
+      Start 32: industry_belts
+32/85 Test #32: industry_belts ...................   Passed    0.14 sec
+      Start 33: industry_fluids
+33/85 Test #33: industry_fluids ..................   Passed    0.13 sec
+      Start 34: items
+34/85 Test #34: items ............................   Passed    0.01 sec
+      Start 35: industry_logic
+35/85 Test #35: industry_logic ...................   Passed    0.03 sec
+      Start 36: industry_machines
+36/85 Test #36: industry_machines ................   Passed    0.05 sec
+      Start 37: industry_mining
+37/85 Test #37: industry_mining ..................   Passed    0.01 sec
+      Start 38: industry_power
+38/85 Test #38: industry_power ...................   Passed    0.03 sec
+      Start 39: core_integration
+39/85 Test #39: core_integration .................   Passed    0.55 sec
+      Start 40: sim_integration
+40/85 Test #40: sim_integration ..................   Passed    4.16 sec
+      Start 41: ml_classify
+41/85 Test #41: ml_classify ......................   Passed    0.01 sec
+      Start 42: ml_client
+42/85 Test #42: ml_client ........................   Passed    0.82 sec
+      Start 43: ml_dialogue
+43/85 Test #43: ml_dialogue ......................   Passed    0.01 sec
+      Start 44: modding_hot_reload
+44/85 Test #44: modding_hot_reload ...............   Passed    0.58 sec
+      Start 45: modding_lua
+45/85 Test #45: modding_lua ......................   Passed    0.01 sec
+      Start 46: modding_mods
+46/85 Test #46: modding_mods .....................   Passed    0.02 sec
+      Start 47: perf_1000
+47/85 Test #47: perf_1000 ........................   Passed    3.44 sec
+      Start 48: render_glyph
+48/85 Test #48: render_glyph .....................   Passed    0.03 sec
+      Start 49: save
+49/85 Test #49: save .............................   Passed    0.45 sec
+      Start 50: save_world
+50/85 Test #50: save_world .......................   Passed    0.21 sec
+      Start 51: sim_ai
+51/85 Test #51: sim_ai ...........................   Passed    0.46 sec
+      Start 52: animals
+52/85 Test #52: animals ..........................   Passed    0.01 sec
+      Start 53: colony_events
+53/85 Test #53: colony_events ....................   Passed    0.01 sec
+      Start 54: culture
+54/85 Test #54: culture ..........................   Passed    0.03 sec
+      Start 55: family
+55/85 Test #55: family ...........................   Passed    0.02 sec
+      Start 56: food
+56/85 Test #56: food .............................   Passed    0.05 sec
+      Start 57: sim_jobs
+57/85 Test #57: sim_jobs .........................   Passed    0.03 sec
+      Start 58: justice
+58/85 Test #58: justice ..........................   Passed    0.04 sec
+      Start 59: memorial
+59/85 Test #59: memorial .........................   Passed    0.03 sec
+      Start 60: sim_mood
+60/85 Test #60: sim_mood .........................   Passed    0.60 sec
+      Start 61: sim_needs
+61/85 Test #61: sim_needs ........................   Passed    0.29 sec
+      Start 62: sim_relations
+62/85 Test #62: sim_relations ....................   Passed    0.04 sec
+      Start 63: schedule
+63/85 Test #63: schedule .........................   Passed    0.09 sec
+      Start 64: sim_skills
+64/85 Test #64: sim_skills .......................   Passed    0.02 sec
+      Start 65: sim_work
+65/85 Test #65: sim_work .........................   Passed    0.08 sec
+      Start 66: spike_core
+66/85 Test #66: spike_core .......................   Passed    0.02 sec
+      Start 67: spike_e2e
+67/85 Test #67: spike_e2e ........................   Passed    0.33 sec
+      Start 68: ui_bridge
+68/85 Test #68: ui_bridge ........................   Passed    0.01 sec
+      Start 69: world_fire
+69/85 Test #69: world_fire .......................   Passed    3.77 sec
+      Start 70: world_gas
+70/85 Test #70: world_gas ........................   Passed    0.08 sec
+      Start 71: world_path
+71/85 Test #71: world_path .......................   Passed    0.21 sec
+      Start 72: world_pressure
+72/85 Test #72: world_pressure ...................   Passed    0.34 sec
+      Start 73: world_radiation
+73/85 Test #73: world_radiation ..................   Passed    0.25 sec
+      Start 74: world_tile
+74/85 Test #74: world_tile .......................   Passed    0.08 sec
+      Start 75: weather
+75/85 Test #75: weather ..........................   Passed    0.04 sec
+      Start 76: weather_perf
+76/85 Test #76: weather_perf .....................   Passed    0.00 sec
+      Start 77: zones
+77/85 Test #77: zones ............................   Passed    0.01 sec
+      Start 78: zones_perf
+78/85 Test #78: zones_perf .......................   Passed    0.03 sec
+      Start 79: worldgen_global
+79/85 Test #79: worldgen_global ..................   Passed    2.19 sec
+      Start 80: history
+80/85 Test #80: history ..........................   Passed    0.06 sec
+      Start 81: history_perf
+81/85 Test #81: history_perf .....................   Passed    0.17 sec
+      Start 82: legends
+82/85 Test #82: legends ..........................   Passed    0.02 sec
+      Start 83: legends_perf
+83/85 Test #83: legends_perf .....................   Passed    0.02 sec
+      Start 84: worldgen_ruins
+84/85 Test #84: worldgen_ruins ...................   Passed    0.36 sec
+      Start 85: worldgen_site
+85/85 Test #85: worldgen_site ....................   Passed    3.34 sec
+
+100% tests passed out of 85
+
+Label Time Summary:
+bench          =   0.06 sec*proc (3 tests)
+combat         =   0.45 sec*proc (6 tests)
+contracts      =   0.56 sec*proc (1 test)
+core           =   5.20 sec*proc (8 tests)
+data           =   0.44 sec*proc (5 tests)
+e2e            =   0.33 sec*proc (1 test)
+economy        =   0.11 sec*proc (5 tests)
+entities       =  14.74 sec*proc (3 tests)
+golden         =   6.77 sec*proc (5 tests)
+industry       =   0.41 sec*proc (7 tests)
+integration    =   4.71 sec*proc (2 tests)
+ml             =   0.84 sec*proc (3 tests)
+modding        =   0.61 sec*proc (3 tests)
+perf           =  10.37 sec*proc (24 tests)
+render         =   0.03 sec*proc (1 test)
+save           =   0.66 sec*proc (2 tests)
+sim            =   7.88 sec*proc (19 tests)
+soak           =   4.16 sec*proc (1 test)
+spike          =   0.35 sec*proc (2 tests)
+stress         =   0.55 sec*proc (1 test)
+ui_bridge      =   0.01 sec*proc (1 test)
+unit           =  31.74 sec*proc (72 tests)
+world          =   4.83 sec*proc (10 tests)
+worldgen       =   6.16 sec*proc (7 tests)
+
+Total Test time (real) =  47.50 sec
