@@ -20,4 +20,12 @@ acceptance:
   - "§7.2: тушение designate_rect(...,8): 2 воды за горящий тайл (тушит сразу, Extinguished, damp==1.0), 6 воды за негорящее дерево (damp==6.0), по не-дереву 0 без списания; нехватка воды/0 целей/вне мира — io-строки 'designate douse: not enough water (need 2, have 1)'/'no targets' без частичного списания; damp>=6 не зажигается и повторный полив пропускается без списания, через 24±2 с damp==0; молния на tick_in_day==0 в Storm с hash(seed_, day)<0.5 в радиусе 24 (Chebyshev)"
   - "§7.2: get_tile_info (burning/fire_intensity/fire_fuel/smoke/damp/temperature_dk + суффиксы desc 'горит/горячо {T}°C, дым, мокро'), глифы ▲/':'/bg Blue и ASCII-фолбэк '^', sc_fire_* в get_status (на новом мире 0, hotspot=-1), журнал с троттлингом 200 тиков и sc_fire_dropped==0; save-блок огня по D-011 в очередной версии sidecar по D-017 (count<=16384, позиции/fuel, строгий reject битого блока, v13 читается с 0 горящих, 3 дерева round-trip fuel ±0.01, дым после load 0, два save байт-в-байт)"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: needs work
+  report: "tasks/reviews/M47-MAIN-FIRE.a16a8e4.md"
+state: review
+evidence:
+  - "tasks/evidence/M47-MAIN-FIRE.worktree.bench.log"
+  - "tasks/evidence/M47-MAIN-FIRE.worktree.build.log"
+  - "tasks/evidence/M47-MAIN-FIRE.worktree.test.log"

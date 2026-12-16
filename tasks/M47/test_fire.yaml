@@ -1,0 +1,22 @@
+id: M47-TEST-FIRE
+owner: tester
+milestone: M47
+title: "Сценарий/round-trip: пожар в витрине (D-011), выгорание, ожоги, тушение, sidecar v16"
+goal: "Закрыть actions critic M47-MAIN-FIRE.a16a8e4: headless-сценарий scripts/probe_m47_fire.gd и/или integration-тест проверяет все live-числа §7.2 (ветер, Wood-only, designate_rect 8/9, 2/6 воды, выгорание 15±3 с, распространение, дым, остывание ≤60 с, ожог 35 Дж/0.5 с кулдауном 200, молния hash(seed,day), троттлинг журнала, get_tile_info/глифы), sidecar v16 round-trip (3 горящих дерева, fuel±0.01, байт-идентичность двух save), v13/v15 чтение без блока, reject битого v16, sc_fire_dropped==0; переснять evidence на sha и zone-check."
+zone:
+  - "tests/integration/**"
+  - "tools/scenarios/**"
+  - "scripts/probe_m47_fire.gd"
+contracts: []
+depends_on: ["M47-MAIN-FIRE"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target tests -j 2"
+  test: "ctest --test-dir build/debug -R 'sim_integration|golden' --output-on-failure && /opt/homebrew/bin/godot --headless --path godot --script \"$PWD/scripts/probe_m47_fire.gd\""
+acceptance:
+  - "сценарий/тест подтверждает acceptance §7.2 по live-миру: ветер == weather, только Wood зажигается, designate_rect 8/9 и вода 2/6, выгорание 15±3 с (1 BurnedOut/1 Collapsed), дым/остывание/ожог 200 тиков/молния/троттлинг/глифы"
+  - "save/load v16: 3 горящих дерева восстанавливаются, fuel±0.01, повторный save байт-идентичен; v13/v15 без блока читаются; битый v16 отвергает sidecar; очистка дыма после load; sc_fire_dropped==0"
+  - "evidence tasks/evidence/M47-TEST-FIRE.worktree.{build,test,bench}.log с реальным rc; zone-check подтверждает зону"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-MAIN-FIRE"]
