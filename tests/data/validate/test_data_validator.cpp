@@ -5,8 +5,9 @@
 // через tests/CMakeLists.txt (GLOB tests/*/*/CMakeLists.txt).
 //
 // Покрытие:
-//   * реальный data/**: 338 дефов, 0 unresolved; warnings/orphans пусты;
-//     полный конвейер укладывается в перф-бюджет (250 мс Debug);
+//   * реальный data/**: все def-файлы загружены (ожидание считается по
+//     каталогу data/, а не хардкодится числом), 0 unresolved; warnings/orphans
+//     пусты; полный конвейер укладывается в перф-бюджет (250 мс Debug);
 //   * висячая ссылка -> error с кодом, файлом и полем (через loader warnings);
 //   * недостижимый предмет -> warning/orphan с кодом unreachable-item; item с
 //     тегом tag:raw/tag:debug не считается сиротой; orphans отсортированы;
@@ -24,10 +25,12 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "data_validator.hpp"
@@ -65,6 +68,42 @@ fs::path fixtures() {
 
 fs::path shipped_data() {
   return project_root() / "data";
+}
+
+// Минимальный размер shipped-набора: защищает от «валидатор молча вернул
+// пустой отчёт». Точное число не хардкодим — новый def в data/** не должен
+// ломать тест (M46-DATA-01 review, п.2).
+constexpr std::size_t kMinShippedDefs = 332u;
+
+// Каталоги дефов из data/ — те же, что сканирует validate_data()
+// (src/data/validate/validate_data.cpp, kDirectories). Считаем файлы, чтобы
+// тест ловил молчаливую потерю дефа загрузчиком без фиксации числа.
+constexpr const char* kDefDirectories[] = {
+    "materials", "items",      "recipes",   "machines",     "creatures", "bodies",
+    "factions",  "conditions", "thoughts",  "skills",       "fluids",    "gases",
+    "tools",     "events",     "syndromes", "interactions", "plants",
+};
+
+std::size_t count_shipped_def_files() {
+  std::size_t count = 0;
+  for (const char* directory : kDefDirectories) {
+    std::error_code error;
+    const fs::path dir = shipped_data() / directory;
+    if (!fs::is_directory(dir, error) || error) {
+      continue;
+    }
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir, error)) {
+      if (error) {
+        break;
+      }
+      std::error_code entry_error;
+      if (entry.is_regular_file(entry_error) && !entry_error &&
+          entry.path().extension() == ".json") {
+        ++count;
+      }
+    }
+  }
+  return count;
 }
 
 const ValidationIssue* find_issue(const std::vector<ValidationIssue>& issues,
@@ -116,7 +155,7 @@ void print_report(const char* label, const ValidationReport& report) {
 
 } // namespace
 
-TEST_CASE("data_validate: shipped data/** has 338 defs, no unresolved refs, under 250 ms",
+TEST_CASE("data_validate: shipped data/** loads all defs, no unresolved refs, under 250 ms",
           "[data_validate]") {
   const std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
   const ValidationReport report = validate_data(shipped_data());
@@ -124,18 +163,22 @@ TEST_CASE("data_validate: shipped data/** has 338 defs, no unresolved refs, unde
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
   print_report("data_validate", report);
 
+  const std::size_t def_files = count_shipped_def_files();
   REQUIRE(report.ok());
   CHECK(report.errors.empty());
-  CHECK(report.defs_checked == 338u);
+  CHECK(report.defs_checked >= kMinShippedDefs);
+  // Все def-файлы из data/ должны быть загружены: если файлов больше, чем
+  // загружено дефов, загрузчик молча что-то пропустил.
+  CHECK(report.defs_checked >= def_files);
   CHECK(report.orphans.empty());
   CHECK(report.warnings.empty());
-  // Бюджет M2-VAL-02: полный конвейер 302 дефов в Debug < 250 мс.
+  // Бюджет M2-VAL-02: полный конвейер data/** в Debug < 250 мс.
   CHECK(measured_ms < 250.0);
   CHECK(report.elapsed_ms > 0.0);
   CHECK(report.elapsed_ms < 250.0);
 
   const std::string summary = report.format_summary();
-  CHECK(summary.find("defs: 338") != std::string::npos);
+  CHECK(summary.find("defs: " + std::to_string(report.defs_checked)) != std::string::npos);
   CHECK(summary.find("errors: 0") != std::string::npos);
   CHECK(summary.find("warnings: 0") != std::string::npos);
   CHECK(report.categories().empty());
