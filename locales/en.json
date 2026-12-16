@@ -227,6 +227,8 @@
   "item.sickle.desc": "A short steel blade on a wooden handle. Takes ear and tops faster than a knife and does not crush the stem.",
   "item.turnip_seeds": "Turnip seeds",
   "item.turnip_seeds.desc": "Small seeds packed in a fibre pouch. Planting material for a turnip bed; part of the crop is kept for seed after harvest.",
+  "recipe.make_turnip_seeds": "Make turnip seeds",
+  "recipe.make_turnip_seeds.desc": "A turnip is broken down and its seeds are sorted out with a share of the grain seed into a fibre pouch. Two handfuls of planting material for the next bed.",
   "item.straw": "Straw",
   "item.straw.desc": "Dry stems left after threshing grain. Bedding, insulation, kindling and rough binding; burns fast and costs nothing.",
   "plant.turnip": "Turnip",
@@ -264,9 +266,9 @@
   "item.hops": "Hops",
   "item.hops.desc": "Dried hop cones. A bitter seasoning for beer: gives bite and keeps it from souring too soon.",
   "item.ale": "Ale",
-  "item.ale.desc": "Home-brewed ale from grain and hops. Filling, heady and short-lived; a cask in the cellar is worth more than it looks.",
+  "item.ale.desc": "Home-brewed ale from grain and hops. Filling, heady and keeps for months; a cask in the cellar is worth more than it looks.",
   "recipe.brew_ale": "Brew ale",
-  "recipe.brew_ale.desc": "Grain is mashed, boiled with hops and left to ferment. The finished ale is bitter and keeps longer than plain water.",
+  "recipe.brew_ale.desc": "Grain is mashed, boiled with hops and left to ferment. The finished ale is bitter and keeps for months in the cellar.",
   "event.caravan_arrival": "Caravan arrival",
   "event.caravan_arrival.desc": "A caravan has come from beyond the woods: goods, news and prices you cannot argue with.",
   "event.winter_storm": "Winter storm",
@@ -354,5 +356,9 @@
   "interaction.shear_animal": "Shear animal",
   "interaction.shear_animal.desc": "Take wool from a live animal without cutting the skin.",
   "interaction.tend_wound": "Tend wound",
-  "interaction.tend_wound.desc": "Clean, treat and close a wound."
+  "interaction.tend_wound.desc": "Clean, treat and close a wound.",
+  "machine.assembler": "Assembler",
+  "machine.assembler.desc": "A frame with a drive, a vise and a pair of tool sockets. It assembles, sews, repairs and brews almost anything not cast in a stove.",
+  "item.grain": "Grain",
+  "item.grain.desc": "Golden grain from the garden strip. Filling, keeps for months and goes into porridge, bread and ale; damp turns it musty."
 }

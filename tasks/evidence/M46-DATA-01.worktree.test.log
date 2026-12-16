@@ -1,0 +1,9 @@
+task: M46-DATA-01
+check: test
+command: python3 scripts/validate-schemas.py
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:37
+rc: 0
+
+## output (tail 40)
+validate-schemas: ok (19 схем, 339 примеров)

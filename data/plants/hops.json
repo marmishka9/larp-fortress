@@ -13,5 +13,5 @@
     { "kind": "item", "def": "item:hops", "count": 2 },
     { "kind": "material", "def": "material:fiber", "count": 1 }
   ],
-  "tags": ["tag:crop", "tag:herb", "tag:brew"]
+  "tags": ["tag:herb", "tag:brew", "tag:wild"]
 }

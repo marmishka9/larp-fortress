@@ -26,6 +26,7 @@
     "skill:electronics",
     "skill:tailoring",
     "skill:cooking",
+    "skill:brewing",
     "skill:medicine"
   ],
   "queue": 10,

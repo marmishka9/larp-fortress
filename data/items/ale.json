@@ -12,6 +12,6 @@
   "food": {
     "calories_kcal": 180,
     "water_ml": 420,
-    "spoilage_s": 1209600
+    "spoilage_s": 2592000
   }
 }

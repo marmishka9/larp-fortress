@@ -11,7 +11,7 @@
   "outputs": [
     { "kind": "item", "def": "item:ale", "count": 2 }
   ],
-  "heat_required_k": 350,
+  "heat_required_k": 373,
   "work_seconds": 1200,
   "power_w": 200,
   "skill": "skill:brewing",
