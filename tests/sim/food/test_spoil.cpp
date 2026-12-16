@@ -5,15 +5,22 @@
 // (мясо ~2 сут, сушёное ~90, пеммикан ~180, консервы ~10 лет), фиксированных
 // множителей классов и второго enum в модуле нет.
 //
+// Порча аддитивна по времени: FoodStock хранит в позиции непрерывный остаток
+// (1e-9 предмета), поэтому N дневных вызовов эквивалентны одному вызову за N
+// суток (в пределах округления), а дробная потеря не теряется.
+//
 // Покрытие:
-//   * spoil_ratio_for_shelf_life: days * 86400 / shelf_life_s, мусор — 0,
-//     результат конечен;
+//   * spoil_ratio_for_shelf_life(game_days, shelf_life_s): days * 86400 /
+//     shelf_life_s, мусор — 0, результат конечен;
 //   * spoil_amount: floor(count * доля), зажим на 0 и count, большие числа без
 //     потери точности;
 //   * spoil_food: каждая позиция уменьшается, опустевшие удаляются, порядок
-//     DefId сохраняется, ratio <= 0/NaN — no-op;
+//     DefId сохраняется, ratio <= 0/NaN — no-op, дробный остаток копится;
 //   * spoil_day: срок хранения из данных замедляет сушёное/пеммикан/консервы,
 //     колбэк по DefId даёт разным позициям разные доли, nullptr/мусор — no-op;
+//   * аддитивность: 180 дневных вызовов пеммикана == один вызов на 180 сут,
+//     3650 дневных вызовов консервов == один вызов на 3650 сут;
+//   * take/удаление позиции сбрасывает остаток, копия склада его сохраняет;
 //   * детерминизм: два одинаковых склада портятся одинаково.
 
 #include <array>
@@ -53,7 +60,7 @@ struct ShelfTable {
 
 float lookup_shelf_life(nd::DefId item, const void* context) {
   const auto* table = static_cast<const ShelfTable*>(context);
-  if (table == nullptr || item == nd::kInvalidDef || item > table->size) {
+  if (table == nullptr || table->size == 0 || item < 1 || item > table->size) {
     return 0.0f; // нет сведений — не портится
   }
   return table->by_id[item - 1];
@@ -64,36 +71,40 @@ float lookup_shelf_life(nd::DefId item, const void* context) {
 TEST_CASE("sim_food: spoil ratio derives from shelf life and days", "[sim_food]") {
   REQUIRE(nd::kSecondsPerDay == 86400.0f);
 
+  // Порядок аргументов: (game_days, shelf_life_s) — как у spoil_day.
   // Двое суток — за сутки портится половина, за половину суток — четверть.
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(kMeatShelfS, 1.0f), 0.5f, 1.0e-6f));
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(kMeatShelfS, 0.5f), 0.25f, 1.0e-6f));
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(kDriedShelfS, 1.0f), 1.0f / 90.0f, 1.0e-7f));
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(kPemmicanShelfS, 1.0f), 1.0f / 180.0f, 1.0e-7f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kMeatShelfS), 0.5f, 1.0e-6f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(0.5f, kMeatShelfS), 0.25f, 1.0e-6f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kDriedShelfS), 1.0f / 90.0f, 1.0e-7f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kPemmicanShelfS), 1.0f / 180.0f,
+                   1.0e-7f));
   // Консервы (10 лет) за сутки теряют долю ~1/3650.
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(kCannedShelfS, 1.0f), 1.0f / 3650.0f, 1.0e-8f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kCannedShelfS), 1.0f / 3650.0f,
+                   1.0e-8f));
 
-  // Короткий срок даёт долю > 1, но конечную; spoil_amount зажмёт по count.
+  // Короткий срок даёт долю > 1, но конечную; доля >= 1 съедает позицию.
   const float very_short = nd::spoil_ratio_for_shelf_life(1.0f, 1.0f);
   REQUIRE(std::isfinite(very_short));
   REQUIRE(close_to(very_short, 86400.0f, 1.0f));
   // Переполнение float на входе не превращается в inf/NaN.
-  const float huge_days = nd::spoil_ratio_for_shelf_life(1.0f, std::numeric_limits<float>::max());
+  const float huge_days =
+      nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::max(), 1.0f);
   REQUIRE(std::isfinite(huge_days));
   REQUIRE(huge_days > 1.0f);
 
   // Непортящийся или мусорный срок — доля 0 («не портится», как в items).
-  REQUIRE(nd::spoil_ratio_for_shelf_life(0.0f, 1.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(-kDay, 1.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::quiet_NaN(), 1.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::infinity(), 1.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(-std::numeric_limits<float>::infinity(), 1.0f) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(1.0f, 0.0f) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(1.0f, -kDay) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(1.0f, std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(1.0f, std::numeric_limits<float>::infinity()) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(1.0f, -std::numeric_limits<float>::infinity()) == 0.0f);
 
   // Мусорное/нулевое время — доля 0.
-  REQUIRE(nd::spoil_ratio_for_shelf_life(kMeatShelfS, 0.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(kMeatShelfS, -1.0f) == 0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(kMeatShelfS, std::numeric_limits<float>::quiet_NaN()) ==
+  REQUIRE(nd::spoil_ratio_for_shelf_life(0.0f, kMeatShelfS) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(-1.0f, kMeatShelfS) == 0.0f);
+  REQUIRE(nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::quiet_NaN(), kMeatShelfS) ==
           0.0f);
-  REQUIRE(nd::spoil_ratio_for_shelf_life(kMeatShelfS, std::numeric_limits<float>::infinity()) ==
+  REQUIRE(nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::infinity(), kMeatShelfS) ==
           0.0f);
 }
 
@@ -142,6 +153,76 @@ TEST_CASE("sim_food: spoil_food removes the daily share of every stack", "[sim_f
   REQUIRE(stacks[2].item == 3);
 }
 
+TEST_CASE("sim_food: spoil_food accumulates fractional loss across calls", "[sim_food]") {
+  // 10 вызовов с долей 0.05 на 10 шт.: каждый вызов теряет 0.5 шт. и
+  // списывает 0 целых, но остаток копится — суммарно уходит 5 шт., как при
+  // одном вызове с долей 0.5.
+  nd::FoodStock daily;
+  REQUIRE(daily.add(1, 10) == 10);
+  std::uint32_t removed_daily = 0;
+  for (int i = 0; i < 10; ++i) {
+    removed_daily += nd::spoil_food(daily, 0.05f);
+  }
+  REQUIRE(removed_daily == 5);
+  REQUIRE(daily.count_of(1) == 5);
+
+  nd::FoodStock once;
+  REQUIRE(once.add(1, 10) == 10);
+  REQUIRE(nd::spoil_food(once, 0.5f) == 5);
+  REQUIRE(once.count_of(1) == 5);
+
+  // 100 дневных шагов по 1/180 срока пеммикана == половина срока (90 суток).
+  nd::FoodStock pemmican_daily;
+  REQUIRE(pemmican_daily.add(1, 100) == 100);
+  for (int day = 0; day < 90; ++day) {
+    nd::spoil_day(pemmican_daily, 1.0f, kPemmicanShelfS);
+  }
+  nd::FoodStock pemmican_once;
+  REQUIRE(pemmican_once.add(1, 100) == 100);
+  nd::spoil_day(pemmican_once, 90.0f, kPemmicanShelfS);
+  REQUIRE(pemmican_daily.count_of(1) == 50);
+  REQUIRE(pemmican_daily.count_of(1) == pemmican_once.count_of(1));
+}
+
+TEST_CASE("sim_food: spoilage is additive over time", "[sim_food]") {
+  // Пеммикан (180 сут): 180 дневных вызовов дают тот же итог, что один вызов
+  // на 180 суток — партия исчезает целиком.
+  nd::FoodStock daily_pemmican;
+  REQUIRE(daily_pemmican.add(1, 100) == 100);
+  std::uint32_t removed_daily_pemmican = 0;
+  for (int day = 0; day < 180; ++day) {
+    removed_daily_pemmican += nd::spoil_day(daily_pemmican, 1.0f, kPemmicanShelfS);
+  }
+  nd::FoodStock once_pemmican;
+  REQUIRE(once_pemmican.add(1, 100) == 100);
+  const std::uint32_t removed_once_pemmican =
+      nd::spoil_day(once_pemmican, 180.0f, kPemmicanShelfS);
+
+  REQUIRE(removed_once_pemmican == 100);
+  REQUIRE(removed_daily_pemmican == 100);
+  REQUIRE(once_pemmican.count_of(1) == 0);
+  REQUIRE(daily_pemmican.count_of(1) == 0);
+  REQUIRE(daily_pemmican.empty());
+  REQUIRE(once_pemmican.empty());
+
+  // Консервы (3650 сут): 3650 дневных вызовов == один вызов на 3650 суток.
+  nd::FoodStock daily_canned;
+  REQUIRE(daily_canned.add(2, 100) == 100);
+  std::uint32_t removed_daily_canned = 0;
+  for (int day = 0; day < 3650; ++day) {
+    removed_daily_canned += nd::spoil_day(daily_canned, 1.0f, kCannedShelfS);
+  }
+  nd::FoodStock once_canned;
+  REQUIRE(once_canned.add(2, 100) == 100);
+  const std::uint32_t removed_once_canned =
+      nd::spoil_day(once_canned, 3650.0f, kCannedShelfS);
+
+  REQUIRE(removed_once_canned == 100);
+  REQUIRE(removed_daily_canned == 100);
+  REQUIRE(once_canned.count_of(2) == 0);
+  REQUIRE(daily_canned.count_of(2) == 0);
+}
+
 TEST_CASE("sim_food: spoil_food drops emptied stacks", "[sim_food]") {
   nd::FoodStock stock;
   REQUIRE(stock.add(1, 2) == 2);
@@ -166,8 +247,8 @@ TEST_CASE("sim_food: spoil_food drops emptied stacks", "[sim_food]") {
 }
 
 TEST_CASE("sim_food: partial spoilage never empties a stack", "[sim_food]") {
-  // floor(count * ratio) < count для 0 < ratio < 1, поэтому при неполной доле
-  // позиция только уменьшается: последняя штука не «испаряется» половиной.
+  // Непрерывный остаток > 0, поэтому при неполной доле последняя штука не
+  // «испаряется» половиной.
   nd::FoodStock stock;
   REQUIRE(stock.add(1, 1) == 1);
   REQUIRE(stock.add(2, 3) == 3);
@@ -219,12 +300,13 @@ TEST_CASE("sim_food: spoil_day slows preserved food via shelf life", "[sim_food]
 
   nd::FoodStock pemmican;
   fill(pemmican);
-  // Пеммикан (180 сут): 100 * (1/180) = 0.55 -> 0 с позиции за сутки.
-  REQUIRE(nd::spoil_day(pemmican, 1.0f, kPemmicanShelfS) == 0);
-  REQUIRE(pemmican.total() == 300);
-  // За полсрока (90 суток) портится та же половина, что у свежего за сутки.
-  REQUIRE(nd::spoil_day(pemmican, (kPemmicanShelfS / kDay) * 0.5f, kPemmicanShelfS) == 150);
+  // Пеммикан (180 сут): за 90 дневных вызовов (полсрока) теряется половина,
+  // как и при одном вызове на полсрока (дробный остаток копится).
+  for (int day = 0; day < 90; ++day) {
+    nd::spoil_day(pemmican, 1.0f, kPemmicanShelfS);
+  }
   REQUIRE(pemmican.count_of(1) == 50);
+  REQUIRE(pemmican.total() == 150);
 
   nd::FoodStock canned;
   fill(canned);
@@ -292,6 +374,47 @@ TEST_CASE("sim_food: spoil_day uses per-item shelf-life lookup", "[sim_food]") {
   REQUIRE(nd::spoil_day(untouched, std::numeric_limits<float>::infinity(), &lookup_shelf_life,
                         &table) == 0);
   REQUIRE(untouched.count_of(1) == 100);
+}
+
+TEST_CASE("sim_food: spoil state is copied and reset with a stack", "[sim_food]") {
+  // Копия склада несёт накопленный остаток порчи.
+  nd::FoodStock original;
+  REQUIRE(original.add(1, 100) == 100);
+  REQUIRE(nd::spoil_day(original, 1.0f, kPemmicanShelfS) == 0); // остаток накоплен
+  nd::FoodStock copy = original;
+  REQUIRE(nd::spoil_day(original, 180.0f, kPemmicanShelfS) == 100);
+  REQUIRE(nd::spoil_day(copy, 180.0f, kPemmicanShelfS) == 100);
+  REQUIRE(original.empty());
+  REQUIRE(copy.empty());
+
+  // Удаление позиции (полный take) сбрасывает остаток: новый запас свежий.
+  nd::FoodStock stock;
+  REQUIRE(stock.add(1, 100) == 100);
+  REQUIRE(nd::spoil_day(stock, 1.0f, kPemmicanShelfS) == 0);
+  REQUIRE(stock.take(1, 100) == 100);
+  REQUIRE(stock.empty());
+  REQUIRE(stock.add(1, 100) == 100);
+  REQUIRE(nd::spoil_day(stock, 180.0f, kPemmicanShelfS) == 100);
+  REQUIRE(stock.empty());
+
+  // Частичный take сохраняет возраст оставшихся штук (долю остатка).
+  nd::FoodStock partial;
+  REQUIRE(partial.add(2, 100) == 100);
+  REQUIRE(nd::spoil_day(partial, 45.0f, kPemmicanShelfS) == 25); // 100 -> 75
+  REQUIRE(partial.take(2, 50) == 50);                            // 75 -> 25
+  REQUIRE(partial.count_of(2) == 25);
+  // Ещё полсрока (доля 0.5): остаётся ceil(25 * (1 - 0.5 / 0.75)) = 9 штук.
+  REQUIRE(nd::spoil_day(partial, 90.0f, kPemmicanShelfS) == 16);
+  REQUIRE(partial.count_of(2) == 9);
+
+  // clear() тоже сбрасывает состояние порчи.
+  nd::FoodStock cleared;
+  REQUIRE(cleared.add(3, 100) == 100);
+  REQUIRE(nd::spoil_day(cleared, 1.0f, kPemmicanShelfS) == 0);
+  cleared.clear();
+  REQUIRE(cleared.empty());
+  REQUIRE(cleared.add(3, 100) == 100);
+  REQUIRE(nd::spoil_day(cleared, 180.0f, kPemmicanShelfS) == 100);
 }
 
 TEST_CASE("sim_food: spoilage is deterministic", "[sim_food]") {

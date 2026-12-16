@@ -1,0 +1,17 @@
+task: M43-FOOD-03
+check: build
+command: cmake --build build/tasks/M43-FOOD-03 --target sim_food sim_food_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T17:09:30
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+[1/8] Building CXX object src/sim/food/CMakeFiles/sim_food.dir/food.cpp.o
+[2/8] Linking CXX static library src/sim/food/libsim_food.a
+[3/8] Building CXX object tests/sim/food/CMakeFiles/sim_food_tests.dir/test_food.cpp.o
+[4/8] Building CXX object tests/sim/food/CMakeFiles/sim_food_tests.dir/test_food_perf.cpp.o
+[5/8] Building CXX object tests/sim/food/CMakeFiles/sim_food_tests.dir/test_spoil.cpp.o
+[6/8] Building CXX object tests/sim/food/CMakeFiles/sim_food_tests.dir/test_spoil_perf.cpp.o
+[7/8] Linking CXX executable bin/sim_food_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'

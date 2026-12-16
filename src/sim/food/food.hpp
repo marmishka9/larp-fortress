@@ -14,8 +14,10 @@
 //   * Needs::hunger в контракте — байт 0..255, снаружи работаем с логической
 //     шкалой 0..100 через hunger_value()/add_hunger_points();
 //   * порча (spoil_food/spoil_day) — доля от срока хранения FoodDef::spoilage_s:
-//     за сутки теряется доля game_days * 86400 / shelf_life_s, потери позиции —
-//     floor(count * доля) штук (см. раздел «Порча и консервация»).
+//     за game_days суток накапливается доля game_days * 86400 / shelf_life_s;
+//     потеря аддитивна по времени (N дневных вызовов эквивалентны одному
+//     вызову за N суток), целые штуки списываются по мере накопления
+//     непрерывного остатка позиции (см. раздел «Порча и консервация»).
 //
 // Детерминизм: у модуля нет глобального состояния. Порядок ингредиентов склада
 // стабилен (сортировка по DefId), выбор блюда идёт по порядку каталога —
@@ -39,10 +41,29 @@ namespace nd {
 inline constexpr std::size_t kMaxFoodStacks = 256;
 
 // Одна позиция склада: предмет и его количество (штуки, 1..UINT32_MAX).
+// spoil_remaining/spoil_fresh — внутренний непрерывный учёт аддитивной порчи
+// (M43-FOOD-03) в штуках (дробное значение). spoil_fresh — исходное «свежее»
+// количество (с учётом добавлений), spoil_remaining — непрерывный остаток:
+// видимые штуки на складе равны ceil(spoil_remaining), а потеря за вызов
+// (spoil_fresh * доля) вычитается из spoil_remaining. Поля не часть логического
+// API (снаружи видны только item/count): они сбрасываются при создании позиции,
+// её опустошении/удалении и в clear(), копируются вместе со складом и потому
+// не зависят от порядка вызовов и адресов. Инвариант:
+// count - 1 < spoil_remaining <= count <= spoil_fresh.
 struct FoodStack {
   DefId item = kInvalidDef;
   std::uint32_t count = 0;
+  double spoil_remaining = 0.0;
+  double spoil_fresh = 0.0;
 };
+
+// Колбэк `DefId -> срок хранения в секундах` (FoodDef::spoilage_s).
+// `context` — заимствованный указатель вызывающего (например, реестр дефов);
+// модуль его не владеет и не хранит. nullptr-колбэк означает «сведений нет»:
+// позиции считаются непортящимися (доля 0), как неорганика в items.
+// noexcept здесь намеренно нет: колбэк приходит из content/data, и навязывать
+// ему спецификацию исключений — лишняя связность на границе зоны.
+using ShelfLifeLookup = float (*)(DefId item, const void* context);
 
 // Общий склад еды. Позиции хранятся отсортированными по item, поэтому поиск
 // логарифмический, а перебор stacks() стабилен по DefId.
@@ -76,8 +97,20 @@ public:
   void clear() noexcept;
 
 private:
+  friend std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept;
+  friend std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) noexcept;
+  friend std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
+                                 const void* context) noexcept;
+
   // Индекс первого элемента с item >= запрошенного (lower_bound).
   std::size_t find_index(DefId item) const noexcept;
+
+  // Общий шаг порчи всех позиций (M43-FOOD-03). lookup == nullptr — ко всем
+  // позициям применяется uniform_ratio; иначе доля позиции вычисляется как
+  // spoil_ratio_for_shelf_life(game_days, lookup(item, context)). Возвращает
+  // суммарно удалённое количество штук.
+  std::uint32_t spoil_stacks(float game_days, float uniform_ratio, ShelfLifeLookup lookup,
+                             const void* context) noexcept;
 
   std::array<FoodStack, kMaxFoodStacks> stacks_{};
   std::size_t count_ = 0;
@@ -95,14 +128,24 @@ private:
 // Registry: соответствие DefId -> spoilage_s передаёт вызывающая сторона
 // колбэком ShelfLifeLookup, поэтому зона sim/food не зависит от data.
 //
-// Единицы:
+// Порча аддитивна по времени:
 //   * kSecondsPerDay — секунд в игровых сутках (86400);
-//   * spoil_ratio_for_shelf_life() — доля запаса за game_days суток:
-//     game_days * kSecondsPerDay / shelf_life_s; spoil_amount зажимает её
-//     сверху в count;
+//   * spoil_ratio_for_shelf_life(game_days, shelf_life_s) — доля запаса за
+//     game_days суток: game_days * kSecondsPerDay / shelf_life_s;
 //   * непортящийся предмет, отсутствие данных или мусорный срок
 //     (<= 0, NaN, ±inf) дают долю 0 — «не портится», как в items;
-//   * потери позиции — floor(count * ratio) целых штук.
+//   * в каждой позиции FoodStack хранится непрерывный остаток
+//     (spoil_remaining, дробные штуки) и исходное свежее количество
+//     (spoil_fresh). Вызов с долей ratio вычитает spoil_fresh * ratio из
+//     spoil_remaining; видимые целые штуки = ceil(spoil_remaining). Поэтому
+//     дробная потеря не теряется: 100 шт. пеммикана (срок 180 сут) за 180
+//     дневных вызовов теряют всё, как и при одном вызове на 180 сут; N
+//     дневных вызовов и разовый вызов за N суток совпадают в пределах
+//     округления float-доли и double-накопления.
+//   * позиция опустошается, когда spoil_remaining доходит до 0, и удаляется
+//     вместе с состоянием порчи. add() к живой позиции добавляет свежие
+//     штуки в тот же учёт (возраст смешивается), take() сохраняет долю
+//     остатка; при полном изъятии/обнулении позиции остаток сбрасывается.
 //
 // spoil_food(stock, ratio) — низкоуровневый вход для уже посчитанной доли
 // (например, с поправкой на температуру/контейнер), а не вторая модель порчи.
@@ -112,39 +155,36 @@ inline constexpr float kSecondsPerDay = 86400.0f;
 
 // Доля порчи позиции за game_days игровых суток при сроке хранения
 // shelf_life_s секунд. game_days <= 0/NaN или shelf_life_s <= 0/NaN/±inf — 0.
+// Порядок аргументов тот же, что у spoil_day(stock, game_days, shelf_life_s).
 // Результат конечен и >= 0; для очень короткого срока может превышать 1
-// (spoil_amount зажимает потери в count).
-float spoil_ratio_for_shelf_life(float shelf_life_s, float game_days = 1.0f) noexcept;
+// (доля >= 1 трактуется как полная порча позиции).
+float spoil_ratio_for_shelf_life(float game_days, float shelf_life_s) noexcept;
 
-// Колбэк `DefId -> срок хранения в секундах` (FoodDef::spoilage_s).
-// `context` — заимствованный указатель вызывающего (например, реестр дефов);
-// модуль его не владеет и не хранит. nullptr-колбэк означает «сведений нет»:
-// позиции считаются непортящимися (доля 0), как неорганика в items.
-// noexcept здесь намеренно нет: колбэк приходит из content/data, и навязывать
-// ему спецификацию исключений — лишняя связность на границе зоны.
-using ShelfLifeLookup = float (*)(DefId item, const void* context);
-
-// Сколько штук из count потеряет позиция при доле ratio:
-// floor(count * ratio), но не больше count. ratio <= 0/NaN — 0; ratio >= 1 —
-// count. count == 0 — 0.
+// Сколько штук из count потеряла бы свежая позиция за одну операцию с долей
+// ratio: floor(count * ratio), но не больше count. ratio <= 0/NaN — 0;
+// ratio >= 1 — count; count == 0 — 0. Вспомогательная одномоментная формула;
+// накопительный остаток ведёт сам FoodStock в spoil_food/spoil_day.
 std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept;
 
-// Порча всего склада одной долей ratio: каждая позиция теряет
-// spoil_amount(), опустевшие позиции удаляются. Возвращает суммарно
-// удалённое количество (с зажимом в uint32). ratio <= 0/NaN — no-op;
-// ratio > 1 трактуется как 1, чтобы склад не ушёл в минус.
+// Порча всего склада одной долей ratio: из непрерывного остатка каждой
+// позиции вычитается spoil_fresh * ratio, целые штуки списываются по мере
+// пересечения границы, опустевшие позиции удаляются. Несколько вызовов
+// складываются: 10 вызовов с ratio 0.05 эквивалентны одному с 0.5.
+// Возвращает суммарно удалённое количество (с зажимом в uint32).
+// ratio <= 0/NaN/±inf — no-op; ratio >= 1 съедает позиции целиком.
 std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept;
 
 // Одна операция за game_days игровых суток при одинаковом сроке хранения
-// shelf_life_s у всех позиций (например, один вид запаса): каждая позиция
-// теряет spoil_amount(count, spoil_ratio_for_shelf_life(shelf_life_s,
-// game_days)). Возвращает удалённое количество; game_days <= 0/NaN или
-// непортящийся срок — no-op.
+// shelf_life_s у всех позиций (например, один вид запаса): доля каждой
+// позиции — spoil_ratio_for_shelf_life(game_days, shelf_life_s), применяется
+// аддитивно, как в spoil_food. Возвращает удалённое количество; game_days
+// <= 0/NaN или непортящийся срок — no-op.
 std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) noexcept;
 
 // То же, но срок хранения берётся из колбэка по DefId — так склад из свежего
 // мяса и пеммикана портится по-разному (разные spoilage_s в данных), а зона
-// остаётся без зависимости от data. lookup == nullptr — no-op (сведений нет).
+// остаётся без зависимости от data. lookup == nullptr или game_days <= 0/NaN —
+// no-op (сведений нет). Порядок аргументов: game_days, затем срок.
 std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
                         const void* context) noexcept;
 

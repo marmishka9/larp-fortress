@@ -12,10 +12,12 @@
 //     восстанавливается только по истечении eat_seconds;
 //   * голод восстанавливается в той же единице хранения, что и sim/needs
 //     (байт 0..255), но без зависимости от чужой зоны: пересчёт локальный;
-//   * порча (M43-FOOD-03) — floor(count * доля) штук на позицию, опустевшие
-//     позиции уходят через take(); доля выводится из срока хранения
-//     FoodDef::spoilage_s, который приходит колбэком, чтобы зона не зависела
-//     от data registry и не дублировала таблицу консервации.
+//   * порча (M43-FOOD-03) — аддитивна по времени: в позиции копится
+//     непрерывный остаток (дробные штуки), каждый вызов вычитает fresh * доля,
+//     целые штуки = ceil(остаток); опустевшие позиции удаляются вместе с
+//     остатком. Доля выводится из срока хранения FoodDef::spoilage_s, который
+//     приходит колбэком, чтобы зона не зависела от data registry и не
+//     дублировала таблицу консервации.
 
 #include "food.hpp"
 
@@ -48,35 +50,6 @@ bool finite_positive(float value) noexcept {
   return value > 0.0f && std::isfinite(value);
 }
 
-// Применяет порчу к каждой позиции склада: ratio_for() возвращает долю порчи
-// конкретной позиции. Снимок склада делается в фиксированный массив (без
-// выделения памяти), а количество меняется через take(): он и удаляет
-// опустевшие позиции, и не даёт уйти в минус.
-template <typename RatioFor>
-std::uint32_t spoil_each(FoodStock& stock, RatioFor ratio_for) noexcept {
-  const std::span<const FoodStack> stacks = stock.stacks();
-  std::array<FoodStack, kMaxFoodStacks> snapshot{};
-  const std::size_t count = stacks.size();
-  if (count > snapshot.size()) { // защитно: не бывает, ёмкость склада та же
-    return 0;
-  }
-  for (std::size_t i = 0; i < count; ++i) {
-    snapshot[i] = stacks[i];
-  }
-
-  std::uint64_t removed = 0;
-  for (std::size_t i = 0; i < count; ++i) {
-    const std::uint32_t loss = spoil_amount(snapshot[i].count, ratio_for(snapshot[i]));
-    if (loss == 0) {
-      continue;
-    }
-    removed += stock.take(snapshot[i].item, loss);
-  }
-  constexpr std::uint64_t kRemovedMax = std::numeric_limits<std::uint32_t>::max();
-  return removed > kRemovedMax ? static_cast<std::uint32_t>(kRemovedMax)
-                               : static_cast<std::uint32_t>(removed);
-}
-
 } // namespace
 
 std::size_t FoodStock::find_index(DefId item) const noexcept {
@@ -103,7 +76,15 @@ std::uint32_t FoodStock::add(DefId item, std::uint32_t count) noexcept {
     FoodStack& stack = stacks_[index];
     const std::uint32_t room = std::numeric_limits<std::uint32_t>::max() - stack.count;
     const std::uint32_t added = count < room ? count : room;
+    if (added == 0) {
+      return 0;
+    }
+    const double delta = static_cast<double>(added);
     stack.count += added;
+    // Добавленные штуки свежие, но лежат в общей позиции: они входят в тот же
+    // непрерывный учёт (смешивается доля остатка), а не омолаживают старые.
+    stack.spoil_remaining += delta;
+    stack.spoil_fresh += delta;
     return added;
   }
 
@@ -115,7 +96,8 @@ std::uint32_t FoodStock::add(DefId item, std::uint32_t count) noexcept {
   for (std::size_t i = count_; i > index; --i) {
     stacks_[i] = stacks_[i - 1];
   }
-  stacks_[index] = FoodStack{item, count};
+  const double units = static_cast<double>(count);
+  stacks_[index] = FoodStack{item, count, units, units};
   ++count_;
   return count;
 }
@@ -132,14 +114,37 @@ std::uint32_t FoodStock::take(DefId item, std::uint32_t count) noexcept {
 
   FoodStack& stack = stacks_[index];
   const std::uint32_t taken = count < stack.count ? count : stack.count;
-  stack.count -= taken;
-  if (stack.count == 0) {
+  if (taken == stack.count) {
+    // Позиция опустела: состояние порчи сбрасывается вместе с ней.
     for (std::size_t i = index; i + 1 < count_; ++i) {
       stacks_[i] = stacks_[i + 1];
     }
     --count_;
     stacks_[count_] = FoodStack{};
+    return taken;
   }
+
+  // Частичный забор сохраняет возраст оставшихся штук: уменьшаем и
+  // непрерывный остаток, и свежую базу в той же пропорции.
+  const double old_remaining = stack.spoil_remaining;
+  const double old_fresh = stack.spoil_fresh;
+  const double removed_units = static_cast<double>(taken);
+  if (old_remaining > removed_units && old_fresh > 0.0) {
+    const double new_remaining = old_remaining - removed_units;
+    const double factor = new_remaining / old_remaining;
+    double new_fresh = old_fresh * factor;
+    if (new_fresh < new_remaining) {
+      new_fresh = new_remaining;
+    }
+    stack.spoil_remaining = new_remaining;
+    stack.spoil_fresh = new_fresh;
+  } else {
+    // Защитно для позиции без корректного учёта: считаем оставшиеся свежими.
+    const double fresh_units = static_cast<double>(stack.count - taken);
+    stack.spoil_remaining = fresh_units;
+    stack.spoil_fresh = fresh_units;
+  }
+  stack.count -= taken;
   return taken;
 }
 
@@ -185,7 +190,7 @@ void FoodStock::clear() noexcept {
   count_ = 0;
 }
 
-float spoil_ratio_for_shelf_life(float shelf_life_s, float game_days) noexcept {
+float spoil_ratio_for_shelf_life(float game_days, float shelf_life_s) noexcept {
   if (!(game_days > 0.0f) || !std::isfinite(game_days)) {
     return 0.0f;
   }
@@ -193,7 +198,7 @@ float spoil_ratio_for_shelf_life(float shelf_life_s, float game_days) noexcept {
     return 0.0f;
   }
   // Считаем в double: сроки хранения — секунды вплоть до десятилетий, и
-  // произведение game_days * 86400 не должно терять точность до floor.
+  // произведение game_days * 86400 не должно терять точность.
   const double ratio = static_cast<double>(game_days) * static_cast<double>(kSecondsPerDay) /
                        static_cast<double>(shelf_life_s);
   if (!(ratio > 0.0)) {
@@ -220,20 +225,78 @@ std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept {
   return static_cast<std::uint32_t>(scaled);
 }
 
+std::uint32_t FoodStock::spoil_stacks(float game_days, float uniform_ratio,
+                                      ShelfLifeLookup lookup, const void* context) noexcept {
+  std::uint64_t removed = 0;
+  // Идём с конца: удаление позиции сдвигает только уже обработанный хвост,
+  // поэтому индексы ещё не обработанных позиций не меняются. Снимок и
+  // выделение памяти не нужны.
+  for (std::size_t n = count_; n > 0; --n) {
+    const std::size_t index = n - 1;
+    if (index >= count_) { // защитно: не бывает при обходе с конца
+      continue;
+    }
+    const FoodStack& stack = stacks_[index];
+    const float ratio = lookup != nullptr
+                            ? spoil_ratio_for_shelf_life(game_days, lookup(stack.item, context))
+                            : uniform_ratio;
+    if (!(ratio > 0.0f) || !std::isfinite(ratio)) {
+      continue;
+    }
+
+    double remaining = stack.spoil_remaining;
+    double fresh = stack.spoil_fresh;
+    if (!(remaining > 0.0) || !(fresh > 0.0) || !std::isfinite(remaining) ||
+        !std::isfinite(fresh)) {
+      // Защитно: позиция без корректного учёта считается свежей.
+      remaining = static_cast<double>(stack.count);
+      fresh = remaining;
+    }
+
+    double new_remaining = 0.0;
+    if (ratio < 1.0f) {
+      const double loss = fresh * static_cast<double>(ratio);
+      if (loss < remaining) {
+        new_remaining = remaining - loss;
+      }
+    }
+    if (!(new_remaining > 0.0)) {
+      removed += stack.count;
+      for (std::size_t i = index; i + 1 < count_; ++i) {
+        stacks_[i] = stacks_[i + 1];
+      }
+      --count_;
+      stacks_[count_] = FoodStack{};
+      continue;
+    }
+
+    const std::uint32_t before = stack.count;
+    const double rounded = std::ceil(new_remaining);
+    const std::uint32_t after =
+        rounded < static_cast<double>(before) ? static_cast<std::uint32_t>(rounded) : before;
+    stacks_[index].count = after;
+    stacks_[index].spoil_remaining = new_remaining;
+    stacks_[index].spoil_fresh = fresh;
+    removed += before - after;
+  }
+  constexpr std::uint64_t kRemovedMax = std::numeric_limits<std::uint32_t>::max();
+  return removed > kRemovedMax ? static_cast<std::uint32_t>(kRemovedMax)
+                               : static_cast<std::uint32_t>(removed);
+}
+
 std::uint32_t spoil_food(FoodStock& stock, float ratio) noexcept {
   if (!(ratio > 0.0f) || !std::isfinite(ratio)) {
     return 0;
   }
-  const float clamped = ratio > 1.0f ? 1.0f : ratio;
-  return spoil_each(stock, [clamped](const FoodStack&) noexcept { return clamped; });
+  return stock.spoil_stacks(0.0f, ratio, nullptr, nullptr);
 }
 
 std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) noexcept {
-  const float ratio = spoil_ratio_for_shelf_life(shelf_life_s, game_days);
+  const float ratio = spoil_ratio_for_shelf_life(game_days, shelf_life_s);
   if (!(ratio > 0.0f)) {
     return 0;
   }
-  return spoil_food(stock, ratio);
+  return stock.spoil_stacks(game_days, ratio, nullptr, nullptr);
 }
 
 std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
@@ -241,9 +304,7 @@ std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup looku
   if (!(game_days > 0.0f) || !std::isfinite(game_days) || lookup == nullptr) {
     return 0;
   }
-  return spoil_each(stock, [game_days, lookup, context](const FoodStack& stack) noexcept {
-    return spoil_ratio_for_shelf_life(lookup(stack.item, context), game_days);
-  });
+  return stock.spoil_stacks(game_days, 0.0f, lookup, context);
 }
 
 const Meal* choose_meal(float hunger, const FoodStock& stock,
