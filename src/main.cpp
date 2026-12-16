@@ -285,6 +285,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -499,6 +500,11 @@ constexpr std::uint32_t kDemoStateVersionAnimalCare = 13;
 //   difficulty = normal, обучение включено, цели/шаги пересчитаны от состояния.
 constexpr std::uint32_t kDemoStateVersionM47 = 14;
 constexpr std::uint32_t kDemoStateMaxM47Counter = 1000000000u;
+// M47-MAIN-BALANCE (D-017): v15 дописывает блок склада еды fresh/stored —
+// два i64 (0..kFoodCap, сумма <= kFoodCap). Остаток порчи ведер и EMA
+// транзиентны и в файл не пишутся. Файлы v1–v14 читаются: блока нет,
+// v3–v14 дают stored = старый sc_food, fresh = 0 (v1–v2 — стартовые запасы).
+constexpr std::uint32_t kDemoStateVersionBalance = 15;
 // Потолок кулдауна в файле: штатный breed_cooldown_days = 3 дня, 10000 —
 // заведомо завышенный, но безопасный предел, отсекающий мусор и NaN.
 constexpr float kDemoStateMaxBreedCooldownDays = 10000.0f;
@@ -810,16 +816,16 @@ struct SavedCrop {
   float growth = 0.0f;
 };
 
-// M11-INT-06: рост колонии и последствия потребностей.
+// M11-INT-06 / M47-MAIN-BALANCE: рост колонии и последствия потребностей.
 //   * kPopulationCap — жёсткая граница населения (1000), волна не превышает её;
-//   * kMigrantWaveTicks = 600 (30 с при 20 Гц) — витрина ускоряет рост в два
-//     раза относительно игровых суток: 5–10 мигрантов за волну это 10–20 в
-//     сутки, до cap 1000 колония дорастает за ~1.5–3 игровых суток;
+//   * kMigrantWaveTicks = 1200 — волна раз в игровые сутки (D-012), 2–4
+//     жителя; гейт проверяет резервы 2·future_pop еды и 1·future_pop воды,
+//     прогретые EMA урожая/скота (3 суток) и покрытие производства расходу;
 //   * colony-строка в лог печатается на каждой волне (не каждый тик).
 constexpr std::size_t kPopulationCap = 1000;
-constexpr Tick kMigrantWaveTicks = 600;
-constexpr std::size_t kMigrantWaveMin = 5;
-constexpr std::size_t kMigrantWaveMax = 10;
+constexpr Tick kMigrantWaveTicks = kTicksPerDay;
+constexpr std::size_t kMigrantWaveMin = 2;
+constexpr std::size_t kMigrantWaveMax = 4;
 
 // M33-BAL-01: еда/вода и кормление колонии.
 //   * старт 600 еды / 800 воды, потолки 2000 / 3000;
@@ -849,14 +855,17 @@ constexpr std::int64_t kWaterPerDayBase = 30;
 constexpr std::int64_t kWaterPerPumpPerDay = 20;
 // Верхняя оценка дневного расхода на жителя (голод 25/сутки при порции 35 ≈
 // 0.71; жажда 40 при порции 45 ≈ 0.89) округлена до 1, чтобы миграция не
-// обещала колонии больше, чем она реально съест.
+// обещала колонии больше, чем она реально съест (D-012).
 constexpr std::int64_t kFoodPerResidentPerDay = 1;
 constexpr std::int64_t kWaterPerResidentPerDay = 1;
-// Шесть домашних животных и не больше порции на каждого в сутки.
-constexpr std::int64_t kTamedFoodPerDay = 6;
-// Резерв на жителя, ниже которого волна мигрантов не принимается (M33-BAL-01).
+// Резерв на жителя, ниже которого волна мигрантов не принимается (D-012:
+// 2 еды и 1 вода на future_pop = living + wave).
 constexpr std::int64_t kMigrantFoodReservePerResident = 2;
 constexpr std::int64_t kMigrantWaterReservePerResident = 1;
+// M47-MAIN-BALANCE (D-013): культура открывает закрытое место только при
+// излишке (1 + cushion) * reopen_upkeep = 2× содержания — без дребезга на
+// границе излишка.
+constexpr std::int64_t kCultureReopenCushionDays = 1;
 constexpr float kFeedHungerThreshold = 60.0f;
 constexpr float kDrinkThirstThreshold = 60.0f;
 constexpr float kFoodRationPoints = 35.0f;
@@ -1517,6 +1526,13 @@ private:
   std::int64_t tick_farms();
   // M40-LABOR-01: дневная раскладка труда (фермеры/пастухи) до tick_farms().
   void update_labor();
+  // M47-MAIN-BALANCE: склад еды fresh/stored (D-012/D-019). Хелперы держат
+  // sc_food_stock_ = food_storage_.total(), копят потери сверх потолка и
+  // пересобирают вёдра при новом мире/load (остаток порчи транзиентен).
+  void reset_food_storage(std::int64_t stored, std::int64_t fresh);
+  std::int64_t add_food(FoodBucket bucket, std::int64_t units);
+  std::int64_t take_food(std::int64_t units);
+  std::int64_t livestock_count() const;
   void step_residents();
   void step_raiders();
   // M11-INT-01: тело/здоровье жителей, история и караваны.
@@ -1737,15 +1753,17 @@ private:
   // первой смене суток; sc_labor_factor_ — минимум двух долей для статуса.
   std::int64_t sc_farmers_ = 0;
   std::int64_t sc_herders_ = 0;
+  std::int64_t sc_farmers_needed_ = 0;
+  std::int64_t sc_herders_needed_ = 0;
+  std::int64_t sc_herd_covered_ = 0;
   double sc_farm_factor_ = 1.0;
-  double sc_animal_factor_ = 1.0;
   double sc_labor_factor_ = 1.0;
   double sc_culture_bonus_ = 0.0; // mood_delta последнего дня
   std::int64_t sc_festivals_ = 0; // праздников проведено за сессию
-  // M42-INT-01: выпас и содержание культуры — статистика сессии (в sidecar v13
-  // не входят; после load начинаются с нуля). sc_grazed_ — сколько раз скот
-  // пасся (животное × сутки), sc_culture_upkeep_ — оплаченное содержание
-  // (еда + камень, доли округлены до единиц).
+  // M42-INT-01 / M47-MAIN-BALANCE: выпас и содержание культуры — статистика
+  // сессии (в sidecar не входят; после load начинаются с нуля). sc_grazed_ —
+  // сколько раз скот пасся (животное × сутки), sc_culture_upkeep_ — оплаченное
+  // содержание (только еда, D-013).
   std::int64_t sc_grazed_ = 0;
   double sc_culture_upkeep_ = 0.0;
   // M42-INT-01: оплата содержания откладывается из дневной ветки (tick_culture)
@@ -1806,23 +1824,38 @@ private:
   // M38-COMBAT-01: убитых рейдеров за сессию (в sidecar v13 не входит).
   std::int64_t sc_raiders_killed_ = 0;
 
-  // --- M11-INT-07: еда/вода и легенды --------------------------------------
+  // --- M11-INT-07 / M47-MAIN-BALANCE: еда/вода и легенды -------------------
+  // Склад еды из двух ведер fresh (14 сут) и stored (180 сут) с общим
+  // потолком kFoodCap (D-012/D-019). sc_food_stock_ — кеш суммы ведер.
+  FoodStorage food_storage_{kFoodCap};
+  EmaState harvest_ema_{};                    // EMA зачисленного урожая (alpha 0.25, 7 сут)
+  EmaState animal_food_ema_{};                // EMA зачисленной продукции скота
   std::int64_t sc_food_stock_ = kFoodStart;   // запас еды колонии (порций)
   std::int64_t sc_water_stock_ = kWaterStart; // запас воды колонии (порций)
   std::int64_t sc_fed_ = 0;                   // выдано порций еды за сессию
   std::int64_t sc_watered_ = 0;               // выдано порций воды за сессию
-  // M33-BAL-01: статистика сессии (в sidecar v9 не входит). produced — сумма
-  // base + урожай за сутки; eaten/drunk — каждая списанная порция.
-  std::int64_t sc_food_produced_ = 0;  // произведено еды (base + урожай)
-  std::int64_t sc_food_eaten_ = 0;     // съедено порций (жители и скот)
-  std::int64_t sc_water_produced_ = 0; // произведено воды (подвоз)
-  std::int64_t sc_water_drunk_ = 0;    // выпито порций воды
-  // Урожай грядок за прошлые сутки: по нему миграция решает, прокормит ли
-  // колония новых жителей (M33-BAL-01).
+  // M33-BAL-01 / M47-MAIN-BALANCE: статистика сессии (в sidecar не входит).
+  // produced — зачисленное на склад (base + урожай + скот, без переполнения);
+  // eaten — каждая списанная порция (жители и скот); spoiled/wasted/external —
+  // порча ведер, потери сверх потолка и внешние поставки (караваны/трофеи).
+  std::int64_t sc_food_produced_ = 0;        // произведено и зачислено еды
+  std::int64_t sc_food_eaten_ = 0;           // съедено порций (жители и скот)
+  std::int64_t sc_food_spoiled_ = 0;         // списано порчей ведер fresh/stored
+  std::int64_t sc_food_wasted_ = 0;          // отброшено переполнением склада еды
+  std::int64_t sc_food_external_ = 0;        // внешние поставки (караван/трофеи/события)
+  std::int64_t sc_food_eaten_residents_ = 0; // порции жителей (без скота)
+  std::int64_t sc_herd_feed_ = 0;            // корм стада за сессию, единиц
+  std::int64_t sc_herd_feed_per_day_ = 0;    // корм стада на текущие сутки, единиц
+  std::int64_t sc_water_produced_ = 0;       // произведено воды (подвоз/насосы)
+  std::int64_t sc_water_wasted_ = 0;         // отброшено переполнением склада воды
+  std::int64_t sc_water_drunk_ = 0;          // выпито порций воды
+  // Урожай грядок и продукция скота за прошлые сутки (зачисленные на склад):
+  // для отчёта; гейт миграции смотрит EMA.
   std::int64_t last_day_farm_harvest_ = 0;
-  // M42-INT-01: фактическая животная продукция (молоко+яйца) за прошедшие
-  // сутки, реально зачисленная на склад — вход food_per_day гейта миграции.
   std::int64_t last_day_animal_food_ = 0;
+  // Последняя причина отказа гейта миграции: reserve|warmup|food|water ('' —
+  // последняя волна принята). Видна в статусе и event_log (не чаще раза в сутки).
+  std::string sc_migration_gate_reason_;
   // Не спамить «голод» в event_log: следующий тик, когда его можно писать.
   Tick next_hunger_log_tick_ = 0;
   LegendsResult legends_{}; // герои/артефакты/осады из history_
@@ -1869,6 +1902,11 @@ private:
   std::vector<SavedAnimalCare> loaded_animal_cooldowns_;
   // M47-LOOP-01: блок v14 (цели/обучение/сложность/счётчики). Для v1–v13
   // valid остаётся false — значения по умолчанию (normal, обучение вкл).
+  // M47-MAIN-BALANCE: блок v15 (fresh/stored, два i64). Для v1–v14 valid
+  // остаётся false — load() берёт stored = прочитанный sc_food, fresh = 0.
+  bool loaded_food_balance_valid_ = false;
+  std::int64_t loaded_food_fresh_ = 0;
+  std::int64_t loaded_food_stored_ = 0;
   bool loaded_m47_valid_ = false;
   std::array<bool, kGoalCount> loaded_m47_goal_done_{};
   std::array<bool, kTutorialStepCount> loaded_m47_tutorial_done_{};
@@ -3240,12 +3278,12 @@ void NeonDepths::step_health() {
             meal_until = 0;
           }
         } else if (need_value(needs, NeedKind::Hunger) < kFeedHungerThreshold &&
-                   sc_food_stock_ > 0) {
-          --sc_food_stock_;
+                   sc_food_stock_ > 0 && take_food(1) == 1) {
           meal_until = clock_.tick + kMealTicks;
           ++sc_fed_;
           // M33-BAL-01: каждая взятая порция — ровно одна съеденная единица.
           ++sc_food_eaten_;
+          ++sc_food_eaten_residents_;
         }
       }
       if (need_value(needs, NeedKind::Thirst) < kDrinkThirstThreshold && sc_water_stock_ > 0) {
@@ -3413,7 +3451,8 @@ void NeonDepths::step_raid_damage() {
     }
     ++sc_raiders_killed_;
     stockpile_add(kStoneDefId, kRaiderLootStone);
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kRaiderLootFood);
+    const std::int64_t loot_food = add_food(FoodBucket::Stored, kRaiderLootFood);
+    sc_food_external_ += loot_food;
     push_log_line("рейдер убит: +5 камня, +5 еды");
   }
   raiders_.resize(kept);
@@ -3599,16 +3638,18 @@ void NeonDepths::process_trade_events() {
     const trade::TradeEvent& event = events[i];
     switch (event.kind) {
     case trade::TradeEventKind::Arrived:
-    case trade::TradeEventKind::Trading:
-      sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + kTradeFoodPerCaravan);
+    case trade::TradeEventKind::Trading: {
+      const std::int64_t caravan_food = add_food(FoodBucket::Stored, kTradeFoodPerCaravan);
+      sc_food_external_ += caravan_food;
       stockpile_add(kStoneDefId, kTradeStonePerCaravan);
       ++sc_caravans_;
-      sc_trade_food_ += kTradeFoodPerCaravan;
+      sc_trade_food_ += caravan_food;
       sc_trade_stone_ += static_cast<std::int64_t>(kTradeStonePerCaravan);
       push_log_line("караван: +40 еды, +20 камня");
       break;
+    }
     case trade::TradeEventKind::Robbed: {
-      sc_food_stock_ = std::max<std::int64_t>(0, sc_food_stock_ - kTradeRobbedFood);
+      (void)take_food(kTradeRobbedFood);
       // take атомарен и требует полной суммы: списываем столько, сколько есть
       // на складе (clamp по остатку), чтобы ограбление не теряло событие.
       const std::uint32_t available = stockpile_.count_of(kStoneDefId);
@@ -3642,10 +3683,11 @@ void NeonDepths::reset_extra_systems() {
   sc_bars_smelted_ = 0;
   sc_smelt_waste_ = 0;
   // M11-INT-07: свежая колония начинает со стартовых запасов еды/воды.
-  // M47-LOOP-01: запасы задаёт пресет сложности (D-008).
+  // M47-LOOP-01: запасы задаёт пресет сложности (D-008). M47-MAIN-BALANCE:
+  // еда старта — ведро stored (fresh = 0), вода — отдельный запас.
   const DifficultyPreset& preset = difficulty_preset();
-  sc_food_stock_ = preset.food;
-  sc_water_stock_ = preset.water;
+  reset_food_storage(preset.food, 0);
+  sc_water_stock_ = std::clamp<std::int64_t>(preset.water, 0, kWaterCap);
   sc_fed_ = 0;
   sc_watered_ = 0;
   reset_player_progress_counters();
@@ -3653,8 +3695,21 @@ void NeonDepths::reset_extra_systems() {
   // M33-BAL-01: счётчики производства/потребления — статистика сессии.
   sc_food_produced_ = 0;
   sc_food_eaten_ = 0;
+  sc_food_spoiled_ = 0;
+  sc_food_wasted_ = 0;
+  sc_food_external_ = 0;
+  sc_food_eaten_residents_ = 0;
+  sc_herd_feed_ = 0;
+  sc_herd_feed_per_day_ = 0;
+  sc_herd_covered_ = 0;
   sc_water_produced_ = 0;
+  sc_water_wasted_ = 0;
   sc_water_drunk_ = 0;
+  // M47-MAIN-BALANCE: EMA и причина гейта — транзиентны; новый мир/load
+  // начинает прогрев заново (3 суток миграция закрыта).
+  harvest_ema_.reset();
+  animal_food_ema_.reset();
+  sc_migration_gate_reason_.clear();
   // M34-INT-01: продукция животных — статистика сессии (sc_murders_ сбрасывает
   // reset_justice_systems() ниже).
   sc_milk_ = 0;
@@ -3669,8 +3724,9 @@ void NeonDepths::reset_extra_systems() {
   // доли полные (нечего обслуживать), иначе старт показывал бы 0.
   sc_farmers_ = 0;
   sc_herders_ = 0;
+  sc_farmers_needed_ = 0;
+  sc_herders_needed_ = 0;
   sc_farm_factor_ = 1.0;
-  sc_animal_factor_ = 1.0;
   sc_labor_factor_ = 1.0;
   // M38-TRADE-01: торговые счётчики — статистика сессии; курсор событий
   // переставит setup_trade() на конец стартовых событий.
@@ -4084,18 +4140,66 @@ void NeonDepths::tick(std::int64_t count) {
   }
 }
 
-// M40-LABOR-01: дневная раскладка труда. Считается раз в игровые сутки до
-// tick_farms()/tick_tamed_animals(), чтобы обе подсистемы видели свежие доли.
-// Фермеры получают приоритет: farmers = min(needed, pool), на скот идёт
-// остаток пула. Доля покрытия — отношения фактических работников к нужным,
-// clamp 0..1; при нуле грядок/скота доля равна 1.0 (нечего обслуживать).
+// M47-MAIN-BALANCE: пересобирает вёдра склада еды и сбрасывает транзиентный
+// остаток порчи (после load накопление идёт заново, расхождение <= 1 порции).
+// sc_food_stock_ всегда равен сумме ведер.
+void NeonDepths::reset_food_storage(std::int64_t stored, std::int64_t fresh) {
+  food_storage_.clear();
+  const std::int64_t stored_units = std::clamp<std::int64_t>(stored, 0, kFoodCap);
+  food_storage_.add(FoodBucket::Stored, stored_units);
+  const std::int64_t room = kFoodCap - food_storage_.total();
+  const std::int64_t fresh_units = std::clamp<std::int64_t>(fresh, 0, room);
+  food_storage_.add(FoodBucket::Fresh, fresh_units);
+  sc_food_stock_ = food_storage_.total();
+}
+
+std::int64_t NeonDepths::add_food(FoodBucket bucket, std::int64_t units) {
+  if (units <= 0) {
+    return 0;
+  }
+  const std::int64_t accepted = food_storage_.add(bucket, units);
+  if (accepted < units) {
+    sc_food_wasted_ += units - accepted;
+  }
+  sc_food_stock_ = food_storage_.total();
+  return accepted;
+}
+
+std::int64_t NeonDepths::take_food(std::int64_t units) {
+  if (units <= 0) {
+    return 0;
+  }
+  const std::int64_t taken = food_storage_.take(units);
+  sc_food_stock_ = food_storage_.total();
+  return taken;
+}
+
+// Скот для труда/покрытия: только Livestock (козы/курицы), собаки не входят.
+std::int64_t NeonDepths::livestock_count() const {
+  std::int64_t count = 0;
+  for (const Animal& animal : tamed_animals_.animals()) {
+    if (animal.role == AnimalRole::Livestock &&
+        (animal.kind == AnimalKind::Goat || animal.kind == AnimalKind::Chicken)) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+// M40-LABOR-01 / M47-MAIN-BALANCE: дневная раскладка труда. Считается раз в
+// игровые сутки до tick_farms()/tick_tamed_animals(), чтобы обе подсистемы
+// видели свежие доли. Фермеры получают приоритет: farmers = min(needed, pool),
+// на скот идёт остаток пула. farmers_needed = ceil(farms/6), herders_needed =
+// ceil(livestock/8) (собаки не входят); при нуле грядок/скота — 0.
+// Покрытие стада (D-013) выставляет AnimalSystem::coverage(herders): только
+// покрытый скот пасётся, размножается и даёт продукцию. animal_factor убран.
 void NeonDepths::update_labor() {
   const std::int64_t farms = static_cast<std::int64_t>(farms_.size());
-  const std::int64_t animals = static_cast<std::int64_t>(tamed_animals_.size());
+  const std::int64_t livestock = livestock_count();
   const std::int64_t farmers_needed =
-      std::max<std::int64_t>(1, (farms + kPlotsPerFarmer - 1) / kPlotsPerFarmer);
+      farms > 0 ? (farms + kPlotsPerFarmer - 1) / kPlotsPerFarmer : 0;
   const std::int64_t herders_needed =
-      std::max<std::int64_t>(1, (animals + kAnimalsPerHerder - 1) / kAnimalsPerHerder);
+      livestock > 0 ? (livestock + kAnimalsPerHerder - 1) / kAnimalsPerHerder : 0;
   std::int64_t pool = living_count() * kLaborSharePercent / 100;
   if (pool < 1) {
     pool = 1; // голодная/пустая колония всё равно тянет минимальный труд
@@ -4104,15 +4208,20 @@ void NeonDepths::update_labor() {
   const std::int64_t herders = std::min(herders_needed, std::max<std::int64_t>(0, pool - farmers));
   sc_farmers_ = farmers;
   sc_herders_ = herders;
-  sc_farm_factor_ =
-      farms > 0 ? std::clamp(static_cast<double>(farmers) / farmers_needed, 0.0, 1.0) : 1.0;
-  sc_animal_factor_ =
-      animals > 0 ? std::clamp(static_cast<double>(herders) / herders_needed, 0.0, 1.0) : 1.0;
-  // Общая доля для статуса — покрытие труда по обеим подсистемам: сколько
-  // рабочих рук есть к нужному числу (при 20 жителях и 90 грядках ≈ 0.94).
-  sc_labor_factor_ = std::clamp(static_cast<double>(farmers + herders) /
-                                    static_cast<double>(farmers_needed + herders_needed),
-                                0.0, 1.0);
+  sc_farmers_needed_ = farmers_needed;
+  sc_herders_needed_ = herders_needed;
+  sc_farm_factor_ = farmers_needed > 0
+                        ? std::clamp(static_cast<double>(farmers) / farmers_needed, 0.0, 1.0)
+                        : 1.0;
+  const std::int64_t needed_total = farmers_needed + herders_needed;
+  sc_labor_factor_ =
+      needed_total > 0
+          ? std::clamp(static_cast<double>(farmers + herders) / static_cast<double>(needed_total),
+                       0.0, 1.0)
+          : 1.0;
+  sc_herd_covered_ = static_cast<std::int64_t>(
+      tamed_animals_.coverage(static_cast<std::uint32_t>(std::max<std::int64_t>(0, herders)),
+                              static_cast<std::uint32_t>(kAnimalsPerHerder)));
 }
 
 // M31-INT-01: одни игровые сутки на грядках. Созревшая культура собирается в
@@ -4143,17 +4252,17 @@ std::int64_t NeonDepths::tick_farms() {
   climate.weather_growth_mult = std::max(0.5f, weather_system_.crop_growth_multiplier()) *
                                 static_cast<float>(sc_farm_factor_);
 
-  // Витрина использует ускоренную культуру: 0.45 роста за идеальные сутки,
-  // чтобы первая грядка давала урожай примерно за 10–12 дней даже зимой.
-  CropParams crop_params;
-  crop_params.growth_per_day = 0.45f;
+  // M47-MAIN-BALANCE (D-012): витрина по умолчанию растит Grain — профиль
+  // crop_profile(Grain): growth 0.35/сут, harvest 3, ведро stored (180 сут).
+  // Выбор культуры игроком — вне рамок M47.
+  const CropParams grain_params = nd::crop_params(CropKind::Grain);
 
   std::int64_t harvested = 0;
   std::int64_t died = 0;
   for (auto& entry : crops_) {
     CropState& state = entry.second;
     if (state.mature) {
-      harvested += static_cast<std::int64_t>(harvest_crop(state, crop_params));
+      harvested += static_cast<std::int64_t>(harvest_crop(state, grain_params));
       (void)plant_crop(state, plant_tick);
       continue;
     }
@@ -4161,7 +4270,7 @@ std::int64_t NeonDepths::tick_farms() {
       (void)plant_crop(state, plant_tick);
       continue;
     }
-    const CropTickResult result = tick_crop(state, climate, 1.0f, crop_params);
+    const CropTickResult result = tick_crop(state, climate, 1.0f, grain_params);
     if (result.died) {
       ++died;
     }
@@ -4267,24 +4376,34 @@ void NeonDepths::advance_clock() {
     // advance_day стоит только в ветке смены дня.
     trade_system_.advance_day(clock_.tick);
     ++trade_days_;
+    // M47-MAIN-BALANCE (D-012/D-019): порча ведер идёт в начале игровых суток
+    // до нового прихода (FoodStorage/spoil_day, дробный остаток как D-019).
+    const std::uint32_t spoiled_today = food_storage_.spoil_day(1.0f);
+    sc_food_spoiled_ += static_cast<std::int64_t>(spoiled_today);
+    sc_food_stock_ = food_storage_.total();
     // M40-LABOR-01: сначала раскладываем труд на сутки, и только потом грядки
-    // и скот используют свежие доли (farm_factor/animal_factor).
+    // и скот используют свежие доли (farm_factor/coverage стада).
     update_labor();
     // M31-INT-01: грядки дают еду только через сбор созревшей культуры; рост
-    // идёт от влажности почвы и множителя погоды (tick_farms).
-    // M33-BAL-01: свободного «+1 за жителя» нет — подвоз фиксированный, еда
-    // растёт только от base и урожая, вода — только от base.
-    const std::int64_t farm_harvest = tick_farms();
-    const std::int64_t food_gain = kFoodPerDayBase + farm_harvest;
-    // M37-FIX-01: вода не фиксированные 30, а база + насосы витрины
-    // (water_gain_per_day); запас и статистика считаются одним числом.
-    const std::int64_t water_gain = water_gain_per_day();
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + food_gain);
-    sc_water_stock_ = std::min(kWaterCap, sc_water_stock_ + water_gain);
-    sc_food_produced_ += food_gain;
-    sc_water_produced_ += water_gain;
-    // Урожай прошедших суток — вход для миграционного гейта (step_migration).
+    // идёт от влажности почвы и множителя погоды (tick_farms). Урожай Grain
+    // идёт в ведро stored; база 12 — в fresh (M47-MAIN-BALANCE).
+    const std::int64_t farm_harvest_raw = tick_farms();
+    const std::int64_t farm_harvest = add_food(FoodBucket::Stored, farm_harvest_raw);
+    sc_food_produced_ += farm_harvest;
+    harvest_ema_.sample(static_cast<double>(farm_harvest), kHarvestEmaAlpha);
     last_day_farm_harvest_ = farm_harvest;
+    const std::int64_t base_food = add_food(FoodBucket::Fresh, kFoodPerDayBase);
+    sc_food_produced_ += base_food;
+    // M37-FIX-01 / M47-MAIN-BALANCE: вода = база + насосы; переполнение
+    // потолка копится в sc_water_wasted и не входит в sc_water_produced.
+    const std::int64_t water_gain = water_gain_per_day();
+    const std::int64_t water_room = std::max<std::int64_t>(0, kWaterCap - sc_water_stock_);
+    const std::int64_t water_accepted = std::min(water_gain, water_room);
+    if (water_gain > water_accepted) {
+      sc_water_wasted_ += water_gain - water_accepted;
+    }
+    sc_water_stock_ += water_accepted;
+    sc_water_produced_ += water_accepted;
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
     // M47-LOOP-01: цели и обучение проверяются раз в 20 тиков (в конце
@@ -4971,29 +5090,33 @@ void NeonDepths::setup_tamed_animals() {
     (void)tamed_animals_.add(animal);
   }
   sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
+  update_labor();
 }
 
 // Игровые сутки домашних животных: продукция, голод, кормление из общего
 // запаса еды и пересчёт sc_tamed_. Вызов ровно один раз за сутки, поэтому одно
 // животное получает не больше одной порции в день. Сытые (hunger01 <= 0.5) не
-// едят. M34-INT-01: молоко коз и яйца кур из AnimalDayResult попадают в
-// sc_food_stock_ (clamp kFoodCap) и в sc_milk_/sc_eggs_/sc_animal_births_.
+// едят. M34-INT-01: молоко коз и яйца кур из AnimalDayResult попадают в склад
+// (fresh; излишек сверх kFoodCap — в sc_food_wasted_) и в sc_milk_/sc_eggs_.
+// M47-MAIN-BALANCE (D-013): animal_factor убран; продукция 1:1 к корму,
+// 1 молоко/яйцо = 1 еда; кормит только покрытый скот (coverage() в update_labor),
+// недокормленные (health01 <= 0) удаляются самим AnimalSystem::tick_day.
 void NeonDepths::tick_tamed_animals() {
   last_day_animal_food_ = 0;
   if (tamed_animals_.empty()) {
+    animal_food_ema_.sample(0.0, kHarvestEmaAlpha);
+    sc_herd_feed_per_day_ = static_cast<std::int64_t>(tamed_animals_.herd_feed_units_per_day());
     return;
   }
   // M34-INT-01: продукция за прошедший день. Молоко коз и яйца кур — еда:
   // hunger01 < 0.8 и health01 > 0.3 проверяет сам AnimalSystem, голодные и
-  // больные звери дают 0. Сумма идёт в общий склад (clamp kFoodCap) и в
+  // больные звери дают 0. Сумма идёт в общий склад (ведро fresh) и в
   // сессионные счётчики, а не в отдельный «молочный» запас.
-  // M40-LABOR-01: нехватка пастухов снижает продукцию — молоко/яйца умножаются
-  // на animal_factor с округлением вниз (floor). Кормление и приручение ниже
-  // не масштабируются: уход за животными идёт как раньше.
   // M42-INT-01/M44-ANIMALS-06: выпас назначается ДО tick_day — это дневная
   // ставка, которую AnimalSystem применяет один раз за сутки. Животное вне
   // пастбища получает 0 и ест со склада, иначе оно навсегда сохранило бы
-  // последний pasture01 и перестало голодать.
+  // последний pasture01 и перестало голодать. Непокрытый скот (D-013) graze не
+  // получает и пастбище отзывается.
   const int surface = static_cast<int>(site_surface_z(params_));
   for (const Animal& animal : tamed_animals_.animals()) {
     const bool pasture = tile_is_pasture(world_, animal.pos, surface);
@@ -5006,17 +5129,14 @@ void NeonDepths::tick_tamed_animals() {
     }
   }
   const AnimalDayResult products = tamed_animals_.tick_day(1.0f);
-  const std::int64_t milk =
-      static_cast<std::int64_t>(static_cast<double>(products.milk) * sc_animal_factor_);
-  const std::int64_t eggs =
-      static_cast<std::int64_t>(static_cast<double>(products.eggs) * sc_animal_factor_);
+  const std::int64_t milk = static_cast<std::int64_t>(products.milk);
+  const std::int64_t eggs = static_cast<std::int64_t>(products.eggs);
   const std::int64_t produced = milk + eggs;
+  std::int64_t animal_accepted = 0;
   if (produced > 0) {
-    const std::int64_t before = sc_food_stock_;
-    sc_food_stock_ = std::min(kFoodCap, before + produced);
-    // M42-INT-01: в гейт миграции идёт фактически зачисленное на склад, а не
-    // сырое производство (упёрлись в kFoodCap — сверх потолка еды нет).
-    last_day_animal_food_ = sc_food_stock_ - before;
+    animal_accepted = add_food(FoodBucket::Fresh, produced);
+    sc_food_produced_ += animal_accepted;
+    last_day_animal_food_ = animal_accepted;
     sc_milk_ += milk;
     sc_eggs_ += eggs;
     std::string note = "[neon-depths] animals: milk=+";
@@ -5025,6 +5145,9 @@ void NeonDepths::tick_tamed_animals() {
     note += " food=" + std::to_string(sc_food_stock_);
     push_log_line(std::move(note));
   }
+  // M47-MAIN-BALANCE: EMA зачисленной продукции скота (после потолка) —
+  // вход гейта миграции (D-012).
+  animal_food_ema_.sample(static_cast<double>(animal_accepted), kHarvestEmaAlpha);
   for (const Animal& animal : tamed_animals_.animals()) {
     if (sc_food_stock_ <= 0) {
       break;
@@ -5034,15 +5157,18 @@ void NeonDepths::tick_tamed_animals() {
     }
     // feed не меняет размер вектора, поэтому обход по ссылке безопасен.
     if (tamed_animals_.feed(animal.id, kAnimalFeedAmount)) {
-      --sc_food_stock_;
-      // M33-BAL-01: порция скота — тоже съеденная еда (баланс склада честный).
-      ++sc_food_eaten_;
+      if (take_food(1) == 1) {
+        // M33-BAL-01: порция скота — тоже съеденная еда (баланс склада честный).
+        ++sc_food_eaten_;
+        ++sc_herd_feed_;
+      }
     }
   }
   // M34-INT-02: после голода и кормления пары уже сыты, поэтому разведение
   // идёт следом за кормлением, а не перед ним.
   tick_animal_breeding();
   sc_animals_ = static_cast<std::int64_t>(tamed_animals_.size());
+  sc_herd_feed_per_day_ = static_cast<std::int64_t>(tamed_animals_.herd_feed_units_per_day());
   std::int64_t tamed = 0;
   for (const Animal& animal : tamed_animals_.animals()) {
     if (animal.tame) {
@@ -5389,12 +5515,14 @@ std::int64_t NeonDepths::culture_upkeep_units() const {
   return clamp_upkeep_units(static_cast<double>(daily_upkeep(culture_)));
 }
 
-// M42-INT-01: фактическая оплата содержания культуры. Вызывается из
-// advance_clock после step_health(), чтобы жители успели поесть в этот тик;
-// еда берётся только из излишка над резервом (living * 2 — тот же резерв, что
-// у гейта миграции), остаток — из камня склада. Неоплаченный остаток закрывает
-// последнее активное место; закрытие обратимо: при излишке, покрывающем
-// дневное содержание закрытого места, оно возвращается в строй.
+// M42-INT-01 / M47-MAIN-BALANCE (D-013): фактическая оплата содержания
+// культуры. Вызывается из advance_clock после step_health(), чтобы жители
+// успели поесть в этот тик; еда берётся только из излишка над резервом
+// (2 * living_count() — тот же резерв, что у гейта миграции), камень не
+// тратится. При нехватке закрывается одно место в порядке худшей отдачи
+// таверна → храм → искусство; закрытие обратимо: при излишке
+// (1 + cushion) * upkeep (2×) открывается одно место в порядке лучшей отдачи
+// искусство → храм → таверна.
 void NeonDepths::pay_culture_upkeep() {
   if (culture_.empty()) {
     return;
@@ -5404,49 +5532,59 @@ void NeonDepths::pay_culture_upkeep() {
   const std::int64_t reserve = living_count() * kMigrantFoodReservePerResident;
   const std::int64_t food_surplus = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
   const std::int64_t from_food = std::min(food_surplus, remaining);
-  sc_food_stock_ -= from_food;
-  remaining -= from_food;
-  std::int64_t from_stone = 0;
-  if (remaining > 0) {
-    const std::uint32_t available = stockpile_.count_of(kStoneDefId);
-    const std::int64_t wanted = std::min<std::int64_t>(remaining, available);
-    if (wanted > 0) {
-      ItemStack taken;
-      if (stockpile_.take(kStoneDefId, static_cast<std::uint16_t>(wanted), taken)) {
-        from_stone = wanted;
-        remaining -= wanted;
-      }
-    }
+  std::int64_t paid = 0;
+  if (from_food > 0) {
+    paid = take_food(from_food);
+    remaining -= paid;
   }
-  sc_culture_upkeep_ += static_cast<double>(from_food + from_stone);
+  sc_culture_upkeep_ += static_cast<double>(paid);
   if (remaining > 0) {
-    // venues().back().id, но только среди активных: иначе при уже закрытом
-    // хвосте журнал спамил бы одной и той же строкой каждый день.
+    // D-013: порядок закрытия таверна → храм → искусство (худшая отдача
+    // «настроение/еда» первой). Закрываем не больше одного места в сутки.
+    const VenueKind close_order[3] = {VenueKind::Tavern, VenueKind::Shrine, VenueKind::Art};
     VenueId doomed = kNoVenue;
-    for (std::size_t i = culture_.venues().size(); i > 0; --i) {
-      const Venue& venue = culture_.venues()[i - 1];
-      if (venue.active) {
-        doomed = venue.id;
+    VenueKind doomed_kind = VenueKind::Shrine;
+    for (const VenueKind kind : close_order) {
+      for (const Venue& venue : culture_.venues()) {
+        if (venue.active && venue.kind == kind) {
+          doomed = venue.id;
+          doomed_kind = kind;
+          break;
+        }
+      }
+      if (doomed != kNoVenue) {
         break;
       }
     }
     if (doomed != kNoVenue && culture_.set_active(doomed, false)) {
       std::string note = "[neon-depths] культура: содержание не оплачено (-";
       note += std::to_string(remaining);
-      note += "), место закрыто";
+      note += "), место закрыто (";
+      note += doomed_kind == VenueKind::Tavern
+                  ? "таверна"
+                  : (doomed_kind == VenueKind::Shrine ? "храм" : "искусство");
+      note += ")";
       push_log_line(std::move(note));
     }
     return;
   }
-  // Содержание активных мест оплачено. Одно закрытое место возвращаем в строй,
-  // если излишка над резервом хватает на его дневное содержание: каскад
-  // открывается по одному в сутки и только при реальном запасе.
+  // Содержание активных мест оплачено. Одно закрытое место возвращаем в строй
+  // в порядке лучшей отдачи искусство → храм → таверна, если излишка над
+  // резервом хватает с запасом (1 + cushion) × reopen_upkeep (2×).
+  const VenueKind reopen_order[3] = {VenueKind::Art, VenueKind::Shrine, VenueKind::Tavern};
   VenueId reopen = kNoVenue;
+  VenueKind reopen_kind = VenueKind::Shrine;
   double reopen_upkeep = 0.0;
-  for (const Venue& venue : culture_.venues()) {
-    if (!venue.active) {
-      reopen = venue.id;
-      reopen_upkeep = static_cast<double>(venue.upkeep);
+  for (const VenueKind kind : reopen_order) {
+    for (const Venue& venue : culture_.venues()) {
+      if (!venue.active && venue.kind == kind) {
+        reopen = venue.id;
+        reopen_kind = kind;
+        reopen_upkeep = static_cast<double>(venue.upkeep);
+        break;
+      }
+    }
+    if (reopen != kNoVenue) {
       break;
     }
   }
@@ -5454,9 +5592,14 @@ void NeonDepths::pay_culture_upkeep() {
     return;
   }
   const std::int64_t reopen_cost = clamp_upkeep_units(reopen_upkeep);
+  const std::int64_t reopen_required = reopen_cost * (1 + kCultureReopenCushionDays);
   const std::int64_t surplus_after = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
-  if (surplus_after >= reopen_cost && culture_.set_active(reopen, true)) {
-    std::string note = "[neon-depths] культура: содержание оплачено, место открыто";
+  if (surplus_after >= reopen_required && culture_.set_active(reopen, true)) {
+    std::string note = "[neon-depths] культура: содержание оплачено, место открыто (";
+    note += reopen_kind == VenueKind::Tavern
+                ? "таверна"
+                : (reopen_kind == VenueKind::Shrine ? "храм" : "искусство");
+    note += ")";
     push_log_line(std::move(note));
   }
 }
@@ -5490,39 +5633,57 @@ void NeonDepths::step_migration() {
     std::size_t wave = kMigrantWaveMin + static_cast<std::size_t>(
                                              wave_noise % (kMigrantWaveMax - kMigrantWaveMin + 1u));
     wave = std::min(wave, kPopulationCap - residents_.size());
-    // M33-BAL-01: голодная колония не растёт. Волна принимается, только если:
-    //   * склад держит 2 еды и 1 воду на живого жителя (запас на будущее);
-    //   * дневное производство (base + урожай прошедших суток, вода — база +
-    //     насосы) покрывает расход уже выросшей колонии: 1 еда и 1 вода на
-    //     жителя + скот.
-    // M37-FIX-01: население здесь — living_count(): мёртвые жители не занимают
-    // место в residents_ (они там остаются), но и не должны раздувать потреб-
-    // ность и резерв, иначе гейт отказывает живой колонии из-за мёртвых.
-    // Темп волны и cap 1000 не меняются — меняется только допуск.
+    // M47-MAIN-BALANCE (D-012): гейт миграции. future_pop = living + wave;
+    //   * резервы: food >= food_reserve_units(future_pop, 2), вода >= 1·future_pop;
+    //   * EMA зачисленного урожая/скота прогрета (>= migration_ema_warmup_days);
+    //   * производство = 12 + floor(harvest_ema) + floor(animal_food_ema) и
+    //     вода = база + насосы покрывают расход выросшей колонии, включая корм
+    //     стада, содержание активных мест культуры и ceil(порчи ведер).
+    // Причина отказа пишется в лог/статус не чаще раза в сутки (волна сама
+    // раз в сутки): gate: reserve|warmup|food|water.
     const std::int64_t living = living_count();
     const std::int64_t future_pop = living + static_cast<std::int64_t>(wave);
-    // M42-INT-01: в дневной баланс входят фактическая животная продукция
-    // прошедших суток (food_per_day) и содержание активных мест культуры
-    // (food_need). Без них гейт пропускал рост, пока колония тихо шла в минус.
-    const std::int64_t food_per_day =
-        kFoodPerDayBase + last_day_farm_harvest_ + last_day_animal_food_;
+    const std::int64_t herd_feed_units =
+        static_cast<std::int64_t>(tamed_animals_.herd_feed_units_per_day());
+    const double spoil_per_day = food_storage_.spoil_per_day();
     const std::int64_t food_need =
-        future_pop * kFoodPerResidentPerDay + kTamedFoodPerDay + culture_upkeep_units();
-    const std::int64_t water_need = future_pop * kWaterPerResidentPerDay;
-    const std::int64_t reserve_food = kMigrantFoodReservePerResident * living;
-    const std::int64_t reserve_water = kMigrantWaterReservePerResident * living;
-    const bool reserves_ok = sc_food_stock_ >= reserve_food && sc_water_stock_ >= reserve_water;
-    // M37-FIX-01: вода в производстве — water_gain_per_day() (база + насосы), а
-    // не kWaterPerDayBase: жёсткий гейт 30 >= water_need останавливал колонию
-    // на 31-м жителе при живых насосах.
+        food_need_units(future_pop, herd_feed_units, culture_upkeep_units(), spoil_per_day,
+                        static_cast<double>(kFoodPerResidentPerDay));
+    const std::int64_t water_need =
+        water_need_units(future_pop, static_cast<double>(kWaterPerResidentPerDay));
+    const std::int64_t reserve_food =
+        food_reserve_units(future_pop, kMigrantFoodReservePerResident);
+    const std::int64_t reserve_water =
+        water_reserve_units(future_pop, kMigrantWaterReservePerResident);
+    const std::int64_t harvest_floor =
+        static_cast<std::int64_t>(std::floor(std::max(0.0, harvest_ema_.value)));
+    const std::int64_t animal_floor =
+        static_cast<std::int64_t>(std::floor(std::max(0.0, animal_food_ema_.value)));
+    const std::int64_t food_per_day = kFoodPerDayBase + harvest_floor + animal_floor;
     const std::int64_t water_per_day = water_gain_per_day();
-    const bool production_ok = food_per_day >= food_need && water_per_day >= water_need;
-    if (reserves_ok && production_ok) {
+    const char* reject_reason = nullptr;
+    if (food_storage_.total() < reserve_food || sc_water_stock_ < reserve_water) {
+      reject_reason = "reserve";
+    } else if (harvest_ema_.samples < kMigrationEmaWarmupDays ||
+               animal_food_ema_.samples < kMigrationEmaWarmupDays) {
+      reject_reason = "warmup";
+    } else if (food_per_day < food_need) {
+      reject_reason = "food";
+    } else if (water_per_day < water_need) {
+      reject_reason = "water";
+    }
+    if (reject_reason == nullptr) {
+      sc_migration_gate_reason_.clear();
       for (std::size_t m = 0; m < wave; ++m) {
         if (!spawn_resident()) {
           break; // ставить некуда — волна заканчивается раньше
         }
       }
+    } else {
+      sc_migration_gate_reason_ = reject_reason;
+      const std::string line = std::string("[neon-depths] migration: gate: ") + reject_reason;
+      push_log_line(line);
+      godot::UtilityFunctions::print(to_godot_string(line));
     }
   }
 
@@ -5754,7 +5915,12 @@ void NeonDepths::resolve_colony_event(bool accept) {
       --population_applied;
     }
   }
-  sc_food_stock_ = std::clamp<std::int64_t>(sc_food_stock_ + effects.food_delta, 0, kFoodCap);
+  if (effects.food_delta > 0) {
+    const std::int64_t supplied = add_food(FoodBucket::Stored, effects.food_delta);
+    sc_food_external_ += supplied;
+  } else if (effects.food_delta < 0) {
+    (void)take_food(-effects.food_delta);
+  }
 
   std::string line = "[neon-depths] event resolved: ";
   line += colony_event_ru(pending_event_.kind);
@@ -6136,6 +6302,9 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
       message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
     }
     set_io_message(message);
+    // M47-MAIN-BALANCE: число грядок сразу влияет на потребность в фермерах;
+    // пересчитываем раскладку, чтобы статус не ждал смены суток.
+    update_labor();
     return farms_added;
   }
 
@@ -6631,14 +6800,32 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_animal_births"] = sc_animal_births_;
   status["sc_culture_bonus"] = sc_culture_bonus_;
   status["sc_festivals"] = sc_festivals_;
-  // M42-INT-01: выпас скота (животное × сутки) и оплаченное содержание культуры
-  // (еда + камень). Оба — статистика сессии (в sidecar v13 не входят).
+  // M42-INT-01 / M47-MAIN-BALANCE: выпас скота (животное × сутки) и оплаченное
+  // содержание культуры (только еда, D-013). Оба — статистика сессии.
   status["sc_grazed"] = sc_grazed_;
   status["sc_culture_upkeep"] = sc_culture_upkeep_;
-  // M40-LABOR-01: дневная раскладка труда и доля покрытия (2 знака). Слабый
-  // фактор — минимум покрытия ферм и стада.
+  const std::int64_t culture_upkeep_now = culture_upkeep_units();
+  status["sc_culture_upkeep_per_day"] = culture_upkeep_now;
+  status["sc_culture_upkeep_units"] = culture_upkeep_now;
+  status["sc_culture_active"] = static_cast<std::int64_t>(culture_.active_count());
+  status["sc_culture_venues"] = static_cast<std::int64_t>(culture_.venue_count());
+  // M40-LABOR-01 / M47-MAIN-BALANCE: дневная раскладка труда, потребности и
+  // покрытие стада. sc_labor_factor — доля покрытия труда (2 знака).
+  std::int64_t herd_covered_now = 0;
+  for (const Animal& animal : tamed_animals_.animals()) {
+    if (animal.role == AnimalRole::Livestock && animal.covered &&
+        (animal.kind == AnimalKind::Goat || animal.kind == AnimalKind::Chicken)) {
+      ++herd_covered_now;
+    }
+  }
+  const std::int64_t herd_feed_per_day_now =
+      static_cast<std::int64_t>(tamed_animals_.herd_feed_units_per_day());
   status["sc_farmers"] = sc_farmers_;
   status["sc_herders"] = sc_herders_;
+  status["sc_farmers_needed"] = sc_farmers_needed_;
+  status["sc_herders_needed"] = sc_herders_needed_;
+  status["sc_herd_covered"] = herd_covered_now;
+  status["sc_herd_feed_per_day"] = herd_feed_per_day_now;
   status["sc_labor_factor"] =
       static_cast<double>(static_cast<std::int64_t>(sc_labor_factor_ * 100.0 + 0.5)) / 100.0;
 
@@ -6675,16 +6862,50 @@ godot::Dictionary NeonDepths::get_status() const {
   status["sc_dehydrated"] = dehydrated;
   status["sc_exhausted"] = exhausted;
 
-  // --- M11-INT-07: еда/вода и легенды -------------------------------------
-  status["sc_food"] = sc_food_stock_;
+  // --- M11-INT-07 / M47-MAIN-BALANCE: еда/вода и легенды -------------------
+  const std::int64_t food_total_now = food_storage_.total();
+  const std::int64_t living_now = living_count();
+  const double spoil_per_day_now = food_storage_.spoil_per_day();
+  const std::int64_t harvest_floor_now =
+      static_cast<std::int64_t>(std::floor(std::max(0.0, harvest_ema_.value)));
+  const std::int64_t animal_floor_now =
+      static_cast<std::int64_t>(std::floor(std::max(0.0, animal_food_ema_.value)));
+  status["sc_food"] = food_total_now;
+  status["sc_food_fresh"] = food_storage_.fresh();
+  status["sc_food_stored"] = food_storage_.stored();
   status["sc_water"] = sc_water_stock_;
   status["sc_fed"] = sc_fed_;
   status["sc_watered"] = sc_watered_;
   // M33-BAL-01: производство/потребление за сессию (в sidecar не входят).
+  // M47-MAIN-BALANCE: переполнение не входит в produced; spoiled/wasted —
+  // отдельные статьи баланса J (D-012).
   status["sc_food_produced"] = sc_food_produced_;
   status["sc_food_eaten"] = sc_food_eaten_;
+  status["sc_food_spoiled"] = sc_food_spoiled_;
+  status["sc_food_wasted"] = sc_food_wasted_;
+  status["sc_food_external"] = sc_food_external_;
+  status["sc_food_eaten_residents"] = sc_food_eaten_residents_;
+  status["sc_herd_feed"] = sc_herd_feed_;
   status["sc_water_produced"] = sc_water_produced_;
+  status["sc_water_wasted"] = sc_water_wasted_;
   status["sc_water_drunk"] = sc_water_drunk_;
+  // M47-MAIN-BALANCE: EMA и гейт миграции (D-012). Значения совпадают с
+  // формулами §2.1 ±1: sc_food_need = ceil(pop*1) + корм + содержание + ceil(порчи).
+  status["sc_food_harvest_ema"] = harvest_ema_.value;
+  status["sc_food_animal_ema"] = animal_food_ema_.value;
+  status["sc_ema_samples"] = static_cast<std::int64_t>(harvest_ema_.samples);
+  status["sc_food_prod_ema"] =
+      static_cast<std::int64_t>(kFoodPerDayBase) + harvest_floor_now + animal_floor_now;
+  status["sc_spoil_per_day"] = spoil_per_day_now;
+  status["sc_food_need"] =
+      food_need_units(living_now, herd_feed_per_day_now, culture_upkeep_now, spoil_per_day_now,
+                      static_cast<double>(kFoodPerResidentPerDay));
+  status["sc_water_need"] =
+      water_need_units(living_now, static_cast<double>(kWaterPerResidentPerDay));
+  status["sc_food_reserve"] = food_reserve_units(living_now, kMigrantFoodReservePerResident);
+  status["sc_water_reserve"] = water_reserve_units(living_now, kMigrantWaterReservePerResident);
+  status["sc_migration_gate"] = to_godot_string(sc_migration_gate_reason_);
+  status["sc_migration_gate_reason"] = to_godot_string(sc_migration_gate_reason_);
 
   // --- M12-MAIN-01: DF-интерфейс (верхняя строка/лог) ---------------------
   // M37-FIX-01: верхняя строка тоже показывает живых — иначе счётчик
@@ -6950,11 +7171,24 @@ bool NeonDepths::load(godot::String path) {
     return true;
   }
   // M33-BAL-01: счётчики производства/потребления — статистика текущей сессии,
-  // в sidecar v9 их нет (формат не менялся): после load считаем заново.
+  // в sidecar их нет: после load считаем заново.
   sc_food_produced_ = 0;
   sc_food_eaten_ = 0;
+  sc_food_spoiled_ = 0;
+  sc_food_wasted_ = 0;
+  sc_food_external_ = 0;
+  sc_food_eaten_residents_ = 0;
+  sc_herd_feed_ = 0;
+  sc_herd_feed_per_day_ = 0;
+  sc_herd_covered_ = 0;
   sc_water_produced_ = 0;
+  sc_water_wasted_ = 0;
   sc_water_drunk_ = 0;
+  // M47-MAIN-BALANCE: EMA не сохраняется; после load 3 суток миграция закрыта
+  // прогревом, остаток порчи ведер сбрасывается reset_food_storage() ниже.
+  harvest_ema_.reset();
+  animal_food_ema_.reset();
+  sc_migration_gate_reason_.clear();
   // M34-INT-01: продукция животных и дела Murder тоже сессионные: в v10 их нет,
   // после load счётчики начинаются с нуля (sc_murders_ дополнительно сбрасывает
   // reset_justice_systems() ниже). M34-INT-02: sc_animal_births_ пересчитает
@@ -6972,8 +7206,9 @@ bool NeonDepths::load(godot::String path) {
   // суток, счётчики работников нулевые.
   sc_farmers_ = 0;
   sc_herders_ = 0;
+  sc_farmers_needed_ = 0;
+  sc_herders_needed_ = 0;
   sc_farm_factor_ = 1.0;
-  sc_animal_factor_ = 1.0;
   sc_labor_factor_ = 1.0;
   // M38-TRADE-01: торговые счётчики тоже сессионные (в v13 их нет), а курсор
   // событий setup_trade() ниже ставит за стартовые Departed.
@@ -7017,6 +7252,14 @@ bool NeonDepths::load(godot::String path) {
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();
+  }
+  // M47-MAIN-BALANCE (D-017): склад еды. v15 несёт fresh/stored отдельными
+  // i64; v3–v14 читаются как stored = старый sc_food, fresh = 0; v1–v2 —
+  // стартовые запасы. Остаток порчи ведер сбрасывается (транзиентный).
+  if (loaded_state_version_ >= kDemoStateVersionBalance && loaded_food_balance_valid_) {
+    reset_food_storage(loaded_food_stored_, loaded_food_fresh_);
+  } else {
+    reset_food_storage(std::clamp<std::int64_t>(sc_food_stock_, 0, kFoodCap), 0);
   }
   setup_industry();
   // M32-INT-02: правосудие/лечение не сериализуются — сбрасываем перед
@@ -7258,6 +7501,11 @@ bool NeonDepths::load(godot::String path) {
     difficulty_index_ = kDifficultyNormalIndex;
     tutorial_enabled_ = true;
   }
+  // M47-MAIN-BALANCE: покрытие стада и труд после восстановления животных и
+  // грядок; animal_factor/covered из файла не читаются — coverage()
+  // выставляется здесь, иначе скот с дефолтным covered=true пасся бы без
+  // пастухов (D-013). load не меняет суммарный склад и не платит культуру.
+  update_labor();
   evaluate_milestones();
   set_io_message("loaded " + path_utf8);
   return true;
@@ -7273,11 +7521,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 14: блоки v2–v13 остаются на своих местах байт-в-байт, v14 дописан
-  // в конец файла (петля игрока: цели/обучение/сложность/счётчики). Поэтому
-  // старый v13-хвост = валидный v13 (последние 26 байт отбрасываются), а
-  // загрузчик разбирает v1..v14 ветками.
-  std::uint32_t version = kDemoStateVersionM47;
+  // Версия 15 (D-017): блоки v2–v14 остаются на своих местах байт-в-байт, v15
+  // дописывает в конец два i64 fresh/stored склада еды. Старые версии читаются
+  // ветками загрузчика; остаток порчи ведер и EMA транзиентны (не пишутся).
+  std::uint32_t version = kDemoStateVersionBalance;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -7883,6 +8130,14 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   put(&built_tiles_out, sizeof(built_tiles_out));
   put(&completed_jobs_out, sizeof(completed_jobs_out));
   put(&raid_survived_out, sizeof(raid_survived_out));
+
+  // --- v15: M47-MAIN-BALANCE — склад еды fresh/stored (2 i64) ----------------
+  // D-017: блок дописан в конец; 0..kFoodCap, сумма <= kFoodCap. Остаток
+  // порчи ведер транзиентный (после load накопление идёт заново).
+  const std::int64_t fresh_out = food_storage_.fresh();
+  const std::int64_t stored_out = food_storage_.stored();
+  put(&fresh_out, sizeof(fresh_out));
+  put(&stored_out, sizeof(stored_out));
   return out.good();
 }
 
@@ -7958,13 +8213,18 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_m47_built_tiles_ = 0;
   loaded_m47_completed_jobs_ = 0;
   loaded_m47_raid_survived_ = 0;
+  // M47-MAIN-BALANCE: блок v15 (fresh/stored) по умолчанию отсутствует; для
+  // v1–v14 load() возьмёт stored = sc_food, fresh = 0.
+  loaded_food_balance_valid_ = false;
+  loaded_food_fresh_ = 0;
+  loaded_food_stored_ = 0;
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
       version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice &&
       version != kDemoStateVersionMemories && version != kDemoStateVersionAnimalCare &&
-      version != kDemoStateVersionM47) {
+      version != kDemoStateVersionM47 && version != kDemoStateVersionBalance) {
     return false;
   }
   loaded_state_version_ = version;
@@ -8805,6 +9065,30 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_m47_completed_jobs_ = static_cast<std::int64_t>(m47_counters[3]);
   loaded_m47_raid_survived_ = static_cast<std::int64_t>(m47_counters[4]);
   loaded_m47_valid_ = true;
+
+  // v14 и старше: блока склада fresh/stored в файле нет — load() возьмёт
+  // stored = прочитанный sc_food, fresh = 0.
+  if (loaded_state_version_ < kDemoStateVersionBalance) {
+    loaded_food_balance_valid_ = false;
+    return in.good();
+  }
+  // --- v15: M47-MAIN-BALANCE — fresh/stored (2 i64) -------------------------
+  // D-017: строгий reject при мусоре — отрицательные значения, > kFoodCap,
+  // сумма > kFoodCap или обрезанный блок. Остаток порчи ведер в файл не входит.
+  std::int64_t fresh_saved = 0;
+  std::int64_t stored_saved = 0;
+  get(&fresh_saved, sizeof(fresh_saved));
+  get(&stored_saved, sizeof(stored_saved));
+  if (!in.good()) {
+    return false;
+  }
+  if (fresh_saved < 0 || stored_saved < 0 || fresh_saved > kFoodCap || stored_saved > kFoodCap ||
+      stored_saved > kFoodCap - fresh_saved) {
+    return false;
+  }
+  loaded_food_fresh_ = fresh_saved;
+  loaded_food_stored_ = stored_saved;
+  loaded_food_balance_valid_ = true;
   return in.good();
 }
 

@@ -1,0 +1,48 @@
+task: M47-MAIN-BALANCE
+check: test
+command: ctest --test-dir build/debug --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:53:43
+rc: 0
+
+## output (tail 40)
+      Start 81: history_perf
+81/85 Test #81: history_perf .....................   Passed    0.17 sec
+      Start 82: legends
+82/85 Test #82: legends ..........................   Passed    0.03 sec
+      Start 83: legends_perf
+83/85 Test #83: legends_perf .....................   Passed    0.02 sec
+      Start 84: worldgen_ruins
+84/85 Test #84: worldgen_ruins ...................   Passed    0.36 sec
+      Start 85: worldgen_site
+85/85 Test #85: worldgen_site ....................   Passed    3.34 sec
+
+100% tests passed out of 85
+
+Label Time Summary:
+bench          =   0.06 sec*proc (3 tests)
+combat         =   0.49 sec*proc (6 tests)
+contracts      =   0.02 sec*proc (1 test)
+core           =   5.25 sec*proc (8 tests)
+data           =   0.53 sec*proc (5 tests)
+e2e            =   0.35 sec*proc (1 test)
+economy        =   0.13 sec*proc (5 tests)
+entities       =  14.84 sec*proc (3 tests)
+golden         =   5.73 sec*proc (5 tests)
+industry       =   0.45 sec*proc (7 tests)
+integration    =   4.28 sec*proc (2 tests)
+ml             =   0.87 sec*proc (3 tests)
+modding        =   0.63 sec*proc (3 tests)
+perf           =  10.45 sec*proc (24 tests)
+render         =   0.04 sec*proc (1 test)
+save           =   0.68 sec*proc (2 tests)
+sim            =   7.16 sec*proc (19 tests)
+soak           =   3.73 sec*proc (1 test)
+spike          =   0.38 sec*proc (2 tests)
+stress         =   0.55 sec*proc (1 test)
+ui_bridge      =   0.01 sec*proc (1 test)
+unit           =  31.70 sec*proc (72 tests)
+world          =   4.86 sec*proc (10 tests)
+worldgen       =   6.17 sec*proc (7 tests)
+
+Total Test time (real) =  46.03 sec
