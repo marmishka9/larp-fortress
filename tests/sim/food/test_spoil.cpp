@@ -76,19 +76,16 @@ TEST_CASE("sim_food: spoil ratio derives from shelf life and days", "[sim_food]"
   REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kMeatShelfS), 0.5f, 1.0e-6f));
   REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(0.5f, kMeatShelfS), 0.25f, 1.0e-6f));
   REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kDriedShelfS), 1.0f / 90.0f, 1.0e-7f));
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kPemmicanShelfS), 1.0f / 180.0f,
-                   1.0e-7f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kPemmicanShelfS), 1.0f / 180.0f, 1.0e-7f));
   // Консервы (10 лет) за сутки теряют долю ~1/3650.
-  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kCannedShelfS), 1.0f / 3650.0f,
-                   1.0e-8f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, kCannedShelfS), 1.0f / 3650.0f, 1.0e-8f));
 
   // Короткий срок даёт долю > 1, но конечную; доля >= 1 съедает позицию.
   const float very_short = nd::spoil_ratio_for_shelf_life(1.0f, 1.0f);
   REQUIRE(std::isfinite(very_short));
   REQUIRE(close_to(very_short, 86400.0f, 1.0f));
   // Переполнение float на входе не превращается в inf/NaN.
-  const float huge_days =
-      nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::max(), 1.0f);
+  const float huge_days = nd::spoil_ratio_for_shelf_life(std::numeric_limits<float>::max(), 1.0f);
   REQUIRE(std::isfinite(huge_days));
   REQUIRE(huge_days > 1.0f);
 
@@ -195,8 +192,7 @@ TEST_CASE("sim_food: spoilage is additive over time", "[sim_food]") {
   }
   nd::FoodStock once_pemmican;
   REQUIRE(once_pemmican.add(1, 100) == 100);
-  const std::uint32_t removed_once_pemmican =
-      nd::spoil_day(once_pemmican, 180.0f, kPemmicanShelfS);
+  const std::uint32_t removed_once_pemmican = nd::spoil_day(once_pemmican, 180.0f, kPemmicanShelfS);
 
   REQUIRE(removed_once_pemmican == 100);
   REQUIRE(removed_daily_pemmican == 100);
@@ -214,8 +210,7 @@ TEST_CASE("sim_food: spoilage is additive over time", "[sim_food]") {
   }
   nd::FoodStock once_canned;
   REQUIRE(once_canned.add(2, 100) == 100);
-  const std::uint32_t removed_once_canned =
-      nd::spoil_day(once_canned, 3650.0f, kCannedShelfS);
+  const std::uint32_t removed_once_canned = nd::spoil_day(once_canned, 3650.0f, kCannedShelfS);
 
   REQUIRE(removed_once_canned == 100);
   REQUIRE(removed_daily_canned == 100);

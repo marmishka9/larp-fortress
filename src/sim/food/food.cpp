@@ -225,8 +225,8 @@ std::uint32_t spoil_amount(std::uint32_t count, float ratio) noexcept {
   return static_cast<std::uint32_t>(scaled);
 }
 
-std::uint32_t FoodStock::spoil_stacks(float game_days, float uniform_ratio,
-                                      ShelfLifeLookup lookup, const void* context) noexcept {
+std::uint32_t FoodStock::spoil_stacks(float game_days, float uniform_ratio, ShelfLifeLookup lookup,
+                                      const void* context) noexcept {
   std::uint64_t removed = 0;
   // Идём с конца: удаление позиции сдвигает только уже обработанный хвост,
   // поэтому индексы ещё не обработанных позиций не меняются. Снимок и
