@@ -2,11 +2,11 @@
 
 - system: `m47-balance-food-water`
 - milestone: `M47`
-- status: draft
+- status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-012`, `D-013`, `D-020`, `D-021` (см. `docs/design/DECISIONS.md`); `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище
-- related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (YAML-задачи ещё не нарезаны; нарезка — §10; заполняет orchestrator, не designer)
+- decisions: `D-012`, `D-013`, `D-020`, `D-021` (accepted; см. `docs/design/DECISIONS.md`); `D-019` — единая аддитивная модель порчи (`spoil_day`/`FoodStack`), `D-017` — политика sidecar, `D-001` — пастбище; новые числа меняются только новой записью D-022+
+- related tasks: `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01`; follow-up `M47-MACHINES-01` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
 принятой спеки (`AGENTS.md` §4).
@@ -415,7 +415,7 @@
 | `Animal::fed_today` транзиентный: после load первые сутки продукции нет — принять как цену? | architect | нет, модульная деталь без контракта; подтвердить на ревью |
 | Верхняя граница плато 64 на seed 20261213: если проба даст >64 из-за рождений — гейтить рождения или резать волну? | orchestrator / designer | не блокирует старт; решается по evidence M47-TEST-01, новая запись D-0NN |
 | Follow-up M47-MACHINES-01: кто владелец вызова `maintain` (job/schedule/витрина) и когда у станков появится цикл обслуживания? | orchestrator | только follow-up; M47 не блокирует |
-| Follow-up `M47-MAIN-UPKEEP` (D-020): перенос частичного платежа культуры без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` — draft-задачу заводит интегратор | orchestrator / integrator | не блокирует M47-MAIN-01: в HEAD оплата из излишка после еды, закрытие/открытие через `set_active(true/false)` и кламп NaN/`+inf` уже сделаны (M42-INT-01), но частичный платёж не переносится, reopen берёт первое неактивное место в порядке `venues()`, потолки 1000 и 1e6 не выровнены |
+| Follow-up `M47-MAIN-UPKEEP` (D-020): перенос частичного платежа культуры без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` — follow-up-задачу ведёт интегратор (`tasks/M47/main_upkeep.yaml`) | orchestrator / integrator | не блокирует M47-MAIN-01: в HEAD оплата из излишка после еды, закрытие/открытие через `set_active(true/false)` и кламп NaN/`+inf` уже сделаны (M42-INT-01), но частичный платёж не переносится, reopen берёт первое неактивное место в порядке `venues()`, потолки 1000 и 1e6 не выровнены |
 
 ## 10. План задач и зон (для оркестратора)
 
@@ -429,4 +429,4 @@
 | M47-UI-01 | Панели `J`/`I`/`P`: новые строки баланса, порчи, содержания культуры, покрытия стада и корма | `godot/ui/**` | — (ключи из спеки; прочерк при отсутствии) | true | §7 строка 21 |
 | M47-TEST-01 | Интеграционная проба 40 суток / 59 грядок и консервация/round-trip v14 | `tests/integration/**`, `tests/golden/**`, `tools/scenarios/**` | M47-FOOD-01, M47-ANIMALS-01, M47-MAIN-01 | false (`reason`: проба запускает main после интеграции и сверяет его статус) | §7 строка 22 |
 | M47-MACHINES-01 (follow-up, не в этом батче) | Стоимость обслуживания станков: `maintenance_cost()` 60 с + 1 `item:steel_bar`, вызывающий обязан списать | `src/industry/machines/**`, `tests/industry/machines/**` | появление цикла обслуживания станков в витрине/job/schedule (D-021) | true, но не запускать до потребителя | §7 строка 23 |
-| M47-MAIN-UPKEEP (follow-up, draft заводит интегратор; D-020) | Культура: перенос частичного платежа без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` | `src/main.cpp`, `src/sim/culture/culture.hpp` | — (не блокирует M47-MAIN-01; в HEAD не реализовано) | false (общий `src/main.cpp` и `culture.hpp`) | D-020: частичный платёж, reopen, один потолок upkeep |
+| M47-MAIN-UPKEEP (follow-up, `tasks/M47/main_upkeep.yaml`; D-020) | Культура: перенос частичного платежа без потерь, reopen самого дешёвого/последнего закрытого с резервированием стоимости, выравнивание потолков `kMaxVenueUpkeepPerDay = 1000` и `kMaxUpkeep = 1e6` | `src/main.cpp`, `src/sim/culture/culture.hpp` | — (не блокирует M47-MAIN-01; в HEAD не реализовано) | false (общий `src/main.cpp` и `culture.hpp`) | D-020: частичный платёж, reopen, один потолок upkeep |

@@ -2,11 +2,11 @@
 
 - system: `m47-fire-showcase`
 - milestone: `M47`
-- status: review
+- status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-010`, `D-011` (см. `docs/design/DECISIONS.md`), `D-017` (политика sidecar); `D-005` — repeat burn opt-in
-- related tasks: `M47-FIRE-01`..`M47-FIRE-04` (YAML-задачи ещё не нарезаны; нарезка — §10.2; заполняет orchestrator, не designer)
+- decisions: `D-010`, `D-011` (accepted; см. `docs/design/DECISIONS.md`), `D-017` (политика sidecar), `D-005` — repeat burn opt-in; новые числа меняются только новой записью D-022+
+- related tasks: `M47-FIRE-01`..`M47-FIRE-04` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10.2)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
 принятой спеки (`AGENTS.md` §4). Код, контракты и sidecar-формат не меняются:
