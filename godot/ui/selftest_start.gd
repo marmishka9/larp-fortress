@@ -15,23 +15,33 @@ extends SceneTree
 ##   * F9 переключает ru↔en за один кадр (симуляция + все подписи), выбор
 ##     пишется в prefs;
 ##   * prefs user://neon_depths_prefs.cfg переживает перезапуск (language,
-##     tutorial, difficulty, seed); битый/отсутствующий файл → значения по
-##     умолчанию (ru, обучение вкл, normal, seed 20261213) без ошибки;
+##     tutorial, difficulty, seed); битый/отсутствующий/мусорный/частичный
+##     файл читается безопасным парсером без ConfigFile.load на сыром тексте:
+##     дефолты (ru, обучение вкл, normal, seed 20261213) без ERROR в логе;
+##   * write_language_pref сохраняет tutorial/difficulty/seed валидного prefs
+##     и пишет полный валидный конфиг на битом, без ERROR (проверка отдельным
+##     процессом: в выводе нет ERROR/SCRIPT ERROR);
 ##   * main.gd: новый старт с обучением → paused=true, start_new_game(seed, 0)
 ##     (Спокойный) + set_tutorial_enabled(true), статус tutorial_step=0/0;
 ##     старт без обучения + Суровый → difficulty_index=2, tutorial_enabled
 ##     false, tutorial_step=-1, tutorial_done_count=0, paused=false;
-##     main.set_tutorial_enabled(false) снимает паузу;
-##   * «Продолжить» на битом сейве вызывает load_demo(), остаётся на стартовом
-##     экране с локализованной строкой start.error_load;
-##   * HUD-строка (если ascii_view её отдаёт): ОБУЧЕНИЕ 1/7 + Space с обучением
-##     и только строка цели без обучения.
+##     main.set_tutorial_enabled(false) снимает паузу и HUD показывает цель;
+##   * «Продолжить» на битом сейве остаётся на экране с start.error_load;
+##     успешное «Продолжить» с валидным v14-сейвом грузит партию (harsh,
+##     обучение выкл, seed 12345) без паузы; main.start_demo(20261213) —
+##     normal, обучение вкл, без паузы, экран скрыт;
+##   * HUD-строка: ОБУЧЕНИЕ 1/7 + Space с обучением, затем только строка цели;
+##   * стартовый экран показывает подсказку о влиянии сложности (запасы и
+##     рейдеры, D-008).
 
 const START_SCREEN_SCRIPT := preload("res://ui/start_screen.gd")
 const MAIN_SCENE_PATH := "res://main.tscn"
 const PREFS_UNIT := "user://neon_depths_selftest_start_unit_prefs.cfg"
 const SAVE_UNIT := "user://neon_depths_selftest_start_unit.ndw"
 const PREFS_BROKEN := "user://neon_depths_selftest_start_broken_prefs.cfg"
+const PREFS_BROKEN_WRITE := "user://neon_depths_selftest_start_broken_write_prefs.cfg"
+const PREFS_GARBAGE := "user://neon_depths_selftest_start_garbage_prefs.cfg"
+const PREFS_PARTIAL := "user://neon_depths_selftest_start_partial_prefs.cfg"
 const PREFS_MAIN := "user://neon_depths_selftest_start_main_prefs.cfg"
 const SAVE_MAIN := "user://neon_depths_selftest_start_main.ndw"
 const VIEW_W := 1440
@@ -60,6 +70,11 @@ class FakeSim extends RefCounted:
 		"start.controls": "↑/↓ — выбор · ←/→ — значение · Enter — действие · мышь — клик",
 		"common.language.ru": "RU",
 		"common.language.en": "EN",
+		"ui.menu.food": "еда",
+		"ui.menu.water": "вода",
+		"ui.menu.stone": "камень",
+		"ui.menu.wood": "дерево",
+		"ui.menu.raiders": "рейдеры",
 	}
 	var texts_en: Dictionary = {
 		"start.title": "NEON DEPTHS",
@@ -80,6 +95,11 @@ class FakeSim extends RefCounted:
 		"start.controls": "Up/Down — select · Left/Right — value · Enter — action · mouse — click",
 		"common.language.ru": "RU",
 		"common.language.en": "EN",
+		"ui.menu.food": "food",
+		"ui.menu.water": "water",
+		"ui.menu.stone": "stone",
+		"ui.menu.wood": "wood",
+		"ui.menu.raiders": "raiders",
 	}
 
 	func set_language(code: String) -> bool:
@@ -129,7 +149,66 @@ var _failures: PackedStringArray = PackedStringArray()
 
 
 func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() >= 2 and (args[0] == "--probe-load-prefs" or args[0] == "--probe-write-language"):
+		_run_probe(args)
+		return
 	_run()
+
+
+## Дочерний режим: проверяет prefs в отдельном процессе, чтобы родитель мог
+## убедиться, что в логе Godot нет движковых `ERROR`/`SCRIPT ERROR`.
+func _run_probe(args: PackedStringArray) -> void:
+	if args[0] == "--probe-load-prefs":
+		for i in range(1, args.size()):
+			var screen: Variant = START_SCREEN_SCRIPT.new()
+			screen.prefs_path = args[i]
+			screen.load_prefs()
+			print("PROBE_LOAD_RESULT:%s:%s:%d:%s:%s" % [
+				str(screen.language),
+				"true" if bool(screen.tutorial_enabled) else "false",
+				int(screen.difficulty_index),
+				str(screen.seed_text),
+				args[i],
+			])
+			screen.free()
+		quit(0)
+		return
+	if args[0] == "--probe-write-language":
+		for i in range(1, args.size()):
+			var ok := START_SCREEN_SCRIPT.write_language_pref(args[i], "en")
+			print("PROBE_WRITE_RESULT:%s:%s" % ["ok" if ok else "fail", args[i]])
+		quit(0)
+		return
+	quit(2)
+
+
+func _run_child(mode: String, paths: Array) -> Dictionary:
+	var output: Array = []
+	var args := PackedStringArray([
+		"--headless",
+		"--path",
+		ProjectSettings.globalize_path("res://"),
+		"-s",
+		"res://ui/selftest_start.gd",
+		"--",
+		mode,
+	])
+	for path in paths:
+		args.append(str(path))
+	var rc := OS.execute(OS.get_executable_path(), args, output, true)
+	var text := ""
+	for line in output:
+		text += str(line) + "\n"
+	return {"rc": int(rc), "output": text}
+
+
+func _log_has_error(text: String) -> bool:
+	for raw_line in text.split("\n"):
+		var line := str(raw_line)
+		if line.find("ERROR") != -1:
+			return true
+	return false
 
 
 func _check(cond: bool, message: String) -> void:
@@ -214,7 +293,16 @@ func _wait_started(main_scene: Node, max_ms: int = 60000) -> void:
 
 func _run() -> void:
 	root.size = Vector2i(VIEW_W, VIEW_H)
-	for path in [PREFS_UNIT, SAVE_UNIT, PREFS_BROKEN, PREFS_MAIN, SAVE_MAIN]:
+	for path in [
+		PREFS_UNIT,
+		SAVE_UNIT,
+		PREFS_BROKEN,
+		PREFS_BROKEN_WRITE,
+		PREFS_GARBAGE,
+		PREFS_PARTIAL,
+		PREFS_MAIN,
+		SAVE_MAIN,
+	]:
 		_remove_file(path)
 
 	# --- 1. Экран старта: defaults, строки, Esc, навигация, F9 ----------------
@@ -244,6 +332,10 @@ func _run() -> void:
 	_check(screen.get_row_text(6) == "Выход", "row6='%s'" % screen.get_row_text(6))
 	_check(not bool(screen.can_continue()), "Продолжить активна без сейва")
 	_check(not bool(screen.continue_available), "continue_available без сейва")
+	var hint_text := str(screen._hint_label.text)
+	_check(hint_text.find("Обычный") != -1 and hint_text.find("600") != -1,
+		"hint сложности='%s'" % hint_text)
+	_check(hint_text.find("рейдеры 8") != -1, "hint без рейдеров: '%s'" % hint_text)
 
 	# Esc не запускает игру и не закрывает экран.
 	_check(bool(screen.handle_key_event(_key(KEY_ESCAPE))), "Esc не потреблён")
@@ -418,10 +510,23 @@ func _run() -> void:
 	_check(screen2.get_row_text(1).find("Harsh") != -1, "restart: row1='%s'" % screen2.get_row_text(1))
 	_check(screen2.get_row_text(2).find("Seed: 777") != -1, "restart: row2='%s'" % screen2.get_row_text(2))
 	_check(screen2.get_row_text(3).find("Tutorial: off") != -1, "restart: row3='%s'" % screen2.get_row_text(3))
+	# write_language_pref обновляет только язык и не теряет остальные поля.
+	_check(bool(START_SCREEN_SCRIPT.write_language_pref(PREFS_UNIT, "ru")),
+		"write_language_pref вернул false")
+	var cfg_preserve := ConfigFile.new()
+	_check(cfg_preserve.load(PREFS_UNIT) == OK, "write_language_pref: prefs не читаются")
+	_check(str(cfg_preserve.get_value("prefs", "language", "")) == "ru",
+		"write_language_pref: language")
+	_check(int(cfg_preserve.get_value("prefs", "tutorial", -1)) == 0,
+		"write_language_pref потерял tutorial")
+	_check(str(cfg_preserve.get_value("prefs", "difficulty", "")) == "harsh",
+		"write_language_pref потерял difficulty")
+	_check(int(cfg_preserve.get_value("prefs", "seed", 0)) == 777,
+		"write_language_pref потерял seed")
 	holder2.free()
 	await process_frame
 
-	# --- 3. Битый prefs → значения по умолчанию без ошибки ---------------------
+	# --- 3. Битый/мусорный/частичный prefs → дефолты без ERROR в логе ----------
 	_write_text(PREFS_BROKEN, "not a config [[[ ===\n\tlanguage = ???\n")
 	var sim3 := FakeSim.new()
 	var host3 := FakeHost.new()
@@ -437,6 +542,74 @@ func _run() -> void:
 	_check(str(screen3.seed_text) == "20261213", "broken prefs: seed='%s'" % str(screen3.seed_text))
 	holder3.free()
 	await process_frame
+
+	# Валидный синтаксис, мусорные значения → дефолты без ошибки.
+	_write_text(
+		PREFS_GARBAGE,
+		"[prefs]\nlanguage=\"de\"\ntutorial=\"maybe\"\ndifficulty=99\nseed=-1\n"
+	)
+	var sim4 := FakeSim.new()
+	var host4 := FakeHost.new()
+	host4.sim = sim4
+	var hub4: Array = _make_screen(host4, sim4, PREFS_GARBAGE, SAVE_UNIT)
+	var holder4: Control = hub4[0]
+	var screen4: Variant = hub4[1]
+	await process_frame
+	await process_frame
+	_check(str(screen4.language) == "ru", "garbage prefs: language=%s" % str(screen4.language))
+	_check(bool(screen4.tutorial_enabled), "garbage prefs: tutorial должен быть вкл")
+	_check(int(screen4.difficulty_index) == 1,
+		"garbage prefs: difficulty=%d" % int(screen4.difficulty_index))
+	_check(str(screen4.seed_text) == "20261213",
+		"garbage prefs: seed='%s'" % str(screen4.seed_text))
+	holder4.free()
+	await process_frame
+
+	# Частично валидный prefs: валидные поля применяются, остальные — дефолты.
+	_write_text(PREFS_PARTIAL, "[prefs]\nlanguage = \"en\"\nseed=4242\n")
+	var sim5 := FakeSim.new()
+	var host5 := FakeHost.new()
+	host5.sim = sim5
+	var hub5: Array = _make_screen(host5, sim5, PREFS_PARTIAL, SAVE_UNIT)
+	var holder5: Control = hub5[0]
+	var screen5: Variant = hub5[1]
+	await process_frame
+	await process_frame
+	_check(str(screen5.language) == "en", "partial prefs: language=%s" % str(screen5.language))
+	_check(str(screen5.seed_text) == "4242", "partial prefs: seed='%s'" % str(screen5.seed_text))
+	_check(bool(screen5.tutorial_enabled), "partial prefs: tutorial должен быть default")
+	_check(int(screen5.difficulty_index) == 1, "partial prefs: difficulty должен быть default")
+	holder5.free()
+	await process_frame
+
+	# Отдельный процесс: load_prefs/write_language_pref на битом и мусорном
+	# prefs не печатают ERROR/SCRIPT ERROR (ConfigFile.load не вызывается).
+	_write_text(PREFS_BROKEN_WRITE, "not a config [[[ ===\n\tlanguage = ???\n")
+	var probe_load := _run_child("--probe-load-prefs", [PREFS_BROKEN, PREFS_GARBAGE])
+	_check(int(probe_load["rc"]) == 0, "prefs probe rc=%d" % int(probe_load["rc"]))
+	var probe_load_text := str(probe_load["output"])
+	_check(not _log_has_error(probe_load_text),
+		"в логе есть ERROR при битом/мусорном prefs: %s" % probe_load_text)
+	_check(probe_load_text.count("PROBE_LOAD_RESULT:ru:true:1:20261213") >= 2,
+		"prefs probe defaults: %s" % probe_load_text)
+	var probe_write := _run_child("--probe-write-language", [PREFS_BROKEN_WRITE])
+	_check(int(probe_write["rc"]) == 0, "prefs write probe rc=%d" % int(probe_write["rc"]))
+	var probe_write_text := str(probe_write["output"])
+	_check(not _log_has_error(probe_write_text),
+		"в логе есть ERROR при write_language_pref: %s" % probe_write_text)
+	_check(probe_write_text.find("PROBE_WRITE_RESULT:ok:") != -1,
+		"write probe marker: %s" % probe_write_text)
+	var cfg_broken_write := ConfigFile.new()
+	_check(cfg_broken_write.load(PREFS_BROKEN_WRITE) == OK,
+		"write_language_pref не создал валидный prefs")
+	_check(str(cfg_broken_write.get_value("prefs", "language", "")) == "en",
+		"write_language_pref на битом: language")
+	_check(int(cfg_broken_write.get_value("prefs", "tutorial", -1)) == 1,
+		"write_language_pref на битом: tutorial")
+	_check(str(cfg_broken_write.get_value("prefs", "difficulty", "")) == "normal",
+		"write_language_pref на битом: difficulty")
+	_check(int(cfg_broken_write.get_value("prefs", "seed", 0)) == 20261213,
+		"write_language_pref на битом: seed")
 
 	# --- 4. main.gd: старт с обучением, сложность 0 (calm), пауза, ошибка load ---
 	var main_packed: PackedScene = load(MAIN_SCENE_PATH)
@@ -511,18 +684,27 @@ func _run() -> void:
 	_check(int(status.get("tutorial_done_count", 99)) == 0, "main: tutorial_done_count")
 	_check(int(status.get("seed", 0)) == 20261213, "main: seed=%s" % str(status.get("seed", "?")))
 	var hud: Variant = main_view.get("_hud_label")
+	_check(hud != null, "main: HUD-строка отсутствует")
 	if hud != null:
 		var hud_text := str(hud.text)
 		_check(hud_text.find("ОБУЧЕНИЕ 1/7") != -1, "main: HUD='%s'" % hud_text)
 		_check(hud_text.find("Space") != -1, "main: HUD без Space: '%s'" % hud_text)
 
-	# set_tutorial_enabled(false) снимает паузу, шаг -1, счётчик 0.
+	# set_tutorial_enabled(false) снимает паузу, шаг -1, счётчик 0 и обновляет HUD.
 	main_scene.call("set_tutorial_enabled", false)
 	status = main_sim.call("get_status")
 	_check(not bool(status.get("tutorial_enabled", true)), "main: set_tutorial_enabled(false) не применился")
 	_check(int(status.get("tutorial_step", 0)) == -1, "main: tutorial_step != -1")
 	_check(int(status.get("tutorial_done_count", -1)) == 0, "main: tutorial_done_count != 0")
 	_check(not bool(main_scene.get("paused")), "main: set_tutorial_enabled(false) оставил паузу")
+	await process_frame
+	await process_frame
+	if hud != null:
+		var hud_after := str(hud.text)
+		_check(hud_after.find("ОБУЧЕНИЕ") == -1,
+			"main: HUD после отключения обучения='%s'" % hud_after)
+		_check(hud_after.find("ЦЕЛЬ") != -1,
+			"main: HUD после отключения обучения без цели: '%s'" % hud_after)
 	main_scene.queue_free()
 	await process_frame
 	await process_frame
@@ -571,16 +753,82 @@ func _run() -> void:
 	_check(int(status2.get("seed", 0)) == 12345, "main2: seed=%s" % str(status2.get("seed", "?")))
 	var main2_view: Variant = main2.get("view")
 	var hud2: Variant = main2_view.get("_hud_label")
+	_check(hud2 != null, "main2: HUD-строка отсутствует")
 	if hud2 != null:
 		var hud2_text := str(hud2.text)
 		_check(hud2_text.find("ОБУЧЕНИЕ") == -1, "main2: HUD с обучением: '%s'" % hud2_text)
 		_check(hud2_text.find("ЦЕЛЬ") != -1, "main2: HUD без строки цели: '%s'" % hud2_text)
 	_check(main2.has_method("start_demo"), "main2: совместимый start_demo пропал")
+	# Сохраняем валидный v14-сейв для успешного «Продолжить» на новом экземпляре.
+	_check(bool(main2.call("save_demo")), "main2: save_demo вернул false")
+	_check(FileAccess.file_exists(SAVE_MAIN), "main2: файл сейва не создан")
 	main2.queue_free()
 	await process_frame
 	await process_frame
 
-	for path in [PREFS_UNIT, SAVE_UNIT, PREFS_BROKEN, PREFS_MAIN, SAVE_MAIN]:
+	# --- 6. main.gd: успешное «Продолжить» с валидным сейвом + start_demo ----
+	_remove_file(PREFS_MAIN)
+	var main3: Node = main_packed.instantiate()
+	main3.set("prefs_path", PREFS_MAIN)
+	main3.set("save_path", SAVE_MAIN)
+	root.add_child(main3)
+	await process_frame
+	await process_frame
+	_check(not bool(main3.get("_game_started")), "main3: игра стартовала до выбора")
+	var screen_m3: Variant = main3.get("_start_screen")
+	_check(screen_m3 != null, "main3: нет стартового экрана")
+	_check(bool(screen_m3.can_continue()), "main3: Продолжить не активна при валидном сейве")
+	screen_m3.select_row(5)
+	screen_m3.handle_key_event(_key(KEY_ENTER))
+	await _wait_started(main3)
+	_check(bool(main3.get("_game_started")), "main3: Продолжить не загрузил игру")
+	_check(not bool(main3.get("paused")), "main3: после Продолжить не должно быть паузы")
+	_check(not bool(screen_m3.visible), "main3: стартовый экран не скрыт после Продолжить")
+	_check(str(screen_m3._error_label.text) == "", "main3: ошибка после успешного Продолжить")
+	var main3_sim: Variant = main3.get("sim")
+	var status3: Dictionary = main3_sim.call("get_status")
+	_check(int(status3.get("difficulty_index", -1)) == 2,
+		"main3: difficulty_index=%s" % str(status3.get("difficulty_index", "?")))
+	_check(str(status3.get("difficulty", "")) == "harsh",
+		"main3: difficulty=%s" % str(status3.get("difficulty", "?")))
+	_check(not bool(status3.get("tutorial_enabled", true)), "main3: tutorial_enabled")
+	_check(int(status3.get("tutorial_step", 0)) == -1, "main3: tutorial_step != -1")
+	_check(int(status3.get("tutorial_done_count", -1)) == 0, "main3: tutorial_done_count")
+	_check(int(status3.get("seed", 0)) == 12345, "main3: seed=%s" % str(status3.get("seed", "?")))
+
+	# start_demo(seed): normal, обучение вкл, без паузы, экран скрыт.
+	main3.call("start_demo", 20261213)
+	await process_frame
+	_check(bool(main3.get("_game_started")), "start_demo: игра не запущена")
+	_check(not bool(main3.get("paused")), "start_demo: не должно быть паузы")
+	_check(not bool(screen_m3.visible), "start_demo: стартовый экран не скрыт")
+	var status4: Dictionary = main3_sim.call("get_status")
+	_check(str(status4.get("difficulty", "")) == "normal",
+		"start_demo: difficulty=%s" % str(status4.get("difficulty", "?")))
+	_check(int(status4.get("difficulty_index", -1)) == 1,
+		"start_demo: difficulty_index=%s" % str(status4.get("difficulty_index", "?")))
+	_check(bool(status4.get("tutorial_enabled", false)), "start_demo: обучение должно быть вкл")
+	_check(int(status4.get("seed", 0)) == 20261213,
+		"start_demo: seed=%s" % str(status4.get("seed", "?")))
+	var main3_view: Variant = main3.get("view")
+	var hud3: Variant = main3_view.get("_hud_label")
+	if hud3 != null:
+		var hud3_text := str(hud3.text)
+		_check(hud3_text.find("ОБУЧЕНИЕ") != -1, "start_demo: HUD='%s'" % hud3_text)
+	main3.queue_free()
+	await process_frame
+	await process_frame
+
+	for path in [
+		PREFS_UNIT,
+		SAVE_UNIT,
+		PREFS_BROKEN,
+		PREFS_BROKEN_WRITE,
+		PREFS_GARBAGE,
+		PREFS_PARTIAL,
+		PREFS_MAIN,
+		SAVE_MAIN,
+	]:
 		_remove_file(path)
 
 	if _failures.is_empty():

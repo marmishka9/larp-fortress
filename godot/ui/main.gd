@@ -485,8 +485,9 @@ func set_language(code: String) -> bool:
 func toggle_language() -> String:
 	var current := get_language()
 	var target := "en" if current == "ru" else "ru"
-	set_language(target)
-	return target
+	if set_language(target):
+		return target
+	return current
 
 
 func _refresh_window_title() -> void:

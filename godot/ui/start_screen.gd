@@ -37,6 +37,12 @@ const DIFFICULTY_LABEL_KEYS := [
 	"start.difficulty.normal",
 	"start.difficulty.harsh",
 ]
+## D-008: сложность меняет только стартовые запасы и число рейдеров.
+const DIFFICULTY_FOOD := [900, 600, 400]
+const DIFFICULTY_WATER := [1000, 800, 600]
+const DIFFICULTY_STONE := [400, 300, 200]
+const DIFFICULTY_WOOD := [150, 100, 60]
+const DIFFICULTY_RAIDERS := [4, 8, 12]
 
 const ROW_LANGUAGE := 0
 const ROW_DIFFICULTY := 1
@@ -82,6 +88,7 @@ var _last_valid_seed: String = DEFAULT_SEED_TEXT
 var _ui_built: bool = false
 var _title_label: Label = null
 var _error_label: Label = null
+var _hint_label: Label = null
 var _controls_label: Label = null
 var _row_labels: Array[Label] = []
 
@@ -97,89 +104,154 @@ func _ready() -> void:
 	_refresh()
 
 
-## Позволяет main.gd/самотестам задать зависимости до или после _ready.
-func configure(p_host: Object, p_sim: Object, p_prefs_path: String = "", p_save_path: String = "") -> void:
-	host = p_host
-	sim = p_sim
-	if p_prefs_path != "":
-		prefs_path = p_prefs_path
-	if p_save_path != "":
-		save_path = p_save_path
-	if _ui_built:
-		load_prefs()
-		_apply_language_to_sim()
-		_refresh()
-
-
 ## --- prefs ------------------------------------------------------------------
 
+## Читает prefs без ConfigFile.load(): сырой текст разбирается вручную, чтобы
+## битый/подменённый файл не давал движкового `ERROR: ConfigFile parse error`
+## и никогда не ронял запуск. Неизвестные/мусорные строки и значения
+## игнорируются; отсутствующие/невалидные поля остаются значениями по
+## умолчанию (ru, обучение вкл, normal, seed 20261213).
 func load_prefs() -> void:
-	language = DEFAULT_LANGUAGE
-	tutorial_enabled = DEFAULT_TUTORIAL
-	difficulty_index = DEFAULT_DIFFICULTY_INDEX
-	seed_text = DEFAULT_SEED_TEXT
-	_last_valid_seed = DEFAULT_SEED_TEXT
-	if prefs_path == "" or not FileAccess.file_exists(prefs_path):
-		return
-	var cfg := ConfigFile.new()
-	if cfg.load(prefs_path) != OK:
-		return
-	var lang_raw: Variant = cfg.get_value(PREFS_SECTION, "language", DEFAULT_LANGUAGE)
-	if typeof(lang_raw) == TYPE_STRING or typeof(lang_raw) == TYPE_STRING_NAME:
-		var lang_candidate := str(lang_raw)
-		if lang_candidate == "ru" or lang_candidate == "en":
-			language = lang_candidate
-	tutorial_enabled = _parse_bool_pref(
-		cfg.get_value(PREFS_SECTION, "tutorial", 1), DEFAULT_TUTORIAL
-	)
-	var diff_raw: Variant = cfg.get_value(PREFS_SECTION, "difficulty", "normal")
-	if typeof(diff_raw) == TYPE_STRING or typeof(diff_raw) == TYPE_STRING_NAME:
-		var diff_index := DIFFICULTY_IDS.find(str(diff_raw))
-		if diff_index >= 0:
-			difficulty_index = diff_index
-	elif typeof(diff_raw) == TYPE_INT or typeof(diff_raw) == TYPE_FLOAT:
-		var raw_index := int(diff_raw)
-		if raw_index >= 0 and raw_index < DIFFICULTY_IDS.size():
-			difficulty_index = raw_index
-	var seed_raw: Variant = cfg.get_value(PREFS_SECTION, "seed", DEFAULT_SEED_TEXT)
-	var seed_candidate := ""
-	match typeof(seed_raw):
-		TYPE_INT:
-			seed_candidate = str(int(seed_raw))
-		TYPE_FLOAT:
-			seed_candidate = str(int(seed_raw))
-		TYPE_STRING, TYPE_STRING_NAME:
-			seed_candidate = str(seed_raw)
-	if is_valid_seed_text(seed_candidate):
-		seed_text = seed_candidate
-		_last_valid_seed = seed_candidate
+	var prefs := _read_prefs(prefs_path)
+	language = str(prefs["language"])
+	tutorial_enabled = bool(prefs["tutorial"])
+	difficulty_index = int(prefs["difficulty_index"])
+	seed_text = str(prefs["seed_text"])
+	_last_valid_seed = seed_text
 
 
 func save_prefs() -> bool:
 	if prefs_path == "":
 		return false
-	var cfg := ConfigFile.new()
-	cfg.set_value(PREFS_SECTION, "language", language)
-	cfg.set_value(PREFS_SECTION, "tutorial", 1 if tutorial_enabled else 0)
-	cfg.set_value(
-		PREFS_SECTION,
-		"difficulty",
-		str(DIFFICULTY_IDS[clampi(difficulty_index, 0, DIFFICULTY_IDS.size() - 1)])
-	)
-	var saved_seed := seed_text if is_seed_valid() else _last_valid_seed
-	cfg.set_value(PREFS_SECTION, "seed", int(saved_seed))
-	return cfg.save(prefs_path) == OK
+	var prefs := {
+		"language": language,
+		"tutorial": tutorial_enabled,
+		"difficulty_index": difficulty_index,
+		"seed_text": seed_text if is_seed_valid() else _last_valid_seed,
+	}
+	return _write_prefs(prefs_path, prefs)
 
 
-## Обновляет только language в существующих prefs (in-game F9 из main.gd).
+## Обновляет language в prefs (in-game F9 из main.gd), сохраняя
+## tutorial/difficulty/seed; пишет полный валидный ConfigFile без cfg.load на
+## сыром файле. Битый prefs → дефолты + новый language, без ERROR.
 static func write_language_pref(path: String, code: String) -> bool:
 	if path == "" or (code != "ru" and code != "en"):
 		return false
+	var prefs := _read_prefs(path)
+	prefs["language"] = code
+	return _write_prefs(path, prefs)
+
+
+static func _default_prefs() -> Dictionary:
+	return {
+		"language": DEFAULT_LANGUAGE,
+		"tutorial": DEFAULT_TUTORIAL,
+		"difficulty_index": DEFAULT_DIFFICULTY_INDEX,
+		"seed_text": DEFAULT_SEED_TEXT,
+	}
+
+
+## Безопасный разбор текста prefs: строки `[section]`, `key = value`,
+## пустые и комментарии `;`/`#`. Всё остальное молча отбрасывается.
+static func _read_prefs(path: String) -> Dictionary:
+	var prefs := _default_prefs()
+	if path == "" or not FileAccess.file_exists(path):
+		return prefs
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return prefs
+	var text := file.get_as_text()
+	file.close()
+	return _normalize_prefs(_parse_prefs_text(text))
+
+
+static func _parse_prefs_text(text: String) -> Dictionary:
+	var values: Dictionary = {}
+	var section := ""
+	for raw_line in text.split("\n", true):
+		var line := str(raw_line).strip_edges()
+		if line == "" or line.begins_with(";") or line.begins_with("#"):
+			continue
+		if line.begins_with("[") and line.ends_with("]"):
+			section = line.substr(1, line.length() - 2).strip_edges()
+			continue
+		var eq := line.find("=")
+		if eq <= 0:
+			continue
+		var key := line.substr(0, eq).strip_edges()
+		if not _is_simple_key(key):
+			continue
+		if section != PREFS_SECTION and section != "":
+			continue
+		var value := line.substr(eq + 1).strip_edges()
+		values[key] = _strip_quotes(value)
+	return values
+
+
+static func _is_simple_key(key: String) -> bool:
+	if key.is_empty():
+		return false
+	for i in key.length():
+		var c := key.unicode_at(i)
+		var ok := (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c == 45 or c == 46
+		if not ok:
+			return false
+	return true
+
+
+static func _strip_quotes(value: String) -> String:
+	var result := value
+	if result.length() >= 2 and ((result.begins_with("\"") and result.ends_with("\"")) or (result.begins_with("'") and result.ends_with("'"))):
+		result = result.substr(1, result.length() - 2)
+		result = result.replace("\\\"", "\"").replace("\\\\", "\\")
+	return result
+
+
+static func _normalize_prefs(values: Dictionary) -> Dictionary:
+	var prefs := _default_prefs()
+	if values.has("language"):
+		var lang := str(values["language"])
+		if lang == "ru" or lang == "en":
+			prefs["language"] = lang
+	if values.has("tutorial"):
+		prefs["tutorial"] = _parse_bool_pref(values["tutorial"], DEFAULT_TUTORIAL)
+	if values.has("difficulty"):
+		var diff_raw := str(values["difficulty"])
+		var diff_index := DIFFICULTY_IDS.find(diff_raw)
+		if diff_index >= 0:
+			prefs["difficulty_index"] = diff_index
+		elif diff_raw.is_valid_int():
+			var raw_index := int(diff_raw)
+			if raw_index >= 0 and raw_index < DIFFICULTY_IDS.size():
+				prefs["difficulty_index"] = raw_index
+	if values.has("seed"):
+		var seed_candidate := str(values["seed"])
+		if is_valid_seed_text(seed_candidate):
+			prefs["seed_text"] = seed_candidate
+	return prefs
+
+
+static func _write_prefs(path: String, prefs: Dictionary) -> bool:
+	if path == "":
+		return false
 	var cfg := ConfigFile.new()
-	if FileAccess.file_exists(path):
-		if cfg.load(path) != OK:
-			cfg = ConfigFile.new()
-	cfg.set_value(PREFS_SECTION, "language", code)
+	cfg.set_value(PREFS_SECTION, "language", str(prefs.get("language", DEFAULT_LANGUAGE)))
+	cfg.set_value(
+		PREFS_SECTION,
+		"tutorial",
+		1 if bool(prefs.get("tutorial", DEFAULT_TUTORIAL)) else 0
+	)
+	var diff_index := clampi(
+		int(prefs.get("difficulty_index", DEFAULT_DIFFICULTY_INDEX)),
+		0,
+		DIFFICULTY_IDS.size() - 1
+	)
+	cfg.set_value(PREFS_SECTION, "difficulty", str(DIFFICULTY_IDS[diff_index]))
+	var seed_value := str(prefs.get("seed_text", DEFAULT_SEED_TEXT))
+	if not is_valid_seed_text(seed_value):
+		seed_value = DEFAULT_SEED_TEXT
+	cfg.set_value(PREFS_SECTION, "seed", int(seed_value))
 	return cfg.save(path) == OK
 
 
@@ -270,6 +342,16 @@ func _build_ui() -> void:
 	_error_label.text = ""
 	vbox.add_child(_error_label)
 
+	_hint_label = Label.new()
+	_hint_label.name = "StartHint"
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_label.add_theme_font_override("font", font)
+	_hint_label.add_theme_font_size_override("font_size", 15)
+	_hint_label.add_theme_color_override("font_color", COLOR_HINT)
+	_hint_label.text = ""
+	vbox.add_child(_hint_label)
+
 	_controls_label = Label.new()
 	_controls_label.name = "StartControls"
 	_controls_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -289,12 +371,6 @@ func _t(key: String) -> String:
 			var text := str(raw)
 			if text != "":
 				return text
-	if host != null and host.has_method("ui_text"):
-		var raw_host: Variant = host.call("ui_text", key)
-		if raw_host != null:
-			var host_text := str(raw_host)
-			if host_text != "":
-				return host_text
 	return key
 
 
@@ -314,6 +390,19 @@ func _row_texts() -> Array[String]:
 	texts.append(_t("start.continue"))
 	texts.append(_t("start.quit"))
 	return texts
+
+
+## Подсказка о влиянии сложности (D-008): только стартовые запасы и рейдеры.
+func _difficulty_hint_text() -> String:
+	var idx := clampi(difficulty_index, 0, DIFFICULTY_IDS.size() - 1)
+	var parts: Array[String] = []
+	parts.append(_t(str(DIFFICULTY_LABEL_KEYS[idx])))
+	parts.append("%s %d" % [_t("ui.menu.food"), int(DIFFICULTY_FOOD[idx])])
+	parts.append("%s %d" % [_t("ui.menu.water"), int(DIFFICULTY_WATER[idx])])
+	parts.append("%s %d" % [_t("ui.menu.stone"), int(DIFFICULTY_STONE[idx])])
+	parts.append("%s %d" % [_t("ui.menu.wood"), int(DIFFICULTY_WOOD[idx])])
+	parts.append("%s %d" % [_t("ui.menu.raiders"), int(DIFFICULTY_RAIDERS[idx])])
+	return " · ".join(parts)
 
 
 func _row_color(row: int) -> Color:
@@ -346,6 +435,8 @@ func _refresh() -> void:
 		if shown_error == "" and not is_seed_valid():
 			shown_error = "start.error_seed"
 		_error_label.text = "" if shown_error == "" else _t(shown_error)
+	if _hint_label != null:
+		_hint_label.text = _difficulty_hint_text()
 	if _controls_label != null:
 		_controls_label.text = _t("start.controls")
 
@@ -609,11 +700,15 @@ func handle_key_event(key: InputEventKey) -> bool:
 		return true
 	if not key.pressed:
 		return true
-	if key.echo:
-		return true
 	var code: int = key.keycode
 	if code == 0:
 		code = key.physical_keycode
+	if key.echo:
+		# Повтор удержания полезен только для навигации/Backspace; Enter/F9/Esc
+		# не должны срабатывать повторно.
+		var allow_echo := code == KEY_UP or code == KEY_DOWN or code == KEY_LEFT or code == KEY_RIGHT or code == KEY_BACKSPACE
+		if not allow_echo:
+			return true
 	match code:
 		KEY_ESCAPE:
 			# Защита от случайного выхода: Esc не запускает игру и не закрывает окно.

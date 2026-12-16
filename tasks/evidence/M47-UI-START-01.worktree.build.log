@@ -2,7 +2,7 @@ task: M47-UI-START-01
 check: build
 command: cmake --build build/debug --target neon_depths -j 2
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T23:00:19
+date: 2026-12-17T00:12:10
 rc: 0
 
 ## output (tail 40)
