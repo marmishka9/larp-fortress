@@ -5,8 +5,8 @@
 //   * assign_shift раскладывает Work/Eat/Sleep/Leisure на все 24 часа без дыр и
 //     пересечений для дневной, вечерней и ночной смен;
 //   * ночная смена идёт через полночь: работа в 23:59 и 00:00, еда на стыке;
-//   * сезонный запрос activity_at(m, season) эквивалентен программе, собранной
-//     сразу с сезонной поправкой (assign_shift и from_shift);
+//   * канонический сезонный путь ActivityQuery::season вращает программу
+//     assign_shift; запрос совпадает с сезонной программой from_shift;
 //   * HigherPriority разрешает пересечения по приоритету, при равенстве — по
 //     слоту; LaterSlot сохраняет прежнее поведение;
 //   * fill_day(query) совпадает с activity_at(query) для всех 1440 минут;
@@ -38,6 +38,7 @@ using nd::schedule::Schedule;
 using nd::schedule::ScheduleActivity;
 using nd::schedule::ScheduleBlock;
 using nd::schedule::ScheduleIssue;
+using nd::schedule::season_work_offset_hours;
 using nd::schedule::Shift;
 using nd::schedule::shift_profile;
 using nd::schedule::shift_window;
@@ -152,21 +153,34 @@ TEST_CASE("schedule: evening shift works until midnight and sleeps before noon",
   REQUIRE(evening.activity_at(15 * 60) == kEat);
 }
 
-TEST_CASE("schedule: seasonal assign_shift matches a seasonal query",
-          "[schedule][assign][season]") {
+TEST_CASE("schedule: seasonal query rotates the assigned program", "[schedule][assign][season]") {
   constexpr Shift kShifts[] = {Shift::Day, Shift::Evening, Shift::Night};
   for (const Shift shift : kShifts) {
+    Schedule plain;
+    assign_shift(plain, shift_profile(shift));
+    REQUIRE(plain.validate() == ScheduleIssue::None);
+    REQUIRE(plain.covered_minutes() == kMinutesPerDay);
+
+    const ActivityPriorities priorities = shift_profile(shift).priorities;
     for (const SeasonMask season : kSeasons) {
-      Schedule plain;
-      assign_shift(plain, shift_profile(shift));
+      // Канонический путь сезона: per-query поправка вращает базовую
+      // программу assign_shift на offset часов. Приоритетный запрос на
+      // расписании без пересечений обязан дать тот же результат.
+      const int offset_minutes = season_work_offset_hours(season) * 60;
+      ActivityQuery query;
+      query.season = season;
+      query.overlap = OverlapPolicy::HigherPriority;
+      query.priorities = &priorities;
 
-      Schedule seasonal;
-      assign_shift(seasonal, shift_profile(shift), season);
-      REQUIRE(seasonal.validate() == ScheduleIssue::None);
-      REQUIRE(seasonal.covered_minutes() == kMinutesPerDay);
-
+      std::array<ScheduleActivity, kMinutesPerDay> day{};
+      plain.fill_day(day.data(), query);
       for (int minute = 0; minute < kMinutesPerDay; ++minute) {
-        REQUIRE(plain.activity_at(minute, season) == seasonal.activity_at(minute));
+        const int base =
+            ((minute - offset_minutes) % kMinutesPerDay + kMinutesPerDay) % kMinutesPerDay;
+        const ScheduleActivity expected = plain.activity_at(base);
+        REQUIRE(day[static_cast<std::size_t>(minute)] == expected);
+        REQUIRE(plain.activity_at(minute, season) == expected);
+        REQUIRE(plain.activity_at(minute, query) == expected);
       }
     }
   }
@@ -284,6 +298,40 @@ TEST_CASE("schedule: fill_day with a query matches per-minute activity", "[sched
   for (const ScheduleActivity activity : day) {
     REQUIRE(activity == ScheduleActivity::Idle);
   }
+}
+
+TEST_CASE("schedule: fill_day priority cache matches activity_at on overlapping blocks",
+          "[schedule][query][overlap]") {
+  Schedule schedule;
+  REQUIRE(schedule.set_block(0, ScheduleBlock{8, 17, kWork}));
+  REQUIRE(schedule.set_block(1, ScheduleBlock{0, 24, kSleep}));
+  REQUIRE(schedule.set_block(2, ScheduleBlock{9, 10, kEat}));
+  const ActivityPriorities day = shift_profile(Shift::Day).priorities;
+
+  for (const SeasonMask season : {kNoSeason, kSummer, kWinter}) {
+    ActivityQuery query;
+    query.season = season;
+    query.overlap = OverlapPolicy::HigherPriority;
+    query.priorities = &day;
+
+    std::array<ScheduleActivity, kMinutesPerDay> day_table{};
+    schedule.fill_day(day_table.data(), query);
+    for (int minute = 0; minute < kMinutesPerDay; ++minute) {
+      REQUIRE(day_table[static_cast<std::size_t>(minute)] == schedule.activity_at(minute, query));
+    }
+  }
+
+  // Мутация блоков сбрасывает кэш 24-часового победителя по приоритетам.
+  REQUIRE(schedule.remove_block(0));
+  ActivityQuery query;
+  query.overlap = OverlapPolicy::HigherPriority;
+  query.priorities = &day;
+  std::array<ScheduleActivity, kMinutesPerDay> day_table{};
+  schedule.fill_day(day_table.data(), query);
+  // Работы больше нет: в 9:00 работа (1) уступила еде (2), а сон (4) — уже еде.
+  REQUIRE(day_table[9 * 60] == kEat);
+  REQUIRE(schedule.activity_at(9 * 60, query) == kEat);
+  REQUIRE(day_table[18 * 60] == kSleep);
 }
 
 TEST_CASE("schedule: assign_shift clears the previous program and closes degenerate windows",

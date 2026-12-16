@@ -264,19 +264,28 @@ bool Schedule::remove_block(std::size_t index) noexcept {
 void Schedule::clear() noexcept {
   blocks_.fill(kEmptyBlock);
   hour_activity_.fill(ScheduleActivity::Idle);
+  has_overlap_ = false;
+  priority_cache_valid_ = false;
 }
 
 void Schedule::rebuild_cache() noexcept {
   hour_activity_.fill(ScheduleActivity::Idle);
+  priority_cache_valid_ = false;
+  has_overlap_ = false;
+  std::array<std::uint8_t, kHoursPerDay> covering{};
   for (const ScheduleBlock& block : blocks_) {
     if (block.empty()) {
       continue;
     }
     for (int hour = 0; hour < kHoursPerDay; ++hour) {
       if (block.contains_minute(hour * kMinutesPerHour)) {
+        const std::size_t index = static_cast<std::size_t>(hour);
+        if (++covering[index] > 1) {
+          has_overlap_ = true;
+        }
         // Блоки идут по возрастанию индекса слота: последний покрывающий
         // побеждает. Это и есть правило разрешения пересечений.
-        hour_activity_[static_cast<std::size_t>(hour)] = block.activity;
+        hour_activity_[index] = block.activity;
       }
     }
   }
@@ -291,35 +300,58 @@ ScheduleActivity Schedule::activity_at_hour(int hour) const noexcept {
   return hour_activity_[static_cast<std::size_t>(wrap_hour(hour))];
 }
 
+const std::array<ScheduleActivity, kHoursPerDay>&
+Schedule::priority_hours(const ActivityPriorities& priorities) const noexcept {
+  if (priority_cache_valid_ && priority_snapshot_ == priorities.value) {
+    return priority_hours_;
+  }
+
+  priority_hours_.fill(ScheduleActivity::Idle);
+  std::array<std::uint8_t, kHoursPerDay> best_priority{};
+  // 255 — «час не покрыт»: не совпадает ни с одним приоритетом, даже если
+  // таблица value заполнена в обход set_priority.
+  best_priority.fill(255);
+  for (const ScheduleBlock& block : blocks_) {
+    if (block.empty()) {
+      continue;
+    }
+    const std::uint8_t priority = priorities.priority(block.activity);
+    for (int hour = 0; hour < kHoursPerDay; ++hour) {
+      if (!block.contains_minute(hour * kMinutesPerHour)) {
+        continue;
+      }
+      const std::size_t index = static_cast<std::size_t>(hour);
+      // Блоки перебираются по возрастанию слота, «<=» оставляет при равных
+      // приоритетах более поздний слот.
+      if (priority <= best_priority[index]) {
+        best_priority[index] = priority;
+        priority_hours_[index] = block.activity;
+      }
+    }
+  }
+
+  priority_snapshot_ = priorities.value;
+  priority_cache_valid_ = true;
+  return priority_hours_;
+}
+
 ScheduleActivity Schedule::activity_at(int day_minute, const ActivityQuery& query) const noexcept {
   // Сезон сдвигает программу вперёд на offset часов, значит фактическая минута
   // m соответствует базовой m - offset * 60. Часовые блоки остаются часовыми.
   const int shift_minutes = season_work_offset_hours(query.season) * kMinutesPerHour;
   const int minute = wrap_minute(day_minute - shift_minutes);
+  const std::size_t hour = static_cast<std::size_t>(minute / kMinutesPerHour);
 
   // Без таблицы приоритетов HigherPriority вырождается в правило слота: все
-  // активности равны, кэш уже хранит победителя с большим индексом.
-  if (query.overlap != OverlapPolicy::HigherPriority || query.priorities == nullptr) {
-    return hour_activity_[static_cast<std::size_t>(minute / kMinutesPerHour)];
+  // активности равны, кэш уже хранит победителя с большим индексом. Если
+  // пересечений в расписании нет, правило слота совпадает с правилом
+  // приоритета для любой таблицы.
+  if (query.overlap != OverlapPolicy::HigherPriority || query.priorities == nullptr ||
+      !has_overlap_) {
+    return hour_activity_[hour];
   }
 
-  const ActivityPriorities& priorities = *query.priorities;
-  ScheduleActivity winner = ScheduleActivity::Idle;
-  std::uint8_t winner_priority = kPriorityLowest;
-  bool found = false;
-  for (const ScheduleBlock& block : blocks_) {
-    if (block.empty() || !block.contains_minute(minute)) {
-      continue;
-    }
-    const std::uint8_t priority = priorities.priority(block.activity);
-    // «<=» оставляет при равных приоритетах блок с большим индексом слота.
-    if (!found || priority <= winner_priority) {
-      winner = block.activity;
-      winner_priority = priority;
-      found = true;
-    }
-  }
-  return found ? winner : ScheduleActivity::Idle;
+  return priority_hours(*query.priorities)[hour];
 }
 
 ScheduleActivity Schedule::activity_at(int day_minute, SeasonMask season) const noexcept {
@@ -378,44 +410,20 @@ void Schedule::fill_day(ScheduleActivity* out) const noexcept {
 void Schedule::fill_day(ScheduleActivity* out, const ActivityQuery& query) const noexcept {
   const int shift_hours = season_work_offset_hours(query.season);
 
-  if (query.overlap != OverlapPolicy::HigherPriority || query.priorities == nullptr) {
-    // Правило слота: кэш уже содержит победителя, сезон — это поворот на offset.
-    for (int hour = 0; hour < kHoursPerDay; ++hour) {
-      const ScheduleActivity activity =
-          hour_activity_[static_cast<std::size_t>(wrap_hour(hour - shift_hours))];
-      std::memset(out + static_cast<std::size_t>(hour) * kMinutesPerHour,
-                  static_cast<int>(activity), static_cast<std::size_t>(kMinutesPerHour));
-    }
-    return;
+  // Правило слота: кэш уже содержит победителя, сезон — это поворот на offset.
+  // HigherPriority без таблицы приоритетов или без пересечений вырождается в
+  // то же правило; с пересечениями берём 24-часового победителя по приоритету,
+  // предвычисленного один раз на расписание.
+  const std::array<ScheduleActivity, kHoursPerDay>* base_hours = &hour_activity_;
+  if (query.overlap == OverlapPolicy::HigherPriority && query.priorities != nullptr &&
+      has_overlap_) {
+    base_hours = &priority_hours(*query.priorities);
   }
 
-  // Приоритетный путь: заполняем 24 часа, обновляя победителя по блокам. Это
-  // blocks × 24 проверок на расписание, а не 24 × blocks на каждый час.
-  const ActivityPriorities& priorities = *query.priorities;
-  std::array<ScheduleActivity, kHoursPerDay> activities = idle_hours();
-  std::array<std::uint8_t, kHoursPerDay> best_priority{};
-  best_priority.fill(static_cast<std::uint8_t>(kPriorityLowest + 1)); // «не покрыто»
-  for (const ScheduleBlock& block : blocks_) {
-    if (block.empty()) {
-      continue;
-    }
-    const std::uint8_t priority = priorities.priority(block.activity);
-    for (int base_hour = 0; base_hour < kHoursPerDay; ++base_hour) {
-      if (!block.contains_minute(base_hour * kMinutesPerHour)) {
-        continue;
-      }
-      const int hour = wrap_hour(base_hour + shift_hours);
-      // Блоки перебираются по возрастанию слота, «<=» оставляет при равных
-      // приоритетах более поздний слот.
-      if (priority <= best_priority[static_cast<std::size_t>(hour)]) {
-        best_priority[static_cast<std::size_t>(hour)] = priority;
-        activities[static_cast<std::size_t>(hour)] = block.activity;
-      }
-    }
-  }
   for (int hour = 0; hour < kHoursPerDay; ++hour) {
-    std::memset(out + static_cast<std::size_t>(hour) * kMinutesPerHour,
-                static_cast<int>(activities[static_cast<std::size_t>(hour)]),
+    const ScheduleActivity activity =
+        (*base_hours)[static_cast<std::size_t>(wrap_hour(hour - shift_hours))];
+    std::memset(out + static_cast<std::size_t>(hour) * kMinutesPerHour, static_cast<int>(activity),
                 static_cast<std::size_t>(kMinutesPerHour));
   }
 }
@@ -446,10 +454,6 @@ Schedule Schedule::standard_day() noexcept {
 
 void assign_shift(Schedule& target, const ShiftProfile& profile) noexcept {
   write_hours(target, profile_hours(profile, 0));
-}
-
-void assign_shift(Schedule& target, const ShiftProfile& profile, SeasonMask season) noexcept {
-  write_hours(target, profile_hours(profile, season_work_offset_hours(season)));
 }
 
 } // namespace schedule

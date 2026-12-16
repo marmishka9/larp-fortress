@@ -1,0 +1,20 @@
+task: M43-SCHEDULE-02
+check: bench
+command: ./build/tasks/M43-SCHEDULE-02/bin/sim_schedule_tests "[perf]"
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+Filters: [perf]
+Randomness seeded to: 3558469152
+sim_schedule perf: 1000 residents x 1440 minutes, best = 0.264 ms (fill_day)
+sim_schedule perf: budget = 2.0 ms
+sim_schedule perf: 1000 residents seasonal+priority, best = 0.346 ms (fill_day)
+sim_schedule perf: budget = 2.0 ms (seasonal+priority)
+sim_schedule perf: 1000 residents assign_shift(5 blocks), best = 0.347 ms (fill_day)
+sim_schedule perf: budget = 2.0 ms (assign_shift 5 blocks)
+sim_schedule perf: 1000 residents 24 blocks worst case, best = 0.362 ms (fill_day)
+sim_schedule perf: budget = 2.0 ms (24 blocks)
+===============================================================================
+All tests passed (26020 assertions in 4 test cases)

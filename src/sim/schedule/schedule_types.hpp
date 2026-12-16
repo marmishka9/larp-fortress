@@ -25,8 +25,8 @@
 //     возвращает Idle, validate() сообщает NoBlocks|Gap.
 //
 // Глобального состояния нет: Schedule, ScheduleBlock, ShiftProfile — обычные
-// value-типы. Единственная кэшируемая величина — таблица 24 часов, она
-// пересобирается при каждом изменении блоков и не переживает копирование.
+// value-типы. Кэшируются таблица 24 часов и (при пересечениях) 24-часовой
+// победитель по приоритетам; оба кэша сбрасываются при изменении блоков.
 //
 // Имена типов вынесены в namespace nd::schedule, а не в nd: в
 // src/sim/ai/schedule.hpp (M5-AI-01) уже есть nd::Schedule и
@@ -215,10 +215,12 @@ enum class OverlapPolicy : std::uint8_t {
 
 // Параметры запроса активности (M43-SCHEDULE-02).
 //
-// season — сезонная поправка: вся программа сдвигается на
-// season_work_offset_hours(season) часов (лето -1, зима +1). Поэтому
-// activity_at(m, {.season = Summer}) на несезонном расписании совпадает с
-// activity_at(m) на том же расписании, собранном для лета.
+// season — канонический путь сезонной поправки (per-query): вся программа
+// сдвигается на season_work_offset_hours(season) часов (лето -1, зима +1).
+// assign_shift собирает базовую программу без сезона; запекать поправку в
+// расписание и запрашивать его с тем же season не нужно. activity_at(m,
+// {.season = Summer}) на несезонном расписании совпадает с activity_at(m) на
+// том же расписании, собранном с сезонной поправкой через from_shift.
 //
 // overlap/priorities применяются только при пересечении блоков. Если
 // priorities == nullptr, HigherPriority вырождается в LaterSlot: все
@@ -348,8 +350,22 @@ public:
 private:
   void rebuild_cache() noexcept;
 
+  // 24-часовой победитель по приоритетам (только когда есть пересечения).
+  // Считается один раз на расписание для данного набора приоритетов и
+  // переиспользуется повторными запросами; сбрасывается при мутации блоков.
+  const std::array<ScheduleActivity, kHoursPerDay>&
+  priority_hours(const ActivityPriorities& priorities) const noexcept;
+
   std::array<ScheduleBlock, kCapacity> blocks_{};
   std::array<ScheduleActivity, kHoursPerDay> hour_activity_ = idle_hours();
+
+  // Есть ли час, покрытый более чем одним блоком. Если пересечений нет,
+  // HigherPriority совпадает с LaterSlot, и приоритеты не нужны.
+  bool has_overlap_ = false;
+
+  mutable std::array<ScheduleActivity, kHoursPerDay> priority_hours_ = idle_hours();
+  mutable std::array<std::uint8_t, kActivityCount> priority_snapshot_{};
+  mutable bool priority_cache_valid_ = false;
 
   static constexpr std::array<ScheduleActivity, kHoursPerDay> idle_hours() noexcept {
     std::array<ScheduleActivity, kHoursPerDay> hours{};
@@ -371,13 +387,9 @@ private:
 //   * Leisure — всё остальное.
 // Приоритет раскладки Work > Eat > Sleep > Leisure: короткое или частично
 // перекрытое окно не оставляет дыр. Прежнее содержимое target очищается.
+// Сезонная поправка не запекается: единственный канонический путь сезона для
+// этой программы — ActivityQuery::season в activity_at/fill_day.
 void assign_shift(Schedule& target, const ShiftProfile& profile) noexcept;
-
-// То же, но программа сразу собирается со сдвигом на
-// season_work_offset_hours(season) часов (лето -1, зима +1). Результат равен
-// assign_shift(target, profile) с последующим activity_at(m, season), то есть
-// сезонная поправка применяется целиком к суточному распорядку.
-void assign_shift(Schedule& target, const ShiftProfile& profile, SeasonMask season) noexcept;
 
 } // namespace schedule
 } // namespace nd
