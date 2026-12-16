@@ -1,0 +1,48 @@
+task: M46-FIRE-01
+check: build
+command: cmake --build build/tasks/M46-FIRE-01 --target world_fire world_fire_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:25:12
+rc: 0
+
+## output (tail 40)
+[138/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_string_manip.cpp.o
+[139/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_stringref.cpp.o
+[140/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_tag_alias_registry.cpp.o
+[141/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_case_info_hasher.cpp.o
+[142/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_case_tracker.cpp.o
+[143/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_case_registry_impl.cpp.o
+[144/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_registry.cpp.o
+[145/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_failure_exception.cpp.o
+[146/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_test_spec_parser.cpp.o
+[147/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_uncaught_exceptions.cpp.o
+[148/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_textflow.cpp.o
+[149/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_wildcard_pattern.cpp.o
+[150/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/internal/catch_xmlwriter.cpp.o
+[151/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers.cpp.o
+[152/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_container_properties.cpp.o
+[153/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_exception.cpp.o
+[154/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_floating_point.cpp.o
+[155/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_predicate.cpp.o
+[156/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_quantifiers.cpp.o
+[157/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_templated.cpp.o
+[158/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/catch_matchers_string.cpp.o
+[159/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2.dir/catch2/matchers/internal/catch_matchers_impl.cpp.o
+[160/179] Linking CXX static library src/world/fire/libworld_fire.a
+[161/179] Linking CXX static library src/world/gas/libworld_gas.a
+[162/179] Linking CXX static library src/world/path/libworld_path.a
+[163/179] Linking CXX static library src/world/pressure/libworld_pressure.a
+[164/179] Linking CXX static library src/world/radiation/libworld_radiation.a
+[165/179] Linking CXX static library src/world/tile/libworld_tile.a
+[166/179] Linking CXX static library src/world/weather/libworld_weather.a
+[167/179] Building CXX object src/world/CMakeFiles/world.dir/world.cpp.o
+[168/179] Linking CXX static library src/world/zones/libworld_zones.a
+[169/179] Linking CXX static library _deps/catch2-build/src/libCatch2d.a
+[170/179] Linking CXX static library src/world/libworld.a
+[171/179] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2WithMain.dir/catch2/internal/catch_main.cpp.o
+[172/179] Linking CXX static library _deps/catch2-build/src/libCatch2Maind.a
+[173/179] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire.cpp.o
+[174/179] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire_wind.cpp.o
+[175/179] Building CXX object tests/world/fire/CMakeFiles/world_fire_tests.dir/test_fire_suppression.cpp.o
+[176/179] Linking CXX executable bin/world_fire_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/world/fire/libworld_fire.a'

@@ -180,6 +180,45 @@ TEST_CASE("world_fire: douse extinguishes a burning tile", "[world_fire]") {
   REQUIRE_FALSE(fire.douse(world, {-1, 0, 0}, 1.0f));
 }
 
+TEST_CASE("world_fire: douse_then_ignite_same_tile", "[world_fire]") {
+  nd::World world;
+  world.size = {5, 3, 2};
+
+  nd::FireSystem fire;
+  fire.set_seed(11);
+  fire.set_smoke_gas(kSmoke);
+  fire.set_material(kWood, make_props(200.0f, 1.0e6f, 1.0f, 800.0f, 0.0f));
+  nd::FireOptions options = fire.options();
+  options.damp_evaporation_per_tick = 0.0f; // мокрость не сохнет в этом тесте
+  fire.set_options(options);
+
+  const nd::Vec3i pos{2, 1, 1};
+  world.at(pos).material = kWood;
+  world.at(pos).temperature_dk = 4000;
+
+  REQUIRE(fire.ignite(world, pos));
+  // Воды ровно на струю: тайл тушится, мокрость не остаётся.
+  REQUIRE(fire.douse(world, pos, 1.0f));
+  REQUIRE_FALSE(fire.burning(pos));
+  REQUIRE(fire.damp_water(world, pos) == 0.0f);
+  REQUIRE(fire.active_tiles() == 0u); // мёртвая ячейка убрана сразу
+
+  // Без tick(): окна «потушен, но не поджечь» больше нет.
+  REQUIRE(fire.ignite(world, pos));
+  REQUIRE(fire.burning(pos));
+  REQUIRE(fire.active_tiles() == 1u);
+
+  // Если после тушения осталась мокрость, ignite без force блокирует именно
+  // firebreak, а не занятый мёртвой ячейкой слот.
+  REQUIRE(fire.douse(world, pos, 2.0f)); // 1.0 на струю, 1.0 остаётся мокростью
+  REQUIRE_FALSE(fire.burning(pos));
+  REQUIRE(fire.damp_water(world, pos) > 0.0f);
+  REQUIRE(fire.active_tiles() == 0u);
+  REQUIRE_FALSE(fire.ignite(world, pos));
+  REQUIRE(fire.ignite(world, pos, true));
+  REQUIRE(fire.burning(pos));
+}
+
 TEST_CASE("world_fire: damp tiles are a firebreak until they dry out", "[world_fire]") {
   nd::World world;
   world.size = {7, 4, 3};
@@ -270,4 +309,48 @@ TEST_CASE("world_fire: burn hazard repeats while the tile stays hot", "[world_fi
     fire.tick(world);
   }
   REQUIRE(count_events(fire, nd::FireEventKind::BurnHazard) == 1u);
+}
+
+TEST_CASE("world_fire: hazard_repeat_does_not_starve_event_queue", "[world_fire]") {
+  nd::World world;
+  world.size = {128, 128, 4};
+
+  nd::FireSystem fire;
+  fire.set_seed(4242);
+  // Топливо практически бесконечно, flammability 0: держим 10k активных
+  // ячеек и измеряем только поток событий. Нагрев 2000 dk/s поднимает тайл
+  // выше порога ожога на первом же шаге.
+  fire.set_material(kWood, make_props(300.0f, 1.0e6f, 1.0f, 2000.0f, 0.0f));
+  // Периодический ожог — opt-in; по умолчанию 0 (один раз за жизнь ячейки).
+  REQUIRE(fire.options().burn_hazard_repeat_ticks == 0u);
+
+  constexpr int kSide = 100; // 100 * 100 = 10 000 тайлов
+  constexpr int kEarlyBurn = 8;
+  for (int y = 0; y < kSide; ++y) {
+    for (int x = 0; x < kSide; ++x) {
+      const nd::Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), 1};
+      world.at(pos).material = kWood;
+      if (x == 0 && y < kEarlyBurn) {
+        // Горсть тайлов выгорает на первом шаге: BurnedOut/Collapsed должны
+        // остаться в очереди наравне с Ignited.
+        fire.set_tile_fuel(world, pos, 1.0f);
+      }
+      REQUIRE(fire.ignite(world, pos));
+    }
+  }
+  REQUIRE(fire.active_tiles() == 10'000u);
+
+  for (int t = 0; t < 600; ++t) {
+    fire.tick(world);
+  }
+
+  REQUIRE(fire.dropped_events() == 0u);
+  REQUIRE(count_events(fire, nd::FireEventKind::Ignited) == 10'000u);
+  REQUIRE(count_events(fire, nd::FireEventKind::BurnedOut) ==
+          static_cast<std::uint32_t>(kEarlyBurn));
+  REQUIRE(count_events(fire, nd::FireEventKind::Collapsed) ==
+          static_cast<std::uint32_t>(kEarlyBurn));
+  // Один BurnHazard на ячейку за жизнь (восемь ранних сгорели до порога).
+  REQUIRE(count_events(fire, nd::FireEventKind::BurnHazard) == 10'000u - kEarlyBurn);
+  REQUIRE(fire.active_tiles() == 10'000u - kEarlyBurn);
 }

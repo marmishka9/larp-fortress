@@ -267,7 +267,12 @@ bool FireSystem::douse(World& world, Vec3i pos, float units) {
   if (options_.douse_extinguish_water > 0.0f && it->water >= options_.douse_extinguish_water) {
     const std::int32_t cell_slot = index_[slot];
     if (cell_slot != 0 && cells_[static_cast<std::size_t>(cell_slot - 1)].alive) {
-      extinguish(world, static_cast<std::size_t>(cell_slot - 1), tile, false);
+      const std::size_t cell_index = static_cast<std::size_t>(cell_slot - 1);
+      extinguish(world, cell_index, tile, false);
+      // Убираем ячейку из активного множества сразу: иначе index_ держит
+      // мёртвую ячейку до следующего tick(), и ignite() до шага молча
+      // возвращает false, хотя burning() уже false. remove_cell — O(1).
+      remove_cell(cell_index);
       it->water = std::max(0.0f, it->water - options_.douse_extinguish_water);
     }
   }
@@ -532,6 +537,9 @@ void FireSystem::step_once(World& world, float dt_seconds) {
         chance *= offset[2] > 0 ? std::max(0.0f, 1.0f + options_.convective_up_gain)
                                 : std::max(0.0f, options_.convective_down_factor);
       }
+      // Вероятность — доля [0, 1]: выше единицы бросок всё равно не нужен,
+      // а NaN/отрицательные значения отсекаются до сравнения.
+      chance = clampf(chance, 0.0f, 1.0f);
       if (!(chance > 0.0f)) {
         continue;
       }
