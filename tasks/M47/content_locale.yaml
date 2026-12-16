@@ -18,4 +18,11 @@ acceptance:
   - "§5.6: неймспейсы start.*, hud.*, tutorial.* (dig/shelter/farm/people/production/trade/defense), goal.* (work/shelter/farm/pop25/bars/trade/families/raid/pop50/pop100/stone500/bars500/pop500/pop1000), help.*, panel.* (18), ui.<panel>.<field>, common.*; старые 262 ключа не удалены и не переименованы, новые дописаны в оба файла в одинаковом порядке"
   - "§7.20/D-009: ключи для строк панелей T/I/L торговли и динамических строк симуляции не добавляются (панели T/I/L остаются hardcoded ru; перевод динамики — вне рамок M47)"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-CONTENT-01.a8c83dde.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-CONTENT-01.worktree.build.log"
+  - "tasks/evidence/M47-CONTENT-01.worktree.test.log"

@@ -1,0 +1,23 @@
+id: M47-UI-EXTRA
+owner: coder
+milestone: M47
+title: "UI: тип в _scalar_key, selftest invalidate_caches и медианный perf-assert"
+goal: "Закрыть actions M47-UI-FOLLOWUP.7b70921: _scalar_key различает типы (int/float/bool/String), selftest_panels проверяет сброс _compose_valid/_compose_key через invalidate_caches(), перф-проверка использует медиану/порог cached*2 < full вместо однопроходного wall-clock; выполняется после перевода панелей M47-UI-PANELS-01."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/selftest_panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M47-UI-PANELS-01"]
+parallel_safe: true
+checks:
+  build: "cmake -S . -B build/tasks/M47-UI-EXTRA -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-UI-EXTRA --target neon_depths -j 2"
+  test: "bash scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_panels.gd"
+acceptance:
+  - "panels.gd:_scalar_key включает тип значения (str(typeof(value)) или тот же формат, что _num_text), поэтому int 1000 и String \"1000\" не дают cache-hit и не оставляют старый текст"
+  - "selftest_panels.gd напрямую проверяет, что invalidate_caches() сбрасывает _compose_valid/_compose_key и следующий update_status пересобирает тело U/O; путь load (Shift+L/меню) покрыт или явно отмечен"
+  - "перф-проверка панелей U/O использует медиану из 3 прогонов и устойчивый порог (cached*2 < full или median/2x) вместо однопроходного wall-clock; печать замера сохранена, ложный FAIL на загруженном CI исключён"
+  - "headless selftest зелёный (SELFTEST OK, 0 SCRIPT ERROR/WARNING/ObjectDB leak), 18 панелей, изменения только в godot/ui/panels.gd и godot/ui/selftest_panels.gd"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-UI-01", "M47-UI-FOLLOWUP"]

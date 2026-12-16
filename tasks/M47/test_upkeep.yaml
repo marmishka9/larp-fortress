@@ -1,0 +1,21 @@
+id: M47-TEST-UPKEEP
+owner: tester
+milestone: M47
+title: "Тесты интеграции: содержание культуры из излишка, reopen и гейт миграции"
+goal: "Закрыть test-часть actions M42-INT-01.8480ed5: интеграционные тесты в tests/integration/** на содержание культуры (оплата только из излишка, неотрицательность, обратимое открытие, учёт в гейте миграции, reject +inf upkeep в save, порядок оплаты после step_health) по D-020/D-013/D-012; выполняется после M47-MAIN-UPKEEP."
+zone:
+  - "tests/integration/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M47-MAIN-UPKEEP"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-TEST-UPKEEP && cmake --build build/tasks/M47-TEST-UPKEEP --target neon_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-TEST-UPKEEP -R sim_integration --output-on-failure"
+acceptance:
+  - "интеграционные тесты culture_upkeep_paid_from_surplus_not_rations, culture_upkeep_never_negative, menu_venue_reopens_when_food_returns, migration_gate_counts_culture_upkeep, save_rejects_infinite_venue_upkeep, venue_upkeep_is_paid_after_step_health заведены в tests/integration/** и зелёные"
+  - "тесты проверяют D-020/D-013: оплата только из излишка над 2·living и только едой; reopen с резервом 2× без дребезга; выравнивание потолков upkeep 1000/1e6; битый sidecar с +inf/огромным upkeep отклоняется"
+  - "изменения только в tests/integration/**; src/main.cpp и godot/ui/** не трогаются (их правки — в M47-MAIN-UPKEEP/M47-UI-UPKEEP)"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M42-INT-01"]

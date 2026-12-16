@@ -13,11 +13,12 @@ parallel_safe: true
 checks:
   build: "bash scripts/configure-task.sh M47-WORK-FOLLOWUP && cmake --build build/tasks/M47-WORK-FOLLOWUP --target sim_work sim_work_tests -j 2"
   test: "ctest --test-dir build/tasks/M47-WORK-FOLLOWUP -R work --output-on-failure"
+  bench: "./build/tasks/M47-WORK-FOLLOWUP/bin/sim_work_tests '[perf]'"
 acceptance:
   - "tests/sim/work/test_stuck.cpp: тест retry_returns_false_when_job_removed_from_board (board.cancel(id) -> system.retry(id) == false) и проверка границы backoff"
   - "tests/sim/work/test_perf.cpp: add_dig(existing) == first_id != 0, а не только равенство с designation_at"
   - "bench sim_work переснят на незагруженной машине с явной пометкой build type (Debug/Release), perf не хуже бюджета"
-  - "счётчик created в src/main.cpp и UI-статус Blocked/Unreachable вынесены отдельными задачами (зоны main.cpp и godot/ui/**), не в этой зоне"
+  - "счётчик created в src/main.cpp и UI-статус Blocked/Unreachable вынесены отдельными задачами M47-MAIN-WORK (зона src/main.cpp) и M47-UI-WORKSTATUS (зона godot/ui/panels.gd, selftest_panels.gd), не в этой зоне"
 report: "AGENTS.md §10"
 caused_by: ["M46-WORK-01"]
 critic:

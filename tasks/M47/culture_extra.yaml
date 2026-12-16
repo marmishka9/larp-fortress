@@ -1,0 +1,22 @@
+id: M47-CULTURE-EXTRA
+owner: coder
+milestone: M47
+title: "Культура: тесты повторного daily_bonus после мутации и add_venue/set_quality/set_capacity"
+goal: "Закрыть actions M47-CULTURE-FOLLOWUP.a669021: добавить в tests/sim/culture/test_culture.cpp тесты daily_bonus_repeated_after_mutation_keeps_fixed_budget и add_quality_capacity_after_daily_bonus_stay_under_max, а в O(1)-тест daily_bonus — смысловую проверку стабильности результата без второго конкурентного бюджета."
+zone:
+  - "tests/sim/culture/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M47-CULTURE-FOLLOWUP"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-CULTURE-EXTRA && cmake --build build/tasks/M47-CULTURE-EXTRA --target sim_culture_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-CULTURE-EXTRA -R culture --output-on-failure"
+acceptance:
+  - "тест daily_bonus_repeated_after_mutation_keeps_fixed_budget: daily_bonus(20) -> set_active(false) -> снова daily_bonus(20) -> attendance_budget() остаётся зафиксированным (7.5), сумма daily+attendance за сутки <= max_mood_bonus (20)"
+  - "тест add_quality_capacity_after_daily_bonus_stay_under_max: add_venue/set_quality/set_capacity между daily_bonus и attendance_for_day не пробивают max_mood_bonus"
+  - "O(1)-тест daily_bonus содержит смысловую проверку стабильности результата (повторный вызов/независимость от числа мест при неизменном кеше) без второго конкурентного бюджета; существующий перф-бюджет 8 мс Debug / 30 мс ASan не ослаблен"
+  - "старые тесты culture зелёные, изменения только в tests/sim/culture/**, контракты не менялись"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M44-CULTURE-03", "M47-CULTURE-FOLLOWUP"]

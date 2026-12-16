@@ -1,22 +1,29 @@
 id: M47-ECON-MARKET-01
 owner: coder
 milestone: M47
-title: "Рынок: один предел спреда, кольцо истории 40 дней и потолок волатильности"
-goal: "Реализовать по спеке docs/design/m47-trade-market.md (§7.2, §4) и решениям D-014/D-016/D-017: зафиксировать один балансовый предел спреда (kMaxSpreadFactor) и kMaxVolatility как потолок возврата/отображения, покрыть переполнение кольца истории kHistoryDays=30 на 40 днях и сохранить старые тесты/перф без ослабления бюджета."
+title: "Рынок: граница насыщения спреда, помощники витрины (4 товара, сезон, шум)"
+goal: "Реализовать по спеке docs/design/m47-trade-market.md (§7.2, §4) и решениям D-014/D-016/D-017 новое поверх M47-ECON-LATE: точную границу насыщения полуспреда (ровно kMaxSpreadFactor при vol >= (kMaxSpreadFactor-1)/kVolatilitySpreadGain, при vol=0 — 1.0), явную документацию/static_assert, что kMaxVolatility — только потолок возврата volatility(), и помощники рынка для витрины (4 товара Grain/Stone/Wood/Metal, сезон по месяцу через set_season, шум set_daily_noise, trend/average/volatility/history/volume); кольцо 40 дней, константы и delay_caravan уже сделаны M47-ECON-LATE и не дублируются; старые тесты/перф без ослабления бюджета."
 zone:
   - "src/economy/market/**"
   - "tests/economy/market/**"
 contracts:
   - "include/contracts/economy.hpp"
-depends_on: []
+depends_on: ["M47-ECON-LATE"]
 parallel_safe: true
 checks:
   build: "bash scripts/configure-task.sh M47-ECON-MARKET-01 && cmake --build build/tasks/M47-ECON-MARKET-01 --target economy_market economy_market_tests -j 2"
   test: "ctest --test-dir build/tasks/M47-ECON-MARKET-01 -R market --output-on-failure"
 acceptance:
-  - "§7.2: half_spread: при volatility >= (kMaxSpreadFactor-1)/kVolatilitySpreadGain множитель полуспреда равен ровно kMaxSpreadFactor; при vol=0 — 1.0; ask >= bid при любом reputation [-1,1]"
-  - "§7.2: kMaxVolatility задокументирован в market.hpp как потолок возврата volatility() (отображение/защита), а не второй балансовый предел спреда; комментарий и тест фиксируют это"
-  - "§7.2: moving_average/volatility на 40 днях с известным рядом возвращают значения по последним min(days, kHistoryDays) точкам (переполнение кольца kHistoryDays=30 проверено)"
+  - "§7.2 (новое, не дублирует M47-ECON-LATE): half_spread при volatility >= (kMaxSpreadFactor-1)/kVolatilitySpreadGain даёт множитель полуспреда ровно kMaxSpreadFactor (сравнение с порогом, не min), при vol=0 — 1.0; ask >= bid при любом reputation [-1,1]"
+  - "§7.2: kMaxVolatility в market.hpp явно задокументирован как потолок возврата volatility() (отображение/защита), а не второй балансовый предел спреда; static_assert на gain > 0 и cap >= 1; комментарий и тест фиксируют это"
+  - "помощники рынка для витрины: 4 товара (Grain/Stone/Wood/Metal), сезон по месяцу (set_season), шум (set_daily_noise, 0.05), trend/average/volatility/history/volume доступны и покрыты тестами; кольцо 40 дней проверяется в M47-ECON-LATE и здесь не дублируется"
   - "§7.2: market tests и перф-тест 10k товаров остаются зелёными без ослабления бюджета"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-ECON-MARKET-01.009d431.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-ECON-MARKET-01.worktree.build.log"
+  - "tasks/evidence/M47-ECON-MARKET-01.worktree.test.log"

@@ -1,0 +1,23 @@
+id: M47-DATA-TESTCLEAN
+owner: content
+milestone: M47
+title: "Данные: тест-валидатор без мёртвых веток/скана каталогов и решение по spring_flood"
+goal: "Закрыть actions M47-DATA-FOLLOWUP.dcb66fe: убрать мёртвый if (error) break и/или скан всех каталогов в tests/data/validate/test_data_validator.cpp (сравнение с каталогами валидатора либо CHECK на неизвестный каталог data/<name>), зафиксировать/выполнить решение по id события spring_flood (D-005)."
+zone:
+  - "tests/data/validate/**"
+  - "data/events/**"
+contracts:
+  - "data/schema/**"
+depends_on: ["M47-DATA-FOLLOWUP"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-DATA-TESTCLEAN && cmake --build build/tasks/M47-DATA-TESTCLEAN --target data_validate_tests -j 2"
+  test: "PATH=\"$TMPDIR/nd-venv/bin:$PATH\" ./scripts/validate-data.sh && PATH=\"$TMPDIR/nd-venv/bin:$PATH\" python3 scripts/validate-schemas.py && ctest --test-dir build/tasks/M47-DATA-TESTCLEAN -R data_validate --output-on-failure"
+acceptance:
+  - "tests/data/validate/test_data_validator.cpp: мёртвые ветки if (error) break в итераторах убраны; скан всех каталогов data/ заменён сравнением с экспортированным списком каталогов валидатора либо добавлен отдельный CHECK на неизвестный каталог data/<name> с именем каталога в сообщении"
+  - "данные: решение по data/events/spring_flood.json и id event:spring_flood (D-005) — либо переименование в flood.json/event:flood с заявкой content на ключи event.flood* в locales/{ru,en}.json, либо заявка designer/architect на запись в docs/design/DECISIONS.md, что имя историческое и сезонность намеренно снята; молча оставлять id нельзя"
+  - "validate-data.sh, validate-schemas.py и ctest -R data_validate зелёные; data/schema/** не менялись"
+  - "изменения только в tests/data/validate/** и data/events/** (локали/дизайн-доки — только заявкой в отчёте)"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-DATA-01", "M47-DATA-FOLLOWUP"]

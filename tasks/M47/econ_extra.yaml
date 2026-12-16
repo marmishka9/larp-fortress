@@ -1,0 +1,24 @@
+id: M47-ECON-EXTRA
+owner: coder
+milestone: M47
+title: "Торговля: комментарий про cap 0.30, тест max_delay_days=0 и порог trade_perf"
+goal: "Закрыть actions M47-ECON-LATE.587f3be: исправить комментарий trade.hpp:339-340 (три дня задержки при route 1 дне валят контракт, cap 0.30 недостижим при max_delay_days=3), добавить тест delay_caravan_disabled_when_max_delay_zero, пересмотреть Debug-порог trade_perf (0.3 vs acceptance 0.2) согласованно с M47-CI-PERF."
+zone:
+  - "src/economy/trade/**"
+  - "tests/economy/trade/**"
+contracts:
+  - "include/contracts/economy.hpp"
+depends_on: ["M47-ECON-LATE", "M47-ECON-TRADE-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-ECON-EXTRA && cmake --build build/tasks/M47-ECON-EXTRA --target economy_trade economy_trade_tests trade_perf -j 2"
+  test: "ctest --test-dir build/tasks/M47-ECON-EXTRA -R trade --output-on-failure"
+  bench: "./build/tasks/M47-ECON-EXTRA/bin/trade_perf"
+acceptance:
+  - "src/economy/trade/trade.hpp: комментарий исправлен — 3 дня задержки при route 1 дне и сроке 4 дня приходят в тик дедлайна и валят контракт (−0.20), штраф опоздания срабатывает на 1–2 днях; отмечено, что max_late_reputation_penalty=0.30 (6 дней) при max_delay_days=3 в суточном темпе недостижим (фактический потолок −0.15)"
+  - "тест delay_caravan_disabled_when_max_delay_zero: при max_delay_days=0 delay_caravan всегда возвращает false и не меняет stall_days/late_days; покрыты несуществующий id и повторная задержка после прибытия/провала"
+  - "trade_perf: Debug-порог пересмотрен согласованно с M47-CI-PERF — либо возвращён 0.2 мс/день (фактический p95 ~0.06 мс проходит с запасом), либо 0.3 обоснован отдельным perf-логом/записью; acceptance econ_trade и порог в тесте не расходятся"
+  - "изменения только в src/economy/trade/** и tests/economy/trade/**; старые тесты trade зелёные, контракты не менялись"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M46-ECON-01", "M47-ECON-LATE"]

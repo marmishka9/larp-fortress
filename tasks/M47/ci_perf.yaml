@@ -1,0 +1,24 @@
+id: M47-CI-PERF
+owner: tester
+milestone: M47
+title: "CI/перф: легитимация 0eeacdb — TSAN_ENABLED-допуски и Debug/ASan бюджеты"
+goal: "Легитимировать коммит 0eeacdb (37 тест-файлов вне зон задач): TSAN_ENABLED-допуски в перф-тестах и ослабленные Debug-бюджеты (items 4, family 4, market_elasticity 4, path_cache 12, trade 3/0.2/4, culture 8/30) должны быть подтверждены перф-логом до/после и записью решения в docs/PERFORMANCE.md; ослаблять бюджеты без evidence запрещено."
+zone:
+  - "tests/**"
+  - "docs/PERFORMANCE.md"
+contracts: []
+depends_on: ["M47-ECON-TRADE-01", "M47-MED-FOLLOWUP"]
+parallel_safe: false
+reason: "Зона tests/** проходит по перф-тестам разных модулей и docs/PERFORMANCE.md, пересекается с зонами кодеров; выполнять одной задачей tester/perf вне параллельного батча (cross-zone с явной причиной)."
+checks:
+  build: "bash scripts/configure-task.sh M47-CI-PERF && cmake --build build/tasks/M47-CI-PERF -j 2"
+  test: "ctest --test-dir build/tasks/M47-CI-PERF --output-on-failure"
+  bench: "bash scripts/bench.sh smoke"
+acceptance:
+  - "TSAN_ENABLED-допуски в перф-тестах приведены к единому явному паттерну (ASAN_ENABLED || UBSAN_ENABLED || TSAN_ENABLED или общий макрос) и снабжены комментарием/разделом docs/PERFORMANCE.md; ни один тест не отключён"
+  - "Debug/ASan/TSan бюджеты подтверждены перф-логом до/после (best-of-N) и зафиксированы таблицей: items 4 мс Debug / 10 sanitizer, family 4 / 8, market_elasticity 4 / 20, path_cache 12 / 100, trade 0.2 acceptance / Debug 0.3 / 4 sanitizer (граф 2 / 20), culture 8 / 30 ASan и TSan"
+  - "перф-лог до/после в tasks/evidence/M47-CI-PERF.*.bench.log; обоснование ослаблений (шум общего CI, Linux Debug, замер p95) записано в docs/PERFORMANCE.md или отдельной записью решения"
+  - "коммит 0eeacdb легитимирован: изменения атрибутированы, полный ctest Debug и ASan зелёные; trade_perf Debug-порог 0.2/0.3 согласован с M47-ECON-EXTRA"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["batch-m47-followups", "M46-ECON-01", "M47-ECON-LATE"]

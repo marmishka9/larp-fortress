@@ -1,27 +1,25 @@
 id: M47-MAIN-UPKEEP
 owner: integrator
 milestone: M47
-title: "Витрина: follow-up содержания культуры и панелей I/P"
-goal: "Закрыть actions M42-INT-01.8480ed5: UI-строки sc_culture_upkeep/sc_grazed/активные места, интеграционные тесты содержания культуры, честная проба 60000 тиков с колонками deaths/migrants/raids/sc_tamed и полным логом, решения D-020 (частичный платёж, reopen с резервом, потолки 1000/1e6)."
+title: "Витрина: содержание культуры в main.cpp и проба 60000 тиков (D-020)"
+goal: "Закрыть actions M42-INT-01.8480ed5 по src/main.cpp: решения D-020 (частичный платёж, reopen с резервом, потолки 1000/1e6), честная проба 60000 тиков с колонками deaths/migrants/raids/sc_tamed и полным логом. UI-строки панелей I/P вынесены в M47-UI-UPKEEP (godot/ui/panels.gd, selftest_panels.gd), интеграционные тесты — в M47-TEST-UPKEEP (tests/integration/**)."
 zone:
   - "src/main.cpp"
-  - "godot/ui/**"
   - "scripts/probe_m42_culture.gd"
-  - "tests/integration/**"
 contracts:
   - "include/contracts/sim.hpp"
-depends_on: ["M42-INT-01"]
+depends_on: ["M42-INT-01", "M47-FOOD-01", "M47-ANIMALS-01", "M47-MAIN-BALANCE"]
 parallel_safe: false
-reason: "Задача затрагивает общий src/main.cpp и связывает панели, тесты и пробу; при старте разбивается на независимые подзадачи по зонам, до нарезки не параллелить."
+reason: "Общая зона src/main.cpp: одновременно выполняется только одна интеграционная задача по main.cpp; зависит от баланса/животных M47 и идёт после M47-MAIN-BALANCE."
 checks:
   build: "cmake --preset debug && cmake --build build/debug -j 2"
   test: "ctest --test-dir build/debug --output-on-failure"
   bench: "godot --headless --path godot --script \"$PWD/scripts/probe_m42_culture.gd\""
 acceptance:
-  - "панели I/P показывают sc_culture_upkeep (еда/камень), число активных мест и sc_grazed; закрытие/открытие места видно не только в event_log"
-  - "интеграционные тесты: culture_upkeep_paid_from_surplus_not_rations, culture_upkeep_never_negative, menu_venue_reopens_when_food_returns, migration_gate_counts_culture_upkeep, save_rejects_infinite_venue_upkeep, venue_upkeep_is_paid_after_step_health"
-  - "проба probe_m42_culture.gd (60000 тиков) печатает колонки deaths/migrants/raids/sc_tamed; лог сохраняется полным, без grep-фильтра"
-  - "решения D-020 реализованы или явно разнесены в подзадачи: перенос частичного платежа, reopen последнего закрытого/самого дешёвого места с резервом стоимости, выравнивание потолков kMaxVenueUpkeepPerDay=1000 и kMaxUpkeep=1e6"
+  - "решения D-020 реализованы в src/main.cpp: (1) неоплаченный остаток upkeep культуры переносится/учитывается, а не теряется молча; (2) reopen выбирает последнее закрытое/самое дешёвое место и резервирует его стоимость (cushion 2×, без дребезга на границе излишка); (3) потолки kMaxVenueUpkeepPerDay и kMaxUpkeep выровнены в один (мод-сейв с upkeep > 1000 не теряет значение при load)"
+  - "проба probe_m42_culture.gd (60000 тиков) печатает колонки deaths/migrants/raids/sc_tamed и закрытие/открытие мест; лог сохраняется полным, без grep-фильтра; проба детерминирована на seed"
+  - "UI-строки sc_culture_upkeep/sc_grazed/активные места вынесены в M47-UI-UPKEEP (не в этой зоне)"
+  - "интеграционные тесты culture_upkeep_paid_from_surplus_not_rations, culture_upkeep_never_negative, menu_venue_reopens_when_food_returns, migration_gate_counts_culture_upkeep, save_rejects_infinite_venue_upkeep, venue_upkeep_is_paid_after_step_health вынесены в M47-TEST-UPKEEP (tests/integration/**, не в этой зоне)"
 report: "AGENTS.md §10"
 state: draft
 caused_by: ["M42-INT-01"]

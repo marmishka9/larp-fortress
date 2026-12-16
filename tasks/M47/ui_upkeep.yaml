@@ -1,0 +1,23 @@
+id: M47-UI-UPKEEP
+owner: coder
+milestone: M47
+title: "UI: строки содержания культуры и выпаса в панелях I/P"
+goal: "Закрыть UI-часть actions M42-INT-01.8480ed5: панели I/P показывают sc_culture_upkeep (еда/камень), число активных мест культуры и sc_grazed из get_status; закрытие/открытие места видно игроку не только в event_log; выполняется после M47-MAIN-UPKEEP и M47-UI-PANELS-01."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/selftest_panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M47-MAIN-UPKEEP", "M47-UI-PANELS-01"]
+parallel_safe: true
+checks:
+  build: "cmake --preset debug && cmake --build build/debug -j 2"
+  test: "bash scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_panels.gd"
+acceptance:
+  - "панель I показывает sc_culture_upkeep (еда/камень) и число активных мест культуры; панель P показывает sc_grazed; отсутствующий ключ -> прочерк через _num_text, пустая культура/стадо -> 0/прочерк без падения"
+  - "закрытие/открытие места культуры и изменение sc_grazed видны в панелях после обновления статуса (не только в event_log)"
+  - "selftest_panels.gd проверяет новые строки и остаётся зелёным (SELFTEST OK, 0 SCRIPT ERROR/WARNING); число панелей остаётся 18"
+  - "изменения только в godot/ui/panels.gd и godot/ui/selftest_panels.gd; контракт ui_bridge.hpp не менялся"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M42-INT-01"]

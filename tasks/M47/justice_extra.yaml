@@ -1,0 +1,23 @@
+id: M47-JUSTICE-EXTRA
+owner: coder
+milestone: M47
+title: "Правосудие: текст static_assert, переименование in-memory roundtrip-теста и evidence"
+goal: "Закрыть actions M47-JUSTICE-FOLLOWUP.db43623: уточнить текст static_assert в justice.hpp (u8 sidecar до 255, рабочий предел 8 держит D-003), переименовать in-memory roundtrip-тест в tests/sim/justice/test_theft.cpp, переснять evidence точной командой -R 'justice|sim_integration'."
+zone:
+  - "src/sim/justice/**"
+  - "tests/sim/justice/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M47-JUSTICE-FOLLOWUP"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-JUSTICE-EXTRA && cmake --build build/tasks/M47-JUSTICE-EXTRA --target sim_justice sim_justice_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-JUSTICE-EXTRA -R 'justice|sim_integration' --output-on-failure"
+acceptance:
+  - "src/sim/justice/justice.hpp: текст static_assert(kMaxEvidence <= 255, ...) уточнён — u8 evidence_count в sidecar v11 допускает до 255, но рабочий предел kMaxEvidence=8 задан D-003; повышение >8 требует новой записи D-0NN, а u16 нужен только при >255"
+  - "тест «theft save->load round-trip keeps 8 repeated evidence» в tests/sim/justice/test_theft.cpp переименован в in-memory restore_case round-trip (или заменён реальным sidecar-тестом) и его заголовок/комментарии не вводят в заблуждение; kMaxEvidence=8 и kTheftWitnessWeight=35 не менялись"
+  - "evidence переснято точной командой checks.test (-R 'justice|sim_integration') на реальной компиляции, не только -R justice; новые логи в tasks/evidence/M47-JUSTICE-EXTRA.*.log"
+  - "изменения только в src/sim/justice/** и tests/sim/justice/**; старые justice-тесты зелёные, контракты не менялись"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M44-JUSTICE-07", "M47-JUSTICE-FOLLOWUP"]

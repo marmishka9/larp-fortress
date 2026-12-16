@@ -1,0 +1,9 @@
+task: M47-CI-PERF
+check: tasks
+command: bash scripts/validate-tasks.sh --strict
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:21:08
+rc: 0
+
+## output (tail 40)
+tasks ok: 262 (strict)

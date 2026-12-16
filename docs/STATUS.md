@@ -5,9 +5,9 @@
 - **85/85 тестов** зелёные в Debug **и** под ASan/UBSan; ASan/UBSan
   прогоняется через `scripts/ci.sh` (сборка, тесты, схемы, данные, задачи,
   clang-format, Godot headless 0 ERROR + headless selftest панелей
-  `SELFTEST OK`). Полный `scripts/ci.sh` зелёный, лог —
-  `tasks/evidence/m46-rework.ci.log`. **339 дефов / 19 схем**, smoke
-  **PANELS18 OK**, проба `get_dialogue`.
+  `SELFTEST OK`). Полный `scripts/ci.sh` зелёный, последний лог —
+  `tasks/evidence/m47-followups.ci.log` (ранее `m46-rework.ci.log`).
+  **339 дефов / 19 схем**, smoke **PANELS18 OK**, проба `get_dialogue`.
 - **Демо играбельно в DF-стиле**: мир **256×256×192** (surface z=160), tick
   20 Гц, save/load, назначения, стройка, добыча/лента/плавка, колония, семьи,
   домашние животные, культура, фауна, погода, события, торговля, аудио.
@@ -290,7 +290,7 @@
 ## M40–M46 (2026-12-14..16)
 
 Закрыто и смержено (логи проверок — `tasks/evidence/`, ревью —
-`tasks/reviews/`, решения — `docs/design/DECISIONS.md` D-001..D-021):
+`tasks/reviews/`, решения — `docs/design/DECISIONS.md` D-001..D-022):
 
 - **M40 — труд и животные**: фермы/скот требуют рабочих (M40-LABOR-01),
   панель `J` показывает фермеров/пастухов (M40-UI-04).
@@ -323,34 +323,68 @@
 - **Save**: формат остаётся **v13**; v14 не начат (неразобранные дела и
   очередь лечения по-прежнему не сохраняются).
 
+## M47 — статус на 2026-12-16
+
+- **5 спек M47 приняты** (`docs/design/m47-*.md`: player-loop-goals,
+  fire-showcase, balance-food-water, trade-market, health-scars-justice);
+  в `docs/design/DECISIONS.md` **D-001..D-022 — все `accepted`** (включая
+  M47-решения D-006..D-022; D-022 — явный шаг лихорадки 1 dK/тик).
+- **Батч `m47-followups` закрыт: 7 задач `done` + `critic approve`**:
+  `M47-MED-FOLLOWUP` (линковка `entities_body`, явный шаг лихорадки,
+  ancestor-aware ампутация), `M47-DATA-FOLLOWUP` (fox/spring_flood,
+  `skill:farming`, текст эля, тест-порог без 332), `M47-WORK-FOLLOWUP`
+  (`retry()==false`, backoff, bench с build config), `M47-JUSTICE-FOLLOWUP`
+  (граница 8+9 улик, in-memory round-trip Theft), `M47-CULTURE-FOLLOWUP`
+  (фиксация бюджета после `daily_bonus`, мутации, один перф-бюджет),
+  `M47-ECON-LATE` (достижимое опоздание, константы, кольцо 40 дней, кламп
+  груза), `M47-UI-FOLLOWUP` (контекстный кэш `_compose`, кэш миникарты,
+  Tab/resize, selftest). CI-лог — `tasks/evidence/m47-followups.ci.log`
+  (Debug 85/85 + ASan 85/85, scenario, nogodot, schemas, data 339 defs,
+  tasks, godot selftest 306 checks, format); отчёт reviewer —
+  `tasks/reviews/batch-m47-followups.reviewer.md` (`needs work`, без
+  блокеров; disposition — `tasks/batches/m47-followups.md`).
+- **Волна 1 M47: 19 draft-задач** в `tasks/M47/` (`M47-FOOD-01`,
+  `M47-ANIMALS-01`, `M47-ECON-TRADE-01`, `M47-ECON-MARKET-01`,
+  `M47-FIRE-01`, `M47-ARCH-01` — `review`, `M47-BODY-01`, `M47-MED-01`,
+  `M47-LOOP-01`, `M47-CONTENT-01`, `M47-UI-HUD-01`, `M47-UI-PANELS-01`,
+  `M47-UI-START-01`, `M47-MAIN-FIRE`, `M47-MAIN-TRADE`, `M47-MAIN-HEALTH`,
+  `M47-MAIN-BALANCE`, `M47-MAIN-WORK`, `M47-UI-WORKSTATUS`) + `M47-MAIN-UPKEEP`
+  и две архитектурные (`M47-SCHEDULE-CONTRACT`, `M47-MODDING-CONTRACT`).
+- **Новые draft-задачи по disposition reviewer** (`tasks/M47/`):
+  `M47-CI-PERF` (легитимация `0eeacdb`: TSAN-допуски и Debug/ASan-бюджеты
+  с перф-логом), `M47-CULTURE-EXTRA`, `M47-JUSTICE-EXTRA`, `M47-UI-EXTRA`,
+  `M47-DATA-TESTCLEAN`, `M47-ECON-EXTRA`, `M47-UI-UPKEEP`,
+  `M47-TEST-UPKEEP`; `M47-MED-EXTRA` не заведена — её acceptance добавлен
+  в `M47-MED-01` (та же зона `tests/entities/medical/**`).
+  `M47-MAIN-UPKEEP` разделён: `src/main.cpp` + `scripts/probe_m42_culture.gd`
+  в основной, UI — `M47-UI-UPKEEP`, тесты — `M47-TEST-UPKEEP`.
+- Всего в `tasks/M47/`: 37 YAML — 7 `done`, 1 `review` (`M47-ARCH-01`),
+  29 `draft`.
+- Открытые follow-ups M47: `M47-CI-PERF`, `M47-CULTURE-EXTRA`,
+  `M47-JUSTICE-EXTRA`, `M47-UI-EXTRA`, `M47-DATA-TESTCLEAN`,
+  `M47-ECON-EXTRA`, `M47-UI-UPKEEP`, `M47-TEST-UPKEEP`, волна 1 (19 задач),
+  `M47-MAIN-UPKEEP`, `M47-SCHEDULE-CONTRACT`, `M47-MODDING-CONTRACT`;
+  `FactionSystem` в витрине — вне M47 (library-only); save остаётся v13
+  (следующая M47-интеграционная задача sidecar возьмёт текущую+1 по D-017).
+
 Открытые follow-up (честный список):
 
 - `M46-MAIN-01` (свободное улучшение витрины `src/main.cpp`) — `state: draft`,
   **не начат**.
-- **M47-спекы** — 5 черновиков `docs/design/m47-*.md` (player-loop-goals,
-  fire-showcase, balance-food-water, trade-market, health-scars-justice) с
-  §10-нарезкой задач; YAML-задач волны M47 (M47-FOOD-01 и т.п.) пока нет.
-  В `docs/design/DECISIONS.md` заведены D-001..D-021: приняты D-001..D-005 и
-  D-016..D-021, M47-решения D-006..D-015 пока `proposed`.
-- **Draft follow-up задачи** из ревью батча `m46-rework` (`tasks/M47/`):
-  `M47-MED-FOLLOWUP` (линковка `entities_body`, квантование лихорадки,
-  ancestor-aware ампутация), `M47-ECON-LATE` (штраф опоздания, константы,
-  тесты), `M47-DATA-FOLLOWUP` (fox/spring_flood, `skill:farming`, текст эля,
-  `kDefDirectories`/332), `M47-MAIN-UPKEEP` (строки upkeep/grazed, тесты
-  содержания, проба 60000 тиков, D-020), `M47-UI-FOLLOWUP` (Tab/resize,
-  кэш `_compose`, миникарта), `M47-WORK-FOLLOWUP` (`retry()==false`, bench),
-  `M47-CULTURE-FOLLOWUP` (мутации/set_tuning, перф, visitors→attendance),
-  `M47-JUSTICE-FOLLOWUP` (8 повторов + 9-я улика, save→load Theft),
-  `M47-SCHEDULE-CONTRACT` (architect: экспорт `assign_shift`/`ActivityQuery`),
-  `M47-MODDING-CONTRACT` (architect: defs-binding в `LuaHost`).
+- **Замечания reviewer `batch-m47-followups.reviewer.md`**: disposition и
+  исправления YAML/доков — `tasks/batches/m47-followups.md`; `validate-tasks
+  --strict` лог — `tasks/evidence/M47-CI-PERF.worktree.tasks.log`; ослабленные
+  CI-пороги `0eeacdb` легитимируются отдельной draft-задачей `M47-CI-PERF`;
+  пересъём evidence-логов `*.worktree.*` под `<task-id>.<sha>.<check>.log`
+  остаётся косметическим хвостом в новых задачах.
 - **Замечания reviewer `batch-m46-rework.reviewer.md`**: blocker и majors
   закрыты (re-review — `approve`): `M46-TESTDATA-01` имеет свой отчёт critic;
-  спеки M47 синхронизированы с D-016/D-019/D-020 и номерами D-010..D-021;
+  спеки M47 синхронизированы с D-016/D-019/D-020 и номерами D-010..D-022;
   D-020 разделён на сделанное и follow-up; `tasks/batches/m46-rework.md` с
   disposition-таблицей и атрибуцией `scripts/**`/`.gitignore` закоммичен;
   остался только косметический пересъём evidence-логов `*.fix.*`/`*.worktree.*`
   под имена `<task-id>.<sha>.<check>.log` и фиксация ослабленных CI-порогов
-  `items`/`family`/`trade`/`culture` отдельным perf-прогоном.
+  `items`/`family`/`trade`/`culture` отдельным perf-прогоном (см. `M47-CI-PERF`).
 - Интеграция в витрину/library→main: огонь (fire wind, ожоги), рынок/цены
   (эластичность, история цен, решения по торговле), кражи
   (`report_theft` из недостачи склада), шрамы (видимость/сейв/влияние на

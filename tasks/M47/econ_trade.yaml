@@ -1,23 +1,32 @@
 id: M47-ECON-TRADE-01
 owner: coder
 milestone: M47
-title: "Торговля: офферы, accept/decline/negotiate, опоздание и robbery_chance_for"
-goal: "Реализовать по спеке docs/design/m47-trade-market.md (§7.1, §4) и решениям D-014/D-016/D-017: флаги оффера (accepted/declined/negotiated), accept_contract/decline_contract/negotiate_contract, истечение неакцептированного оффера без штрафа, delay_caravan/stall_days и late_days без штрафа NPC, robbery_chance_for(kind, guard, cargo_units); контракты не меняются."
+title: "Торговля: офферы, accept/decline/negotiate и robbery_chance_for"
+goal: "Реализовать по спеке docs/design/m47-trade-market.md (§7.1, §4) и решениям D-014/D-016/D-017: флаги оффера (accepted/declined/negotiated), accept_contract/decline_contract/negotiate_contract, истечение неакцептированного оффера без штрафа, robbery_chance_for(kind, guard, cargo_units) и охрана (guard >= guard_required -> 0); delay_caravan/stall_days/late_days уже сделаны M47-ECON-LATE и не дублируются; контракты не меняются."
 zone:
   - "src/economy/trade/**"
   - "tests/economy/trade/**"
 contracts:
   - "include/contracts/economy.hpp"
-depends_on: []
+depends_on: ["M47-ECON-LATE"]
 parallel_safe: true
 checks:
   build: "bash scripts/configure-task.sh M47-ECON-TRADE-01 && cmake --build build/tasks/M47-ECON-TRADE-01 --target economy_trade economy_trade_tests trade_perf -j 2"
   test: "ctest --test-dir build/tasks/M47-ECON-TRADE-01 -R trade --output-on-failure"
+  bench: "./build/tasks/M47-ECON-TRADE-01/bin/trade_perf"
 acceptance:
   - "§7.1: TradeContract defaults: accepted=true, declined=false, negotiated=false; existing trade tests pass without changes"
-  - "§7.1: accept_contract(id, now, deadline_days) переводит offer -> accepted с deadline = now + deadline_days*1200 и false для accepted/declined/completed/claimed/expired; deadline_days санитизируется, negotiated вычитает negotiate_deadline_penalty_days (минимум 0); decline_contract(id) — open offer -> declined без изменения репутации и без ContractFailed, повторный false, accepted/completed/claimed не отменяются; истёкший unaccepted offer в advance_day помечается declined без штрафа и события"
-  - "§7.1: negotiate_contract(id) ровно один раз на оффер: reward.count = min(255, ceil(count*(1+negotiate_reward_bonus))), репутация фракции -negotiate_reputation_cost, negotiated=true; повторный/принятый/отклонённый -> false без изменения награды и репутации"
-  - "§7.1: delay_caravan(id, days): EnRoute караван приходит не раньше eta_tick + stall_days*1200, на суточном шаге late_days == stall_days; NPC/не-EnRoute/превышение max_delay_days -> false и late_days не меняется; late_days > 0 бьёт по репутации только при linked_contract != 0 и contract.faction == caravan.faction (npc_delayed_caravan_keeps_reputation)"
-  - "§7.1: robbery_chance_for(kind, guard, cargo_units) совпадает с robbery_chance(caravan) на всех профилях; guard >= guard_required -> 0; cargo_units=0 даёт базовый шанс; cargo_units=capacity умножает на (1+cargo_risk_weight); NaN/отрицательные -> 0; trade_perf: 100 караванов × 100 дней <= 0.2 мс/день Debug; evidence build/test/bench приложены"
+  - "§7.1: accept_contract(id, now, deadline_days) переводит offer -> accepted с deadline = now + deadline_days*1200 и false для accepted/declined/completed/claimed/failed/expired; deadline_days санитизируется, negotiated вычитает negotiate_deadline_penalty_days (минимум 0); decline_contract(id) — open offer -> declined без изменения репутации и без ContractFailed, повторный false, accepted/completed/claimed не отменяются; истёкший unaccepted offer в advance_day помечается declined без штрафа и события (accepted-контракт по дедлайну падает как раньше)"
+  - "§7.1: negotiate_contract(id) ровно один раз на оффер: reward.count = min(255, ceil(count*(1+negotiate_reward_bonus))), репутация фракции -negotiate_reputation_cost, negotiated=true; повторный/принятый/отклонённый/завершённый -> false без изменения награды и репутации"
+  - "§7.1: robbery_chance_for(kind, guard, cargo_units) совпадает с robbery_chance(caravan) на всех профилях; guard >= guard_required -> 0 (полная охрана снимает риск), базовая охрана даёт risk_base; cargo_units=0 даёт базовый шанс; cargo_units=capacity умножает на (1+cargo_risk_weight); NaN/отрицательные -> 0; загрузка сверх capacity зажимается в 1"
+  - "§7.1: trade_perf: 100 караванов × 100 дней <= 0.2 мс/день Debug (порог сверяется в M47-ECON-EXTRA/M47-CI-PERF); evidence build/test/bench приложены"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-ECON-TRADE-01.77c94a9.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-ECON-TRADE-01.worktree.bench.log"
+  - "tasks/evidence/M47-ECON-TRADE-01.worktree.build.log"
+  - "tasks/evidence/M47-ECON-TRADE-01.worktree.test.log"

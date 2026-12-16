@@ -19,4 +19,11 @@ acceptance:
   - "§7.3: food_need_units(pop=50, herd_feed=2, upkeep=6) == 58; water_need_units(50) == 50; food_reserve_units(50) == 100; water_reserve_units(50) == 50"
   - "§7.4: профиль Grain (growth_per_day 0.35, harvest 3, shelf 180 суток, bucket stored) и Vegetable (0.50, 3, 14 суток, bucket fresh) различимы; неизвестный/битый kind -> Grain; harvest_crop отдаёт ровно harvest_amount один раз"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-FOOD-01.88e4318.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-FOOD-01.worktree.build.log"
+  - "tasks/evidence/M47-FOOD-01.worktree.test.log"

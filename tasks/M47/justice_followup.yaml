@@ -6,7 +6,6 @@ goal: "Закрыть actions M44-JUSTICE-07.95bc831: граничный тес�
 zone:
   - "src/sim/justice/**"
   - "tests/sim/justice/**"
-  - "tests/integration/**"
 contracts:
   - "include/contracts/sim.hpp"
 depends_on: ["M44-JUSTICE-07"]
@@ -16,7 +15,7 @@ checks:
   test: "ctest --test-dir build/tasks/M47-JUSTICE-FOLLOWUP -R 'justice|sim_integration' --output-on-failure"
 acceptance:
   - "tests/sim/justice/test_theft.cpp: 8 повторов одного DefId приняты + 9-я улика (повтор) -> kNoCase; вес kTheftWitnessWeight=35 не меняется без новой записи D-0NN"
-  - "интеграционный save->load для Theft с 8 уликами (включая повторы) сохраняет дело и evidence_count"
+  - "модульный in-memory round-trip через restore_case для Theft с 8 уликами (включая повторы) в tests/sim/justice/test_theft.cpp сохраняет дело и evidence_count; полный sidecar round-trip v11/v14 и источник краж D-016 — вне этой задачи (M47-JUSTICE-EXTRA / M47-MAIN-HEALTH), tests/integration/** из зоны убран"
   - "старые тесты justice зелёные; лимит kMaxEvidence=8 согласован с sidecar v11 (u8 count)"
 report: "AGENTS.md §10"
 caused_by: ["M44-JUSTICE-07"]

@@ -17,6 +17,14 @@ acceptance:
   - "§7 Medical: TreatmentQueue::restore восстанавливает задачу с care/priority/wound/remaining_s; после 100 тиков прогресс совпадает с непрерывным прогоном ±1 тик; невалидные care/priority/wound/patient отклоняются"
   - "§7 Medical: лихорадка/температура: при temperature_dk = 3200 и infection 0.5 1000 тиков medical оставляют температуру 3200 (внешний перегрев не сбрасывается); при 3101 и infection 0.8 температура растёт не выше 3120 dK, после снятия инфекции падает до 3101"
   - "§7 Medical: duration_for(Bandage, wound, 0.6) для bleeding 0.01 равен 8.4 с (base 6 с × 1.4); skill 0/1 дают 12.0/6.0 с; смена skill сохраняет долю прогресса"
-  - "§7 Medical: parity medical::scar_risk(body, wound).likely == body::leaves_scar(body, wound, rules) на сетке depth_fraction/size_fraction 0..1 с шагом 0.05 и tissue_layer 0..5 + kNoTissueLayer; старые medical-тесты и бюджет medical_perf зелёные"
+  - "§7 Medical: parity medical::scar_risk(body, wound).likely == body::leaves_scar(body, wound, rules) и severity == body::scar_severity с допуском |Δ| <= 1e-6f на сетке depth_fraction/size_fraction 0..1 и tissue_layer 0..5 + kNoTissueLayer; старые medical-тесты и бюджет medical_perf зелёные"
+  - "§7 Medical (D-022, M47-MED-FOLLOWUP action 2): граница dt лихорадки закреплена тестом — при dt=1/20 подъём 3101→3120 и спад 3120→3101 занимают по 19 тиков (шаг 1 dK/тик), при dt=1/25 температура не меняется (int(20*0.04)=0), при dt=0.1 шаг 2 dK/тик; TreatmentQueue::tick с параметром now: main передаёт now=clock_.tick (M47-MAIN-HEALTH), параметр по умолчанию 0 в витрине не используется"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-MED-01.ff1cd65.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-MED-01.worktree.build.log"
+  - "tasks/evidence/M47-MED-01.worktree.test.log"

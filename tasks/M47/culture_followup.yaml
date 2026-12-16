@@ -16,8 +16,8 @@ checks:
 acceptance:
   - "тест: мутация set_active/remove_venue/set_tuning между daily_bonus(pop) и attendance_for_day(day, …) не даёт сумме за день превысить max_mood_bonus"
   - "тест: set_tuning вниз->вверх в один день не выдаёт бюджет дважды"
-  - "дублирующий перф-тест «1000 venues … under 5 ms» переименован/сведён: O(1) daily_bonus отдельно и один «all 1000 venues … under budget» (best-of-5, 8 мс Debug / 20 мс ASAN)"
-  - "интеграция visitors из pop -> attendance_for_day -> mood и строка панели I согласованы с D-002 и M47-спекой; порядок вызова daily_bonus(pop) -> attendance_for_day зафиксирован, бюджет масштабируется по населению"
+  - "дублирующий перф-тест «1000 venues … under 5 ms» переименован/сведён: O(1) daily_bonus отдельно и один «all 1000 venues … under budget» (best-of-5, 8 мс Debug / 30 мс ASAN — общий CI под ASan ~20.2 мс, запас на шум раннера)"
+  - "интеграция visitors из pop -> attendance_for_day -> mood и строка панели I согласованы с D-002 и M47-спекой; порядок вызова daily_bonus(pop) -> attendance_for_day зафиксирован; бюджет посещаемости НЕ масштабируется по населению (D-014: масштабирование отклонено в M47; интеграция visitors→attendance→mood и панель I — в M47-MAIN-TRADE)"
 report: "AGENTS.md §10"
 caused_by: ["M44-CULTURE-03"]
 critic:

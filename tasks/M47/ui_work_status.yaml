@@ -2,11 +2,12 @@ id: M47-UI-WORKSTATUS
 owner: coder
 milestone: M47
 title: "UI: статус работ Blocked/Unreachable в панели K/правом меню"
-goal: "Закрыть acceptance #4 M47-WORK-FOLLOWUP: показать в godot/ui/** счётчик/статус Blocked и Unreachable (и idle_count) из get_status, чтобы игрок видел застрявшие назначения и не считал их выполнением."
+goal: "Закрыть acceptance #4 M47-WORK-FOLLOWUP: показать в панели K/правом меню (godot/ui/panels.gd) счётчик/статус Blocked и Unreachable (и idle_count) из get_status, чтобы игрок видел застрявшие назначения и не считал их выполнением; выполняется после перевода панелей M47-UI-PANELS-01."
 zone:
-  - "godot/ui/**"
+  - "godot/ui/panels.gd"
+  - "godot/ui/selftest_panels.gd"
 contracts: []
-depends_on: ["M47-MAIN-WORK"]
+depends_on: ["M47-MAIN-WORK", "M47-UI-PANELS-01"]
 parallel_safe: true
 checks:
   build: "cmake --build build/debug -j 2"

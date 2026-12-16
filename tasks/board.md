@@ -424,30 +424,43 @@ WIP: один агент — одна задача. Батч — 2–18 коде
 | M46-WORK-01 | Работы: farm не Job, возврат Unreachable, O(1) индекс | done | m46-rework | `src/sim/work/**` |
 | M46-MAIN-01 | Свободное улучшение витрины `main.cpp` | draft | — | `src/main.cpp` |
 
-Открытые follow-up: `M46-MAIN-01` не начат; M43-FOOD-03/UI/FIRE/BODY закрыты повторным ревью; спеки M47 — `docs/design/m47-*.md`, решения D-006…D-021.
+Открытые follow-up: `M46-MAIN-01` не начат; M43-FOOD-03/UI/FIRE/BODY закрыты повторным ревью; спеки M47 — `docs/design/m47-*.md`, решения D-006…D-022 (все приняты).
 
-## M47 — черновики follow-up из ревью батча `m46-rework` (draft)
+## M47 — follow-up из ревью батча `m46-rework`: 7 done + draft
 
 | ID | Задача | Статус | Причина | Зона |
 |---|---|---|---|---|
-| M47-MED-FOLLOWUP | Медицина: линковка `entities_body`, квантование лихорадки, ампутация | done | M46-MED-01 | `src/entities/medical/**` |
-| M47-ECON-LATE | Экономика: спящий штраф опоздания, рынок/фракции в main, обоснование констант | done | M46-ECON-01 | `src/economy/**` |
-| M47-DATA-FOLLOWUP | Данные: fox/spring_flood, `skill:farming`, текст эля, тест-порог 332 | done | M46-DATA-01 | `data/**` |
-| M47-MAIN-UPKEEP | Витрина: UI upkeep/выпаса, integration-тесты, проба с атрибуцией, D-020 follow-up | draft | M42-INT-01 | `src/main.cpp` |
+| M47-MED-FOLLOWUP | Медицина: линковка `entities_body`, квантование лихорадки, ампутация | done | M46-MED-01 | `src/entities/medical/**`, `tests/entities/medical/**` |
+| M47-ECON-LATE | Экономика: штраф опоздания, константы, кольцо 40 дней, кламп груза | done | M46-ECON-01 | `src/economy/**`, `tests/economy/**` |
+| M47-DATA-FOLLOWUP | Данные: fox/spring_flood, `skill:farming`, текст эля, тест-порог 332 | done | M46-DATA-01 | `data/**`, `locales/**`, `tests/data/validate/**` |
+| M47-MAIN-UPKEEP | Витрина: решения D-020 в `main.cpp` и проба 60000 тиков (UI/тесты — в `M47-UI-UPKEEP`/`M47-TEST-UPKEEP`) | draft | M42-INT-01 | `src/main.cpp`, `scripts/probe_m42_culture.gd` |
 | M47-UI-FOLLOWUP | UI: тесты Tab/resize/active_title, перф `_compose`, кэш миникарты | done | M46-UI-01 | `godot/ui/**` |
-| M47-WORK-FOLLOWUP | Работы: границы `retry()`/backoff, счётчик `created` | done | M46-WORK-01 | `src/sim/work/**` |
-| M47-CULTURE-FOLLOWUP | Культура: тесты мутации места/tuning, сведение перф-теста | done | M44-CULTURE-03 | `src/sim/culture/**` |
-| M47-JUSTICE-FOLLOWUP | Правосудие: граница 8+1 улик, save→load дела Theft | done | M44-JUSTICE-07 | `src/sim/justice/**` |
+| M47-WORK-FOLLOWUP | Работы: границы `retry()`/backoff, счётчик `created` | done | M46-WORK-01 | `src/sim/work/**`, `tests/sim/work/**` |
+| M47-CULTURE-FOLLOWUP | Культура: тесты мутации места/tuning, сведение перф-теста | done | M44-CULTURE-03 | `src/sim/culture/**`, `tests/sim/culture/**` |
+| M47-JUSTICE-FOLLOWUP | Правосудие: граница 8+1 улик, in-memory round-trip Theft | done | M44-JUSTICE-07 | `src/sim/justice/**`, `tests/sim/justice/**` |
 | M47-SCHEDULE-CONTRACT | Архитектор: экспорт `assign_shift`/`ActivityQuery` в контракт и `sim/ai` | draft | M43-SCHEDULE-02 | `include/contracts/sim.hpp` |
 | M47-MODDING-CONTRACT | Архитектор: контрактный defs-binding `LuaHost` | draft | M44-MODDING-04 | `include/contracts/modding.hpp` |
+| M47-CI-PERF | CI/перф: легитимация `0eeacdb` — TSAN_ENABLED-допуски и Debug/ASan бюджеты с перф-логом | draft | batch-m47-followups | `tests/**`, `docs/PERFORMANCE.md` |
+| M47-CULTURE-EXTRA | Культура: тесты повторного `daily_bonus` после мутации и add_venue/set_quality/set_capacity | draft | M47-CULTURE-FOLLOWUP | `tests/sim/culture/**` |
+| M47-JUSTICE-EXTRA | Правосудие: текст static_assert, переименование in-memory roundtrip-теста, evidence | draft | M47-JUSTICE-FOLLOWUP | `src/sim/justice/**`, `tests/sim/justice/**` |
+| M47-UI-EXTRA | UI: тип в `_scalar_key`, selftest `invalidate_caches`, медианный perf-assert | draft | M47-UI-FOLLOWUP | `godot/ui/panels.gd`, `godot/ui/selftest_panels.gd` |
+| M47-DATA-TESTCLEAN | Данные: тест-валидатор без мёртвых веток/скана каталогов, решение по `spring_flood` | draft | M47-DATA-FOLLOWUP | `tests/data/validate/**`, `data/events/**` |
+| M47-ECON-EXTRA | Торговля: комментарий про cap 0.30, тест `max_delay_days=0`, порог `trade_perf` | draft | M47-ECON-LATE | `src/economy/trade/**`, `tests/economy/trade/**` |
+| M47-UI-UPKEEP | UI: строки содержания культуры и выпаса в панелях I/P | draft | M42-INT-01 | `godot/ui/panels.gd`, `godot/ui/selftest_panels.gd` |
+| M47-TEST-UPKEEP | Тесты интеграции: содержание культуры, reopen, гейт миграции | draft | M42-INT-01 | `tests/integration/**` |
 
-Спеки M47: `docs/design/m47-{player-loop-goals,fire-showcase,balance-food-water,trade-market,health-scars-justice}.md`; решения D-006…D-021.
+Спеки M47: `docs/design/m47-{player-loop-goals,fire-showcase,balance-food-water,trade-market,health-scars-justice}.md`; решения D-006…D-022.
 
-## M47 — волна 1 (draft, 17 задач в `tasks/M47/`)
+## M47 — волна 1 (19 задач в `tasks/M47/`; `M47-ARCH-01` — review, остальные draft)
 
 `M47-FOOD-01`, `M47-ANIMALS-01`, `M47-ECON-TRADE-01`, `M47-ECON-MARKET-01`,
-`M47-FIRE-01`, `M47-ARCH-01`, `M47-BODY-01`, `M47-MED-01`, `M47-LOOP-01`,
-`M47-CONTENT-01`, `M47-UI-HUD-01`, `M47-UI-PANELS-01`, `M47-UI-START-01`,
-`M47-MAIN-FIRE`, `M47-MAIN-TRADE`, `M47-MAIN-HEALTH`, `M47-MAIN-BALANCE`;
-плюс `M47-MAIN-WORK`, `M47-UI-WORKSTATUS`. Спеки и решения: `docs/design/m47-*.md`,
-D-006…D-022. Батч follow-up закрыт: `tasks/batches/m47-followups.md`.
+`M47-FIRE-01`, `M47-ARCH-01` (review), `M47-BODY-01`, `M47-MED-01`,
+`M47-LOOP-01`, `M47-CONTENT-01`, `M47-UI-HUD-01`, `M47-UI-PANELS-01`,
+`M47-UI-START-01`, `M47-MAIN-FIRE`, `M47-MAIN-TRADE`, `M47-MAIN-HEALTH`,
+`M47-MAIN-BALANCE`; плюс `M47-MAIN-WORK`, `M47-UI-WORKSTATUS`
+(`godot/ui/panels.gd`, `godot/ui/selftest_panels.gd`, зависит от `M47-UI-PANELS-01`).
+`M47-MED-EXTRA` отдельно не заведена — acceptance допуска 1e-6 и границ dt по
+D-022 добавлен в `M47-MED-01`; `M47-MAIN-UPKEEP` разделён на
+`M47-UI-UPKEEP`/`M47-TEST-UPKEEP`. Всего в `tasks/M47/` 37 YAML (7 done,
+1 review, 29 draft). Спеки и решения: `docs/design/m47-*.md`, D-006…D-022.
+Батч follow-up закрыт: `tasks/batches/m47-followups.md`.

@@ -20,4 +20,12 @@ acceptance:
   - "§7 Body: close_wound(BodyState&, wound_index) закрывает ровно одну рану, удаляет её снимок и компактизирует wound_origins; после amputate (добавлена severed-рана) снимки остальных ран не сбрасываются, недостающие помечаются captured=false; heal(BodyState&) при отсутствии снимков (раны из v2–v13) не падает и использует текущую геометрию, повторный heal шрам не удаляет и не уменьшает"
   - "§7 Body: 1000 тел с открытыми ранами и шрамами — 10 000 тиков укладываются в бюджет docs/PERFORMANCE.md §2 «Раны, кровотечение, медицина» 1.0 мс (лог в evidence)"
 report: "AGENTS.md §10"
-state: draft
+critic:
+  required: true
+  verdict: approve
+  report: "tasks/reviews/M47-BODY-01.8029949.md"
+state: done
+evidence:
+  - "tasks/evidence/M47-BODY-01.worktree.bench.log"
+  - "tasks/evidence/M47-BODY-01.worktree.build.log"
+  - "tasks/evidence/M47-BODY-01.worktree.test.log"
