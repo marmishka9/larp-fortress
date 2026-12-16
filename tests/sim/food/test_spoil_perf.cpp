@@ -92,3 +92,29 @@ TEST_CASE("sim_food: 10k portions spoil within 2 ms (debug)", "[sim_food][perf]"
   REQUIRE(uniform_p95 < kBudgetMs);
   REQUIRE(preserved_p95 < kBudgetMs);
 }
+
+TEST_CASE("sim_food: 10k portions in fresh/stored buckets spoil within 2 ms (debug)",
+          "[sim_food][perf]") {
+  constexpr std::int64_t kBucketCap = 10000;
+  constexpr std::int64_t kPerBucket = 5000;
+  constexpr std::size_t kBucketRuns = 200;
+  nd::FoodStorage storage(kBucketCap);
+  std::vector<double> samples(kBucketRuns);
+  std::uint64_t checksum = 0;
+
+  for (std::size_t run = 0; run < kBucketRuns; ++run) {
+    storage.clear();
+    storage.add(nd::FoodBucket::Fresh, kPerBucket);
+    storage.add(nd::FoodBucket::Stored, kPerBucket);
+    auto start = std::chrono::steady_clock::now();
+    checksum += storage.spoil_day(1.0f);
+    auto end = std::chrono::steady_clock::now();
+    samples[run] = std::chrono::duration<double, std::milli>(end - start).count();
+  }
+  storage.clear();
+
+  REQUIRE(checksum > 0);
+  const double buckets_p95 = p95_of(samples);
+  std::printf("sim_food buckets perf: 10000 portions, spoil_day p95=%.3f ms\n", buckets_p95);
+  REQUIRE(buckets_p95 < kBudgetMs);
+}

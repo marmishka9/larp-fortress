@@ -234,3 +234,80 @@ TEST_CASE("sim_food: begin_meal convenience picks from catalog", "[sim_food]") {
   nd::MealInProgress full;
   REQUIRE_FALSE(nd::begin_meal(full, 100.0f, stock, hall, meals));
 }
+
+TEST_CASE("sim_food: harvest EMA alpha 0.25 and warmup gate (M47)", "[sim_food]") {
+  nd::EmaState ema;
+  REQUIRE_FALSE(ema.warmed_up());
+  const double first = ema.sample(100.0, 0.25);
+  REQUIRE((first > 24.99 && first < 25.01));
+  REQUIRE(ema.samples == 1);
+  REQUIRE_FALSE(ema.warmed_up());
+  const double second = ema.sample(0.0, 0.25);
+  REQUIRE((second > 18.74 && second < 18.76));
+  REQUIRE_FALSE(ema.warmed_up());
+  const double third = ema.sample(0.0, 0.25);
+  REQUIRE((third > 14.04 && third < 14.08));
+  REQUIRE(ema.warmed_up()); // 3 отсчёта — прогрев завершён
+  const double fourth = ema.sample(0.0, 0.25);
+  REQUIRE((fourth > 10.53 && fourth < 10.57));
+  REQUIRE(ema.samples == 4);
+
+  // alpha санитизируется в (0, 1].
+  const double alpha = nd::sanitize_ema_alpha(0.25);
+  REQUIRE((alpha > 0.0 && alpha <= 1.0));
+  const double zero_alpha = nd::sanitize_ema_alpha(0.0);
+  REQUIRE((zero_alpha > 0.0 && zero_alpha <= 1.0));
+  const double negative_alpha = nd::sanitize_ema_alpha(-1.0);
+  REQUIRE((negative_alpha > 0.0 && negative_alpha <= 1.0));
+  const double nan_alpha = nd::sanitize_ema_alpha(std::numeric_limits<double>::quiet_NaN());
+  REQUIRE((nan_alpha > 0.0 && nan_alpha <= 1.0));
+  const double inf_alpha = nd::sanitize_ema_alpha(std::numeric_limits<double>::infinity());
+  REQUIRE((inf_alpha > 0.0 && inf_alpha <= 1.0));
+  REQUIRE(nd::sanitize_ema_alpha(2.5) == 1.0);
+  REQUIRE(nd::ema_next(0.0, 100.0, 1.0) == 100.0);
+
+  // Гейт миграции закрыт, пока отсчётов меньше 3.
+  nd::EmaState gate;
+  REQUIRE_FALSE(gate.warmed_up());
+  gate.sample(50.0);
+  REQUIRE_FALSE(gate.warmed_up());
+  gate.sample(40.0);
+  REQUIRE_FALSE(gate.warmed_up());
+  gate.sample(30.0);
+  REQUIRE(gate.warmed_up());
+  gate.reset();
+  REQUIRE_FALSE(gate.warmed_up());
+  REQUIRE(gate.value == 0.0);
+  REQUIRE(gate.samples == 0);
+}
+
+TEST_CASE("sim_food: food and water need/reserve formulas (M47)", "[sim_food]") {
+  REQUIRE(nd::food_need_units(50, 2, 6) == 58);
+  REQUIRE(nd::water_need_units(50) == 50);
+  REQUIRE(nd::food_reserve_units(50) == 100);
+  REQUIRE(nd::water_reserve_units(50) == 50);
+
+  // ceil для дробных долей и порчи: 50 + 2 + 6 + ceil(1.2) = 60.
+  REQUIRE(nd::food_need_units(50, 2, 6, 1.2) == 60);
+  // Дробная норма жителя округляется вверх: ceil(50 * 0.714) = 36.
+  REQUIRE(nd::water_need_units(50, 0.889) == 45);
+  REQUIRE(nd::food_need_units(50, 0, 0, 0.0, 0.714) == 36);
+
+  // Мусор/отрицательные значения не ломают формулы.
+  REQUIRE(nd::food_need_units(-5, -2, -3) == 0);
+  REQUIRE(nd::food_need_units(10, 0, 0, std::numeric_limits<double>::quiet_NaN()) == 10);
+  REQUIRE(nd::food_need_units(10, 0, 0, 0.0, std::numeric_limits<double>::infinity()) == 0);
+  REQUIRE(nd::water_need_units(0) == 0);
+  REQUIRE(nd::water_need_units(-10) == 0);
+  REQUIRE(nd::water_need_units(10, std::numeric_limits<double>::quiet_NaN()) == 0);
+  REQUIRE(nd::food_reserve_units(-1) == 0);
+  REQUIRE(nd::food_reserve_units(50, 2) == 100);
+  REQUIRE(nd::water_reserve_units(50, 1) == 50);
+  REQUIRE(nd::water_reserve_units(-3) == 0);
+
+  // Средняя дробная порча ведер: 1/14 свежего + 1/180 хранимого.
+  const double spoil = nd::spoil_per_day_units(100, 900);
+  REQUIRE((spoil > 12.13 && spoil < 12.16)); // 100/14 + 900/180 = 7.142857 + 5
+  REQUIRE(nd::spoil_per_day_units(0, 0) == 0.0);
+  REQUIRE(nd::spoil_per_day_units(-5, -10) == 0.0);
+}

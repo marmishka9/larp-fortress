@@ -50,6 +50,53 @@ bool finite_positive(float value) noexcept {
   return value > 0.0f && std::isfinite(value);
 }
 
+std::int64_t clamp_nonneg(std::int64_t value) noexcept {
+  return value > 0 ? value : 0;
+}
+
+double nonneg_finite(double value) noexcept {
+  if (!(value > 0.0) || !std::isfinite(value)) {
+    return 0.0;
+  }
+  return value;
+}
+
+std::int64_t ceil_units(double value) noexcept {
+  if (!(value > 0.0) || !std::isfinite(value)) {
+    return 0;
+  }
+  const double rounded = std::ceil(value);
+  const double max_value = static_cast<double>(std::numeric_limits<std::int64_t>::max());
+  if (!(rounded < max_value)) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  return static_cast<std::int64_t>(rounded);
+}
+
+std::int64_t saturating_add(std::int64_t a, std::int64_t b) noexcept {
+  const std::int64_t left = clamp_nonneg(a);
+  const std::int64_t right = clamp_nonneg(b);
+  const std::int64_t max_value = std::numeric_limits<std::int64_t>::max();
+  if (left > max_value - right) {
+    return max_value;
+  }
+  return left + right;
+}
+
+std::int64_t reserve_units_impl(std::int64_t future_pop,
+                                std::int64_t reserve_per_resident_units) noexcept {
+  const std::int64_t people = clamp_nonneg(future_pop);
+  const std::int64_t per = clamp_nonneg(reserve_per_resident_units);
+  if (people == 0 || per == 0) {
+    return 0;
+  }
+  const std::int64_t max_value = std::numeric_limits<std::int64_t>::max();
+  if (people > max_value / per) {
+    return max_value;
+  }
+  return people * per;
+}
+
 } // namespace
 
 std::size_t FoodStock::find_index(DefId item) const noexcept {
@@ -305,6 +352,153 @@ std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup looku
     return 0;
   }
   return stock.spoil_stacks(game_days, 0.0f, lookup, context);
+}
+
+double sanitize_ema_alpha(double alpha) noexcept {
+  if (!std::isfinite(alpha) || !(alpha > 0.0) || alpha > 1.0) {
+    return 1.0;
+  }
+  return alpha;
+}
+
+double ema_next(double current, double sample, double alpha) noexcept {
+  const double a = sanitize_ema_alpha(alpha);
+  const double base = std::isfinite(current) ? current : 0.0;
+  const double next_sample = std::isfinite(sample) ? sample : 0.0;
+  const double next = base + a * (next_sample - base);
+  return std::isfinite(next) ? next : next_sample;
+}
+
+std::int64_t food_need_units(std::int64_t future_pop, std::int64_t herd_feed_units,
+                             std::int64_t culture_upkeep_units, double spoil_per_day,
+                             double food_per_resident_per_day_units) noexcept {
+  const double residents_rate = nonneg_finite(food_per_resident_per_day_units);
+  const double pop = static_cast<double>(clamp_nonneg(future_pop));
+  const std::int64_t residents = ceil_units(pop * residents_rate);
+  std::int64_t total = saturating_add(residents, herd_feed_units);
+  total = saturating_add(total, culture_upkeep_units);
+  total = saturating_add(total, ceil_units(spoil_per_day));
+  return total;
+}
+
+std::int64_t water_need_units(std::int64_t future_pop,
+                              double water_per_resident_per_day_units) noexcept {
+  const double rate = nonneg_finite(water_per_resident_per_day_units);
+  const double pop = static_cast<double>(clamp_nonneg(future_pop));
+  return ceil_units(pop * rate);
+}
+
+std::int64_t food_reserve_units(std::int64_t future_pop,
+                                std::int64_t reserve_per_resident_units) noexcept {
+  return reserve_units_impl(future_pop, reserve_per_resident_units);
+}
+
+std::int64_t water_reserve_units(std::int64_t future_pop,
+                                 std::int64_t reserve_per_resident_units) noexcept {
+  return reserve_units_impl(future_pop, reserve_per_resident_units);
+}
+
+double spoil_per_day_units(std::int64_t fresh_units, std::int64_t stored_units,
+                           float fresh_shelf_life_s, float stored_shelf_life_s) noexcept {
+  const double fresh = static_cast<double>(clamp_nonneg(fresh_units));
+  const double stored = static_cast<double>(clamp_nonneg(stored_units));
+  const double fresh_ratio =
+      static_cast<double>(spoil_ratio_for_shelf_life(1.0f, fresh_shelf_life_s));
+  const double stored_ratio =
+      static_cast<double>(spoil_ratio_for_shelf_life(1.0f, stored_shelf_life_s));
+  const double loss = fresh * fresh_ratio + stored * stored_ratio;
+  return std::isfinite(loss) && loss > 0.0 ? loss : 0.0;
+}
+
+FoodStorage::FoodStorage(std::int64_t cap_units) noexcept {
+  const std::int64_t max_cap = static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max());
+  if (cap_units <= 0) {
+    cap_ = 0;
+  } else if (cap_units > max_cap) {
+    cap_ = max_cap;
+  } else {
+    cap_ = cap_units;
+  }
+}
+
+std::int64_t FoodStorage::fresh() const noexcept {
+  return static_cast<std::int64_t>(fresh_.count_of(kBucketItem));
+}
+
+std::int64_t FoodStorage::stored() const noexcept {
+  return static_cast<std::int64_t>(stored_.count_of(kBucketItem));
+}
+
+std::int64_t FoodStorage::total() const noexcept {
+  return fresh() + stored();
+}
+
+bool FoodStorage::empty() const noexcept {
+  return fresh_.empty() && stored_.empty();
+}
+
+void FoodStorage::clear() noexcept {
+  fresh_.clear();
+  stored_.clear();
+}
+
+std::int64_t FoodStorage::add(FoodBucket bucket, std::int64_t units) noexcept {
+  if (units <= 0) {
+    return 0;
+  }
+  const std::int64_t current = total();
+  if (cap_ <= current) {
+    return 0;
+  }
+  const std::int64_t room = cap_ - current;
+  std::int64_t allowed = units < room ? units : room;
+  const std::int64_t max_u32 = static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max());
+  if (allowed > max_u32) {
+    allowed = max_u32;
+  }
+  FoodStock& target = bucket == FoodBucket::Stored ? stored_ : fresh_;
+  return static_cast<std::int64_t>(target.add(kBucketItem, static_cast<std::uint32_t>(allowed)));
+}
+
+std::int64_t FoodStorage::take(std::int64_t units) noexcept {
+  if (units <= 0) {
+    return 0;
+  }
+  const std::int64_t max_u32 = static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max());
+  std::int64_t remaining = units;
+  std::int64_t taken = 0;
+
+  const std::int64_t want_fresh = remaining > max_u32 ? max_u32 : remaining;
+  const std::uint32_t got_fresh = fresh_.take(kBucketItem, static_cast<std::uint32_t>(want_fresh));
+  taken += static_cast<std::int64_t>(got_fresh);
+  remaining -= static_cast<std::int64_t>(got_fresh);
+
+  if (remaining > 0) {
+    const std::int64_t want_stored = remaining > max_u32 ? max_u32 : remaining;
+    const std::uint32_t got_stored =
+        stored_.take(kBucketItem, static_cast<std::uint32_t>(want_stored));
+    taken += static_cast<std::int64_t>(got_stored);
+  }
+  return taken;
+}
+
+std::uint32_t FoodStorage::spoil_day(float game_days) noexcept {
+  const std::uint32_t removed_fresh = nd::spoil_day(fresh_, game_days, kFreshShelfLifeS);
+  const std::uint32_t removed_stored = nd::spoil_day(stored_, game_days, kStoredShelfLifeS);
+  const std::uint64_t sum =
+      static_cast<std::uint64_t>(removed_fresh) + static_cast<std::uint64_t>(removed_stored);
+  constexpr std::uint64_t kMax = std::numeric_limits<std::uint32_t>::max();
+  return sum > kMax ? static_cast<std::uint32_t>(kMax) : static_cast<std::uint32_t>(sum);
+}
+
+double FoodStorage::spoil_per_day(float game_days) const noexcept {
+  const double fresh_ratio =
+      static_cast<double>(spoil_ratio_for_shelf_life(game_days, kFreshShelfLifeS));
+  const double stored_ratio =
+      static_cast<double>(spoil_ratio_for_shelf_life(game_days, kStoredShelfLifeS));
+  const double loss =
+      static_cast<double>(fresh()) * fresh_ratio + static_cast<double>(stored()) * stored_ratio;
+  return std::isfinite(loss) && loss > 0.0 ? loss : 0.0;
 }
 
 const Meal* choose_meal(float hunger, const FoodStock& stock,

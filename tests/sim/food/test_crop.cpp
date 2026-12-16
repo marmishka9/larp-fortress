@@ -348,3 +348,43 @@ TEST_CASE("sim_food: 1000 crop plots tick within 1 ms (debug)", "[sim_food][crop
               samples[kTicks / 2], kPlots);
   REQUIRE(p95 < kBudgetMsPerTick);
 }
+
+TEST_CASE("sim_food: crop profiles distinguish Grain and Vegetable", "[sim_food][crop]") {
+  const nd::CropProfile grain = nd::crop_profile(nd::CropKind::Grain);
+  REQUIRE(grain.kind == nd::CropKind::Grain);
+  REQUIRE(close_to(grain.growth_per_day, 0.35f, 1e-6f));
+  REQUIRE(grain.harvest_amount == 3);
+  REQUIRE(close_to(grain.shelf_life_days, 180.0f, 1e-6f));
+  REQUIRE(grain.bucket == nd::FoodBucket::Stored);
+
+  const nd::CropProfile vegetable = nd::crop_profile(nd::CropKind::Vegetable);
+  REQUIRE(vegetable.kind == nd::CropKind::Vegetable);
+  REQUIRE(close_to(vegetable.growth_per_day, 0.50f, 1e-6f));
+  REQUIRE(vegetable.harvest_amount == 3);
+  REQUIRE(close_to(vegetable.shelf_life_days, 14.0f, 1e-6f));
+  REQUIRE(vegetable.bucket == nd::FoodBucket::Fresh);
+  REQUIRE(vegetable.growth_per_day > grain.growth_per_day);
+  REQUIRE(vegetable.shelf_life_days < grain.shelf_life_days);
+
+  // Неизвестный/битый kind -> Grain.
+  const nd::CropProfile unknown = nd::crop_profile(static_cast<nd::CropKind>(99));
+  REQUIRE(unknown.kind == nd::CropKind::Grain);
+  REQUIRE(unknown.bucket == nd::FoodBucket::Stored);
+  REQUIRE(close_to(unknown.growth_per_day, 0.35f, 1e-6f));
+  REQUIRE(close_to(unknown.shelf_life_days, 180.0f, 1e-6f));
+  REQUIRE(nd::normalize_crop_kind(static_cast<nd::CropKind>(255)) == nd::CropKind::Grain);
+
+  // CropParams из профиля: рост и урожай; harvest_crop отдаёт ровно harvest_amount один раз.
+  const nd::CropParams params = nd::crop_params(nd::CropKind::Vegetable);
+  REQUIRE(close_to(params.growth_per_day, 0.50f, 1e-6f));
+  REQUIRE(params.harvest_amount == 3);
+  nd::CropState state;
+  REQUIRE(nd::plant_crop(state, 10));
+  nd::CropClimate ideal;
+  nd::tick_crop(state, ideal, 1.0f, params);
+  REQUIRE_FALSE(state.mature);
+  nd::tick_crop(state, ideal, 5.0f, params);
+  REQUIRE(state.mature);
+  REQUIRE(nd::harvest_crop(state, params) == 3);
+  REQUIRE(nd::harvest_crop(state, params) == 0);
+}

@@ -42,6 +42,45 @@ bool finite_positive(float value) noexcept {
 
 } // namespace
 
+CropKind normalize_crop_kind(CropKind kind) noexcept {
+  switch (kind) {
+  case CropKind::Grain:
+  case CropKind::Vegetable:
+    return kind;
+  default:
+    return CropKind::Grain;
+  }
+}
+
+CropProfile crop_profile(CropKind kind) noexcept {
+  CropProfile profile;
+  switch (kind) {
+  case CropKind::Vegetable:
+    profile.kind = CropKind::Vegetable;
+    profile.growth_per_day = 0.50f;
+    profile.harvest_amount = 3;
+    profile.shelf_life_days = kFreshShelfLifeDays;
+    profile.bucket = FoodBucket::Fresh;
+    return profile;
+  case CropKind::Grain:
+  default:
+    profile.kind = CropKind::Grain;
+    profile.growth_per_day = 0.35f;
+    profile.harvest_amount = 3;
+    profile.shelf_life_days = kStoredShelfLifeDays;
+    profile.bucket = FoodBucket::Stored;
+    return profile;
+  }
+}
+
+CropParams crop_params(CropKind kind) noexcept {
+  const CropProfile profile = crop_profile(kind);
+  CropParams params;
+  params.growth_per_day = profile.growth_per_day;
+  params.harvest_amount = profile.harvest_amount;
+  return params;
+}
+
 bool plant_crop(CropState& state, std::uint32_t tick) noexcept {
   if (tick == 0) {
     return false;

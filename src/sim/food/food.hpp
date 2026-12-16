@@ -188,6 +188,131 @@ std::uint32_t spoil_day(FoodStock& stock, float game_days, float shelf_life_s) n
 std::uint32_t spoil_day(FoodStock& stock, float game_days, ShelfLifeLookup lookup,
                         const void* context) noexcept;
 
+// ---------------------------------------------------------------------------
+// Дневной баланс еды/воды (M47-FOOD-01, D-012/D-019).
+//
+// Единицы — целые «порции еды»/«порции воды», как в складской витрине.
+// Формулы гейта миграции:
+//   * food_need_units(pop, herd_feed, upkeep, spoil_per_day, food_rate) =
+//     ceil(pop * food_rate) + herd_feed + upkeep + ceil(spoil_per_day);
+//   * water_need_units(pop, water_rate) = ceil(pop * water_rate);
+//   * food_reserve_units(pop, per_resident = 2) = pop * per_resident;
+//   * water_reserve_units(pop, per_resident = 1) = pop * per_resident.
+// Мусорные/отрицательные входы санитизируются в 0 (NaN/±inf -> 0), переполнение
+// int64 насыщается. Все функции чистые, без глобального состояния.
+//
+// EMA зачисленного урожая/продукции: alpha = 2 / (harvest_ema_days + 1) = 0.25
+// при 7 сутках, гейт открывается после migration_ema_warmup_days = 3 отсчётов.
+// EmaState стартует с value = 0 и применяет alpha к каждому отсчёту:
+// от 100,0,0,0 alpha=0.25 даёт 25.0, 18.75, 14.0625, 10.546875.
+// ---------------------------------------------------------------------------
+
+inline constexpr double kHarvestEmaAlpha = 0.25;
+inline constexpr std::uint32_t kHarvestEmaDays = 7;
+inline constexpr std::uint32_t kMigrationEmaWarmupDays = 3;
+inline constexpr float kFreshShelfLifeDays = 14.0f;
+inline constexpr float kStoredShelfLifeDays = 180.0f;
+inline constexpr float kFreshShelfLifeS = kFreshShelfLifeDays * kSecondsPerDay;
+inline constexpr float kStoredShelfLifeS = kStoredShelfLifeDays * kSecondsPerDay;
+inline constexpr std::int64_t kFoodCapUnits = 2000;
+
+// Санитизация alpha EMA в (0, 1]: NaN/±inf, <= 0 и > 1 дают 1.0.
+double sanitize_ema_alpha(double alpha) noexcept;
+
+// Один шаг EMA: next = current + alpha * (sample - current). Нечисловые
+// current/sample трактуются как 0; результат конечен.
+double ema_next(double current, double sample, double alpha = kHarvestEmaAlpha) noexcept;
+
+// Фильтр EMA с числом отсчётов (для гейта прогрева). Первый отсчёт — обычный
+// шаг от нуля, поэтому после < warmup_days гейт миграции закрыт.
+struct EmaState {
+  double value = 0.0;
+  std::uint32_t samples = 0;
+
+  void reset() noexcept {
+    value = 0.0;
+    samples = 0;
+  }
+
+  double sample(double sample_value, double alpha = kHarvestEmaAlpha) noexcept {
+    value = ema_next(value, sample_value, alpha);
+    ++samples;
+    return value;
+  }
+
+  bool warmed_up(std::uint32_t warmup_days = kMigrationEmaWarmupDays) const noexcept {
+    return samples >= warmup_days;
+  }
+};
+
+// Целые потребности/резервы гейта миграции (см. формулы выше).
+std::int64_t food_need_units(std::int64_t future_pop, std::int64_t herd_feed_units,
+                             std::int64_t culture_upkeep_units, double spoil_per_day = 0.0,
+                             double food_per_resident_per_day_units = 1.0) noexcept;
+std::int64_t water_need_units(std::int64_t future_pop,
+                              double water_per_resident_per_day_units = 1.0) noexcept;
+std::int64_t food_reserve_units(std::int64_t future_pop,
+                                std::int64_t reserve_per_resident_units = 2) noexcept;
+std::int64_t water_reserve_units(std::int64_t future_pop,
+                                 std::int64_t reserve_per_resident_units = 1) noexcept;
+
+// Средняя дробная суточная порча ведер (1/14 свежего + 1/180 хранимого от
+// целых порций). Это оценка для гейта; сама порча ведёт FoodStorage через
+// spoil_day/FoodStack (D-019) и списывает ceil-переходы.
+double spoil_per_day_units(std::int64_t fresh_units, std::int64_t stored_units,
+                           float fresh_shelf_life_s = kFreshShelfLifeS,
+                           float stored_shelf_life_s = kStoredShelfLifeS) noexcept;
+
+// Ведро склада еды (M47, D-012/D-019).
+enum class FoodBucket : std::uint8_t { Fresh = 0, Stored = 1 };
+
+// Склад еды из двух ведер fresh (срок 14 сут) и stored (180 сут), общий
+// потолок kFoodCapUnits (по умолчанию 2000). Каждое ведро — FoodStock с одной
+// позицией, поэтому порча, накопление double-остатка, ceil видимых порций,
+// смешивание возраста при добавлении и частичный забор идут существующей
+// моделью D-019 (spoil_day/FoodStack), без второй формулы порчи.
+// Потребление (take) берёт сначала fresh, затем stored; переполнение при add
+// не принимается (вызывающий считает его потерями).
+class FoodStorage {
+public:
+  static constexpr std::int64_t kDefaultCapUnits = kFoodCapUnits;
+
+  FoodStorage() noexcept = default;
+  explicit FoodStorage(std::int64_t cap_units) noexcept;
+
+  std::int64_t cap() const noexcept {
+    return cap_;
+  }
+  std::int64_t fresh() const noexcept;
+  std::int64_t stored() const noexcept;
+  std::int64_t total() const noexcept;
+  bool empty() const noexcept;
+
+  void clear() noexcept;
+
+  // Кладёт units в ведро с учётом общего потолка; возвращает принятое
+  // количество (остаток сверх потолка не принят — это потери у вызывающего).
+  // Неизвестное значение enum трактуется как Fresh; units <= 0 — 0.
+  std::int64_t add(FoodBucket bucket, std::int64_t units) noexcept;
+
+  // Списывает units: сначала fresh, затем stored. Возвращает реально взятое.
+  std::int64_t take(std::int64_t units) noexcept;
+
+  // Порча обоих ведер за game_days (по умолчанию 1 сутки) по D-019.
+  // Возвращает суммарно списанные целые порции.
+  std::uint32_t spoil_day(float game_days = 1.0f) noexcept;
+
+  // Дробная средняя потеря за game_days суток (fresh * доля + stored * доля)
+  // для оценки spoil_per_day в food_need_units.
+  double spoil_per_day(float game_days = 1.0f) const noexcept;
+
+private:
+  static constexpr DefId kBucketItem = 1;
+  FoodStock fresh_;
+  FoodStock stored_;
+  std::int64_t cap_ = kDefaultCapUnits;
+};
+
 // Описание блюда. `item` — предмет на складе; `nutrition` — сколько пунктов
 // голода восстанавливает один приём; `eat_seconds` — сколько это занимает.
 // Блюдо считается годным, если заданы item, положительные nutrition и

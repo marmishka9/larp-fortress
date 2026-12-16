@@ -438,3 +438,86 @@ TEST_CASE("sim_food: spoilage is deterministic", "[sim_food]") {
     REQUIRE(a[i].count == b[i].count);
   }
 }
+
+TEST_CASE("sim_food: fresh/stored buckets spoil additively by D-019 (M47)", "[sim_food]") {
+  // Сроки ведер: fresh 14 суток (1/14 в сутки), stored 180 суток (1/180 в сутки).
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, 14.0f * nd::kSecondsPerDay), 1.0f / 14.0f,
+                   1.0e-7f));
+  REQUIRE(close_to(nd::spoil_ratio_for_shelf_life(1.0f, 180.0f * nd::kSecondsPerDay), 1.0f / 180.0f,
+                   1.0e-7f));
+
+  // 100 порций stored (180 суток): за 1 сутки 0 целых, double-остаток копится.
+  nd::FoodStock stored;
+  REQUIRE(stored.add(1, 100) == 100);
+  REQUIRE(nd::spoil_day(stored, 1.0f, 180.0f * nd::kSecondsPerDay) == 0);
+  REQUIRE(stored.count_of(1) == 100);
+  const nd::FoodStack& stack = stored.stacks()[0];
+  REQUIRE(stack.spoil_fresh == 100.0);
+  REQUIRE((stack.spoil_remaining > 99.0 && stack.spoil_remaining < 100.0));
+  REQUIRE(static_cast<std::uint32_t>(std::ceil(stack.spoil_remaining)) == stack.count);
+
+  // 180 суточных вызовов теряют все 100 (как один вызов на 180 суток).
+  nd::FoodStorage daily;
+  REQUIRE(daily.add(nd::FoodBucket::Stored, 100) == 100);
+  std::uint32_t removed_daily = 0;
+  for (int day = 0; day < 180; ++day) {
+    removed_daily += daily.spoil_day(1.0f);
+  }
+  nd::FoodStorage once;
+  REQUIRE(once.add(nd::FoodBucket::Stored, 100) == 100);
+  const std::uint32_t removed_once = once.spoil_day(180.0f);
+  REQUIRE(removed_daily == 100);
+  REQUIRE(removed_once == 100);
+  REQUIRE(daily.stored() == 0);
+  REQUIRE(once.stored() == 0);
+  REQUIRE(daily.empty());
+
+  // За 90 суток stored теряет половину (50 из 100).
+  nd::FoodStorage half;
+  REQUIRE(half.add(nd::FoodBucket::Stored, 100) == 100);
+  std::uint32_t removed_90 = 0;
+  for (int day = 0; day < 90; ++day) {
+    removed_90 += half.spoil_day(1.0f);
+  }
+  REQUIRE(removed_90 == 50);
+  REQUIRE(half.stored() == 50);
+
+  // fresh: 100 за сутки теряют 7 целых (100/14 = 7.14, остаток ceil = 93).
+  nd::FoodStorage fresh;
+  REQUIRE(fresh.add(nd::FoodBucket::Fresh, 100) == 100);
+  REQUIRE(fresh.spoil_day(1.0f) == 7);
+  REQUIRE(fresh.fresh() == 93);
+
+  // Малая партия fresh = 10 за 14 суточных вызовов теряет все 10.
+  nd::FoodStorage small;
+  REQUIRE(small.add(nd::FoodBucket::Fresh, 10) == 10);
+  REQUIRE(small.spoil_day(1.0f) == 0);
+  std::uint32_t removed_small = 0;
+  for (int day = 1; day < 14; ++day) {
+    removed_small += small.spoil_day(1.0f);
+  }
+  REQUIRE(removed_small == 10);
+  REQUIRE(small.fresh() == 0);
+
+  // Потребление берёт сначала fresh, затем stored; переполнение не принимается.
+  nd::FoodStorage storage(150);
+  REQUIRE(storage.add(nd::FoodBucket::Fresh, 100) == 100);
+  REQUIRE(storage.add(nd::FoodBucket::Stored, 100) == 50);
+  REQUIRE(storage.total() == 150);
+  REQUIRE(storage.fresh() == 100);
+  REQUIRE(storage.stored() == 50);
+  REQUIRE(storage.take(120) == 120);
+  REQUIRE(storage.fresh() == 0);
+  REQUIRE(storage.stored() == 30);
+  REQUIRE(storage.take(100) == 30);
+  REQUIRE(storage.empty());
+
+  // Средняя дробная порча: 100 fresh и 900 stored за сутки.
+  nd::FoodStorage mixed;
+  REQUIRE(mixed.add(nd::FoodBucket::Fresh, 100) == 100);
+  REQUIRE(mixed.add(nd::FoodBucket::Stored, 900) == 900);
+  const double mixed_spoil = mixed.spoil_per_day(1.0f);
+  REQUIRE((mixed_spoil > 12.13 && mixed_spoil < 12.16));
+  REQUIRE(nd::spoil_per_day_units(100, 900) > 12.13);
+  REQUIRE(nd::spoil_per_day_units(100, 900) < 12.16);
+}

@@ -37,6 +37,7 @@
 #include <cstdint>
 
 #include "contracts/core.hpp"
+#include "food.hpp"
 
 namespace nd {
 
@@ -51,6 +52,33 @@ struct CropParams {
   float drought_damage = 0.25f;  // урон growth за игровые сутки засухи
   std::uint32_t harvest_amount = 3;
 };
+
+// --- Профили культур (M47-FOOD-01, D-012) ---------------------------------
+// Вид культуры задаёт темп роста, урожай, срок хранения и ведро склада:
+//   * Grain (пшеница/рожь) — growth_per_day 0.35, harvest 3, срок 180 суток,
+//     ведро stored (медленнее, но не портится); выбор витрины по умолчанию;
+//   * Vegetable (овощи/репа) — growth_per_day 0.50, harvest 3, срок 14 суток,
+//     ведро fresh (+43% темпа, но склад свежего портится за 14 суток).
+// Неизвестное/битое значение enum нормализуется в Grain.
+enum class CropKind : std::uint8_t { Grain = 0, Vegetable = 1 };
+
+struct CropProfile {
+  CropKind kind = CropKind::Grain;
+  float growth_per_day = 0.35f;
+  std::uint32_t harvest_amount = 3;
+  float shelf_life_days = 180.0f;
+  FoodBucket bucket = FoodBucket::Stored;
+};
+
+// Неизвестный/битый kind -> Grain.
+CropKind normalize_crop_kind(CropKind kind) noexcept;
+
+// Профиль культуры; неизвестный/битый kind -> профиль Grain.
+CropProfile crop_profile(CropKind kind) noexcept;
+
+// Готовые CropParams (рост + урожай) из профиля культуры для tick_crop/
+// harvest_crop; остальные параметры — значения CropParams по умолчанию.
+CropParams crop_params(CropKind kind) noexcept;
 
 // Условия на один шаг: почва, вода и погода текущего тайла/дня.
 struct CropClimate {
