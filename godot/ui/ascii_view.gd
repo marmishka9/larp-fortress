@@ -18,6 +18,7 @@ extends Control
 ##   Space   — пауза; + / - — скорость; S — save, Shift+L — load
 ##   [ / ]   — срез по z; R — рейд; стрелки — панорама
 ##   Ctrl/Shift + колесо — размер шрифта карты (11..22)
+##   колесо — прокрутка тела открытой панели (PgUp/PgDn/Home/End тоже)
 ##   средняя/правая кнопка — панорама карты
 ##   F1 / F2 — принять / отказать событие колонии
 ##   U/K/E/V/C/F/G/Y/M/N/T/O/J/L/P/I/Q/?/H — оверлеи-панели (panels.gd), Esc
@@ -1221,7 +1222,14 @@ func _refresh_right_menu() -> void:
 	var row_widths: Dictionary = {}
 	lines.append("[color=#%s]МЕНЮ[/color]" % DF_LCYAN)
 	lines.append("[color=#%s]────────────────────────────[/color]" % DF_DGRAY)
-	lines.append("[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW)
+	# Открытая панель видна в заголовке строки ПАНЕЛИ (высота меню не растёт):
+	# игрок не забудет, куда ушёл, пока смотрит на карту (M46-UI-01).
+	var panels_heading := "[color=#%s]ПАНЕЛИ[/color]" % DF_YELLOW
+	if panels != null:
+		var open_title := str(panels.active_title())
+		if open_title != "":
+			panels_heading += " [color=#%s]· открыта: %s[/color]" % [DF_LCYAN, open_title]
+	lines.append(panels_heading)
 	click_rows[lines.size()] = ["panel:residents", "panel:jobs"]
 	lines.append(_menu_line("U", "жители", "K", "работы"))
 	click_rows[lines.size()] = ["panel:power", "panel:health"]

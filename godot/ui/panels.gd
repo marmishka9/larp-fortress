@@ -22,7 +22,8 @@ extends Control
 ## прокручивается окном по PgUp/PgDn/Home/End и колесом (ascii_view зовёт
 ## scroll_panel). Tab/Shift+Tab листают панели, не заставляя помнить 18
 ## хоткеев. Полный текст строится в _body_lines, на экран попадает только
-## окно — длинная справка и списки больше не обрезаются молча.
+## окно — длинная справка и списки (жители, цели, хроника, легенды) больше не
+## обрезаются молча: в окно влезает то, что влезает, остальное — прокруткой.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
@@ -32,10 +33,6 @@ const TITLE_FONT_SIZE := 18
 const HINT_FONT_SIZE := 12
 const DASH := "—"
 const RULE := "------------------------------"
-const MAX_RESIDENTS_LINES := 14
-const MAX_HISTORY_LINES := 5
-const MAX_LEGEND_LINES := 5
-const MAX_MILESTONE_LINES := 24
 ## Журнал: длина io-строки в глифах; более длинный путь сохранения обрезается.
 const IO_MAX_CHARS := 34
 ## Мини-карта: сетка в глифах и масштаб (мировых тайлов на глиф). Срез z
@@ -114,6 +111,10 @@ var _hint_label: Label = null
 var _label: Label = null
 var _minimap_panel: PanelContainer = null
 var _minimap_label: Label = null
+## Узлы рамки тела: _box и _rule нужны, чтобы до первого layout посчитать
+## высоту тела по их фактическим метрикам, а не по магическим px.
+var _box: VBoxContainer = null
+var _rule: ColorRect = null
 var _last_text: String = ""
 ## Тело открытой панели без заголовка и линии-разделителя; на экран попадает
 ## только окно [_scroll, _scroll + _visible_lines()).
@@ -130,14 +131,16 @@ var _slice_z: int = 0
 ## Клик по строке жителя в панели U: номер строки Label → индекс residents.
 var _resident_rows: Dictionary = {}
 var _resident_positions: Array = []
-## Кэш мини-карты: одинаковый срез/камера/позиции не перестраивают сетку 60×24
-## каждый кадр (M46-UI-01). Сравнение PackedVector3Array — memcmp, без хешей.
+## Кэш мини-карты: дешёвый O(1)-ключ (срез, камера, тик симуляции, длины
+## массивов точек) вместо поэлементного дампа позиций. Перестраиваем сетку
+## 60×24 только когда ключ изменился (M46-UI-01).
 var _minimap_slice: int = -2147483647
 var _minimap_cam_x: int = 0
 var _minimap_cam_y: int = 0
 var _minimap_camera_shown: bool = false
-var _minimap_residents: PackedVector3Array = PackedVector3Array()
-var _minimap_raiders: PackedVector3Array = PackedVector3Array()
+var _minimap_tick: int = -2147483647
+var _minimap_residents_len: int = -1
+var _minimap_raiders_len: int = -1
 var _minimap_cache: String = ""
 
 
@@ -294,10 +297,15 @@ func handle_click(global_pos: Vector2) -> bool:
 	return true
 
 
+## Высота одной строки Label: метрика шрифта + тема line_spacing (в Godot 4
+## Label рисует строки с этим межстрочным интервалом, по умолчанию 3 px).
 func _line_height() -> float:
 	if _font == null:
 		return 0.0
-	return _font.get_height(FONT_SIZE)
+	var spacing := 0.0
+	if _label != null:
+		spacing = float(maxi(0, _label.get_theme_constant("line_spacing")))
+	return _font.get_height(FONT_SIZE) + spacing
 
 
 ## Ставит камеру так, чтобы житель оказался в центре кадра (move_camera).
@@ -351,28 +359,28 @@ func active_title() -> String:
 	return str(PANEL_TITLES.get(active, active))
 
 
-## Прокрутка тела открытой панели (колесо/скрипт). true — панель забрала ввод.
+## Прокрутка тела открытой панели (колесо/скрипт). true — ввод забрала панель
+## И сдвиг реально произошёл (у предела лишний кадр не запрашивается).
 ## Мини-карта не прокручивается: её сетка фиксированного размера.
 func scroll_panel(delta: int) -> bool:
-	if active == "" or active == "minimap":
+	if active == "" or active == "minimap" or delta == 0:
 		return false
-	if delta != 0:
-		_scroll_to(_scroll + delta)
-	return true
+	return _scroll_to(_scroll + delta)
 
 
 func _scroll_page(direction: int) -> void:
 	_scroll_to(_scroll + direction * maxi(1, _visible_lines() - 1))
 
 
-## target < 0 — в конец тела.
-func _scroll_to(target: int) -> void:
+## target < 0 — в конец тела. true — окно реально сдвинулось.
+func _scroll_to(target: int) -> bool:
 	var limit := _max_scroll()
 	var next: int = limit if target < 0 else clampi(target, 0, limit)
 	if next == _scroll:
-		return
+		return false
 	_scroll = next
 	_apply_window()
+	return true
 
 
 ## Tab/Shift+Tab: следующая/предыдущая панель по PANEL_ORDER, по кругу.
@@ -440,17 +448,17 @@ func _build() -> void:
 	# Заголовок-строка (название + подсказка), линия-разделитель и тело.
 	# Разделитель рисуется, а не печатается дефисами: тело начинается сразу
 	# с полезной строки, поэтому в окно влезает на две строки больше.
-	var box := VBoxContainer.new()
-	box.name = "Box"
-	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_theme_constant_override("separation", 4)
-	_panel.add_child(box)
+	_box = VBoxContainer.new()
+	_box.name = "Box"
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box.add_theme_constant_override("separation", 4)
+	_panel.add_child(_box)
 
 	var header := HBoxContainer.new()
 	header.name = "Header"
 	header.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_theme_constant_override("separation", 6)
-	box.add_child(header)
+	_box.add_child(header)
 
 	_title_label = Label.new()
 	_title_label.name = "Title"
@@ -478,12 +486,12 @@ func _build() -> void:
 		_hint_label.add_theme_font_override("font", _font)
 	header.add_child(_hint_label)
 
-	var rule := ColorRect.new()
-	rule.name = "Rule"
-	rule.color = Color(0.24, 0.42, 0.24)
-	rule.custom_minimum_size = Vector2(0.0, 1.0)
-	rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	box.add_child(rule)
+	_rule = ColorRect.new()
+	_rule.name = "Rule"
+	_rule.color = Color(0.24, 0.42, 0.24)
+	_rule.custom_minimum_size = Vector2(0.0, 1.0)
+	_rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box.add_child(_rule)
 
 	_label = Label.new()
 	_label.name = "Text"
@@ -496,7 +504,7 @@ func _build() -> void:
 	_label.add_theme_color_override("font_color", Color(0.667, 0.667, 0.667))
 	if _font != null:
 		_label.add_theme_font_override("font", _font)
-	box.add_child(_label)
+	_box.add_child(_label)
 
 
 ## Мини-карта — отдельная плашка по центру: сетка 60×24 не влезает в узкую
@@ -664,21 +672,51 @@ func _update_hint(page: int, limit: int) -> void:
 	_hint_label.text = "%d–%d/%d · Esc" % [_scroll + 1, stop, _body_lines.size()]
 
 
-## Сколько строк тела влезает в панель. Считаем по явным отступам стиля/бокса,
-## а не по размеру Label: layout может быть ещё не пересчитан в кадре toggle.
+## Сколько строк тела влезает в панель. После layout берём фактическую высоту
+## Label (она не зависит от текста: clip_text + autowrap off + expand fill), а
+## до первого layout — оценку по измеренным метрикам контейнера, без
+## магических констант. page * _line_height() всегда <= высоты тела.
 func _visible_lines() -> int:
 	var line_h := _line_height()
-	if line_h <= 0.0 or _panel == null:
+	if line_h <= 0.0:
 		return 1
-	var panel_h := _panel.size.y
-	if panel_h <= 1.0:
-		panel_h = get_viewport_rect().size.y - 48.0
-	var header_h := 0.0
-	if _font != null:
-		header_h = maxf(_font.get_height(TITLE_FONT_SIZE), _font.get_height(HINT_FONT_SIZE))
-	# content margin 10×2 + два отступа VBox 4×2 + линия 1 + запас 4 px.
-	var body_h := panel_h - 20.0 - header_h - 13.0
+	if _label != null and _label.size.y > 1.0:
+		return maxi(1, int(floor(_label.size.y / line_h)))
+	var body_h := _fallback_body_height()
+	if body_h <= 0.0:
+		return 1
 	return maxi(1, int(floor(body_h / line_h)))
+
+
+## Высота тела до первого layout: высота панели минус content margins стиля,
+## высота заголовка (фактический минимум Label), линия-разделитель и два
+## разделителя VBox (заголовок — линия — тело).
+func _fallback_body_height() -> float:
+	var panel_h := 0.0
+	if _panel != null:
+		panel_h = _panel.size.y
+		if panel_h <= 1.0:
+			var view_h := get_viewport_rect().size.y
+			panel_h = view_h + _panel.offset_bottom - _panel.offset_top
+	if panel_h <= 0.0:
+		panel_h = get_viewport_rect().size.y
+	var margins := 0.0
+	if _panel != null:
+		var style := _panel.get_theme_stylebox("panel")
+		if style != null:
+			margins = style.get_content_margin(SIDE_TOP) + style.get_content_margin(SIDE_BOTTOM)
+	var separation := 0.0
+	if _box != null:
+		separation = float(maxi(0, _box.get_theme_constant("separation")))
+	var header_h := 0.0
+	if _title_label != null and _hint_label != null:
+		header_h = maxf(_title_label.get_minimum_size().y, _hint_label.get_minimum_size().y)
+	if header_h <= 0.0 and _font != null:
+		header_h = maxf(_font.get_height(TITLE_FONT_SIZE), _font.get_height(HINT_FONT_SIZE))
+	var rule_h := 1.0
+	if _rule != null:
+		rule_h = maxf(0.0, _rule.custom_minimum_size.y)
+	return panel_h - margins - header_h - rule_h - separation * 2.0
 
 
 func _max_scroll() -> int:
@@ -716,13 +754,12 @@ func _text_residents(status: Dictionary) -> String:
 		lines.append("  нет жителей")
 		return "\n".join(lines)
 	_resident_positions = residents.duplicate()
-	var shown: int = mini(residents.size(), MAX_RESIDENTS_LINES)
-	for index in shown:
+	# Список не режем: полный состав попадает в _body_lines, окно отдаст
+	# нужный срез (M46-UI-01). Клик по строке работает для любого жителя.
+	for index in residents.size():
 		# _set_panel_text срезает заголовок и RULE, поэтому строка тела = -2.
 		_resident_rows[lines.size() - 2] = index
 		lines.append("  %2d  %s" % [index + 1, _vec_text(residents[index])])
-	if residents.size() > shown:
-		lines.append("  … ещё %d" % (residents.size() - shown))
 	return "\n".join(lines)
 
 
@@ -787,7 +824,7 @@ func _text_chronicle(status: Dictionary) -> String:
 	lines.append("эпидемий   %s" % _num_text(status, "history_plagues", 0))
 	lines.append("")
 	lines.append("последние события:")
-	lines.append_array(_recent_lines(status.get("history_recent", null), MAX_HISTORY_LINES))
+	lines.append_array(_recent_lines(status.get("history_recent", null)))
 	return "\n".join(lines)
 
 
@@ -858,7 +895,7 @@ func _text_legends(status: Dictionary) -> String:
 	lines.append("осад       %s" % _num_text(status, "legend_sieges", 0))
 	lines.append("")
 	lines.append("последние предания:")
-	lines.append_array(_recent_lines(status.get("legend_recent", null), MAX_LEGEND_LINES))
+	lines.append_array(_recent_lines(status.get("legend_recent", null)))
 	return "\n".join(lines)
 
 
@@ -888,10 +925,10 @@ func _text_journal(status: Dictionary) -> String:
 	lines.append("  %s" % _last_event_note(status))
 	lines.append("")
 	lines.append("события:")
-	lines.append_array(_recent_lines(status.get("history_recent", null), MAX_HISTORY_LINES))
+	lines.append_array(_recent_lines(status.get("history_recent", null)))
 	lines.append("")
 	lines.append("легенды:")
-	lines.append_array(_recent_lines(status.get("legend_recent", null), MAX_LEGEND_LINES))
+	lines.append_array(_recent_lines(status.get("legend_recent", null)))
 	return "\n".join(lines)
 
 
@@ -940,14 +977,12 @@ func _text_milestones(status: Dictionary) -> String:
 	var done: Array = []
 	if done_value is Array:
 		done = done_value
-	var shown: int = mini(texts.size(), MAX_MILESTONE_LINES)
-	for index in shown:
+	# Полный список целей в _body_lines; длинный хвост — прокруткой окна.
+	for index in texts.size():
 		var mark := "[ ]"
 		if index < done.size() and _truthy(done[index]):
 			mark = "[x]"
 		lines.append("  %s %s" % [mark, _recent_text(texts[index])])
-	if texts.size() > shown:
-		lines.append("  … ещё %d" % (texts.size() - shown))
 	return "\n".join(lines)
 
 
@@ -1164,14 +1199,18 @@ func _text_minimap(status: Dictionary) -> String:
 	var camera_shown: bool = _has_value(status, "camera_x") and _has_value(status, "camera_y")
 	var cam_x: int = _int_of(status.get("camera_x", 0))
 	var cam_y: int = _int_of(status.get("camera_y", 0))
-	# Сетка 60×24 и склейка строк — самая дорогая часть оверлея. Пока срез,
-	# камера и позиции точек не изменились, отдаём прошлый текст (M46-UI-01).
-	var residents_snapshot := _position_snapshot(status, "residents")
-	var raiders_snapshot := _position_snapshot(status, "raiders")
+	# Сетка 60×24 и склейка строк — самая дорогая часть оверлея. Ключ кэша
+	# дешёвый O(1): срез, камера, тик симуляции (позиции меняются только в
+	# tick) и длины массивов точек. Пока ключ тот же — отдаём прошлый текст
+	# (M46-UI-01); поэлементного дампа позиций каждый кадр больше нет.
+	var tick: int = _int_of(status.get("tick", -2147483647))
+	var residents_len: int = _array_len(status, "residents")
+	var raiders_len: int = _array_len(status, "raiders")
 	if (_minimap_cache != "" and slice == _minimap_slice and cam_x == _minimap_cam_x
 			and cam_y == _minimap_cam_y and camera_shown == _minimap_camera_shown
-			and residents_snapshot == _minimap_residents
-			and raiders_snapshot == _minimap_raiders):
+			and tick == _minimap_tick
+			and residents_len == _minimap_residents_len
+			and raiders_len == _minimap_raiders_len):
 		return _minimap_cache
 	var cells: Array = _empty_grid()
 	var residents: int = _place_points(cells, status, "residents", MINIMAP_RESIDENT, slice, cam_x, cam_y, camera_shown)
@@ -1187,8 +1226,6 @@ func _text_minimap(status: Dictionary) -> String:
 		for cell in (row as Array):
 			glyphs.append(str(cell))
 		lines.append("".join(glyphs))
-	if camera_shown:
-		lines.append("%s центр x=%d y=%d" % [MINIMAP_CAMERA, cam_x, cam_y])
 	lines.append("%s центр · %s жители (%d) · %s рейдеры (%d)" % [
 		MINIMAP_CAMERA, MINIMAP_RESIDENT, residents, MINIMAP_RAIDER, raiders,
 	])
@@ -1199,27 +1236,19 @@ func _text_minimap(status: Dictionary) -> String:
 	_minimap_cam_x = cam_x
 	_minimap_cam_y = cam_y
 	_minimap_camera_shown = camera_shown
-	_minimap_residents = residents_snapshot
-	_minimap_raiders = raiders_snapshot
+	_minimap_tick = tick
+	_minimap_residents_len = residents_len
+	_minimap_raiders_len = raiders_len
 	_minimap_cache = text
 	return text
 
 
-## Позиции status[key] как PackedVector3Array: exact-сравнение кэша мини-карты
-## без строк и хешей. Не-Vector3i элементы превращаются в точку-маркер.
-func _position_snapshot(status: Dictionary, key: String) -> PackedVector3Array:
-	var snapshot := PackedVector3Array()
+## Длина массива точек status[key] для дешёвого ключа кэша мини-карты; не массив — -1.
+func _array_len(status: Dictionary, key: String) -> int:
 	var value: Variant = status.get(key, null)
 	if not (value is Array):
-		return snapshot
-	for entry in (value as Array):
-		var parsed: Variant = _pos_of(entry)
-		if parsed == null:
-			snapshot.append(Vector3(-1.0, -1.0, -1.0))
-			continue
-		var pos: Vector3i = parsed
-		snapshot.append(Vector3(float(pos.x), float(pos.y), float(pos.z)))
-	return snapshot
+		return -1
+	return (value as Array).size()
 
 
 ## Сетка 60×24 из фоновых глифов; ячейки меняются точками юнитов.
@@ -1350,6 +1379,7 @@ func _text_help() -> String:
 	lines.append("")
 	lines.append("Tab/Shift+Tab  панель вперёд/назад")
 	lines.append("PgUp/PgDn      прокрутка · Home/End")
+	lines.append("колесо         прокрутка панели")
 	return "\n".join(lines)
 
 
@@ -1437,10 +1467,10 @@ func _recent_text(value: Variant) -> String:
 	return str(value)
 
 
-## Список последних записей: "  1. текст", многоточие при обрезке, прочерк без
-## данных. Возвращает строки, чтобы не зависеть от семантики передачи
-## PackedStringArray; общий для хроники (C), легенд (Y) и журнала (N).
-func _recent_lines(value: Variant, limit: int) -> PackedStringArray:
+## Список последних записей: "  1. текст", прочерк без данных. Все записи
+## попадают в тело (лимит снят — окно панели само отдаст нужный срез);
+## общий для хроники (C), легенд (Y) и журнала (N).
+func _recent_lines(value: Variant) -> PackedStringArray:
 	var lines := PackedStringArray()
 	if not (value is Array):
 		lines.append("  %s" % DASH)
@@ -1449,11 +1479,8 @@ func _recent_lines(value: Variant, limit: int) -> PackedStringArray:
 	if entries.is_empty():
 		lines.append("  %s" % DASH)
 		return lines
-	var shown: int = mini(entries.size(), limit)
-	for index in shown:
+	for index in entries.size():
 		lines.append("  %d. %s" % [index + 1, _recent_text(entries[index])])
-	if entries.size() > shown:
-		lines.append("  … ещё %d" % (entries.size() - shown))
 	return lines
 
 
