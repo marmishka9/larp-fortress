@@ -16,16 +16,23 @@
 //     маленькая рана закрывается ровно один раз;
 //   * дефолтный tick() не списывает blood (владелец — body-система), но лечит;
 //     списание включается только явным advance_blood_loss = true;
-//   * смерть: BloodLoss/Shock/Sepsis/VitalOrgan/Brain и None у здорового;
-//   * детерминизм: два одинаковых тела дают побитово одинаковый результат.
+//   * смерть: BloodLoss/Shock/Sepsis/VitalOrgan/Brain и None у здорового,
+//     включая vital-орган под отделённым не-vital предком (ancestor-aware);
+//   * детерминизм: два одинаковых тела дают побитово одинаковый результат;
+//   * лекарства/дебридемент/ампутация/шрамы (M46-MED-01), лихорадка и
+//     внешний перегрев выше fever_target_dk, который тик не сбивает;
+//   * parity medical::scar_risk ↔ body::leaves_scar на сетке depth/size/layer
+//     (единственное включение body-зоны — тестовая, см. CMakeLists).
 //
-// Тела строятся прямо из контрактных BodyPart (без src/entities/body/**
-// запрещённых межзональных включений) — модуль медицины от этой зоны независим.
+// Тела строятся прямо из контрактных BodyPart; модуль медицины от body-зоны
+// независим, а parity-тест шрамов компилирует body_factory.cpp только в этот
+// тестовый бинарник.
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
+#include "body_factory.hpp"
 #include "contracts/core.hpp"
 #include "contracts/data.hpp"
 #include "contracts/entities.hpp"
@@ -707,6 +714,24 @@ TEST_CASE("medical: fever rises with infection and subsides", "[entities][medica
   system.tick(body, cold, kTickSeconds);
   CHECK(cold.temperature_dk == 3000);
 
+  // Внешний перегрев выше лихорадочного потолка медицинский тик не сбивает:
+  // температура принадлежит термальной системе, medical владеет только
+  // диапазоном [норма, fever_target_dk].
+  nd::Health overheated;
+  overheated.temperature_dk = 3500;
+  for (int i = 0; i < 100; ++i) {
+    system.tick(body, overheated, kTickSeconds);
+  }
+  CHECK(overheated.temperature_dk == 3500);
+
+  nd::Health hot_infected;
+  hot_infected.temperature_dk = 3500;
+  hot_infected.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.6f));
+  for (int i = 0; i < 20; ++i) {
+    system.tick(body, hot_infected, kTickSeconds);
+  }
+  CHECK(hot_infected.temperature_dk == 3500);
+
   // Нормальная температура сама по себе не делает раненого Delayed.
   const nd::Health healthy;
   CHECK(system.triage(body, healthy).priority == nd::medical::TriagePriority::Minimal);
@@ -826,4 +851,72 @@ TEST_CASE("medical: amputation severs parts and can be lethal", "[entities][medi
     health.wounds.push_back(make_wound(6, nd::WoundType::Cut, 0.004f, 0.01f, 0.0f, 0.0f));
     CHECK(limited.amputate(body, health, 5).reject == nd::medical::SurgeryReject::WoundLimit);
   }
+}
+
+TEST_CASE("medical: severing a non-vital ancestor kills a vital child", "[entities][medical]") {
+  // План, где сердце (vital) — ребёнок промежуточной не-vital части «грудь».
+  // Ампутация груди отделяет сердце через цепочку parent, как в
+  // body::part_detached; death_cause обязан увидеть DeathCause::VitalOrgan.
+  nd::Body body;
+  body.plan = 1;
+  body.parts.push_back(make_part(1, 0, 0.45f, bit(nd::BodyFunction::Circulation), true));
+  body.parts.push_back(make_part(10, 1, 0.20f, 0, false)); // не-vital предок
+  body.parts.push_back(make_part(11, 10, 0.03f, bit(nd::BodyFunction::Circulation), true));
+  const nd::medical::MedicalSystem system;
+
+  nd::Health health;
+  CHECK(system.death_cause(body, health) == nd::medical::DeathCause::None);
+
+  const nd::medical::SurgeryOutcome out = system.amputate(body, health, 10, 5);
+  REQUIRE(out.performed);
+  REQUIRE(health.wounds.size() == 1);
+  CHECK(health.wounds[0].part == 10);
+  CHECK(health.wounds[0].severed);
+  CHECK(system.death_cause(body, health) == nd::medical::DeathCause::VitalOrgan);
+  CHECK(system.is_dead(body, health));
+  // triage тоже видит смерть: тело уходит в Expectant.
+  CHECK(system.triage(body, health).priority == nd::medical::TriagePriority::Expectant);
+}
+
+TEST_CASE("medical: scar_risk parity with body::leaves_scar", "[entities][medical]") {
+  // Дублированные пороги 0.5/0.25/0.35 (MedicalParams ↔ body::ScarRules)
+  // обязаны совпадать на всей сетке depth/size/tissue_layer, иначе
+  // enqueue_best зря предложит дебридемент или пропустит шрам.
+  nd::Body body = make_body();
+  body.parts[7].tissue_count = 0; // орган без слоёв (часть 8)
+  const nd::medical::MedicalSystem system;
+  const nd::body::ScarRules rules;
+
+  const float depth_fractions[] = {0.0f, 0.1f, 0.25f, 0.49f, 0.5f, 0.51f, 0.9f, 1.0f};
+  const float size_fractions[] = {0.0f, 0.1f, 0.24f, 0.25f, 0.26f, 0.5f, 1.0f};
+  const std::uint8_t layers[] = {nd::kNoTissueLayer, 0, 1, 2};
+  const nd::BodyPartId part_ids[] = {1, 8};
+
+  for (const nd::BodyPartId part_id : part_ids) {
+    float part_size = 0.0f;
+    for (const nd::BodyPart& part : body.parts) {
+      if (part.id == part_id) {
+        part_size = part.size;
+        break;
+      }
+    }
+    for (const float depth_fraction : depth_fractions) {
+      for (const float size_fraction : size_fractions) {
+        for (const std::uint8_t layer : layers) {
+          nd::Wound layered = make_wound(part_id, nd::WoundType::Cut, depth_fraction * part_size,
+                                         size_fraction * part_size, 0.0f, 0.0f);
+          layered.tissue_layer = layer;
+          const nd::medical::ScarRisk risk = system.scar_risk(body, layered);
+          const bool expected = nd::body::leaves_scar(body, layered, rules);
+          CHECK(risk.likely == expected);
+        }
+      }
+    }
+  }
+
+  // Отделённая часть и неизвестная часть — без шрама в обеих моделях.
+  const nd::Wound severed = make_wound(4, nd::WoundType::Cut, 0.2f, 0.05f, 0.0f, 0.0f, false, true);
+  CHECK(system.scar_risk(body, severed).likely == nd::body::leaves_scar(body, severed, rules));
+  const nd::Wound unknown = make_wound(99, nd::WoundType::Cut, 0.2f, 0.05f, 0.0f, 0.0f);
+  CHECK(system.scar_risk(body, unknown).likely == nd::body::leaves_scar(body, unknown, rules));
 }

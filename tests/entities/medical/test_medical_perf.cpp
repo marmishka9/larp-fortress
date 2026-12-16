@@ -15,6 +15,11 @@
 // теми же 8 ранами, поэтому это три независимых отрезка, а не один длинный.
 // Тела строятся контрактными BodyPart напрямую, wounds живут в Health::wounds
 // с заранее выделенной ёмкостью — в замере нет аллокаций.
+//
+// M46-MED-01 review: второй замер гоняет новый горячий путь — 1000 тел с
+// активной лихорадкой (infection выше порога), severed-ранами после ампутации
+// и дебридементом каждой десятой раны (scar_risk/find_part O(parts)). Бюджет
+// тот же: p95 <= 1.5 мс CPU в Debug (ASan — 10 мс).
 
 #include <algorithm>
 #include <array>
@@ -108,6 +113,27 @@ std::vector<nd::Health> make_healths() {
   return healths;
 }
 
+// Свежие тела для fever/debride/amputate-замера: infection выше
+// fever_infection_threshold, первая рана глубокая (кандидат на дебридемент).
+std::vector<nd::Health> make_fever_healths() {
+  std::vector<nd::Health> healths(static_cast<std::size_t>(kBodies));
+  for (nd::Health& health : healths) {
+    health.wounds.reserve(kWounds + 1);
+    for (int i = 0; i < kWounds; ++i) {
+      nd::Wound wound = perf_wound(i);
+      wound.infection = 0.45f;
+      if (i == 0) {
+        wound.part = 1;
+        wound.depth = 0.3f;
+        wound.size = 0.05f;
+        wound.tissue_layer = 0;
+      }
+      health.wounds.push_back(wound);
+    }
+  }
+  return healths;
+}
+
 } // namespace
 
 TEST_CASE("medical: 1000 bodies x 8 wounds p95 within budget", "[entities][medical][perf]") {
@@ -172,5 +198,77 @@ TEST_CASE("medical: 1000 bodies x 8 wounds p95 within budget", "[entities][medic
   constexpr double kBudgetMs = 1.5;
 #endif
   std::printf("medical perf: budget = %.1f ms\n", kBudgetMs);
+  CHECK(best_p95_ms < kBudgetMs);
+}
+
+TEST_CASE("medical: 1000 bodies fever/debride/amputate path within budget",
+          "[entities][medical][perf]") {
+  const nd::Body body = perf_body();
+  const nd::medical::MedicalSystem system;
+  const float dt = 1.0f / static_cast<float>(nd::kBaseTickHz);
+
+  // Прогрев вне замера.
+  {
+    std::vector<nd::Health> warmup = make_fever_healths();
+    for (int tick = 0; tick < kWarmupTicks; ++tick) {
+      for (std::size_t b = 0; b < warmup.size(); ++b) {
+        system.tick(body, warmup[b], dt);
+        if (b % 10 == 0) {
+          system.debride(body, warmup[b], 0);
+        }
+      }
+    }
+  }
+
+  std::array<double, kTicks> samples{};
+  std::array<double, kRuns> run_p95{};
+
+  for (int run = 0; run < kRuns; ++run) {
+    std::vector<nd::Health> healths = make_fever_healths();
+    // Ампутация каждой пятой конечности до таймера: в замере остаются
+    // severed-раны, но аллокации enqueue/amputate не искажают тик.
+    for (std::size_t b = 0; b < healths.size(); b += 5) {
+      const nd::medical::SurgeryOutcome out = system.amputate(body, healths[b], 3, 1);
+      REQUIRE(out.performed);
+    }
+
+    for (int tick = 0; tick < kTicks; ++tick) {
+      const std::clock_t cpu_start = std::clock();
+      for (std::size_t b = 0; b < healths.size(); ++b) {
+        system.tick(body, healths[b], dt);
+        if (b % 10 == 0) {
+          system.debride(body, healths[b], 0);
+        }
+      }
+      const std::clock_t cpu_finish = std::clock();
+      samples[static_cast<std::size_t>(tick)] = 1000.0 *
+                                                static_cast<double>(cpu_finish - cpu_start) /
+                                                static_cast<double>(CLOCKS_PER_SEC);
+    }
+
+    std::sort(samples.begin(), samples.end());
+    run_p95[static_cast<std::size_t>(run)] = samples[kTicks * 95 / 100];
+
+    for (std::size_t b = 0; b < healths.size(); ++b) {
+      const std::size_t expected = static_cast<std::size_t>(kWounds) + (b % 5 == 0 ? 1u : 0u);
+      REQUIRE(healths[b].wounds.size() == expected);
+    }
+    REQUIRE(healths[0].temperature_dk > nd::kBodyTemperatureDk); // лихорадка активна
+  }
+
+  const double best_p95_ms = *std::min_element(run_p95.begin(), run_p95.end());
+  std::printf(
+      "medical perf fever/debride/amputate: 1000 bodies, cpu p95 runs = %.3f / %.3f / %.3f ms, "
+      "min = %.3f ms\n",
+      run_p95[0], run_p95[1], run_p95[2], best_p95_ms);
+
+#if defined(ASAN_ENABLED)
+  constexpr double kBudgetMs = 10.0;
+#elif defined(NDEBUG)
+  constexpr double kBudgetMs = 1.0;
+#else
+  constexpr double kBudgetMs = 1.5;
+#endif
+  std::printf("medical perf fever/debride/amputate: budget = %.1f ms\n", kBudgetMs);
   CHECK(best_p95_ms < kBudgetMs);
 }

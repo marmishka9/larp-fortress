@@ -77,6 +77,12 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
     // Лихорадка (M46-MED-01): infection толкает температуру к fever_target_dk,
     // а спад infection возвращает её к норме. Медицина никогда не греет
     // остывшее тело: без лихорадки target не выше текущей температуры.
+    //
+    // Владение Health::temperature_dk: medical владеет только лихорадочным
+    // диапазоном [kBodyTemperatureDk, fever_target_dk]. Значения выше
+    // fever_target_dk (внешний перегрев от будущей термальной/средовой
+    // системы) и ниже нормы (переохлаждение) тик не трогает — иначе
+    // медицинский проход каждые 1/20 с сбивал бы тепловую травму к 3101.
     const float fever_threshold = detail::clamp01(params_.fever_infection_threshold);
     std::uint16_t target = kBodyTemperatureDk;
     if (worst_infection > fever_threshold) {
@@ -91,7 +97,10 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
       target = health.temperature_dk;
     }
 
-    if (health.temperature_dk < target) {
+    const std::uint16_t fever_ceiling =
+        params_.fever_target_dk > kBodyTemperatureDk ? params_.fever_target_dk : kBodyTemperatureDk;
+    const bool external_overheat = health.temperature_dk > fever_ceiling;
+    if (!external_overheat && health.temperature_dk < target) {
       const int diff = static_cast<int>(target) - static_cast<int>(health.temperature_dk);
       const float step_f = params_.fever_rise_per_s * dt;
       int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
@@ -99,7 +108,7 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
         step = 1; // dK на тик: uint16-температура не хранит дробный шаг
       }
       health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk + step);
-    } else if (health.temperature_dk > target) {
+    } else if (!external_overheat && health.temperature_dk > target) {
       const int diff = static_cast<int>(health.temperature_dk) - static_cast<int>(target);
       const float step_f = params_.fever_fall_per_s * dt;
       int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
@@ -151,7 +160,7 @@ DeathCause MedicalSystem::death_cause(const Body& body, const Health& health) co
     if (!part.vital) {
       continue;
     }
-    if (!detail::part_layers_destroyed(part, health, params_.vital_destroyed_integrity)) {
+    if (!detail::part_layers_destroyed(body, part, health, params_.vital_destroyed_integrity)) {
       continue;
     }
     if (params_.speech_marks_brain &&

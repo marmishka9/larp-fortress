@@ -1,0 +1,10 @@
+task: M46-MED-01
+check: build
+command: cmake --build build/tasks/M46-MED-01 --target entities_medical entities_medical_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:07
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+ninja: no work to do.

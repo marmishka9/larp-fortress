@@ -14,12 +14,19 @@
 # которую тянет сборка entities_medical_tests (add_dependencies), иначе после
 # указанной в задаче команды сборки ctest не нашёл бы его.
 
-add_executable(entities_medical_tests test_medical.cpp test_treatment_queue.cpp)
+# Parity-тест medical::scar_risk ↔ body::leaves_scar (M46-MED-01 review)
+# вызывает body-зону напрямую из теста, поэтому body_factory.cpp компилируется
+# в этот тестовый бинарник. Модуль entities_medical по-прежнему body не
+# включает; это только тестовая зависимость.
+add_executable(
+    entities_medical_tests test_medical.cpp test_treatment_queue.cpp
+                            "${PROJECT_SOURCE_DIR}/src/entities/body/body_factory.cpp")
 
 target_include_directories(
     entities_medical_tests
     PRIVATE "${PROJECT_SOURCE_DIR}/include"
             "${PROJECT_SOURCE_DIR}/src/entities/medical"
+            "${PROJECT_SOURCE_DIR}/src/entities/body"
             "${PROJECT_SOURCE_DIR}/tests/integration")
 
 target_link_libraries(entities_medical_tests PRIVATE entities_medical)

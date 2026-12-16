@@ -1,0 +1,22 @@
+task: M46-MED-01
+check: test
+command: ctest --test-dir build/tasks/M46-MED-01 -R medical --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:07
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M46-MED-01
+    Start 26: medical
+1/2 Test #26: medical ..........................   Passed    0.52 sec
+    Start 27: medical_perf
+2/2 Test #27: medical_perf .....................   Passed    0.40 sec
+
+100% tests passed out of 2
+
+Label Time Summary:
+entities    =   0.92 sec*proc (2 tests)
+perf        =   0.40 sec*proc (1 test)
+unit        =   0.52 sec*proc (1 test)
+
+Total Test time (real) =   0.96 sec

@@ -69,12 +69,35 @@ inline bool part_severed(const Health& health, BodyPartId id) noexcept {
   return false;
 }
 
-// true, если часть разрушена: любая severed-рана или все живые слои имеют
-// integrity не выше destroyed_integrity. Часть без слоёв (орган) разрушенной
-// не считается, пока не отделена.
-inline bool part_layers_destroyed(const BodyPart& part, const Health& health,
+// true, если часть отделена сама или отделён любой её предок. Повторяет
+// body::part_detached (src/entities/body/body_factory.cpp:176): ампутация
+// промежуточной не-vital части отделяет и жизненно важный орган-ребёнок.
+// Цикл в parent (битый план) ограничен глубиной Body::parts.size() и
+// трактуется как «не отделена».
+inline bool part_detached(const Body& body, const Health& health, BodyPartId id) noexcept {
+  BodyPartId current = id;
+  for (std::size_t depth = 0; depth <= body.parts.size(); ++depth) {
+    const BodyPart* part = find_part(body, current);
+    if (part == nullptr) {
+      return false;
+    }
+    if (part_severed(health, part->id)) {
+      return true;
+    }
+    if (part->parent == 0 || part->parent == part->id) {
+      return false;
+    }
+    current = part->parent;
+  }
+  return false;
+}
+
+// true, если часть разрушена: отделена (сама или предок) или все живые слои
+// имеют integrity не выше destroyed_integrity. Часть без слоёв (орган)
+// разрушенной не считается, пока не отделена.
+inline bool part_layers_destroyed(const Body& body, const BodyPart& part, const Health& health,
                                   float destroyed_integrity) noexcept {
-  if (part_severed(health, part.id)) {
+  if (part_detached(body, health, part.id)) {
     return true;
   }
   if (part.tissue_count == 0) {

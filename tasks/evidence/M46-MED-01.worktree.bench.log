@@ -1,0 +1,42 @@
+task: M46-MED-01
+check: bench
+command: ctest --test-dir build/tasks/M46-MED-01 -R '^medical_perf$' --output-on-failure -V
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:38:38
+rc: 0
+
+## output (tail 40)
+UpdateCTestConfiguration  from :/Users/dupper/Projects/neon-depths/build/tasks/M46-MED-01/DartConfiguration.tcl
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M46-MED-01
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 27
+    Start 27: medical_perf
+
+27: Test command: /Users/dupper/Projects/neon-depths/build/tasks/M46-MED-01/bin/entities_medical_perf
+27: Working Directory: /Users/dupper/Projects/neon-depths/build/tasks/M46-MED-01/tests/entities/medical
+27: Test timeout computed to be: 180
+27: Randomness seeded to: 553690032
+27: medical perf: 1000 bodies x 8 wounds, cpu p95 runs = 0.572 / 0.573 / 0.573 ms, min = 0.572 ms
+27: medical perf: budget = 1.5 ms
+27: medical perf fever/debride/amputate: 1000 bodies, cpu p95 runs = 0.618 / 0.624 / 0.621 ms, min = 0.618 ms
+27: medical perf fever/debride/amputate: budget = 1.5 ms
+27: ===============================================================================
+27: All tests passed (12605 assertions in 2 test cases)
+27: 
+1/1 Test #27: medical_perf .....................   Passed    0.39 sec
+
+The following tests passed:
+	medical_perf
+
+100% tests passed out of 1
+
+Label Time Summary:
+entities    =   0.39 sec*proc (1 test)
+perf        =   0.39 sec*proc (1 test)
+
+Total Test time (real) =   0.41 sec

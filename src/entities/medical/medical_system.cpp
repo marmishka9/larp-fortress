@@ -283,13 +283,12 @@ ScarRisk MedicalSystem::scar_risk(const Body& body, const Wound& wound) const {
 
   const float floor = clamp01(params_.scar_severity_floor);
   risk.severity = clamp01(floor + (1.0f - floor) * 0.5f * (depth + size));
+  // Точная копия body::leaves_scar: structural || depth >= depth_fraction ||
+  // size >= size_fraction. Никакого отсечения по severity здесь нет — body
+  // создаёт шрам по тем же трём условиям, а severity_floor (0.35) всё равно
+  // выше любого «минимального» порога.
   risk.likely =
       risk.structural || depth >= params_.scar_depth_fraction || size >= params_.scar_size_fraction;
-  // body::HealthSystem пропускает шрам ниже min_severity даже при глубокой
-  // ране, поэтому pre‑оценка обязана вести себя так же.
-  if (risk.severity < params_.scar_min_severity) {
-    risk.likely = false;
-  }
   return risk;
 }
 
