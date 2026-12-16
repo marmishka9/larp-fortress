@@ -242,6 +242,13 @@ bool TreatmentQueue::restore(std::span<const TreatmentSaveEntry> entries, float 
     if (!valid_save_entry(entry) || active(entry.patient)) {
       return false;
     }
+    // remaining_s хранится в шкале переданного doctor_skill01: значение больше
+    // полной длительности текущей задачи — битый/чужешкальный sidecar.
+    const float duration =
+        duration_for(entry.care, entry.health->wounds[entry.wound], doctor_skill01);
+    if (!(duration > 0.0f) || entry.remaining_s > duration + 1e-3f) {
+      return false;
+    }
     for (std::size_t j = 0; j < i; ++j) {
       if (entries[j].patient == entry.patient) {
         return false;

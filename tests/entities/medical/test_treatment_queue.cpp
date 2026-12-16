@@ -638,6 +638,13 @@ TEST_CASE("treatment queue: restore rejects invalid entries", "[entities][medica
     entry.remaining_s = nd::medical::kMaxRestoredRemainingS + 1.0f;
     CHECK_FALSE(queue.restore(entry, 1.0f));
   }
+  {
+    // remaining_s в шкале переданного навыка: больше полной длительности —
+    // битый/чужешкальный sidecar, отклоняем.
+    auto entry = valid();
+    entry.remaining_s = 3000.0f;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
   CHECK(queue.size() == 0);
 
   REQUIRE(queue.restore(valid(), 1.0f));

@@ -822,6 +822,40 @@ TEST_CASE("medical: fever fall is 1 dK per 20 Hz tick", "[entities][medical]") {
   CHECK(health.temperature_dk == nd::kBodyTemperatureDk);
 }
 
+TEST_CASE("medical: fever step boundaries for dt 1/25 and 0.1", "[entities][medical]") {
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+  REQUIRE(system.params().fever_fall_per_s == 20.0f);
+  REQUIRE(system.params().fever_rise_per_s == 20.0f);
+
+  // При dt = 0.04 с (25 Гц) шаг int(20 * 0.04) = 0: температура не меняется.
+  nd::Health slow;
+  slow.temperature_dk = 3120;
+  system.tick(body, slow, 1.0f / 25.0f);
+  CHECK(slow.temperature_dk == 3120);
+
+  // При dt = 0.1 с шаг 2 dK/тик: 3120 -> 3118.
+  nd::Health fast;
+  fast.temperature_dk = 3120;
+  system.tick(body, fast, 0.1f);
+  CHECK(fast.temperature_dk == 3118);
+
+  // Подъём 3101 -> 3120 (infection 1.0 — цель fever_target_dk) занимает ровно
+  // 19 тиков dt=0.05 (шаг 1 dK/тик).
+  nd::Health rising;
+  rising.temperature_dk = nd::kBodyTemperatureDk;
+  nd::Wound infected = make_wound(1, nd::WoundType::Cut, 0.05f, 0.002f, 0.0f, 0.0f);
+  infected.infection = 1.0f;
+  rising.wounds.push_back(infected);
+  int ticks = 0;
+  while (rising.temperature_dk < system.params().fever_target_dk && ticks < 100) {
+    system.tick(body, rising, kTickSeconds);
+    ++ticks;
+  }
+  CHECK(ticks == 19);
+  CHECK(rising.temperature_dk == system.params().fever_target_dk);
+}
+
 TEST_CASE("medical: scar risk and debridement prevent scars", "[entities][medical]") {
   const nd::Body body = make_body();
   const nd::medical::MedicalSystem system;
