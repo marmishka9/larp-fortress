@@ -1,5 +1,6 @@
 extends SceneTree
-## Headless-самопроверка панелей и окна прокрутки (M46-UI-01, M47-UI-FOLLOWUP).
+## Headless-самопроверка панелей и окна прокрутки (M46-UI-01, M47-UI-FOLLOWUP,
+## M47-UI-PANELS-01).
 ##
 ## Запуск из корня репозитория:
 ##   "${GODOT_BIN:-godot}" --headless --path godot -s res://ui/selftest_panels.gd
@@ -15,32 +16,102 @@ extends SceneTree
 ##   * справка: последняя строка тела («колесо … прокрутка панели») достижима;
 ##   * 1000 жителей: все 1000 строк в _body_lines, обрезки «… ещё» нет, клик
 ##     по строке последнего жителя центрирует камеру на 1000-м жителе;
-##   * 60 целей: все строки в _body_lines;
+##   * 60 целей (legacy-статус только с milestone_*): все строки в _body_lines;
 ##   * мини-карта: одна строка «центр», кэш отдаёт тот же текст на том же тике
 ##     и перестраивается при смене камеры/тика/позиций/seed/setup;
 ##   * Tab/Shift+Tab: _cycle_panel идёт по PANEL_ORDER по кругу (с обёрткой),
 ##     сбрасывает _scroll и заполняет тело; active_title() пуст у закрытой
-##     панели и равен PANEL_TITLES[active] у открытой;
+##     панели и равен PANEL_TITLES[active] у открытой (в ru);
 ##   * кэш _compose панели U (1000 жителей) и O (цели): повторный update_status
 ##     не пересобирает текст (замер cached/full печатается в лог), смена
 ##     позиций при том же тике и смена флагов целей обновляют строки;
 ##   * ресайз окна: holder 1440×200 пересчитывает _visible_lines() и окно,
 ##     page * line_h <= _label.size.y; на крошечном окне (body_h < line_h)
 ##     page = 0 и Label пуст (без обрезки одной строки), после возврата
-##     размера окно восстанавливается.
+##     размера окно восстанавливается;
+##   * M47-UI-PANELS-01: панель O (10 основных целей с [x]/[ ]/→ и p/t,
+##     счётчик «основные N/10», 4 дальние вехи после 10/10, подвал
+##     сложность/язык, пустой и короткий статус без падения); панель H
+##     ([ПЕРВЫЕ ШАГИ] 7 шагов, F9, все 18 пар, «—» без шагов); locale=en —
+##     в 15 переводимых панелях (кроме hardcoded T/I/L по D-009) и заголовках
+##     всех 18 нет кириллицы, отсутствующий ключ даёт прочерк; F9 ru↔en
+##     перерисовывает открытую панель/цели/справку за один кадр.
 
 const PANELS_SCRIPT := preload("res://ui/panels.gd")
 const VIEW_W := 1440
 const VIEW_H := 900
 const RESIDENT_COUNT := 1000
 const MILESTONE_COUNT := 60
+const GOAL_KEYS := [
+	"work", "shelter", "farm", "pop25", "bars", "trade", "families",
+	"raid", "pop50", "pop100", "stone500", "bars500", "pop500", "pop1000",
+]
+const GOAL_TARGETS := [25, 8, 4, 25, 10, 3, 3, 1, 50, 100, 500, 500, 500, 1000]
+const TUTORIAL_KEYS := [
+	"dig", "shelter", "farm", "people", "production", "trade", "defense",
+]
+const TUTORIAL_TARGETS := [1, 5, 4, 25, 5, 1, 1]
+## T/I/L остаются hardcoded ru (D-009/D-014), их тела не проверяются на
+## кириллицу при locale=en; заголовки всех 18 переводятся через panel.*.
+const HARDCODED_RU_PANELS := ["trade", "justice", "culture"]
 
 
 class FakeSim extends Object:
 	var moved := Vector3i.ZERO
+	var language: String = "ru"
+	var _texts: Dictionary = {}
+
+	func _init() -> void:
+		_texts["ru"] = _load_locale("ru")
+		_texts["en"] = _load_locale("en")
+
+	func _load_locale(code: String) -> Dictionary:
+		var base := ProjectSettings.globalize_path("res://")
+		var candidates: Array = [
+			base.path_join("../locales/%s.json" % code).simplify_path(),
+			"locales/%s.json" % code,
+			"../locales/%s.json" % code,
+		]
+		for raw_path in candidates:
+			var candidate := str(raw_path)
+			if not FileAccess.file_exists(candidate):
+				continue
+			var file := FileAccess.open(candidate, FileAccess.READ)
+			if file == null:
+				continue
+			var parsed: Variant = JSON.parse_string(file.get_as_text())
+			file.close()
+			if parsed is Dictionary:
+				var table: Dictionary = parsed
+				return table
+		return {}
+
+	func get_language() -> String:
+		return language
+
+	func set_language(code: String) -> bool:
+		if code != "ru" and code != "en":
+			return false
+		language = code
+		return true
+
+	func ui_text(key: String) -> String:
+		var table_v: Variant = _texts.get(language, {})
+		if table_v is Dictionary:
+			var table: Dictionary = table_v
+			if table.has(key):
+				return str(table[key])
+		# Откат LocaleTable: en, затем сам ключ (D-009/§7.23).
+		if language != "en":
+			var en_v: Variant = _texts.get("en", {})
+			if en_v is Dictionary:
+				var en_table: Dictionary = en_v
+				if en_table.has(key):
+					return str(en_table[key])
+		return key
 
 	func get_status() -> Dictionary:
-		return {"camera_x": 0, "camera_y": 0}
+		return {"camera_x": 0, "camera_y": 0, "language": language}
 
 	func move_camera(dx: int, dy: int) -> void:
 		moved = Vector3i(dx, dy, 0)
@@ -78,8 +149,10 @@ func _sample_status() -> Dictionary:
 	var milestones: Array = []
 	var done: Array = []
 	for i in MILESTONE_COUNT:
-		milestones.append("цель %d: построить и заселить сектор" % (i + 1))
+		milestones.append("goal %d: build and settle sector" % (i + 1))
 		done.append(i % 2 == 0)
+	# Динамические поля (milestone_text/history/legend/event_log) — ASCII, чтобы
+	# sample-статус не содержал кириллицы и проверка locale=en была честной.
 	return {
 		"tick": 7,
 		"slice_z": 5,
@@ -92,11 +165,78 @@ func _sample_status() -> Dictionary:
 		"milestone_text": milestones,
 		"milestone_done": done,
 		"sc_milestones_done": MILESTONE_COUNT / 2,
-		"history_recent": ["y1 основание", "y2 семья", "y3 голод", "y4 рейд", "y5 мир"],
-		"legend_recent": ["герой 1", "артефакт 2", "осада 3"],
-		"event_log": ["[neon-depths] житель умер"],
+		"history_recent": ["y1 founded", "y2 family", "y3 hunger", "y4 raid", "y5 peace"],
+		"legend_recent": ["hero 1", "artifact 2", "siege 3"],
+		"event_log": ["[neon-depths] resident died"],
 		"io": "save ok",
 	}
+
+
+## Статус M47 для панелей O/H/локализации: 14 целей (10 основных + 4 дальние),
+## 7 шагов обучения, сложность и язык. done_core — сколько основных целей
+## закрыто; current_index — индекс текущей цели (указатель →).
+func _goals_status(done_core: int = 4, current_index: int = 4, language: String = "ru") -> Dictionary:
+	var status := _sample_status()
+	var goal_done: Array = []
+	var goal_progress: Array = []
+	for index in GOAL_KEYS.size():
+		var target: int = int(GOAL_TARGETS[index])
+		var is_done: bool = index < 10 and index < done_core
+		goal_done.append(is_done)
+		var progress := 0
+		if is_done:
+			progress = target
+		elif index < 10:
+			progress = 0 if index == 0 else mini(target - 1, 2)
+		else:
+			progress = mini(target - 1, 100)
+		goal_progress.append(progress)
+	var tutorial_done: Array = []
+	var tutorial_progress: Array = []
+	for index in TUTORIAL_KEYS.size():
+		var step_done: bool = index < 2
+		tutorial_done.append(step_done)
+		tutorial_progress.append(int(TUTORIAL_TARGETS[index]) if step_done else 0)
+	status["goal_keys"] = GOAL_KEYS.duplicate()
+	status["goal_done"] = goal_done
+	status["goal_progress"] = goal_progress
+	status["goal_target"] = GOAL_TARGETS.duplicate()
+	status["goal_core_count"] = 10
+	status["goal_current_index"] = current_index
+	status["goal_notice_seq"] = 0
+	status["sc_milestones_done"] = done_core
+	status["tutorial_keys"] = TUTORIAL_KEYS.duplicate()
+	status["tutorial_done"] = tutorial_done
+	status["tutorial_progress"] = tutorial_progress
+	status["tutorial_target"] = TUTORIAL_TARGETS.duplicate()
+	status["tutorial_step"] = 2
+	status["tutorial_enabled"] = true
+	status["tutorial_done_count"] = 2
+	status["difficulty"] = "normal"
+	status["difficulty_index"] = 1
+	status["language"] = language
+	return status
+
+
+## Кириллица в отрисованной строке (§7.21): основной и расширенный блоки.
+func _has_cyrillic(text: String) -> bool:
+	for index in text.length():
+		var code := text.unicode_at(index)
+		if (code >= 0x0400 and code <= 0x04FF) or (code >= 0x0500 and code <= 0x052F):
+			return true
+	return false
+
+
+## Реально отрисованный текст панели: заголовок, тело, подсказка; у мини-карты
+## своя плашка _minimap_label (тело и заголовок основного Label не используются).
+func _rendered_text(panel: Variant, panel_name: String) -> String:
+	if panel_name == "minimap":
+		return str(panel._minimap_label.text)
+	var parts := PackedStringArray()
+	parts.append(str(panel._title_label.text))
+	parts.append(str("\n".join(panel._body_lines)))
+	parts.append(str(panel._hint_label.text))
+	return "\n".join(parts)
 
 
 ## Создаёт панель в обычном Control-контейнере (как в игре), а не прямым
@@ -526,6 +666,176 @@ func _run() -> void:
 		and fresh_end[fresh_end.size() - 1].find("колесо") != -1
 		and fresh_end[fresh_end.size() - 1].find("прокрутка панели") != -1,
 		"fresh help: последняя строка не про колесо")
+
+	# --- M47-UI-PANELS-01: панель O «ЦЕЛИ» (10 основных + 4 дальние вехи) ---
+	var goals_status := _goals_status(4, 4, "ru")
+	panel.toggle("milestones")
+	await process_frame
+	panel.update_status(goals_status)
+	await process_frame
+	var goal_body: PackedStringArray = panel._body_lines
+	_check(str(panel.active) == "milestones", "goals: панель O не открылась")
+	_check(goal_body.size() >= 12, "goals: тело=%d, ожидалось >=12" % goal_body.size())
+	_check(goal_body.size() > 0 and str(goal_body[0]).find("основные 4/10") != -1,
+		"goals: счётчик не «основные 4/10»: '%s'" % (str(goal_body[0]) if goal_body.size() > 0 else ""))
+	_check(goal_body.size() > 2 and str(goal_body[2]).find("[x] 1.") != -1,
+		"goals: первая цель не [x] 1.: '%s'" % (str(goal_body[2]) if goal_body.size() > 2 else ""))
+	_check(goal_body.size() > 2 and str(goal_body[2]).find("25/25") != -1,
+		"goals: прогресс закрытой цели не 25/25: '%s'" % (str(goal_body[2]) if goal_body.size() > 2 else ""))
+	_check(goal_body.size() > 6 and str(goal_body[6]).find("→ 5.") != -1,
+		"goals: текущая цель (индекс 4) не помечена → 5.: '%s'" % (str(goal_body[6]) if goal_body.size() > 6 else ""))
+	_check(goal_body.size() > 6 and str(goal_body[6]).find("2/10") != -1,
+		"goals: прогресс текущей цели не 2/10: '%s'" % (str(goal_body[6]) if goal_body.size() > 6 else ""))
+	_check(goal_body.size() > 7 and str(goal_body[7]).find("[ ] 6.") != -1,
+		"goals: незакрытая цель не [ ] 6.: '%s'" % (str(goal_body[7]) if goal_body.size() > 7 else ""))
+	var goal_text := str("\n".join(goal_body))
+	_check(goal_text.find("дальше:") == -1, "goals: дальние вехи показаны до 10/10")
+	_check(goal_text.find("сложность: Обычный · язык: RU") != -1,
+		"goals: подвал без «сложность: Обычный · язык: RU»")
+	# После 10/10: 4 дальние вехи, «дальше:» и строка о продолжении игры.
+	var goals_done_status := _goals_status(10, 10, "ru")
+	panel.update_status(goals_done_status)
+	await process_frame
+	var done_body: PackedStringArray = panel._body_lines
+	var done_text := str("\n".join(done_body))
+	_check(done_text.find("основные 10/10") != -1, "goals 10/10: нет счётчика 10/10")
+	_check(done_text.find("дальше:") != -1, "goals 10/10: нет строки «дальше:»")
+	for distant_title in ["Камень 500", "Слитки 500", "Население 500", "Население 1000"]:
+		_check(done_text.find(distant_title) != -1,
+			"goals 10/10: нет дальней вехи '%s'" % distant_title)
+	_check(done_text.find("основные цели пройдены") != -1,
+		"goals 10/10: нет строки о продолжении игры")
+	_check(done_text.find("→ 11.") != -1,
+		"goals 10/10: текущая дальняя веха (индекс 10) не помечена → 11.")
+	_check(done_text.find("сложность: Обычный · язык: RU") != -1,
+		"goals 10/10: подвал со сложностью/языком пропал")
+	# Пустой статус и короткие массивы — «— (нет данных)»/обрезка без падения.
+	panel.update_status({"tick": 11})
+	await process_frame
+	var empty_text := str("\n".join(panel._body_lines))
+	_check(empty_text.find("— (нет данных)") != -1,
+		"goals empty: нет «— (нет данных)»: '%s'" % empty_text)
+	var short_status := {
+		"tick": 12,
+		"goal_keys": GOAL_KEYS.duplicate(),
+		"goal_done": [false, true],
+		"goal_progress": [1, 2],
+		"goal_target": [25, 8],
+	}
+	panel.update_status(short_status)
+	await process_frame
+	var short_body: PackedStringArray = panel._body_lines
+	_check(short_body.size() > 0 and str(short_body[0]).find("основные 1/10") != -1,
+		"goals short: счётчик не «основные 1/10»: '%s'" % (str(short_body[0]) if short_body.size() > 0 else ""))
+	_check(str("\n".join(short_body)).find("2.") != -1, "goals short: короткие массивы не отрисованы")
+
+	# --- панель H: [ПЕРВЫЕ ШАГИ], F9, 18 пар панелей, пустой чек-лист ---
+	panel.toggle("help")
+	await process_frame
+	panel.update_status(goals_status)
+	await process_frame
+	var help_body: PackedStringArray = panel._body_lines
+	var help_text := str("\n".join(help_body))
+	_check(help_text.find("[ПЕРВЫЕ ШАГИ]") != -1, "help: нет секции [ПЕРВЫЕ ШАГИ]")
+	var steps_marks := 0
+	for line in help_body:
+		var row := str(line)
+		if row == "[КАМЕРА И КУРСОР]":
+			break
+		if row.find("[x]") != -1 or row.find("[ ]") != -1:
+			steps_marks += 1
+	_check(steps_marks == 7, "help: чек-лист шагов=%d, expected 7" % steps_marks)
+	_check(help_text.find("1. Копать 1/1") != -1, "help: нет шага 1 «Копать 1/1»")
+	_check(help_text.find("F9 — язык RU/EN") != -1, "help: нет строки F9 — язык RU/EN")
+	var panels_section_at := help_text.find("[ПАНЕЛИ]")
+	_check(panels_section_at != -1, "help: нет секции [ПАНЕЛИ]")
+	if panels_section_at != -1:
+		var after_panels := help_text.substr(panels_section_at)
+		var before_footer := after_panels
+		var footer_at := after_panels.find("Tab/Shift+Tab")
+		if footer_at != -1:
+			before_footer = after_panels.substr(0, footer_at)
+		var pairs_rows := 0
+		for line in before_footer.split("\n", true):
+			var row := str(line)
+			if row.begins_with("  ") and row.strip_edges() != "":
+				pairs_rows += 1
+		_check(pairs_rows == 9, "help: строк пар панелей=%d, expected 9 (18 pairs)" % pairs_rows)
+		for hotkey in ["U", "K", "E", "V", "C", "F", "G", "Y", "M", "N", "T", "O", "J", "L", "P", "I", "Q", "H"]:
+			_check(before_footer.find(hotkey) != -1, "help: нет хоткея панели %s" % hotkey)
+	# Пустой tutorial_keys — секция [ПЕРВЫЕ ШАГИ] показывает «—».
+	var no_tutorial_status := goals_status.duplicate(true)
+	no_tutorial_status["tutorial_keys"] = []
+	no_tutorial_status["tutorial_done"] = []
+	no_tutorial_status["tutorial_progress"] = []
+	no_tutorial_status["tutorial_target"] = []
+	panel.update_status(no_tutorial_status)
+	await process_frame
+	var nt_body: PackedStringArray = panel._body_lines
+	_check(nt_body.size() > 1 and str(nt_body[0]) == "[ПЕРВЫЕ ШАГИ]" and str(nt_body[1]) == "  —",
+		"help empty tutorial: секция не показывает «—»")
+
+	# --- §7.21: locale=en — 0 кириллицы в 15 переводимых панелях + заголовках ---
+	_check(bool(fake.set_language("en")), "locale: set_language(en) вернул false")
+	var en_status := _goals_status(4, 4, "en")
+	for raw_name in order:
+		var panel_name := str(raw_name)
+		panel.toggle(panel_name)
+		await process_frame
+		panel.update_status(en_status)
+		await process_frame
+		var title_text := str(panel.active_title())
+		_check(not _has_cyrillic(title_text),
+			"locale en: заголовок %s содержит кириллицу: '%s'" % [panel_name, title_text])
+		if HARDCODED_RU_PANELS.has(panel_name):
+			continue
+		var rendered := _rendered_text(panel, panel_name)
+		_check(not _has_cyrillic(rendered),
+			"locale en: панель %s содержит кириллицу: '%s'" % [panel_name, rendered])
+		_check(rendered.strip_edges() != "", "locale en: панель %s пуста" % panel_name)
+	# Отсутствующий ключ при наличии ui_text — прочерк, не сырой ключ/фолбэк.
+	_check(str(panel._t("ui.does_not_exist", "фолбэк")) == str(panel.DASH),
+		"locale: отсутствующий ключ не дал прочерк: '%s'" % str(panel._t("ui.does_not_exist", "фолбэк")))
+
+	# --- §7.22: переключение ru↔en перерисовывает открытую панель/цели/справку ---
+	fake.set_language("ru")
+	panel.toggle("milestones")
+	await process_frame
+	panel.update_status(goals_status)
+	await process_frame
+	var ru_goal_text := _rendered_text(panel, "milestones")
+	_check(ru_goal_text.find("основные 4/10") != -1,
+		"F9: ru-цели не отрисованы: '%s'" % ru_goal_text.substr(0, 60))
+	fake.set_language("en")
+	var switched_status := goals_status.duplicate(true)
+	switched_status["language"] = "en"
+	panel.update_status(switched_status)
+	var en_goal_text := _rendered_text(panel, "milestones")
+	_check(en_goal_text != ru_goal_text, "F9: цели не перерисованы при смене языка")
+	_check(en_goal_text.find("core 4/10") != -1 and not _has_cyrillic(en_goal_text),
+		"F9: en-цели не 'core 4/10'/с кириллицей: '%s'" % en_goal_text.substr(0, 80))
+	fake.set_language("ru")
+	panel.update_status(goals_status)
+	await process_frame
+	var back_text := _rendered_text(panel, "milestones")
+	_check(back_text.find("основные 4/10") != -1,
+		"F9: обратный ru не вернул русские цели")
+	panel.toggle("help")
+	await process_frame
+	panel.update_status(goals_status)
+	await process_frame
+	var ru_help_text := _rendered_text(panel, "help")
+	fake.set_language("en")
+	var en_help_status := goals_status.duplicate(true)
+	en_help_status["language"] = "en"
+	panel.update_status(en_help_status)
+	var en_help_text := _rendered_text(panel, "help")
+	_check(en_help_text != ru_help_text and en_help_text.find("[FIRST STEPS]") != -1,
+		"F9: справка не перерисована на en за кадр")
+	_check(not _has_cyrillic(en_help_text), "F9: en-справка содержит кириллицу")
+	fake.set_language("ru")
+	panel.update_status(goals_status)
+	await process_frame
 
 	panel.close()
 	await process_frame

@@ -28,6 +28,10 @@ extends Control
 ## ключу, кэш мини-карты учитывает seed/отпечатки точек и сбрасывается
 ## invalidate_caches() (load/setup), окно ниже строки даёт page=0 без обрезки,
 ## позиция N/18 в подсказке, признак layout готовится и по факту высоты Label.
+## M47-UI-PANELS-01: 15 переводимых панелей (кроме T/I/L — hardcoded ru по
+## D-009/D-014) и заголовки всех 18 идут через _t()/ui_text с фолбэком и
+## прочерком при отсутствии ключа; панель O — 10 основных целей + 4 дальние
+## вехи, панель H — [ПЕРВЫЕ ШАГИ] и F9; кэш U/O/мини-карты учитывает язык.
 
 const FONT_NAMES := ["Menlo", "DejaVu Sans Mono", "Consolas", "Courier New", "monospace"]
 const PANEL_WIDTH := 380.0
@@ -149,7 +153,9 @@ var _scroll: int = 0
 ## Последняя реплика панели Q: {name, text, tone, index}. Хранится, чтобы
 ## update_status не дёргал get_dialogue каждый кадр.
 var _dialogue: Dictionary = {}
-## Пояснение под заголовком Q, когда реплики нет: «диалоги недоступны» и т. п.
+## Ключ-суффикс пояснения под заголовком Q, когда реплики нет:
+## "unavailable" / "none" / "silent" (переводится при отрисовке по текущему
+## языку, поэтому F9 перерисовывает и открытую панель Q).
 var _dialogue_note: String = ""
 ## Текущий срез z вида; асинхронный fallback, когда статус пришёл без slice_z.
 var _slice_z: int = 0
@@ -171,6 +177,7 @@ var _minimap_raiders_len: int = -1
 ## телепорт), поэтому кэш мини-карты не отдаёт старую сетку (M47-UI-FOLLOWUP).
 var _minimap_residents_stamp: int = 0
 var _minimap_raiders_stamp: int = 0
+var _minimap_language: String = ""
 var _minimap_cache: String = ""
 
 
@@ -238,6 +245,7 @@ func invalidate_caches() -> void:
 	_minimap_raiders_len = -1
 	_minimap_residents_stamp = 0
 	_minimap_raiders_stamp = 0
+	_minimap_language = ""
 
 
 ## true — клавиша обработана панелями и не должна идти в AsciiView.
@@ -411,10 +419,13 @@ func close() -> void:
 
 
 ## Короткое название открытой панели для правого меню; "" — панель закрыта.
+## Заголовок переводится через panel.<panel>; PANEL_TITLES остаётся
+## русским фолбэком для sim без ui_text.
 func active_title() -> String:
 	if active == "":
 		return ""
-	return str(PANEL_TITLES.get(active, active))
+	var fallback: String = str(PANEL_TITLES.get(active, active))
+	return _t("panel." + active, fallback)
 
 
 ## Прокрутка тела открытой панели (колесо/скрипт). true — ввод забрала панель
@@ -715,6 +726,9 @@ func _text_key(panel: String, data: Dictionary) -> String:
 	parts.append(str(_slice_of(data)))
 	parts.append(str(_int_of(data.get("camera_x", 0))))
 	parts.append(str(_int_of(data.get("camera_y", 0))))
+	# Язык входит в ключ: F9 меняет locale за один кадр, и кэш обязан
+	# пересобрать переведённые строки открытой панели.
+	parts.append("lang=" + _language_code(data))
 	if panel == "residents":
 		var positions: Variant = data.get("residents", null)
 		var length: int = -1
@@ -742,6 +756,13 @@ func _text_key(panel: String, data: Dictionary) -> String:
 	parts.append(str(done_len))
 	parts.append(str(_milestones_stamp(texts_value, done_value)))
 	parts.append(_scalar_key(data, "sc_milestones_done"))
+	for key in [
+		"goal_keys", "goal_done", "goal_progress", "goal_target",
+		"goal_core_count", "goal_current_index", "difficulty",
+		"difficulty_index", "language",
+	]:
+		parts.append(_scalar_key(data, str(key)))
+		parts.append(str(_array_text_stamp(data.get(str(key), null))))
 	return "|".join(parts)
 
 
@@ -786,6 +807,22 @@ func _milestones_stamp(texts_value: Variant, done_value: Variant) -> int:
 	return h
 
 
+## Отпечаток произвольного массива статуса (строки/числа/флаги) для ключа
+## кэша O: числа берутся значением, остальное — String.hash; не массив — 0.
+func _array_text_stamp(value: Variant) -> int:
+	var h: int = 0
+	if value is Array:
+		for entry in (value as Array):
+			var kind := typeof(entry)
+			if kind == TYPE_INT or kind == TYPE_BOOL:
+				h = (h * 31 + int(entry)) & 0x7fffffff
+			elif kind == TYPE_FLOAT:
+				h = (h * 31 + int(round(float(entry) * 100.0))) & 0x7fffffff
+			else:
+				h = (h * 31 + (str(entry).hash() & 0x7fffffff)) & 0x7fffffff
+	return h
+
+
 ## Полный текст активной панели (заголовок + RULE + тело), как раньше; разбором
 ## на заголовок/тело и окном прокрутки занимается _set_panel_text.
 func _compose(data: Dictionary) -> String:
@@ -822,7 +859,7 @@ func _compose(data: Dictionary) -> String:
 	if active == "dialogue":
 		return _text_dialogue()
 	if active == "help":
-		return _text_help()
+		return _text_help(data)
 	return ""
 
 
@@ -967,33 +1004,133 @@ func _max_scroll() -> int:
 
 ## --- текст панелей ---------------------------------------------------------
 
+## Заголовок панели: panel.<panel> через ui_text, фолбэк — русский заголовок
+## из PANEL_TITLES; хвост «· Esc» срезает _clean_title, подсказку рисует
+## _hint_label справа.
+func _panel_header(panel_name: String, fallback: String) -> String:
+	return "%s · Esc" % _t("panel." + panel_name, fallback)
+
+
+## Источник ui_text (sim или хост), у которого есть bound-метод; null — метода
+## ещё нет (старый sim/юнит-самотест без локали).
+func _locale_source() -> Object:
+	for source in [_sim, _host]:
+		if source == null:
+			continue
+		var obj: Object = source
+		if not is_instance_valid(obj):
+			continue
+		if obj.has_method("ui_text"):
+			return obj
+	return null
+
+
+## Есть ли у sim/хоста bound-метод ui_text (M47-LOOP-01/D-009). Проверяется
+## отдельно от _ui_text, чтобы отличить «ключ отсутствует» (прочерк) от
+## «локали ещё нет» (русский фолбэк в юнит-самотестах).
+func _has_ui_text() -> bool:
+	return _locale_source() != null
+
+
+## Перевод ключа через ui_text() симуляции/хоста; пустая строка — ключа нет
+## (ui_text вернул сам ключ или пусто), вызывающий решает прочерк/фолбэк.
+func _ui_text(key: String) -> String:
+	var source := _locale_source()
+	if source == null:
+		return ""
+	var value: Variant = source.ui_text(key)
+	var text := "" if value == null else str(value)
+	if text != "" and text != key:
+		return text
+	return ""
+
+
+## Перевод строки панели (§7.21): при наличии ui_text отсутствующий ключ даёт
+## прочерк DASH (без вывода сырого ключа и без кириллицы в en); если bound-
+## метода ещё нет (старый sim/самотест), возвращается русский фолбэк.
+func _t(key: String, fallback: String = "") -> String:
+	var translated := _ui_text(key)
+	if translated != "":
+		return translated
+	if _has_ui_text():
+		return DASH
+	if fallback != "":
+		return fallback
+	return DASH
+
+
+## Перевод шаблона с подстановкой {name} из params; прочерк при отсутствии
+## ключа сохраняет правило _t().
+func _fmt(key: String, params: Dictionary, fallback: String = "") -> String:
+	var pattern := _t(key, fallback)
+	for name in params.keys():
+		pattern = pattern.replace("{" + str(name) + "}", str(params[name]))
+	return pattern
+
+
+## Код активного языка: из статуса (get_status["language"]), иначе у sim/хоста.
+func _language_code(status: Dictionary) -> String:
+	if status.has("language") and status["language"] != null:
+		return str(status["language"])
+	if _sim != null and is_instance_valid(_sim) and _sim.has_method("get_language"):
+		return str(_sim.get_language())
+	if _host != null and is_instance_valid(_host) and _host.has_method("get_language"):
+		return str(_host.get_language())
+	return ""
+
+
+## Отображаемое имя языка (common.language.ru|en → RU/EN).
+func _language_text(status: Dictionary) -> String:
+	var code := _language_code(status)
+	if code == "":
+		return DASH
+	return _t("common.language." + code, code.to_upper())
+
+
+## Отображаемое имя сложности (common.difficulty.calm|normal|harsh).
+func _difficulty_text(status: Dictionary) -> String:
+	var name_text := ""
+	if status.has("difficulty") and status["difficulty"] != null:
+		name_text = str(status["difficulty"]).to_lower()
+	elif status.has("difficulty_index") and status["difficulty_index"] != null:
+		var index := clampi(_int_of(status["difficulty_index"]), 0, 2)
+		name_text = ["calm", "normal", "harsh"][index]
+	if name_text == "":
+		return DASH
+	var fallback := {"calm": "Спокойный", "normal": "Обычный", "harsh": "Суровый"}
+	return _t("common.difficulty." + name_text, str(fallback.get(name_text, name_text)))
+
+
 func _text_residents(status: Dictionary) -> String:
 	_resident_rows.clear()
 	_resident_positions.clear()
 	var lines := PackedStringArray()
-	lines.append("ЖИТЕЛИ [U] · Esc закрыть")
+	lines.append(_panel_header("residents", "ЖИТЕЛИ [U]"))
 	lines.append(RULE)
-	lines.append("всего %s · рейдеры %s · объекты %s" % [
-		_residents_count(status), _num_text(status, "sc_raiders", 0),
-		_num_text(status, "sc_props", 0),
+	lines.append("%s %s · %s %s · %s %s" % [
+		_t("ui.residents.total", "всего"), _residents_count(status),
+		_t("ui.residents.raiders", "рейдеры"), _num_text(status, "sc_raiders", 0),
+		_t("ui.residents.props", "объекты"), _num_text(status, "sc_props", 0),
 	])
 	lines.append("")
-	lines.append("потребности (среднее):")
-	lines.append("  голод %s · жажда %s" % [
-		_num_text(status, "sc_hunger", 1), _num_text(status, "sc_thirst", 1),
+	lines.append(_t("ui.residents.needs", "потребности (среднее):"))
+	lines.append("  %s %s · %s %s" % [
+		_t("ui.residents.hunger", "голод"), _num_text(status, "sc_hunger", 1),
+		_t("ui.residents.thirst", "жажда"), _num_text(status, "sc_thirst", 1),
 	])
-	lines.append("  сон %s · стресс %s" % [
-		_num_text(status, "sc_sleep", 1), _num_text(status, "sc_stress", 1),
+	lines.append("  %s %s · %s %s" % [
+		_t("ui.residents.sleep", "сон"), _num_text(status, "sc_sleep", 1),
+		_t("ui.residents.stress", "стресс"), _num_text(status, "sc_stress", 1),
 	])
 	lines.append("")
-	lines.append("позиции:")
+	lines.append(_t("ui.residents.positions", "позиции:"))
 	var positions: Variant = status.get("residents", null)
 	if not (positions is Array):
-		lines.append("  %s (нет данных)" % DASH)
+		lines.append("  %s" % _t("common.no_data", DASH + " (нет данных)"))
 		return "\n".join(lines)
 	var residents: Array = positions
 	if residents.is_empty():
-		lines.append("  нет жителей")
+		lines.append("  %s" % _t("ui.residents.empty", "нет жителей"))
 		return "\n".join(lines)
 	_resident_positions = residents.duplicate()
 	# Список не режем: полный состав попадает в _body_lines, окно отдаст
@@ -1007,136 +1144,136 @@ func _text_residents(status: Dictionary) -> String:
 
 func _text_jobs(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("РАБОТЫ [K] · Esc закрыть")
+	lines.append(_panel_header("jobs", "РАБОТЫ [K]"))
 	lines.append(RULE)
-	lines.append("в очереди  %s" % _num_text(status, "sc_jobs", 0))
-	lines.append("выполнено  %s" % _num_text(status, "sc_completed_jobs", 0))
+	lines.append("%s  %s" % [_t("ui.jobs.queued", "в очереди"), _num_text(status, "sc_jobs", 0)])
+	lines.append("%s  %s" % [_t("ui.jobs.completed", "выполнено"), _num_text(status, "sc_completed_jobs", 0)])
 	lines.append("")
-	lines.append("копаний    %s" % _num_text(status, "dig_count", 0))
+	lines.append("%s    %s" % [_t("ui.jobs.digs", "копаний"), _num_text(status, "dig_count", 0)])
 	lines.append("")
-	lines.append("D — копать в центре кадра,")
-	lines.append("ЛКМ — копать под курсором.")
+	lines.append(_t("ui.jobs.hint_dig_center", "D — копать в центре кадра,"))
+	lines.append(_t("ui.jobs.hint_dig_cursor", "ЛКМ — копать под курсором."))
 	return "\n".join(lines)
 
 
 func _text_power(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЭНЕРГИЯ / ДОБЫЧА [E] · Esc закрыть")
+	lines.append(_panel_header("power", "ЭНЕРГИЯ [E]"))
 	lines.append(RULE)
-	lines.append("энергия")
-	lines.append("  генерация  %s" % _unit_text(status, "sc_power_gen", 0, " W"))
-	lines.append("  спрос      %s" % _unit_text(status, "sc_power_demand", 0, " W"))
-	lines.append("  покрыто    %s" % _unit_text(status, "sc_power_served", 0, " W"))
-	lines.append("  батарея    %s" % _unit_text(status, "sc_battery_pct", 0, "%"))
+	lines.append(_t("ui.power.energy", "энергия"))
+	lines.append("  %s  %s" % [_t("ui.power.generation", "генерация"), _unit_text(status, "sc_power_gen", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.power.demand", "спрос"), _unit_text(status, "sc_power_demand", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.power.served", "покрыто"), _unit_text(status, "sc_power_served", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.power.battery", "батарея"), _unit_text(status, "sc_battery_pct", 0, "%")])
 	lines.append("")
-	lines.append("добыча")
-	lines.append("  предметы   %s" % _num_text(status, "sc_mined_items", 0))
-	lines.append("  литры      %s" % _unit_text(status, "sc_mined_litres", 1, " L"))
-	lines.append("  работают   %s" % _num_text(status, "sc_mining_working", 0))
+	lines.append(_t("ui.power.mining", "добыча"))
+	lines.append("  %s  %s" % [_t("ui.power.items", "предметы"), _num_text(status, "sc_mined_items", 0)])
+	lines.append("  %s  %s" % [_t("ui.power.litres", "литры"), _unit_text(status, "sc_mined_litres", 1, " L")])
+	lines.append("  %s  %s" % [_t("ui.power.working", "работают"), _num_text(status, "sc_mining_working", 0)])
 	lines.append("")
-	lines.append("ленты")
-	lines.append("  предметы   %s" % _num_text(status, "sc_belt_items", 0))
+	lines.append(_t("ui.power.belts", "ленты"))
+	lines.append("  %s  %s" % [_t("ui.power.items", "предметы"), _num_text(status, "sc_belt_items", 0)])
 	if not _all_present(status, POWER_KEYS):
 		lines.append("")
-		lines.append("%s — системы нет или ключ не отдан" % DASH)
+		lines.append(_t("ui.power.missing", DASH + " — системы нет или ключ не отдан"))
 	return "\n".join(lines)
 
 
 func _text_health(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЗДОРОВЬЕ [V] · Esc закрыть")
+	lines.append(_panel_header("health", "ЗДОРОВЬЕ [V]"))
 	lines.append(RULE)
-	lines.append("раненых    %s" % _num_text(status, "sc_wounded", 0))
-	lines.append("леченых    %s" % _num_text(status, "sc_treated", 0))
-	lines.append("погибших   %s" % _num_text(status, "sc_deaths", 0))
+	lines.append("%s  %s" % [_t("ui.health.wounded", "раненых"), _num_text(status, "sc_wounded", 0)])
+	lines.append("%s  %s" % [_t("ui.health.treated", "леченых"), _num_text(status, "sc_treated", 0)])
+	lines.append("%s  %s" % [_t("ui.health.dead", "погибших"), _num_text(status, "sc_deaths", 0)])
 	lines.append("")
-	lines.append("среднее здоровье  %s" % _ratio_text(status, "sc_health_avg"))
+	lines.append("%s  %s" % [_t("ui.health.average", "среднее здоровье"), _ratio_text(status, "sc_health_avg")])
 	return "\n".join(lines)
 
 
 func _text_chronicle(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ХРОНИКА [C] · Esc закрыть")
+	lines.append(_panel_header("chronicle", "ХРОНИКА [C]"))
 	lines.append(RULE)
-	lines.append("событий    %s" % _num_text(status, "history_events", 0))
-	lines.append("лет        %s" % _num_text(status, "history_years", 0))
-	lines.append("фракций    %s" % _num_text(status, "history_factions", 0))
-	lines.append("поселений  %s" % _num_text(status, "history_settlements", 0))
-	lines.append("войн       %s" % _num_text(status, "history_wars", 0))
-	lines.append("эпидемий   %s" % _num_text(status, "history_plagues", 0))
+	lines.append("%s  %s" % [_t("ui.chronicle.events", "событий"), _num_text(status, "history_events", 0)])
+	lines.append("%s  %s" % [_t("ui.chronicle.years", "лет"), _num_text(status, "history_years", 0)])
+	lines.append("%s  %s" % [_t("ui.chronicle.factions", "фракций"), _num_text(status, "history_factions", 0)])
+	lines.append("%s  %s" % [_t("ui.chronicle.settlements", "поселений"), _num_text(status, "history_settlements", 0)])
+	lines.append("%s  %s" % [_t("ui.chronicle.wars", "войн"), _num_text(status, "history_wars", 0)])
+	lines.append("%s  %s" % [_t("ui.chronicle.plagues", "эпидемий"), _num_text(status, "history_plagues", 0)])
 	lines.append("")
-	lines.append("последние события:")
+	lines.append(_t("ui.chronicle.recent", "последние события:"))
 	lines.append_array(_recent_lines(status.get("history_recent", null)))
 	return "\n".join(lines)
 
 
 func _text_production(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ПРОИЗВОДСТВО [F] · Esc закрыть")
+	lines.append(_panel_header("production", "ПРОИЗВОДСТВО [F]"))
 	lines.append(RULE)
-	lines.append("энергия")
-	lines.append("  генерация  %s" % _unit_text(status, "sc_power_gen", 0, " W"))
-	lines.append("  спрос      %s" % _unit_text(status, "sc_power_demand", 0, " W"))
-	lines.append("  покрыто    %s" % _unit_text(status, "sc_power_served", 0, " W"))
-	lines.append("  батарея    %s" % _unit_text(status, "sc_battery_pct", 0, "%"))
+	lines.append(_t("ui.production.energy", "энергия"))
+	lines.append("  %s  %s" % [_t("ui.production.generation", "генерация"), _unit_text(status, "sc_power_gen", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.production.demand", "спрос"), _unit_text(status, "sc_power_demand", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.production.served", "покрыто"), _unit_text(status, "sc_power_served", 0, " W")])
+	lines.append("  %s  %s" % [_t("ui.production.battery", "батарея"), _unit_text(status, "sc_battery_pct", 0, "%")])
 	lines.append("")
-	lines.append("добыча")
-	lines.append("  предметы   %s" % _num_text(status, "sc_mined_items", 0))
-	lines.append("  литры      %s" % _unit_text(status, "sc_mined_litres", 1, " L"))
-	lines.append("  работают   %s" % _num_text(status, "sc_mining_working", 0))
+	lines.append(_t("ui.production.mining", "добыча"))
+	lines.append("  %s  %s" % [_t("ui.production.items", "предметы"), _num_text(status, "sc_mined_items", 0)])
+	lines.append("  %s  %s" % [_t("ui.production.litres", "литры"), _unit_text(status, "sc_mined_litres", 1, " L")])
+	lines.append("  %s  %s" % [_t("ui.production.working", "работают"), _num_text(status, "sc_mining_working", 0)])
 	lines.append("")
-	lines.append("лента и плавка")
-	lines.append("  на ленте   %s" % _num_text(status, "sc_belt_items", 0))
-	lines.append("  руда       %s" % _num_text(status, "sc_stock_ore", 0))
-	lines.append("  слитки     %s" % _num_text(status, "sc_stock_bars", 0))
-	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
-	lines.append("  печи       %s" % _num_text(status, "sc_smelters", 0))
+	lines.append(_t("ui.production.belt_smelt", "лента и плавка"))
+	lines.append("  %s  %s" % [_t("ui.production.on_belt", "на ленте"), _num_text(status, "sc_belt_items", 0)])
+	lines.append("  %s  %s" % [_t("ui.production.ore", "руда"), _num_text(status, "sc_stock_ore", 0)])
+	lines.append("  %s  %s" % [_t("ui.production.bars", "слитки"), _num_text(status, "sc_stock_bars", 0)])
+	lines.append("  %s  %s" % [_t("ui.production.smelted", "выплавлено"), _num_text(status, "sc_bars_smelted", 0)])
+	lines.append("  %s  %s" % [_t("ui.production.smelters", "печи"), _num_text(status, "sc_smelters", 0)])
 	return "\n".join(lines)
 
 
 func _text_colony(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("КОЛОНИЯ [G] · Esc закрыть")
+	lines.append(_panel_header("colony", "КОЛОНИЯ [G]"))
 	lines.append(RULE)
-	lines.append("население")
-	lines.append("  всего      %s" % _num_text(status, "sc_population", 0))
-	lines.append("  лимит      %s" % _num_text(status, "sc_population_cap", 0))
-	lines.append("  мигранты   %s" % _num_text(status, "sc_migrants", 0))
-	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
-	lines.append("  семьи      %s" % _num_text(status, "sc_families", 0))
-	lines.append("  детей      %s" % _num_text(status, "sc_children", 0))
-	lines.append("  рождений   %s" % _num_text(status, "sc_births", 0))
-	lines.append("  фермы      %s" % _num_text(status, "sc_farms", 0))
+	lines.append(_t("ui.colony.population", "население"))
+	lines.append("  %s  %s" % [_t("ui.colony.total", "всего"), _num_text(status, "sc_population", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.cap", "лимит"), _num_text(status, "sc_population_cap", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.migrants", "мигранты"), _num_text(status, "sc_migrants", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.eating", "едят"), _num_text(status, "sc_eating", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.families", "семьи"), _num_text(status, "sc_families", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.children", "детей"), _num_text(status, "sc_children", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.births", "рождений"), _num_text(status, "sc_births", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.farms", "фермы"), _num_text(status, "sc_farms", 0)])
 	lines.append("")
-	lines.append("запасы")
-	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
-	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
-	lines.append("  кормлений  %s" % _num_text(status, "sc_fed", 0))
-	lines.append("  питей      %s" % _num_text(status, "sc_watered", 0))
+	lines.append(_t("ui.colony.stock", "запасы"))
+	lines.append("  %s  %s" % [_t("ui.colony.food", "еда"), _num_text(status, "sc_food", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.water", "вода"), _num_text(status, "sc_water", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.fed", "кормлений"), _num_text(status, "sc_fed", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.watered", "питей"), _num_text(status, "sc_watered", 0)])
 	lines.append("")
-	lines.append("состояние")
-	lines.append("  голодают   %s" % _num_text(status, "sc_starving", 0))
-	lines.append("  обезвожены %s" % _num_text(status, "sc_dehydrated", 0))
-	lines.append("  истощены   %s" % _num_text(status, "sc_exhausted", 0))
+	lines.append(_t("ui.colony.state", "состояние"))
+	lines.append("  %s  %s" % [_t("ui.colony.starving", "голодают"), _num_text(status, "sc_starving", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.dehydrated", "обезвожены"), _num_text(status, "sc_dehydrated", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.exhausted", "истощены"), _num_text(status, "sc_exhausted", 0)])
 	lines.append("")
-	lines.append("здоровье")
-	lines.append("  раненых    %s" % _num_text(status, "sc_wounded", 0))
-	lines.append("  леченых    %s" % _num_text(status, "sc_treated", 0))
-	lines.append("  погибших   %s" % _num_text(status, "sc_deaths", 0))
-	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
-	lines.append("  среднее    %s" % _ratio_text(status, "sc_health_avg"))
+	lines.append(_t("ui.colony.health", "здоровье"))
+	lines.append("  %s  %s" % [_t("ui.colony.wounded", "раненых"), _num_text(status, "sc_wounded", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.treated", "леченых"), _num_text(status, "sc_treated", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.dead", "погибших"), _num_text(status, "sc_deaths", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.graves", "могил"), _num_text(status, "sc_graves", 0)])
+	lines.append("  %s  %s" % [_t("ui.colony.average", "среднее"), _ratio_text(status, "sc_health_avg")])
 	return "\n".join(lines)
 
 
 func _text_legends(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЛЕГЕНДЫ [Y] · Esc закрыть")
+	lines.append(_panel_header("legends", "ЛЕГЕНДЫ [Y]"))
 	lines.append(RULE)
-	lines.append("героев     %s" % _num_text(status, "legend_heroes", 0))
-	lines.append("артефактов %s" % _num_text(status, "legend_artifacts", 0))
-	lines.append("осад       %s" % _num_text(status, "legend_sieges", 0))
+	lines.append("%s  %s" % [_t("ui.legends.heroes", "героев"), _num_text(status, "legend_heroes", 0)])
+	lines.append("%s  %s" % [_t("ui.legends.artifacts", "артефактов"), _num_text(status, "legend_artifacts", 0)])
+	lines.append("%s  %s" % [_t("ui.legends.sieges", "осад"), _num_text(status, "legend_sieges", 0)])
 	lines.append("")
-	lines.append("последние предания:")
+	lines.append(_t("ui.legends.recent", "последние предания:"))
 	lines.append_array(_recent_lines(status.get("legend_recent", null)))
 	return "\n".join(lines)
 
@@ -1145,31 +1282,31 @@ func _text_legends(status: Dictionary) -> String:
 ## и легенд — сводка того, что уже отдают history_recent/legend_recent.
 func _text_journal(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЖУРНАЛ [N] · Esc закрыть")
+	lines.append(_panel_header("journal", "ЖУРНАЛ [N]"))
 	lines.append(RULE)
 	lines.append("io  %s" % _io_text(status))
 	lines.append("")
-	lines.append("торговля")
-	lines.append("  караваны   %s" % _num_text(status, "trade_caravans", 0))
-	lines.append("  контракты  %s" % _num_text(status, "trade_contracts", 0))
-	lines.append("  дни        %s" % _num_text(status, "trade_days", 0))
+	lines.append(_t("ui.journal.trade", "торговля"))
+	lines.append("  %s  %s" % [_t("ui.journal.caravans", "караваны"), _num_text(status, "trade_caravans", 0)])
+	lines.append("  %s  %s" % [_t("ui.journal.contracts", "контракты"), _num_text(status, "trade_contracts", 0)])
+	lines.append("  %s  %s" % [_t("ui.journal.days", "дни"), _num_text(status, "trade_days", 0)])
 	lines.append("")
-	lines.append("запасы и плавка")
-	lines.append("  выплавлено %s" % _num_text(status, "sc_bars_smelted", 0))
-	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
-	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
+	lines.append(_t("ui.journal.stock_smelt", "запасы и плавка"))
+	lines.append("  %s  %s" % [_t("ui.journal.smelted", "выплавлено"), _num_text(status, "sc_bars_smelted", 0)])
+	lines.append("  %s  %s" % [_t("ui.journal.food", "еда"), _num_text(status, "sc_food", 0)])
+	lines.append("  %s  %s" % [_t("ui.journal.water", "вода"), _num_text(status, "sc_water", 0)])
 	lines.append("")
-	lines.append("колония")
-	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
-	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
+	lines.append(_t("ui.journal.colony", "колония"))
+	lines.append("  %s  %s" % [_t("ui.journal.eating", "едят"), _num_text(status, "sc_eating", 0)])
+	lines.append("  %s  %s" % [_t("ui.journal.graves", "могил"), _num_text(status, "sc_graves", 0)])
 	lines.append("")
-	lines.append("последняя смерть:")
+	lines.append(_t("ui.journal.last_death", "последняя смерть:"))
 	lines.append("  %s" % _last_event_note(status))
 	lines.append("")
-	lines.append("события:")
+	lines.append(_t("ui.journal.events", "события:"))
 	lines.append_array(_recent_lines(status.get("history_recent", null)))
 	lines.append("")
-	lines.append("легенды:")
+	lines.append(_t("ui.journal.legends", "легенды:"))
 	lines.append_array(_recent_lines(status.get("legend_recent", null)))
 	return "\n".join(lines)
 
@@ -1179,7 +1316,9 @@ func _text_journal(status: Dictionary) -> String:
 ## показываются прочерком через _num_text.
 func _text_trade(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ТОРГОВЛЯ [T] · Esc закрыть")
+	# D-009/D-014: тело панели T остаётся hardcoded ru, переводится только
+	# заголовок (panel.trade) — ключей ui.trade.* в локали нет намеренно.
+	lines.append(_panel_header("trade", "ТОРГОВЛЯ [T]"))
 	lines.append(RULE)
 	lines.append("караваны   %s" % _num_text(status, "trade_caravans", 0))
 	lines.append("контракты  %s" % _num_text(status, "trade_contracts", 0))
@@ -1200,31 +1339,133 @@ func _text_trade(status: Dictionary) -> String:
 	return "\n".join(lines)
 
 
-## Панель O: цели колонии [x]/[ ] и число выполненных.
+## Подвал панели O: «сложность: … · язык: …» (ui.milestones.footer). Показывается
+## только когда статус отдал difficulty/difficulty_index/language — старый
+## статус без них сохраняет прежний размер тела (обратная совместимость).
+func _milestones_footer_lines(status: Dictionary) -> PackedStringArray:
+	var out := PackedStringArray()
+	if not (status.has("difficulty") or status.has("difficulty_index") or status.has("language")):
+		return out
+	out.append("")
+	out.append(_fmt("ui.milestones.footer", {
+		"difficulty": _difficulty_text(status),
+		"language": _language_text(status),
+	}, "сложность: {difficulty} · язык: {language}"))
+	return out
+
+
+## Строка цели: [x]/[ ]/→, номер, локализованный заголовок goal.<key>.title,
+## прогресс min(progress,target)/target. Индексы — в пределах массивов
+## (вызывающий ограничивает цикл минимальной длиной).
+func _goal_row(status: Dictionary, keys: Array, done: Array, prog: Array,
+		target: Array, index: int, current: int) -> String:
+	var key := str(keys[index])
+	var mark := "[ ]"
+	if _truthy(done[index]):
+		mark = "[x]"
+	elif index == current:
+		mark = "→"
+	var fallback_title := key
+	var texts_value: Variant = status.get("milestone_text", null)
+	if texts_value is Array and index < 10 and index < (texts_value as Array).size():
+		fallback_title = str((texts_value as Array)[index])
+	var title := _t("goal." + key + ".title", fallback_title)
+	var target_value := _int_of(target[index])
+	var progress_value := _int_of(prog[index])
+	if target_value > 0:
+		progress_value = clampi(progress_value, 0, target_value)
+	else:
+		progress_value = maxi(0, progress_value)
+	return _fmt("ui.milestones.row", {
+		"mark": mark, "index": str(index + 1), "title": title,
+		"progress": str(progress_value), "target": str(target_value),
+	}, "{mark} {index}. {title} {progress}/{target}")
+
+
+## Панель O (M47-UI-PANELS-01): 10 основных целей с [x]/[ ]/→ и p/t,
+## счётчик «основные N/10», после 10/10 — 4 дальние вехи и строка о
+## продолжении игры, подвал сложность/язык. Пустой/битый статус без массивов
+## goal_* — «— (нет данных)»; массивы разной длины читаются по минимальной;
+## старый статус только с milestone_text/milestone_done рисуется как раньше
+## (обратная совместимость алиасов D-007).
 func _text_milestones(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЦЕЛИ [O] · Esc закрыть")
+	lines.append(_panel_header("milestones", "ЦЕЛИ [O]"))
 	lines.append(RULE)
-	lines.append("выполнено  %s" % _num_text(status, "sc_milestones_done", 0))
-	lines.append("")
+	var keys_v: Variant = status.get("goal_keys", null)
+	var done_v: Variant = status.get("goal_done", null)
+	var prog_v: Variant = status.get("goal_progress", null)
+	var target_v: Variant = status.get("goal_target", null)
+	if keys_v is Array and done_v is Array and prog_v is Array and target_v is Array:
+		var keys: Array = keys_v
+		var done: Array = done_v
+		var prog: Array = prog_v
+		var target: Array = target_v
+		var limit: int = mini(mini(keys.size(), done.size()), mini(prog.size(), target.size()))
+		var core_count := 10
+		if status.has("goal_core_count") and status["goal_core_count"] != null:
+			core_count = _int_of(status["goal_core_count"])
+		if core_count <= 0:
+			core_count = 10
+		var core_rows: int = mini(core_count, limit)
+		var done_core := 0
+		for index in core_rows:
+			if _truthy(done[index]):
+				done_core += 1
+		if status.has("sc_milestones_done") and status["sc_milestones_done"] != null:
+			done_core = _int_of(status["sc_milestones_done"])
+		lines.append(_fmt("ui.milestones.counter", {
+			"done": str(done_core), "total": str(core_count),
+		}, "основные {done}/{total}"))
+		lines.append("")
+		if limit <= 0:
+			lines.append("  %s" % _t("ui.milestones.empty", "целей нет"))
+			lines.append_array(_milestones_footer_lines(status))
+			return "\n".join(lines)
+		var current := -1
+		if status.has("goal_current_index") and status["goal_current_index"] != null:
+			current = _int_of(status["goal_current_index"])
+		else:
+			for index in core_rows:
+				if not _truthy(done[index]):
+					current = index
+					break
+		for index in core_rows:
+			lines.append("  " + _goal_row(status, keys, done, prog, target, index, current))
+		var core_complete: bool = core_rows >= core_count and done_core >= core_count
+		if core_complete:
+			lines.append("")
+			lines.append(_t("ui.milestones.distant", "дальше:"))
+			var distant_end: int = mini(limit, core_rows + 4)
+			for index in range(core_count, distant_end):
+				lines.append("  " + _goal_row(status, keys, done, prog, target, index, current))
+			lines.append("")
+			lines.append(_t("ui.milestones.all_core", "основные цели пройдены — игра продолжается, летопись пишется"))
+		lines.append_array(_milestones_footer_lines(status))
+		return "\n".join(lines)
 	var texts_value: Variant = status.get("milestone_text", null)
-	if not (texts_value is Array):
-		lines.append("  %s (нет данных)" % DASH)
+	if texts_value is Array:
+		# Старый статус (только алиасы): прежний вид 2 + N строк.
+		lines.append("%s  %s" % [_t("ui.milestones.done", "выполнено"), _num_text(status, "sc_milestones_done", 0)])
+		lines.append("")
+		var texts: Array = texts_value
+		if texts.is_empty():
+			lines.append("  %s" % _t("ui.milestones.empty", "целей нет"))
+			lines.append_array(_milestones_footer_lines(status))
+			return "\n".join(lines)
+		var legacy_done_value: Variant = status.get("milestone_done", null)
+		var legacy_done: Array = []
+		if legacy_done_value is Array:
+			legacy_done = legacy_done_value
+		for index in texts.size():
+			var mark := "[ ]"
+			if index < legacy_done.size() and _truthy(legacy_done[index]):
+				mark = "[x]"
+			lines.append("  %s %s" % [mark, _recent_text(texts[index])])
+		lines.append_array(_milestones_footer_lines(status))
 		return "\n".join(lines)
-	var texts: Array = texts_value
-	if texts.is_empty():
-		lines.append("  целей нет")
-		return "\n".join(lines)
-	var done_value: Variant = status.get("milestone_done", null)
-	var done: Array = []
-	if done_value is Array:
-		done = done_value
-	# Полный список целей в _body_lines; длинный хвост — прокруткой окна.
-	for index in texts.size():
-		var mark := "[ ]"
-		if index < done.size() and _truthy(done[index]):
-			mark = "[x]"
-		lines.append("  %s %s" % [mark, _recent_text(texts[index])])
+	lines.append("  " + _t("common.no_data", DASH + " (нет данных)"))
+	lines.append_array(_milestones_footer_lines(status))
 	return "\n".join(lines)
 
 
@@ -1253,48 +1494,51 @@ func _truthy(value: Variant) -> bool:
 ## прочерк.
 func _text_household(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ХОЗЯЙСТВО [J] · Esc закрыть")
+	lines.append(_panel_header("household", "ХОЗЯЙСТВО [J]"))
 	lines.append(RULE)
-	lines.append("  фермы      %s" % _num_text(status, "sc_farms", 0))
-	lines.append("  еда        %s" % _num_text(status, "sc_food", 0))
-	lines.append("  вода       %s" % _num_text(status, "sc_water", 0))
-	lines.append("  едят       %s" % _num_text(status, "sc_eating", 0))
-	lines.append("  могил      %s" % _num_text(status, "sc_graves", 0))
-	lines.append("  семьи      %s" % _num_text(status, "sc_families", 0))
-	lines.append("  детей      %s" % _num_text(status, "sc_children", 0))
-	lines.append("  рождений   %s" % _num_text(status, "sc_births", 0))
-	lines.append("  беременные %s" % _num_text(status, "sc_pregnancies", 0))
-	lines.append("  лечение    %s" % _num_text(status, "sc_treatment_queue", 0))
+	lines.append("  %s  %s" % [_t("ui.household.farms", "фермы"), _num_text(status, "sc_farms", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.food", "еда"), _num_text(status, "sc_food", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.water", "вода"), _num_text(status, "sc_water", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.eating", "едят"), _num_text(status, "sc_eating", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.graves", "могил"), _num_text(status, "sc_graves", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.families", "семьи"), _num_text(status, "sc_families", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.children", "детей"), _num_text(status, "sc_children", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.births", "рождений"), _num_text(status, "sc_births", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.pregnancies", "беременные"), _num_text(status, "sc_pregnancies", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.treatment", "лечение"), _num_text(status, "sc_treatment_queue", 0)])
 	lines.append("")
 	# Приход/расход: пара «произведено / съедено (выпито)» в одной строке,
 	# чтобы панель не разрасталась; рост культур — среднее по всем грядкам.
-	lines.append("производство / расход")
-	lines.append("  еда        %s / %s" % [
+	lines.append(_t("ui.household.flow", "производство / расход"))
+	lines.append("  %s  %s / %s" % [
+		_t("ui.household.food", "еда"),
 		_num_text(status, "sc_food_produced", 0),
 		_num_text(status, "sc_food_eaten", 0),
 	])
-	lines.append("  вода       %s / %s" % [
+	lines.append("  %s  %s / %s" % [
+		_t("ui.household.water", "вода"),
 		_num_text(status, "sc_water_produced", 0),
 		_num_text(status, "sc_water_drunk", 0),
 	])
-	lines.append("  культуры   %s" % _num_text(status, "sc_crop_growth", 2))
+	lines.append("  %s  %s" % [_t("ui.household.crops", "культуры"), _num_text(status, "sc_crop_growth", 2)])
 	# Труд (M40-UI-04): рабочие на фермах/скоте и общий фактор 0..1. Строки
 	# живут в этой же секции, чтобы не заводить отдельный блок и не раздувать
 	# панель; отсутствующие ключи дают прочерк через _num_text.
-	lines.append("  фермеры    %s" % _num_text(status, "sc_farmers", 0))
-	lines.append("  пастухи    %s" % _num_text(status, "sc_herders", 0))
-	lines.append("  труд       %s" % _num_text(status, "sc_labor_factor", 2))
+	lines.append("  %s  %s" % [_t("ui.household.farmers", "фермеры"), _num_text(status, "sc_farmers", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.herders", "пастухи"), _num_text(status, "sc_herders", 0)])
+	lines.append("  %s  %s" % [_t("ui.household.labor", "труд"), _num_text(status, "sc_labor_factor", 2)])
 	if not _all_present(status, HOUSEHOLD_FLOW_KEYS):
 		lines.append("")
-		lines.append("%s — счётчиков нет или ключ не отдан" % DASH)
+		lines.append(_t("ui.household.missing", DASH + " — счётчиков нет или ключ не отдан"))
 	return "\n".join(lines)
 
 
 ## Панель L: правосудие — дела, приговоры, убийства, заключённые и изгнанные.
 ## Все ключи необязательны: до мержа sim/main они показываются прочерком.
+## D-009/D-014: тело панели L остаётся hardcoded ru (ключей ui.justice.* нет).
 func _text_justice(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ПРАВОСУДИЕ [L] · Esc закрыть")
+	lines.append(_panel_header("justice", "ПРАВОСУДИЕ [L]"))
 	lines.append(RULE)
 	lines.append("  дела        %s" % _num_text(status, "sc_justice_cases", 0))
 	lines.append("  приговоры   %s" % _num_text(status, "sc_verdicts", 0))
@@ -1305,23 +1549,31 @@ func _text_justice(status: Dictionary) -> String:
 
 
 ## Панель P: животные — живые, приручённые, продукция (молоко/яйца) и число
-## успешных атак за сессию.
+## успешных атак за сессию. Новые строки покрытия/корма/выпаса показываются
+## только при наличии соответствующих ключей статуса (M47-D-013).
 func _text_animals(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("ЖИВОТНЫЕ [P] · Esc закрыть")
+	lines.append(_panel_header("animals", "ЖИВОТНЫЕ [P]"))
 	lines.append(RULE)
-	lines.append("  всего      %s" % _num_text(status, "sc_animals", 0))
-	lines.append("  приручено  %s" % _num_text(status, "sc_tamed", 0))
-	lines.append("  молоко     %s" % _num_text(status, "sc_milk", 0))
-	lines.append("  яйца       %s" % _num_text(status, "sc_eggs", 0))
-	lines.append("  атак       %s" % _num_text(status, "sc_animal_attacks", 0))
+	lines.append("  %s  %s" % [_t("ui.animals.total", "всего"), _num_text(status, "sc_animals", 0)])
+	lines.append("  %s  %s" % [_t("ui.animals.tamed", "приручено"), _num_text(status, "sc_tamed", 0)])
+	lines.append("  %s  %s" % [_t("ui.animals.milk", "молоко"), _num_text(status, "sc_milk", 0)])
+	lines.append("  %s  %s" % [_t("ui.animals.eggs", "яйца"), _num_text(status, "sc_eggs", 0)])
+	lines.append("  %s  %s" % [_t("ui.animals.attacks", "атак"), _num_text(status, "sc_animal_attacks", 0)])
+	if status.has("sc_herd_covered"):
+		lines.append("  %s  %s" % [_t("ui.animals.covered", "покрыто"), _num_text(status, "sc_herd_covered", 0)])
+	if status.has("sc_herd_feed"):
+		lines.append("  %s  %s" % [_t("ui.animals.feed", "корм"), _num_text(status, "sc_herd_feed", 0)])
+	if status.has("sc_grazed"):
+		lines.append("  %s  %s" % [_t("ui.animals.pasture", "выпас"), _num_text(status, "sc_grazed", 0)])
 	return "\n".join(lines)
 
 
 ## Панель I: культура — дневной бонус (очки настроения) и число праздников.
+## D-009/D-014: тело панели I остаётся hardcoded ru (ключей ui.culture.* нет).
 func _text_culture(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("КУЛЬТУРА [I] · Esc закрыть")
+	lines.append(_panel_header("culture", "КУЛЬТУРА [I]"))
 	lines.append(RULE)
 	# Бонус культуры — дробные очки настроения, поэтому один знак после запятой.
 	lines.append("  бонус      %s" % _num_text(status, "sc_culture_bonus", 1))
@@ -1335,26 +1587,38 @@ func _text_culture(status: Dictionary) -> String:
 ## словам — Label с AUTOWRAP_OFF иначе уезжает за плашку.
 func _text_dialogue() -> String:
 	var lines := PackedStringArray()
-	lines.append("РАЗГОВОР [Q] · Esc закрыть")
+	lines.append(_panel_header("dialogue", "РАЗГОВОР [Q]"))
 	lines.append(RULE)
 	if _dialogue.is_empty():
-		var note := _dialogue_note
-		if note == "":
-			note = "нет собеседника"
-		lines.append("  %s" % note)
+		lines.append("  %s" % _dialogue_note_text())
 		return "\n".join(lines)
-	var name_text := str(_dialogue.get("name", "житель"))
+	var default_resident := _t("ui.dialogue.resident", "житель")
+	var name_text := str(_dialogue.get("name", default_resident))
 	var index: int = _int_of(_dialogue.get("index", 0))
 	lines.append("%s  ·  #%d" % [name_text, index + 1])
 	var tone_text := _dialogue_tone_text(str(_dialogue.get("tone", "")))
 	if tone_text != "":
-		lines.append("тон: %s" % tone_text)
+		lines.append("%s: %s" % [_t("ui.dialogue.tone", "тон"), tone_text])
 	lines.append("")
 	for part in _wrap_text(str(_dialogue.get("text", "")), DIALOGUE_WRAP_CHARS):
 		lines.append("  %s" % part)
 	lines.append("")
-	lines.append("Q — следующий житель")
+	lines.append(_t("ui.dialogue.next", "Q — следующий житель"))
 	return "\n".join(lines)
+
+
+## Текст-заглушка панели Q по ключу-суффиксу _dialogue_note (none/
+## unavailable/silent), переводится при отрисовке под текущий язык.
+func _dialogue_note_text() -> String:
+	var key := _dialogue_note
+	if key == "":
+		key = "none"
+	var fallback := {
+		"none": "нет собеседника",
+		"unavailable": "диалоги недоступны",
+		"silent": "житель молчит",
+	}
+	return _t("ui.dialogue." + key, str(fallback.get(key, fallback["none"])))
 
 
 ## Запрос следующей реплики у хоста (M35-INT-01). Пока get_dialogue() нет,
@@ -1362,23 +1626,23 @@ func _text_dialogue() -> String:
 func _fetch_dialogue() -> void:
 	_dialogue = {}
 	if _host == null or not is_instance_valid(_host) or not _host.has_method("get_dialogue"):
-		_dialogue_note = "диалоги недоступны"
+		_dialogue_note = "unavailable"
 		return
 	var value: Variant = _host.get_dialogue()
 	if not (value is Dictionary):
-		_dialogue_note = "диалоги недоступны"
+		_dialogue_note = "unavailable"
 		return
 	var reply: Dictionary = value
 	if reply.is_empty():
-		_dialogue_note = "нет собеседника"
+		_dialogue_note = "none"
 		return
 	var name_text := _reply_text(reply, "name")
 	var line_text := _reply_text(reply, "text")
 	if line_text == "":
-		_dialogue_note = "житель молчит"
+		_dialogue_note = "silent"
 		return
 	if name_text == "":
-		name_text = "житель"
+		name_text = _t("ui.dialogue.resident", "житель")
 	_dialogue_note = ""
 	_dialogue = {
 		"name": name_text,
@@ -1395,11 +1659,12 @@ func _reply_text(reply: Dictionary, key: String) -> String:
 	return str(reply[key]).strip_edges()
 
 
-## Тон реплики по-русски; неизвестный тон показываем как есть, пустой — скрываем.
+## Тон реплики из ui.dialogue.tone.<tone> (фолбэк — русская подпись
+## DIALOGUE_TONES); неизвестный тон показываем как есть.
 func _dialogue_tone_text(raw: String) -> String:
 	var key := raw.to_lower()
 	if DIALOGUE_TONES.has(key):
-		return str(DIALOGUE_TONES[key])
+		return _t("ui.dialogue.tone." + key, str(DIALOGUE_TONES[key]))
 	return raw
 
 
@@ -1449,6 +1714,7 @@ func _text_minimap(status: Dictionary) -> String:
 	# поэлементного дампа позиций и пересборки сетки каждый кадр нет.
 	var tick: int = _int_of(status.get("tick", -2147483647))
 	var seed_value: int = _int_of(status.get("seed", -2147483647))
+	var language := _language_code(status)
 	var residents_len: int = _array_len(status, "residents")
 	var raiders_len: int = _array_len(status, "raiders")
 	var residents_stamp: int = _array_stamp(status, "residents")
@@ -1456,6 +1722,7 @@ func _text_minimap(status: Dictionary) -> String:
 	if (_minimap_cache != "" and slice == _minimap_slice and cam_x == _minimap_cam_x
 			and cam_y == _minimap_cam_y and camera_shown == _minimap_camera_shown
 			and tick == _minimap_tick and seed_value == _minimap_seed
+			and language == _minimap_language
 			and residents_len == _minimap_residents_len
 			and raiders_len == _minimap_raiders_len
 			and residents_stamp == _minimap_residents_stamp
@@ -1469,17 +1736,22 @@ func _text_minimap(status: Dictionary) -> String:
 		line[MINIMAP_COLUMNS / 2] = MINIMAP_CAMERA
 
 	var lines := PackedStringArray()
-	lines.append("МИНИ-КАРТА [M] · z=%s · масштаб %d тайла/глиф · Esc закрыть" % [str(slice), MINIMAP_SCALE])
+	lines.append("%s · z=%s · %s · Esc" % [
+		_t("panel.minimap", "МИНИ-КАРТА [M]"), str(slice),
+		_fmt("ui.minimap.scale", {"scale": str(MINIMAP_SCALE)}, "масштаб {scale} тайла/глиф"),
+	])
 	for row in cells:
 		var glyphs: PackedStringArray = PackedStringArray()
 		for cell in (row as Array):
 			glyphs.append(str(cell))
 		lines.append("".join(glyphs))
-	lines.append("%s центр · %s жители (%d) · %s рейдеры (%d)" % [
-		MINIMAP_CAMERA, MINIMAP_RESIDENT, residents, MINIMAP_RAIDER, raiders,
-	])
+	lines.append(_fmt("ui.minimap.legend", {
+		"camera": MINIMAP_CAMERA, "resident": MINIMAP_RESIDENT,
+		"residents": str(residents), "raider": MINIMAP_RAIDER,
+		"raiders": str(raiders),
+	}, "{camera} центр · {resident} жители ({residents}) · {raider} рейдеры ({raiders})"))
 	if not camera_shown:
-		lines.append("%s камера не отдана — сетка пустая" % DASH)
+		lines.append(_t("ui.minimap.no_camera", DASH + " камера не отдана — сетка пустая"))
 	var text := "\n".join(lines)
 	_minimap_slice = slice
 	_minimap_cam_x = cam_x
@@ -1487,6 +1759,7 @@ func _text_minimap(status: Dictionary) -> String:
 	_minimap_camera_shown = camera_shown
 	_minimap_tick = tick
 	_minimap_seed = seed_value
+	_minimap_language = language
 	_minimap_residents_len = residents_len
 	_minimap_raiders_len = raiders_len
 	_minimap_residents_stamp = residents_stamp
@@ -1598,48 +1871,80 @@ func _int_of(value: Variant) -> int:
 	return 0
 
 
-func _text_help() -> String:
+## Панель H (M47-UI-PANELS-01): [ПЕРВЫЕ ШАГИ] — чек-лист 7 шагов обучения
+## (виден всегда как памятка; пустой tutorial_keys даёт «—»), затем секции
+## help.*, строка F9 — язык RU/EN, все 18 пар панелей и подвал прокрутки.
+## Последняя строка (help.footer.wheel) достижима PgDn/End.
+func _text_help(status: Dictionary) -> String:
 	var lines := PackedStringArray()
-	lines.append("СПРАВКА [H / ?] · Esc закрыть")
+	lines.append(_panel_header("help", "СПРАВКА [H]"))
 	lines.append(RULE)
-	lines.append("[КАМЕРА И КУРСОР]")
-	lines.append(_help_line("стрелки", "панорама"))
-	lines.append(_help_line("MMB / RMB", "панорама мышью"))
-	lines.append(_help_line("Ctrl/Shift+колесо", "размер карты"))
-	lines.append(_help_line("наведение", "тайл под курсором"))
+	lines.append(_t("help.section.steps", "[ПЕРВЫЕ ШАГИ]"))
+	var tutorial_rows := 0
+	var tkeys: Array = []
+	var tdone: Array = []
+	var tprog: Array = []
+	var ttarg: Array = []
+	var tkeys_v: Variant = status.get("tutorial_keys", null)
+	var tdone_v: Variant = status.get("tutorial_done", null)
+	var tprog_v: Variant = status.get("tutorial_progress", null)
+	var ttarg_v: Variant = status.get("tutorial_target", null)
+	if tkeys_v is Array and tdone_v is Array and tprog_v is Array and ttarg_v is Array:
+		tkeys = tkeys_v
+		tdone = tdone_v
+		tprog = tprog_v
+		ttarg = ttarg_v
+		tutorial_rows = mini(mini(tkeys.size(), tdone.size()), mini(tprog.size(), ttarg.size()))
+	if tutorial_rows <= 0:
+		lines.append("  " + _t("help.steps_empty", DASH))
+	else:
+		for index in tutorial_rows:
+			var mark := "[x]" if _truthy(tdone[index]) else "[ ]"
+			var step_key := str(tkeys[index])
+			var step_title := _t("tutorial." + step_key + ".title", step_key)
+			lines.append("  %s %d. %s %d/%d" % [
+				mark, index + 1, step_title, _int_of(tprog[index]), _int_of(ttarg[index]),
+			])
 	lines.append("")
-	lines.append("[ПРИКАЗЫ]")
-	lines.append(_help_line("ЛКМ / D", "копать"))
-	lines.append(_help_line("1 / 2", "копать / рубить"))
-	lines.append(_help_line("3 / 4", "стена / снести"))
-	lines.append(_help_line("5 / 6", "дверь / пол"))
-	lines.append(_help_line("7 / 8", "лестница / ферма"))
-	lines.append(_help_line("0 / Esc", "отменить режим"))
-	lines.append(_help_line("драг ЛКМ", "прямоугольник"))
+	lines.append(_t("help.section.camera", "[КАМЕРА И КУРСОР]"))
+	lines.append("  " + _t("help.camera.pan", "стрелки — панорама"))
+	lines.append("  " + _t("help.camera.pan_mouse", "MMB / RMB — панорама мышью"))
+	lines.append("  " + _t("help.camera.zoom", "Ctrl/Shift+колесо — размер карты"))
+	lines.append("  " + _t("help.camera.hover", "наведение — тайл под курсором"))
 	lines.append("")
-	lines.append("[ВРЕМЯ, СЕЙВ, СОБЫТИЯ]")
-	lines.append(_help_line("Space", "пауза"))
-	lines.append(_help_line("+ / -", "скорость"))
-	lines.append(_help_line("S / Shift+L", "сохранить / загрузить"))
-	lines.append(_help_line("[ / ]", "срез по z"))
-	lines.append(_help_line("R", "рейд"))
-	lines.append(_help_line("F1 / F2", "принять / отказать"))
-	lines.append(_help_line("F10", "звук вкл/выкл"))
+	lines.append(_t("help.section.commands", "[ПРИКАЗЫ]"))
+	lines.append("  " + _t("help.command.dig", "ЛКМ / D — копать"))
+	lines.append("  " + _t("help.command.dig_chop", "1 / 2 — копать / рубить"))
+	lines.append("  " + _t("help.command.build_remove", "3 / 4 — стена / снести"))
+	lines.append("  " + _t("help.command.door_floor", "5 / 6 — дверь / пол"))
+	lines.append("  " + _t("help.command.stair_farm", "7 / 8 — лестница / ферма"))
+	lines.append("  " + _t("help.command.cancel", "0 / Esc — отменить режим"))
+	lines.append("  " + _t("help.command.drag", "драг ЛКМ — прямоугольник"))
 	lines.append("")
-	lines.append("[ПАНЕЛИ]")
-	lines.append(_help_panel_row("U", "жители", "K", "работы"))
-	lines.append(_help_panel_row("E", "энергия", "V", "здоровье"))
-	lines.append(_help_panel_row("C", "хроника", "F", "производство"))
-	lines.append(_help_panel_row("G", "колония", "Y", "легенды"))
-	lines.append(_help_panel_row("M", "карта", "N", "журнал"))
-	lines.append(_help_panel_row("T", "торговля", "O", "цели"))
-	lines.append(_help_panel_row("J", "хозяйство", "L", "правосудие"))
-	lines.append(_help_panel_row("P", "животные", "I", "культура"))
-	lines.append(_help_panel_row("Q", "разговор", "H", "справка"))
+	lines.append(_t("help.section.time", "[ВРЕМЯ, СЕЙВ, СОБЫТИЯ]"))
+	lines.append("  " + _t("help.time.pause", "Space — пауза"))
+	lines.append("  " + _t("help.time.speed", "+ / - — скорость"))
+	lines.append("  " + _t("help.time.save_load", "S / Shift+L — сохранить / загрузить"))
+	lines.append("  " + _t("help.time.slice", "[ / ] — срез по z"))
+	lines.append("  " + _t("help.time.raid", "R — рейд"))
+	lines.append("  " + _t("help.time.event", "F1 / F2 — принять / отказать"))
+	lines.append("  " + _t("help.time.sound", "F10 — звук вкл/выкл"))
+	lines.append("  " + _t("help.language", "F9 — язык RU/EN"))
 	lines.append("")
-	lines.append("Tab/Shift+Tab  панель вперёд/назад")
-	lines.append("PgUp/PgDn      прокрутка · Home/End")
-	lines.append("колесо         прокрутка панели")
+	lines.append(_t("help.section.panels", "[ПАНЕЛИ]"))
+	lines.append(_help_panel_row("U", _t("ui.menu.residents", "жители"), "K", _t("ui.menu.jobs", "работы")))
+	lines.append(_help_panel_row("E", _t("ui.menu.power", "энергия"), "V", _t("ui.menu.health", "здоровье")))
+	lines.append(_help_panel_row("C", _t("ui.menu.chronicle", "хроника"), "F", _t("ui.menu.production", "производство")))
+	lines.append(_help_panel_row("G", _t("ui.menu.colony", "колония"), "Y", _t("ui.menu.legends", "легенды")))
+	lines.append(_help_panel_row("M", _t("ui.menu.minimap", "карта"), "N", _t("ui.menu.journal", "журнал")))
+	lines.append(_help_panel_row("T", _t("ui.menu.trade", "торговля"), "O", _t("ui.menu.milestones", "цели")))
+	lines.append(_help_panel_row("J", _t("ui.menu.household", "хозяйство"), "L", _t("ui.menu.justice", "правосудие")))
+	lines.append(_help_panel_row("P", _t("ui.menu.animals", "животные"), "I", _t("ui.menu.culture", "культура")))
+	lines.append(_help_panel_row("Q", _t("ui.menu.dialogue", "разговор"), "H", _t("ui.menu.help", "помощь")))
+	lines.append("")
+	lines.append(_t("help.footer.tab", "Tab/Shift+Tab  панель вперёд/назад"))
+	lines.append(_t("help.footer.scroll", "PgUp/PgDn      прокрутка · Home/End"))
+	lines.append(_t("help.footer.wheel", "колесо         прокрутка панели"))
 	return "\n".join(lines)
 
 
