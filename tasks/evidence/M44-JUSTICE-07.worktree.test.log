@@ -1,0 +1,19 @@
+task: M44-JUSTICE-07
+check: test
+command: ctest --test-dir build/tasks/M44-JUSTICE-07 -R justice --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:07
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M44-JUSTICE-07
+    Start 58: justice
+1/1 Test #58: justice ..........................   Passed    0.06 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+sim     =   0.06 sec*proc (1 test)
+unit    =   0.06 sec*proc (1 test)
+
+Total Test time (real) =   0.08 sec

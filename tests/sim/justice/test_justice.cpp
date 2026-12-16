@@ -117,6 +117,13 @@ TEST_CASE("sim_justice: crime record keeps participants and validates", "[sim_ju
   add_witnesses(bad, nd::kMaxWitnesses + 1, 20);
   REQUIRE_FALSE(nd::is_valid_crime(bad));
 
+  // Слишком много улик (> kMaxEvidence) — невалидно для любого типа.
+  bad = make_crime(nd::CrimeType::Assault, 10);
+  for (std::size_t i = 0; i <= nd::kMaxEvidence; ++i) {
+    bad.evidence.push_back(static_cast<nd::DefId>(i + 1));
+  }
+  REQUIRE_FALSE(nd::is_valid_crime(bad));
+
   // Нулевая улика (kInvalidDef) недопустима для любого типа.
   bad = make_crime(nd::CrimeType::Theft, 10);
   bad.evidence.push_back(nd::kInvalidDef);
@@ -219,7 +226,7 @@ TEST_CASE("sim_justice: verdicts produce consequences", "[sim_justice]") {
   REQUIRE(result.effects.fine_value == 0);
   REQUIRE(result.effects.colony_opinion_delta == nd::kJustColonyOpinion);
 
-  // Theft, 1 свидетель + 2 улики: 15 + 12 + 40 = 67, рекомендован Fine.
+  // Theft, 1 свидетель + 2 улики: 15 + 35 + 40 = 90, рекомендован Fine.
   // Тяжесть Theft = 2 -> штраф 240.
   nd::CrimeRecord theft = make_crime(nd::CrimeType::Theft, 100);
   add_witnesses(theft, 1, 110);

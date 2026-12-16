@@ -8,8 +8,8 @@
 //   * один свидетель делает кражу Guilty (15 + 35 = 50) -> Fine;
 //   * для Theft повторяющиеся DefId в evidence допустимы и считаются каждое
 //     вхождение (3 одинаковые улики -> дело, 15 + 60 = 75, Guilty);
-//   * 9 улик для Theft не отвергаются: запись валидна, следствие учитывает не
-//     больше kMaxEvidence, restore_case сохраняет дело как есть;
+//   * 9+ улик для Theft отвергаются (kNoCase), как и для остальных типов;
+//     restore_case с таким делом тоже возвращает kNoCase;
 //   * recommended_verdict/evaluate_case для Theft: Guilty -> Fine, недостаток
 //     улик -> Acquit; штраф fine_value > 0;
 //   * 1000 краж разбираются меньше чем за 2 мс Debug.
@@ -128,7 +128,7 @@ TEST_CASE("sim_justice: one theft witness is enough for a guilty verdict", "[sim
   REQUIRE(trial.effects.health_damage == 0.0f);
 }
 
-TEST_CASE("sim_justice: theft evidence repeats count, over-limit is rejected", "[sim_justice]") {
+TEST_CASE("sim_justice: theft evidence repeats count", "[sim_justice]") {
   nd::JusticeSystem system;
 
   // 3 одинаковые улики: 15 + 3 * 20 = 75, Guilty -> Fine.
@@ -139,16 +139,6 @@ TEST_CASE("sim_justice: theft evidence repeats count, over-limit is rejected", "
   REQUIRE(repeated_investigation.suspicion == 75);
   REQUIRE(repeated_investigation.outcome == nd::InvestigationOutcome::Guilty);
   REQUIRE(system.auto_trial(repeated).verdict == nd::Verdict::Fine);
-
-  // 9 разных улик: sidecar пишет evidence_count как u8 и загрузчик отвергает
-  // > kMaxEvidence, поэтому такое дело должно отвергаться сразу, а не терять
-  // весь сейв позже.
-  std::vector<nd::DefId> nine;
-  for (std::size_t i = 0; i < 9; ++i) {
-    nine.push_back(static_cast<nd::DefId>(100 + i));
-  }
-  REQUIRE(nine.size() > nd::kMaxEvidence);
-  REQUIRE(system.report_theft(entity(20), entity(21), {}, nine, 101) == nd::JusticeSystem::kNoCase);
 
   // Старое поведение для уникальных улик в пределах лимита сохранено:
   // две улики — 55 Guilty, одна — 35 Insufficient -> Acquit.
@@ -163,6 +153,63 @@ TEST_CASE("sim_justice: theft evidence repeats count, over-limit is rejected", "
   // Без улик: 15, Insufficient -> Acquit.
   const nd::CaseId empty = system.report_theft(entity(50), entity(51), {}, {}, 104);
   REQUIRE(system.auto_trial(empty).verdict == nd::Verdict::Acquit);
+}
+
+TEST_CASE("sim_justice: theft with 9 evidence is rejected", "[sim_justice]") {
+  nd::JusticeSystem system;
+
+  // Граница: 8 улик (kMaxEvidence) ещё валидны.
+  std::vector<nd::DefId> eight;
+  for (std::size_t i = 0; i < nd::kMaxEvidence; ++i) {
+    eight.push_back(static_cast<nd::DefId>(100 + i));
+  }
+  REQUIRE(system.report_theft(entity(10), entity(11), {}, eight, 100) !=
+          nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+
+  // 9 разных улик: предел kMaxEvidence действует и для Theft.
+  std::vector<nd::DefId> nine;
+  for (std::size_t i = 0; i < nd::kMaxEvidence + 1; ++i) {
+    nine.push_back(static_cast<nd::DefId>(100 + i));
+  }
+  REQUIRE(nine.size() > nd::kMaxEvidence);
+  REQUIRE(system.report_theft(entity(20), entity(21), {}, nine, 101) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+
+  nd::CrimeRecord crime;
+  crime.type = nd::CrimeType::Theft;
+  crime.accused = entity(30);
+  crime.victim = entity(31);
+  crime.evidence = nine;
+  crime.tick = 102;
+  REQUIRE_FALSE(nd::is_valid_crime(crime));
+  REQUIRE(system.record_crime(crime) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.restore_case(crime, nd::Verdict::Fine) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 1);
+}
+
+TEST_CASE("sim_justice: theft with 300 evidence does not create a case", "[sim_justice]") {
+  nd::JusticeSystem system;
+
+  // 300 улик (в том числе повторы одного DefId) не должны ни создавать дело,
+  // ни проходить restore/record: список ограничен kMaxEvidence целиком.
+  std::vector<nd::DefId> many(300, static_cast<nd::DefId>(7));
+  REQUIRE(many.size() > nd::kMaxEvidence);
+  REQUIRE(system.report_theft(entity(10), entity(11), {entity(20)}, many, 200) ==
+          nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 0);
+
+  nd::CrimeRecord crime;
+  crime.type = nd::CrimeType::Theft;
+  crime.accused = entity(10);
+  crime.victim = entity(11);
+  crime.witnesses.push_back(entity(20));
+  crime.evidence = many;
+  crime.tick = 201;
+  REQUIRE_FALSE(nd::is_valid_crime(crime));
+  REQUIRE(system.record_crime(crime) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.restore_case(crime, nd::Verdict::Fine) == nd::JusticeSystem::kNoCase);
+  REQUIRE(system.case_count() == 0);
 }
 
 TEST_CASE("sim_justice: restore_case preserves repeated theft evidence", "[sim_justice]") {

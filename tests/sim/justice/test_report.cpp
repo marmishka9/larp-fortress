@@ -182,7 +182,7 @@ TEST_CASE("sim_justice: tribunal judges pending cases and keeps appeals", "[sim_
   // 2: один свидетель без улик: 20 + 12 = 32, Insufficient -> Acquit.
   const nd::CaseId weak =
       system.report_assault(entity(40), entity(41), {entity(50)}, {}, 0.1f, 102);
-  // 3: доказанная кража (не Assault): 15 + 12 + 40 = 67, Guilty -> Fine.
+  // 3: доказанная кража (не Assault): 15 + 35 + 40 = 90, Guilty -> Fine.
   nd::CrimeRecord theft;
   theft.type = nd::CrimeType::Theft;
   theft.accused = entity(60);
