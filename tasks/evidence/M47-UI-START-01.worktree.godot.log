@@ -1,0 +1,39 @@
+task: M47-UI-START-01
+check: godot
+command: /opt/homebrew/bin/godot --headless --path godot -s res://ui/selftest_start.gd
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T23:00:08
+rc: 0
+
+## output (tail 40)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+ERROR: ConfigFile parse error at user://neon_depths_selftest_start_broken_prefs.cfg:0: Expected value, got ''=''.
+   at: _parse (core/io/config_file.cpp:293)
+   GDScript backtrace (most recent call first):
+       [0] load_prefs (res://ui/start_screen.gd:125)
+       [1] _ready (res://ui/start_screen.gd:92)
+       [2] _make_screen (res://ui/selftest_start.gd:195)
+       [3] _run (res://ui/selftest_start.gd:429)
+[neon-depths] NeonDepths ready (GDExtension loaded)
+[demo] load user://neon_depths_selftest_start_main.ndw -> failed
+[neon-depths] demo world 256x256x192, seed 20261213, surface z=160
+[neon-depths] showcase: props=61, residents=20, raiders=4, ruins=5, ore=6, water=4, loot=10, power=5, demo world generated in 5186 ms
+[neon-depths] history: map=256x256, years=30, events=21, factions=7, settlements=6, wars=1, plagues=2, last=Y29 plague
+[neon-depths] trade: caravans=2, contracts=1, days=0
+[neon-depths] industry: power_gen=5000W, demand=1200W, served=1200W, battery=50%, mining=3, belt_segments=1, belt_unit_slot=16
+[neon-depths] fauna: animals=9, deer=4, boar=2, wolf=3, domestic=6, tamed=0, attacks=0, births=0
+[neon-depths] culture: venues=3, bonus=13, social=5, festivals=0
+[demo] world 256x256x192 seed 20261213 surface z=160
+[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · F9 language · H help
+[neon-depths] NeonDepths ready (GDExtension loaded)
+[neon-depths] demo world 256x256x192, seed 12345, surface z=160
+[neon-depths] showcase: props=65, residents=20, raiders=12, ruins=6, ore=6, water=4, loot=12, power=6, demo world generated in 5736 ms
+[neon-depths] history: map=256x256, years=30, events=19, factions=7, settlements=5, wars=1, plagues=2, last=Y23 plague
+[neon-depths] trade: caravans=2, contracts=1, days=0
+[neon-depths] industry: power_gen=5000W, demand=1200W, served=1200W, battery=50%, mining=3, belt_segments=1, belt_unit_slot=16
+[neon-depths] fauna: animals=9, deer=4, boar=2, wolf=3, domestic=6, tamed=0, attacks=0, births=0
+[neon-depths] culture: venues=3, bonus=13, social=5, festivals=0
+[demo] world 256x256x192 seed 12345 surface z=160
+[demo] controls: LMB/D dig · arrows pan · Space pause · +/- speed · S/L save/load · F9 language · H help
+SELFTEST OK: 144 checks passed (start screen, prefs, main start/load)
