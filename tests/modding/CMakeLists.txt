@@ -30,7 +30,8 @@ target_link_libraries(modding_tests PRIVATE modding_lua modding_mods)
 # модов и база data/ для M29-MOD-02/M41-MODDING-03: тесты копируют примеры во
 # временный каталог, репозиторий не меняя. NEON_MODS_FIXTURES_ROOT — fixture-
 # моды (probe) для тестов example_*: проверки дефов не зависят от
-# редактируемых mods/*.
+# редактируемых mods/*. NEON_MODS_FIXTURES — исторический корень hot_reload/
+# fixtures (для test_hot_reload.cpp), не путать с NEON_MODS_FIXTURES_ROOT.
 target_compile_definitions(
     modding_tests
     PRIVATE NEON_MODS_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/hot_reload/fixtures"

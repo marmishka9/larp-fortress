@@ -1,0 +1,28 @@
+task: M44-MODDING-04
+check: build
+command: cmake --build build/tasks/M44-MODDING-04 --target modding modding_tests modding_lua_tests modding_mods_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16
+rc: 0
+
+## output (tail 40)
+[174/191] Building CXX object src/modding/lua/CMakeFiles/modding_lua.dir/lua_mod_host.cpp.o
+[175/191] Linking CXX static library _deps/catch2-build/src/libCatch2d.a
+[176/191] Building CXX object src/modding/mods/CMakeFiles/modding_mods.dir/mod_loader.cpp.o
+[177/191] Linking CXX static library src/modding/lua/libmodding_lua.a
+[178/191] Linking CXX static library src/modding/mods/libmodding_mods.a
+[179/191] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2WithMain.dir/catch2/internal/catch_main.cpp.o
+[180/191] Linking CXX static library _deps/catch2-build/src/libCatch2Maind.a
+[181/191] Building CXX object tests/modding/lua/CMakeFiles/modding_lua_tests.dir/test_lua_mod_host.cpp.o
+[182/191] Linking CXX executable bin/modding_lua_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[183/191] Building CXX object tests/modding/mods/CMakeFiles/modding_mods_tests.dir/test_mod_loader.cpp.o
+[184/191] Linking CXX executable bin/modding_mods_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[185/191] Building CXX object src/modding/CMakeFiles/modding.dir/modding.cpp.o
+[186/191] Building CXX object tests/modding/CMakeFiles/modding_tests.dir/hot_reload/test_hot_reload.cpp.o
+[187/191] Building CXX object tests/modding/CMakeFiles/modding_tests.dir/example/test_example_mod.cpp.o
+[188/191] Linking CXX static library src/modding/libmodding.a
+[189/191] Building CXX object tests/modding/CMakeFiles/modding_tests.dir/example/test_example_events.cpp.o
+[190/191] Linking CXX executable bin/modding_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
