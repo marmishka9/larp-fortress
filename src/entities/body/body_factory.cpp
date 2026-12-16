@@ -230,7 +230,9 @@ float scar_penalty(std::span<const Scar> scars, BodyPartId part) noexcept {
       penalty += clamp01(scar.severity);
     }
   }
-  return clamp01(penalty);
+  // Кап 0.5 (D-015, кноб scar_max_penalty01): сумма severity не опускает
+  // живую часть ниже 0.5 — функции Grip/Movement не теряются от шрамов.
+  return penalty > kScarMaxPenalty ? kScarMaxPenalty : penalty;
 }
 
 bool leaves_scar(const Body& body, const Wound& wound, const ScarRules& rules) noexcept {
@@ -266,7 +268,9 @@ bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundTy
     if (scar.part != part) {
       continue;
     }
-    scar.severity = clamp01(scar.severity + add);
+    const float sum = clamp01(scar.severity) + add;
+    // Кап 0.5 (D-015): существующий шрам усиливается не выше kScarMaxPenalty.
+    scar.severity = sum > kScarMaxPenalty ? kScarMaxPenalty : sum;
     if (tissue_layer != kNoTissueLayer &&
         (scar.tissue_layer == kNoTissueLayer || tissue_layer > scar.tissue_layer)) {
       scar.tissue_layer = tissue_layer;
@@ -275,7 +279,7 @@ bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundTy
   }
   Scar scar;
   scar.part = part;
-  scar.severity = add;
+  scar.severity = add > kScarMaxPenalty ? kScarMaxPenalty : add;
   scar.source = source;
   scar.tissue_layer = tissue_layer;
   scar.permanent = true;
@@ -288,12 +292,13 @@ float part_efficiency(const Body& body, const Health& health, std::span<const Sc
   if (find_part(body, id) == nullptr) {
     return 0.0f;
   }
-  // Нулевая эффективность — только ампутация/некроз. Сумма шрамов снижает
-  // функцию, но не отнимает её целиком (D-004): пол — порог потери функции.
+  // Нулевая эффективность — только ампутация/некроз. Сумма шрамов капается в
+  // kScarMaxPenalty = 0.5 (D-004/D-015), поэтому живая часть сохраняет
+  // эффективность >= 0.5 и функции Grip/Movement не теряет.
   if (part_detached(body, health, id) || part_destroyed(body, health, id)) {
     return 0.0f;
   }
-  return std::max(kScarFunctionLostEfficiency, 1.0f - scar_penalty(scars, id));
+  return std::max(1.0f - kScarMaxPenalty, 1.0f - scar_penalty(scars, id));
 }
 
 float function_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,

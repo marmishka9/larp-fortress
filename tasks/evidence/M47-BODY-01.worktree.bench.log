@@ -1,0 +1,14 @@
+task: M47-BODY-01
+check: bench
+command: ./build/tasks/M47-BODY-01-release/bin/entities_body_tests '*10k*'
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T22:31:19
+rc: 0
+
+## output (tail 40)
+Filters: "*10k*"
+Randomness seeded to: 2865370551
+[body][bench] bodies=1000 ticks=10000 config=Release(NDEBUG) p50_ms=0.1293 p95_ms=0.1376 budget_ms=1.000 debug_relaxed=false budget_source=docs/PERFORMANCE.md:38
+===============================================================================
+All tests passed (11509 assertions in 1 test case)
+

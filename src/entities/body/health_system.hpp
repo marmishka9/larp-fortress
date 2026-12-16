@@ -52,8 +52,19 @@
 //   * шрам не лечится: heal его не удаляет и не уменьшает, а эффективность
 //     функций части считает body_factory (part_efficiency/effective_functions);
 //   * шрам не убивает: death_cause() считает только кровь, шок и ткани.
-// Закрытие раны не восстанавливает integrity слоёв — рубец и есть остаточный
-// ущерб, который виден через шрам.
+// Закрытие раны (M47-BODY-01): heal/close_wound восстанавливают integrity
+// задетых слоёв части до HealthParams::healed_layer_integrity (по умолчанию
+// 1.0; 0 отключает). Без этого повторные тяжёлые раны одной части копили бы
+// урон слоёв до некроза (follow-up M43-BODY-01); уже отделённая или
+// разрушенная (part_detached/part_destroyed) часть не «оживает» — некроз
+// остаётся полной потерей функции. Остаточный ущерб от раны — постоянный шрам:
+// его severity капается в kScarMaxPenalty = 0.5 (body_factory.hpp), поэтому
+// сумма шрамов не отнимает функции части.
+// close_wound(BodyState&, wound_index) (M47-BODY-01, ADR-0017) — модульный API
+// body: закрывает ровно одну созревшую рану (не severed, bleeding <=
+// min_bleeding, infection < heal_max_infection, size <= closed_wound_size_m),
+// считает шрам по снимку WoundOrigin (fallback по текущей геометрии, если
+// снимка нет / captured == false) и компактизирует wound_origins.
 // heal() — низкоуровневая операция «закрыть всё зажившее разом» без стоимости
 // и времени; это не кнопка мгновенного лечения. Вызывать её должен
 // медицинский проход с длительностью лечения, а не игрок напрямую.
@@ -123,6 +134,17 @@ struct HealthParams {
   // «кровь остановилась» одинаково, иначе heal закрывает/откладывает раны не по
   // правилу medical. При смене порога в медицине менять и здесь.
   float min_bleeding = 1.0e-4f;
+  // Зрелость раны для close_wound (M47-BODY-01, D-015): медицинский тик
+  // доводит size до нуля при <= closed_wound_size_m. Дефолт синхронизирован с
+  // medical::MedicalParams::closed_wound_size_m (1e-5 м); при смене порога в
+  // медицине менять и здесь (body не включает medical-заголовки).
+  float closed_wound_size_m = 1.0e-5f;
+  // Восстановление тканей при закрытии раны (M47-BODY-01, follow-up
+  // M43-BODY-01): integrity слоёв части, задетых закрытой раной (0..reached),
+  // поднимается до этого уровня (clamp01). 0 отключает восстановление
+  // (старое поведение: урон слоёв накапливался до некроза). Уже
+  // отделённая/разрушенная часть не восстанавливается.
+  float healed_layer_integrity = 1.0f;
   ScarRules scar_rules{}; // пороги «закрытая рана оставляет шрам»
 
   std::uint32_t max_wounds = 64;
@@ -187,6 +209,21 @@ struct DamageOutcome {
   DeathCause cause = DeathCause::None;
 };
 
+// Закрывает одну созревшую рану (M47-BODY-01, ADR-0017, D-015) — модульный
+// API body. Возвращает true, если рана закрыта (и при необходимости создан или
+// усилен шрам); false — no-op, состояние не изменено. Условия закрытия:
+// wound_index < health.wounds.size(), тело живо, рана не severed,
+// bleeding <= min_bleeding, infection < heal_max_infection (0.5) и
+// size <= closed_wound_size_m (1e-5 м). Шрам считается по снимку WoundOrigin,
+// сопоставленному с раной по стабильному ключу (не по позиции); при
+// отсутствии снимка или captured == false (старые сейвы, внешняя вставка) —
+// по текущей геометрии раны. Снимок закрытой раны удаляется, чужие снимки не
+// сбрасываются, осиротевшие (без своей раны) отбрасываются; недостающие
+// снимки трактуются как captured = false и не мешают чужим. Закрытие
+// восстанавливает integrity задетых слоёв (HealthParams::healed_layer_integrity),
+// кроме уже отделённой/разрушенной части.
+bool close_wound(BodyState& state, std::size_t wound_index);
+
 class HealthSystem {
 public:
   explicit HealthSystem(HealthParams params = {}) noexcept : params_(params) {}
@@ -219,9 +256,18 @@ public:
   // удаляются никогда. Перегрузка без BodyState читает текущую геометрию
   // Wound (после медицинской эрозии шрам может не появиться) — предпочитать
   // перегрузку с BodyState, которая помнит геометрию на момент ранения.
+  // M47-BODY-01: heal остаётся совместимой обёрткой (закрывает все созревшие
+  // раны в области `part`); для одной раны и условием зрелости по size см.
+  // close_wound. Закрытие восстанавливает integrity задетых слоёв
+  // (HealthParams::healed_layer_integrity), кроме отделённой/разрушенной части.
   HealOutcome heal(Body& body, Health& health, std::vector<Scar>& scars,
                    BodyPartId part = kAllBodyParts) const;
   HealOutcome heal(BodyState& state, BodyPartId part = kAllBodyParts) const;
+
+  // То же, что nd::body::close_wound(state, wound_index), но с параметрами
+  // этой системы (min_bleeding, heal_max_infection, closed_wound_size_m,
+  // scar_rules, healed_layer_integrity).
+  bool close_wound(BodyState& state, std::size_t wound_index) const;
 
 private:
   void advance(Health& health, float dt) const;
@@ -243,6 +289,18 @@ private:
   // на месте под незакрытые раны; временных векторов и аллокаций нет.
   HealOutcome heal_impl(Body& body, Health& health, std::vector<Scar>& scars,
                         std::vector<WoundOrigin>* origins, BodyPartId part) const;
+
+  // Общие последствия закрытия одной раны (M47-BODY-01): шрам по `judged`
+  // (геометрия снимка, если captured, иначе текущая рана), счётчики
+  // new_scars/worsened_scars и восстановление integrity задетых слоёв.
+  void apply_wound_closure(Body& body, const Health& health, std::vector<Scar>& scars,
+                           const Wound& wound, const Wound& judged, HealOutcome& out) const;
+
+  // Восстанавливает integrity слоёв [0, reached_layer] части до
+  // HealthParams::healed_layer_integrity. Отделённая/разрушенная часть не
+  // «оживает» (некроз остаётся полной потерей функции).
+  void restore_healed_tissues(Body& body, const Health& health, BodyPartId part,
+                              std::uint8_t reached_layer) const;
 
   HealthParams params_;
 };

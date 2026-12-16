@@ -11,11 +11,12 @@
 //   * severed-рана не закрывается и шрама не оставляет;
 //   * heal по одной части закрывает только её раны;
 //   * шрам снижает эффективность функций части, но не убивает: death_cause
-//     остаётся None; сумма шрамов не опускает живую неотделённую часть ниже
+//     остаётся None; сумма шрамов капается в kScarMaxPenalty = 0.5 (D-015),
+//     поэтому живая неотделённая часть сохраняет part_efficiency >= 0.5 >
 //     kScarFunctionLostEfficiency (D-004: полная потеря функции — только
 //     ампутация/некроз, не сумма шрамов);
-//   * один шрам на часть: add_scar усиливает существующий (severity кап 1.0);
-//   * мёртвое тело heal не трогает;
+//   * один шрам на часть: add_scar усиливает существующий (severity кап 0.5);
+//   * мёртвое тело heal/close_wound не трогают;
 //   * медицинская эрозия раны (depth/size уменьшены/обнулены до закрытия) не
 //     стирает шрам и не занижает severity: решение считается по геометрии на
 //     момент ранения (BodyState::wound_origins);
@@ -28,13 +29,25 @@
 //     кровотечения: heal закрывает рану без stop_bleeding;
 //   * шрамы никогда не опускают живую часть до нуля/порога потери функции:
 //     нулевую эффективность дают только отделение (ампутация) и некроз
-//     (разрушение всех слоёв).
+//     (разрушение всех слоёв);
+//   * M47-BODY-01: close_wound(BodyState&, wound_index) закрывает ровно одну
+//     созревшую рану (не severed, bleeding <= min_bleeding, infection < 0.5,
+//     size <= closed_wound_size_m = 1e-5 м), считает шрам по снимку WoundOrigin
+//     (fallback по текущей геометрии для старых сейвов / captured=false),
+//     удаляет снимок закрытой раны и компактизирует wound_origins, не сбрасывая
+//     чужие снимки после внешнего push (amputate); закрытие восстанавливает
+//     integrity задетых слоёв части (follow-up M43-BODY-01), кроме
+//     отделённой/разрушенной части;
+//   * add_scar/scar_penalty не превышают 0.5: сумма 0.5+0.5+0.5 даёт 0.5;
+//   * heal(BodyState&) без снимков (раны из v2–v13) не падает и использует
+//     текущую геометрию; повторный heal шрам не удаляет и не уменьшает.
 
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
+#include <vector>
 
 #include "body_factory.hpp"
 #include "contracts/combat.hpp"
@@ -116,6 +129,32 @@ nd::BodyPlanDef thick_tissue_plan(bool two_arms = false) {
   return plan;
 }
 
+// Конечности (части 2 и 3, parent 0), по size = 0.1 м, шесть слоёв заданной
+// толщины. first_functions — функции части 2; вторая часть добавляется, только
+// если second_functions != 0.
+nd::BodyPlanDef limb_plan(std::uint32_t first_functions, std::uint32_t second_functions,
+                          float layer_thickness_m) {
+  nd::BodyPlanDef plan;
+  plan.id = 13;
+  plan.key = "body:test_scars_limbs";
+  nd::BodyPartDef limb;
+  limb.parent = 0;
+  limb.relative_size = 0.1f;
+  limb.functions = first_functions;
+  limb.has_fast_tissues = true;
+  for (std::size_t i = 0; i < 6; ++i) {
+    limb.fast_tissue_thickness_m[i] = layer_thickness_m;
+  }
+  limb.id = 2;
+  plan.parts.push_back(limb);
+  if (second_functions != 0) {
+    limb.id = 3;
+    limb.functions = second_functions;
+    plan.parts.push_back(limb);
+  }
+  return plan;
+}
+
 nd::body::BodyState make_state(const nd::BodyPlanDef& plan) {
   nd::body::BodyState state;
   state.body = nd::body::build_body(plan);
@@ -172,8 +211,8 @@ TEST_CASE("scar: deep wound heals into one permanent scar", "[entities][body][sc
   CHECK(scar.permanent);
   CHECK(scar.source == nd::WoundType::Cut);
   CHECK(scar.tissue_layer == 5);
-  CHECK(scar.severity > 0.5f);
-  CHECK(scar.severity <= 1.0f);
+  CHECK(scar.severity > 0.0f);
+  CHECK(scar.severity == nd::body::kScarMaxPenalty); // кап 0.5 (D-015)
   CHECK(nd::body::find_scar(state.scars, 2) == &scar);
   CHECK(nd::body::find_scar(state.scars, 3) == nullptr);
   CHECK(std::fabs(nd::body::scar_penalty(state.scars, 2) - scar.severity) < 1e-6f);
@@ -246,7 +285,8 @@ TEST_CASE("scar: fracture leaves a scar on the structural layer", "[entities][bo
   CHECK_FALSE(state.dead);
 }
 
-TEST_CASE("scar: one scar per part, stacked scars do not reach zero", "[entities][body][scar]") {
+TEST_CASE("scar: one scar per part, cap 0.5 keeps stacked scars above lost-function",
+          "[entities][body][scar]") {
   const nd::BodyPlanDef plan = small_plan();
   nd::body::HealthSystem system;
   nd::body::BodyState state = make_state(plan);
@@ -255,18 +295,27 @@ TEST_CASE("scar: one scar per part, stacked scars do not reach zero", "[entities
   CHECK(nd::body::add_scar(state.scars, 2, 0.5f, nd::WoundType::Cut, 5));
   CHECK_FALSE(nd::body::add_scar(state.scars, 2, 0.3f, nd::WoundType::Cut, 3));
   REQUIRE(state.scars.size() == 1);
-  CHECK(std::fabs(state.scars[0].severity - 0.8f) < 1e-6f);
+  // Кап шрамов 0.5 (D-015): 0.5 + 0.3 капается в 0.5.
+  CHECK(state.scars[0].severity == nd::body::kScarMaxPenalty);
   // Самый глубокий слой сохраняется, поверхностная рана его не понижает.
   CHECK(state.scars[0].tissue_layer == 5);
 
   CHECK_FALSE(nd::body::add_scar(state.scars, 2, 0.5f, nd::WoundType::Stab, 4));
   REQUIRE(state.scars.size() == 1);
-  CHECK(state.scars[0].severity == 1.0f); // кап: суммарная потеря не больше 1
-  // D-004: сумма шрамов не опускает живую руку до нуля — пол эффективности
-  // равен порогу потери функции, функция Grip сохраняется.
+  CHECK(state.scars[0].severity == nd::body::kScarMaxPenalty);
+  // 0.5 + 0.5 + 0.5 → scar_penalty == 0.5 (add_scar и scar_penalty не выше 0.5).
+  std::vector<nd::body::Scar> three;
+  for (int i = 0; i < 3; ++i) {
+    three.push_back(nd::body::Scar{2, 0.5f, 5, nd::WoundType::Cut, true});
+  }
+  CHECK(nd::body::scar_penalty(three, 2) == nd::body::kScarMaxPenalty);
+  CHECK(nd::body::scar_penalty(state.scars, 2) == nd::body::kScarMaxPenalty);
+  // D-004/D-015: сумма шрамов не опускает живую руку до нуля и не отнимает
+  // функцию: пол эффективности 1 - 0.5 = 0.5, выше порога потери функции.
   const float efficiency = nd::body::part_efficiency(state.body, state.health, state.scars, 2);
-  CHECK(efficiency == nd::body::kScarFunctionLostEfficiency);
-  CHECK(efficiency > 0.0f);
+  CHECK(efficiency == 1.0f - nd::body::kScarMaxPenalty);
+  CHECK(efficiency == 0.5f);
+  CHECK(efficiency > nd::body::kScarFunctionLostEfficiency);
 
   const std::uint32_t without = nd::body::effective_functions(state.body, state.health);
   const std::uint32_t with = nd::body::effective_functions(state.body, state.health, state.scars);
@@ -286,11 +335,10 @@ TEST_CASE("scar: one scar per part, stacked scars do not reach zero", "[entities
 }
 
 TEST_CASE("scar: two deep wounds of one arm do not remove grip", "[entities][body][scar]") {
-  // Сценарий из D-004: боец получает две глубокие раны в одну руку (с
-  // заживлением между ними). Каждая оставляет/усиливает шрам, но их сумма не
-  // должна отнимать Grip навсегда. Между ранами ткани восстанавливаются:
-  // иначе два пробития до кости подряд дают некроз всех слоёв, и нулевую
-  // эффективность даёт именно некроз, а не сумма шрамов.
+  // Сценарий из D-004/D-015: боец получает две глубокие раны в одну руку (с
+  // заживлением между ними). Каждая оставляет/усиливает шрам до капа 0.5, но
+  // их сумма не должна отнимать Grip навсегда. integrity слоёв после первой
+  // раны восстанавливает heal (M47-BODY-01): без ручного сброса в тесте.
   const nd::BodyPlanDef plan = small_plan(false); // одна рука
   nd::body::HealthSystem system;
   nd::body::BodyState state = make_state(plan);
@@ -304,12 +352,13 @@ TEST_CASE("scar: two deep wounds of one arm do not remove grip", "[entities][bod
   REQUIRE(state.scars.size() == 1);
   REQUIRE(state.health.wounds.empty());
 
-  // Рука зажила: слои восстановили целостность, шрам остался.
-  nd::BodyPart* arm = nd::body::find_part(state.body, 2);
+  // Рука зажила: heal восстановил integrity слоёв, шрам остался.
+  const nd::BodyPart* arm = nd::body::find_part(state.body, 2);
   REQUIRE(arm != nullptr);
   for (std::size_t i = 0; i < arm->tissue_count; ++i) {
-    arm->tissues[i].integrity = 1.0f;
+    CHECK(arm->tissues[i].integrity == 1.0f);
   }
+  CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, 2));
 
   const auto second = deep_arm_wound(state, system, 2);
   REQUIRE(second.applied);
@@ -322,12 +371,13 @@ TEST_CASE("scar: two deep wounds of one arm do not remove grip", "[entities][bod
   CHECK(state.health.wounds.empty());
   REQUIRE(state.scars.size() == 1);
   CHECK(state.scars[0].part == 2);
-  CHECK(state.scars[0].severity == 1.0f); // кап суммы двух шрамов
+  CHECK(state.scars[0].severity == nd::body::kScarMaxPenalty); // кап суммы двух шрамов 0.5
   REQUIRE(state.wound_origins.empty());
 
   const float efficiency = nd::body::part_efficiency(state.body, state.health, state.scars, 2);
-  CHECK(efficiency == nd::body::kScarFunctionLostEfficiency);
-  CHECK(efficiency > 0.0f);
+  CHECK(efficiency == 1.0f - nd::body::kScarMaxPenalty);
+  CHECK(efficiency == 0.5f);
+  CHECK(efficiency > nd::body::kScarFunctionLostEfficiency);
   CHECK((nd::body::effective_functions(state.body, state.health, state.scars) &
          bit(nd::BodyFunction::Grip)) != 0u);
   CHECK(nd::body::function_count(state.body, state.health, state.scars, nd::BodyFunction::Grip) ==
@@ -472,7 +522,7 @@ TEST_CASE("scar: medical erosion before heal does not erase the scar", "[entitie
   REQUIRE(control_healed.new_scars == 1);
   REQUIRE(control.scars.size() == 1);
   CHECK(control.scars[0].part == 2);
-  CHECK(control.scars[0].severity > 0.5f);
+  CHECK(control.scars[0].severity == nd::body::kScarMaxPenalty);
 
   nd::body::BodyState eroded = make_state(plan);
   const auto eroded_hit = system.apply_damage(
@@ -509,8 +559,8 @@ TEST_CASE("scar: medical erosion before heal does not erase the scar", "[entitie
   CHECK(scar.permanent);
   CHECK(scar.source == nd::WoundType::Cut);
   CHECK(scar.tissue_layer == origin_layer);
-  CHECK(scar.severity > 0.5f);
-  CHECK(scar.severity <= 1.0f);
+  CHECK(scar.severity > 0.0f);
+  CHECK(scar.severity == nd::body::kScarMaxPenalty);
   // Та же тяжесть, что у неэродированной раны: часть и severity верные.
   CHECK(std::fabs(scar.severity - control.scars[0].severity) < 1e-6f);
   const float efficiency = nd::body::part_efficiency(eroded.body, eroded.health, eroded.scars, 2);
@@ -563,12 +613,14 @@ TEST_CASE("scar: zero efficiency comes only from amputation or necrosis",
   nd::body::BodyState state = make_state(plan);
   nd::body::HealthSystem system;
 
-  // Максимальный шрам всё равно оставляет руку живой: эффективность — пол
-  // kScarFunctionLostEfficiency, функция Grip не потеряна.
+  // Максимальный шрам (кап 0.5) всё равно оставляет руку живой: эффективность
+  // 0.5 > kScarFunctionLostEfficiency, функция Grip не потеряна.
   REQUIRE(nd::body::add_scar(state.scars, 2, 0.9f, nd::WoundType::Cut, 4));
+  CHECK(state.scars[0].severity == nd::body::kScarMaxPenalty); // кап 0.5 (D-015)
   const float efficiency = nd::body::part_efficiency(state.body, state.health, state.scars, 2);
-  CHECK(efficiency == nd::body::kScarFunctionLostEfficiency);
-  CHECK(efficiency > 0.0f);
+  CHECK(efficiency == 1.0f - nd::body::kScarMaxPenalty);
+  CHECK(efficiency == 0.5f);
+  CHECK(efficiency > nd::body::kScarFunctionLostEfficiency);
   CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, state.scars, 2));
   CHECK((nd::body::effective_functions(state.body, state.health, state.scars) &
          bit(nd::BodyFunction::Grip)) != 0u);
@@ -576,11 +628,11 @@ TEST_CASE("scar: zero efficiency comes only from amputation or necrosis",
         1);
   CHECK(system.death_cause(state.body, state.health) == nd::body::DeathCause::None);
 
-  // Кастомный порог выше пола видит, что часть ниже него: это только
-  // настройка запроса, сам шрам ничего не разрушает.
+  // Кастомный порог выше капа шрамов (0.6 > 0.5) видит, что часть ниже него:
+  // это только настройка запроса, сам шрам ничего не разрушает.
   CHECK(nd::body::part_destroyed(state.body, state.health, state.scars, 2,
                                  nd::body::kLayerDestroyedIntegrity,
-                                 nd::body::kScarFunctionLostEfficiency + 0.1f));
+                                 nd::body::kScarMaxPenalty + 0.1f));
 
   // Ампутация: severed-рана даёт эффективность 0 и отнимает функцию.
   nd::body::BodyState amputated = make_state(plan);
@@ -609,6 +661,30 @@ TEST_CASE("scar: zero efficiency comes only from amputation or necrosis",
          bit(nd::BodyFunction::Grip)) == 0u);
   CHECK(nd::body::function_count(necrotic.body, necrotic.health, necrotic.scars,
                                  nd::BodyFunction::Grip) == 0);
+
+  // Закрытие раны на уже разрушенной (некротической) части не «оживляет» её:
+  // восстановление integrity пропускается, шрам добавляется, эффективность
+  // остаётся 0 — некроз остаётся полной потерей функции.
+  nd::body::BodyState necrotic_closed = make_state(plan);
+  nd::BodyPart* dead_arm = nd::body::find_part(necrotic_closed.body, 2);
+  REQUIRE(dead_arm != nullptr);
+  for (std::size_t i = 0; i < dead_arm->tissue_count; ++i) {
+    dead_arm->tissues[i].integrity = 0.0f;
+  }
+  REQUIRE(system
+              .apply_damage(necrotic_closed,
+                            make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+              .applied);
+  REQUIRE(necrotic_closed.health.wounds.size() == 1);
+  necrotic_closed.health.wounds[0].bleeding = 0.0f;
+  necrotic_closed.health.wounds[0].size = 0.0f;
+  necrotic_closed.health.wounds[0].infection = 0.2f;
+  CHECK(nd::body::close_wound(necrotic_closed, 0));
+  CHECK(necrotic_closed.health.wounds.empty());
+  REQUIRE(necrotic_closed.scars.size() == 1);
+  CHECK(nd::body::part_destroyed(necrotic_closed.body, necrotic_closed.health, 2));
+  CHECK(nd::body::part_efficiency(necrotic_closed.body, necrotic_closed.health,
+                                  necrotic_closed.scars, 2) == 0.0f);
 }
 
 TEST_CASE("scar: external wound push does not drop other wound origin", "[entities][body][scar]") {
@@ -752,4 +828,348 @@ TEST_CASE("scar: missing origins (save/load) fall back to current geometry",
   REQUIRE(loaded.scars.size() == 1);
   CHECK(loaded.scars[0].part == 2);
   CHECK(std::fabs(loaded.scars[0].severity - control.scars[0].severity) < 1e-6f);
+
+  // Повторный heal шрам не удаляет и не уменьшает (шрам постоянный).
+  const float severity = loaded.scars[0].severity;
+  const std::uint8_t layer = loaded.scars[0].tissue_layer;
+  const nd::body::HealOutcome again = system.heal(loaded);
+  CHECK(again.closed == 0);
+  CHECK(again.new_scars == 0);
+  CHECK(again.worsened_scars == 0);
+  REQUIRE(loaded.scars.size() == 1);
+  CHECK(loaded.scars[0].part == 2);
+  CHECK(loaded.scars[0].permanent);
+  CHECK(loaded.scars[0].severity == severity);
+  CHECK(loaded.scars[0].tissue_layer == layer);
+  CHECK_FALSE(loaded.dead);
+}
+
+TEST_CASE("close_wound: closes one mature wound, compacts origins, restores tissues",
+          "[entities][body][scar]") {
+  const nd::BodyPlanDef plan =
+      limb_plan(bit(nd::BodyFunction::Grip), bit(nd::BodyFunction::Grip), 0.01f);
+  nd::body::HealthSystem system;
+  nd::body::BodyState state = make_state(plan);
+
+  REQUIRE(
+      system
+          .apply_damage(state, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+          .applied);
+  REQUIRE(
+      system
+          .apply_damage(state, make_damage(3, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+          .applied);
+  REQUIRE(state.health.wounds.size() == 2);
+  REQUIRE(state.wound_origins.size() == 2);
+  REQUIRE(state.wound_origins[0].captured);
+  REQUIRE(state.wound_origins[1].captured);
+  REQUIRE(state.wound_origins[0].part == 2);
+  REQUIRE(state.wound_origins[1].part == 3);
+  const std::uint8_t origin_layer_first = state.wound_origins[0].tissue_layer;
+  REQUIRE(system.stop_bleeding(state) >= 2);
+
+  // Медицинская эрозия: depth/size обнулены, инфекция 0.2 — раны созрели.
+  for (nd::Wound& wound : state.health.wounds) {
+    wound.depth = 0.0f;
+    wound.size = 0.0f;
+    wound.bleeding = 0.0f;
+    wound.infection = 0.2f;
+  }
+
+  // Закрывается ровно одна рана (первая): вторая остаётся открытой.
+  CHECK(nd::body::close_wound(state, 0));
+  REQUIRE(state.health.wounds.size() == 1);
+  CHECK(state.health.wounds[0].part == 3);
+  // Снимок закрытой раны удалён; снимок второй компактизирован и цел.
+  REQUIRE(state.wound_origins.size() == 1);
+  CHECK(state.wound_origins[0].captured);
+  CHECK(state.wound_origins[0].part == 3);
+  CHECK(state.wound_origins[0].created_tick == state.health.wounds[0].created_tick);
+  CHECK(state.wound_origins[0].match_index == nd::body::kInvalidWoundIndex);
+  REQUIRE(state.scars.size() == 1);
+  CHECK(state.scars[0].part == 2);
+  CHECK(state.scars[0].tissue_layer == origin_layer_first);
+  CHECK(state.scars[0].severity == nd::body::kScarMaxPenalty);
+
+  // Ткани части 2 восстановлены закрытием раны: шрам есть, некроза нет.
+  const nd::BodyPart* limb_two = nd::body::find_part(state.body, 2);
+  REQUIRE(limb_two != nullptr);
+  for (std::size_t i = 0; i < limb_two->tissue_count; ++i) {
+    CHECK(limb_two->tissues[i].integrity == 1.0f);
+  }
+  CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, 2));
+
+  // Вторая созревшая рана закрывается следующим вызовом; снимков не остаётся.
+  CHECK(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.empty());
+  CHECK(state.wound_origins.empty());
+  REQUIRE(state.scars.size() == 2);
+  CHECK(state.scars[1].part == 3);
+  CHECK(state.scars[1].severity == nd::body::kScarMaxPenalty);
+
+  // Индекс вне диапазона — false, состояние не меняется.
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK_FALSE(nd::body::close_wound(state, 99));
+  REQUIRE(state.scars.size() == 2);
+}
+
+TEST_CASE("close_wound: immature wound, severed and dead body are rejected",
+          "[entities][body][scar]") {
+  const nd::BodyPlanDef plan = limb_plan(bit(nd::BodyFunction::Grip), 0, 0.01f);
+  nd::body::HealthSystem system;
+  nd::body::BodyState state = make_state(plan);
+
+  REQUIRE(
+      system
+          .apply_damage(state, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+          .applied);
+  REQUIRE(state.health.wounds.size() == 1);
+  REQUIRE(state.wound_origins.size() == 1);
+  REQUIRE(state.wound_origins[0].captured);
+
+  // Кровь ещё течёт, size > closed_wound_size_m — не созрела.
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.size() == 1);
+  CHECK(state.wound_origins.size() == 1);
+  CHECK(state.scars.empty());
+
+  // Кровь остановлена, но size ещё выше closed_wound_size_m.
+  REQUIRE(system.stop_bleeding(state) >= 1);
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.size() == 1);
+
+  // Size обнулён, но инфекция на пороге heal_max_infection (0.5) — не < 0.5.
+  state.health.wounds[0].size = 0.0f;
+  state.health.wounds[0].infection = 0.5f;
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.size() == 1);
+  CHECK(state.scars.empty());
+
+  // Инфекция ниже порога, но кровотечение снова выше min_bleeding.
+  state.health.wounds[0].infection = 0.2f;
+  state.health.wounds[0].bleeding = 1.0e-3f;
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.size() == 1);
+
+  // Мёртвое тело: close_wound — no-op false.
+  state.health.wounds[0].bleeding = 0.0f;
+  nd::body::BodyState dead = make_state(plan);
+  REQUIRE(
+      system
+          .apply_damage(dead, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+          .applied);
+  REQUIRE(system.stop_bleeding(dead) >= 1);
+  dead.health.wounds[0].size = 0.0f;
+  dead.health.wounds[0].infection = 0.2f;
+  dead.dead = true;
+  CHECK_FALSE(nd::body::close_wound(dead, 0));
+  CHECK(dead.health.wounds.size() == 1);
+  CHECK(dead.scars.empty());
+
+  // Живое тело с теми же условиями закрывает рану.
+  CHECK(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.empty());
+  REQUIRE(state.scars.size() == 1);
+  CHECK(state.scars[0].part == 2);
+
+  // Severed-рана (ампутация) не закрывается даже при прочих созревших полях.
+  nd::body::BodyState severed_state = make_state(plan);
+  nd::Wound severed;
+  severed.type = nd::WoundType::Cut;
+  severed.part = 2;
+  severed.depth = 0.1f;
+  severed.size = 0.0f;
+  severed.bleeding = 0.0f;
+  severed.infection = 0.0f;
+  severed.created_tick = 9;
+  severed.tissue_layer = 5;
+  severed.severed = true;
+  severed_state.health.wounds.push_back(severed);
+  CHECK_FALSE(nd::body::close_wound(severed_state, 0));
+  CHECK(severed_state.health.wounds.size() == 1);
+  CHECK(severed_state.scars.empty());
+}
+
+TEST_CASE("close_wound: eroded deep wound keeps origin layer and severity",
+          "[entities][body][scar]") {
+  // §7 Body: глубокая резаная рана (depth 0.8×size части, size 0.4×size
+  // части) после медицинской эрозии (depth/size обнулены, bleeding остановлен,
+  // infection 0.2): close_wound создаёт ровно 1 шрам с part/tissue_layer
+  // исходной раны и severity по снимку (не 0), хотя текущая геометрия — нули.
+  const nd::BodyPlanDef plan = limb_plan(bit(nd::BodyFunction::Grip), 0, 0.02f);
+  nd::body::HealthSystem system;
+  nd::body::BodyState state = make_state(plan);
+
+  const auto hit = system.apply_damage(
+      state, make_damage(2, nd::WoundType::Cut, 100.0f, 0.8f, nd::kNoTissueLayer));
+  REQUIRE(hit.applied);
+  REQUIRE(hit.wound_index == 0);
+  REQUIRE(state.health.wounds.size() == 1);
+  const nd::Wound& wound = state.health.wounds[0];
+  CHECK_FALSE(wound.severed);
+  // depth = 0.8 × size части (0.08 м), size = 0.4 × size части (0.04 м).
+  CHECK(std::fabs(wound.depth - 0.08f) < 1e-6f);
+  CHECK(std::fabs(wound.size - 0.04f) < 1e-6f);
+  const std::uint8_t origin_layer = wound.tissue_layer;
+  CHECK(origin_layer != nd::kNoTissueLayer);
+  CHECK(origin_layer != 5); // не структурный слой: шрам решает доля depth/size
+  REQUIRE(state.wound_origins.size() == 1);
+  CHECK(state.wound_origins[0].captured);
+  REQUIRE(system.stop_bleeding(state) >= 1);
+
+  // Медицинская эрозия обнулила depth/size; кровь остановлена, infection 0.2.
+  state.health.wounds[0].depth = 0.0f;
+  state.health.wounds[0].size = 0.0f;
+  state.health.wounds[0].bleeding = 0.0f;
+  state.health.wounds[0].infection = 0.2f;
+
+  // Контроль: по текущей (эродированной) геометрии шрама не было бы.
+  CHECK_FALSE(nd::body::leaves_scar(state.body, state.health.wounds[0], {}));
+
+  CHECK(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.empty());
+  CHECK(state.wound_origins.empty());
+  REQUIRE(state.scars.size() == 1);
+  const nd::body::Scar& scar = state.scars[0];
+  CHECK(scar.part == 2);
+  CHECK(scar.permanent);
+  CHECK(scar.source == nd::WoundType::Cut);
+  CHECK(scar.tissue_layer == origin_layer);
+  CHECK(scar.severity > 0.0f);
+  CHECK(scar.severity == nd::body::kScarMaxPenalty);
+  // Заживление восстановило integrity задетых слоёв (0..origin_layer):
+  // часть жива, некроза нет — эффективность 0.5 от шрама, а не 0.
+  const nd::BodyPart* limb = nd::body::find_part(state.body, 2);
+  REQUIRE(limb != nullptr);
+  for (std::size_t i = 0; i < limb->tissue_count; ++i) {
+    CHECK(limb->tissues[i].integrity == 1.0f);
+  }
+  CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, 2));
+  CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, 2) == 0.5f);
+}
+
+TEST_CASE("close_wound: amputate-style push keeps captured origin of other wound",
+          "[entities][body][scar]") {
+  // §7 Body / ADR-0017: медицинский amputate добавляет severed-рану внешним
+  // push. Снимки остальных ран не сбрасываются; недостающий снимок severed-
+  // раны трактуется как captured=false; close_wound закрывает старую рану по
+  // origin и компактизирует wound_origins.
+  const nd::BodyPlanDef plan =
+      limb_plan(bit(nd::BodyFunction::Grip), bit(nd::BodyFunction::Grip), 0.01f);
+  nd::body::HealthSystem system;
+
+  nd::body::BodyState control = make_state(plan);
+  REQUIRE(system
+              .apply_damage(control,
+                            make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer))
+              .applied);
+  REQUIRE(system.stop_bleeding(control) >= 1);
+  const nd::body::HealOutcome control_healed = system.heal(control);
+  REQUIRE(control_healed.closed == 1);
+  REQUIRE(control_healed.new_scars == 1);
+  REQUIRE(control.scars.size() == 1);
+
+  nd::body::BodyState state = make_state(plan);
+  const auto hit = system.apply_damage(
+      state, make_damage(2, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer));
+  REQUIRE(hit.applied);
+  REQUIRE(state.wound_origins.size() == 1);
+  REQUIRE(state.wound_origins[0].captured);
+  state.health.wounds[hit.wound_index].depth = 0.0f;
+  state.health.wounds[hit.wound_index].size = 0.0f;
+  state.health.wounds[hit.wound_index].bleeding = 0.0f;
+  state.health.wounds[hit.wound_index].infection = 0.2f;
+
+  // Внешний push, как medical::amputate: severed-рана на другой конечности без
+  // снимка (captured=false по умолчанию).
+  nd::Wound external;
+  external.type = nd::WoundType::Cut;
+  external.part = 3;
+  external.depth = 0.1f;
+  external.size = 0.1f;
+  external.bleeding = 0.0f;
+  external.pain = 0.7f;
+  external.infection = 0.0f;
+  external.created_tick = 7;
+  external.tissue_layer = 5;
+  external.severed = true;
+  external.nerve_damage = 1.0f;
+  state.health.wounds.push_back(external);
+  REQUIRE(state.health.wounds.size() == 2);
+  REQUIRE(state.wound_origins.size() == 1); // чужой снимок не сброшен/не добавлен
+
+  // Severed-рана не закрывается: индекс 1 (часть 3) — false, no-op.
+  CHECK_FALSE(nd::body::close_wound(state, 1));
+  CHECK(state.health.wounds.size() == 2);
+  CHECK(state.scars.empty());
+
+  // Старая созревшая рана части 2 закрывается по снимку.
+  CHECK(nd::body::close_wound(state, 0));
+  REQUIRE(state.health.wounds.size() == 1);
+  CHECK(state.health.wounds[0].part == 3);
+  CHECK(state.health.wounds[0].severed);
+  CHECK(state.wound_origins.empty()); // снимок закрытой раны удалён; severed — captured=false
+  REQUIRE(state.scars.size() == 1);
+  CHECK(state.scars[0].part == 2);
+  CHECK(state.scars[0].tissue_layer == control.scars[0].tissue_layer);
+  CHECK(std::fabs(state.scars[0].severity - control.scars[0].severity) < 1e-6f);
+  CHECK(nd::body::part_detached(state.body, state.health, 3));
+
+  // Повторный close_wound по индексу severed-раны — снова false, состояние цело.
+  CHECK_FALSE(nd::body::close_wound(state, 0));
+  CHECK(state.health.wounds.size() == 1);
+  CHECK(state.wound_origins.empty());
+  CHECK(state.scars.size() == 1);
+}
+
+TEST_CASE("scar: two deep scars cap at 0.5 and keep grip and movement", "[entities][body][scar]") {
+  // §7 Body: два глубоких шрама на одной части дают part_efficiency == 0.5
+  // (кап scar_max_penalty01 = 0.5), effective_functions/function_count для
+  // Grip и Movement не теряют функцию. Раны закрываются close_wound после
+  // эрозии, integrity восстанавливается заживлением (без ручного сброса).
+  const nd::BodyPlanDef plan =
+      limb_plan(bit(nd::BodyFunction::Grip), bit(nd::BodyFunction::Movement), 0.01f);
+  nd::body::HealthSystem system;
+  nd::body::BodyState state = make_state(plan);
+
+  for (int round = 0; round < 2; ++round) {
+    for (const nd::BodyPartId limb : std::array<nd::BodyPartId, 2>{2, 3}) {
+      const auto hit = system.apply_damage(
+          state, make_damage(limb, nd::WoundType::Cut, 60.0f, 0.55f, nd::kNoTissueLayer));
+      REQUIRE(hit.applied);
+      REQUIRE(hit.wound_index < state.health.wounds.size());
+      nd::Wound& wound = state.health.wounds[hit.wound_index];
+      // Медицинская эрозия до зрелости: depth/size обнулены, кровь
+      // остановлена, инфекция 0.2 (< heal_max_infection).
+      wound.depth = 0.0f;
+      wound.size = 0.0f;
+      wound.bleeding = 0.0f;
+      wound.infection = 0.2f;
+      REQUIRE(nd::body::close_wound(state, hit.wound_index));
+      REQUIRE(state.health.wounds.empty());
+    }
+  }
+
+  REQUIRE(state.scars.size() == 2);
+  for (const nd::BodyPartId limb : std::array<nd::BodyPartId, 2>{2, 3}) {
+    CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, limb) == 0.5f);
+    CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, limb) ==
+          1.0f - nd::body::kScarMaxPenalty);
+    CHECK_FALSE(nd::body::part_detached(state.body, state.health, limb));
+    CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, limb));
+    CHECK_FALSE(nd::body::part_destroyed(state.body, state.health, state.scars, limb));
+  }
+
+  const std::uint32_t with_scars =
+      nd::body::effective_functions(state.body, state.health, state.scars);
+  CHECK((with_scars & bit(nd::BodyFunction::Grip)) != 0u);
+  CHECK((with_scars & bit(nd::BodyFunction::Movement)) != 0u);
+  CHECK(nd::body::function_count(state.body, state.health, state.scars, nd::BodyFunction::Grip) ==
+        1);
+  CHECK(nd::body::function_count(state.body, state.health, state.scars,
+                                 nd::BodyFunction::Movement) == 1);
+  CHECK(nd::body::function_count(state.body, state.health, nd::BodyFunction::Grip) == 1);
+  CHECK(nd::body::function_count(state.body, state.health, nd::BodyFunction::Movement) == 1);
+  CHECK(system.death_cause(state.body, state.health) == nd::body::DeathCause::None);
+  CHECK_FALSE(state.dead);
 }

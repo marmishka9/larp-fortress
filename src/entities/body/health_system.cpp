@@ -571,18 +571,8 @@ HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar
     if (origin != nullptr) {
       origin->match_index = kInvalidWoundIndex; // снимок закрытой раны не нужен
     }
-    if (!leaves_scar(body, judged, params_.scar_rules)) {
-      continue;
-    }
-    const float severity = scar_severity(body, judged, params_.scar_rules);
-    if (severity < params_.scar_rules.min_severity) {
-      continue;
-    }
-    if (add_scar(scars, judged.part, severity, wound.type, judged.tissue_layer)) {
-      ++out.new_scars;
-    } else {
-      ++out.worsened_scars;
-    }
+    // Шрам и восстановление integrity задетых слоёв (M47-BODY-01).
+    apply_wound_closure(body, health, scars, wound, judged, out);
   }
   health.wounds.resize(keep);
   if (origins != nullptr) {
@@ -604,6 +594,110 @@ HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar
     refresh_vitals(health, 0.0f);
   }
   return out;
+}
+
+void HealthSystem::apply_wound_closure(Body& body, const Health& health, std::vector<Scar>& scars,
+                                       const Wound& wound, const Wound& judged,
+                                       HealOutcome& out) const {
+  // Шрам — по `judged`: геометрия снимка на момент ранения (captured) или
+  // текущая геометрия раны для старых сейвов/внешней вставки.
+  if (leaves_scar(body, judged, params_.scar_rules)) {
+    const float severity = scar_severity(body, judged, params_.scar_rules);
+    if (severity >= params_.scar_rules.min_severity) {
+      if (add_scar(scars, judged.part, severity, wound.type, judged.tissue_layer)) {
+        ++out.new_scars;
+      } else {
+        ++out.worsened_scars;
+      }
+    }
+  }
+  // M47-BODY-01 (follow-up M43-BODY-01): заживление возвращает integrity
+  // слоёв, задетых раной, иначе повторные тяжёлые раны одной части копили бы
+  // урон до некроза. Уже разрушенная/отделённая часть не восстанавливается.
+  restore_healed_tissues(body, health, wound.part, judged.tissue_layer);
+}
+
+void HealthSystem::restore_healed_tissues(Body& body, const Health& health, BodyPartId part_id,
+                                          std::uint8_t reached_layer) const {
+  const float healed = clamp01(params_.healed_layer_integrity);
+  if (!(healed > 0.0f) || reached_layer == kNoTissueLayer) {
+    return; // 0/NaN — восстановление отключено
+  }
+  if (part_detached(body, health, part_id) || part_destroyed(body, health, part_id)) {
+    return; // отделённая/некротическая часть не «оживает»
+  }
+  BodyPart* part = find_part(body, part_id);
+  if (part == nullptr || part->tissue_count == 0) {
+    return;
+  }
+  // Как в apply_damage: слой вне живого префикса трактуется как самый
+  // глубокий задетый слой части.
+  const std::size_t last =
+      reached_layer < part->tissue_count ? reached_layer : part->tissue_count - 1;
+  for (std::size_t i = 0; i <= last; ++i) {
+    if (part->tissues[i].integrity < healed) {
+      part->tissues[i].integrity = healed;
+    }
+  }
+}
+
+bool HealthSystem::close_wound(BodyState& state, std::size_t wound_index) const {
+  if (state.dead || wound_index >= state.health.wounds.size()) {
+    return false;
+  }
+  const Wound wound = state.health.wounds[wound_index];
+  // Зрелость раны: не отделена, кровь остановлена, инфекция ниже порога и
+  // размер доведён медицинской эрозией до closed_wound_size_m (D-015).
+  if (wound.severed || !(wound.bleeding <= params_.min_bleeding) ||
+      !(wound.infection < params_.heal_max_infection) ||
+      !(wound.size <= params_.closed_wound_size_m)) {
+    return false;
+  }
+
+  // Снимок ищем по ключу раны (match_index транзиентен), а не по позиции:
+  // внешний push/erase (medical::amputate, сейв) не сбрасывает чужие снимки.
+  assign_origins_to_wounds(state);
+  const WoundOrigin* origin = nullptr;
+  for (const WoundOrigin& candidate : state.wound_origins) {
+    if (candidate.match_index == wound_index) {
+      origin = &candidate;
+      break;
+    }
+  }
+  // Геометрия для оценки шрама: снимок, если он захвачен, иначе текущая
+  // геометрия раны (старые сейвы v2–v13 / внешняя вставка, captured == false).
+  Wound judged = wound;
+  if (origin != nullptr && origin->captured) {
+    judged.depth = origin->depth;
+    judged.size = origin->size;
+    judged.tissue_layer = origin->tissue_layer;
+  }
+
+  // Закрываем ровно одну рану: сдвиг хвоста на месте, без аллокаций.
+  state.health.wounds.erase(state.health.wounds.begin() + static_cast<std::ptrdiff_t>(wound_index));
+
+  // Компактизация снимков: удаляется только снимок закрытой раны (и
+  // осиротевшие снимки без своей раны); чужие снимки сохраняются, их
+  // match_index сдвигается под новую позицию раны. Снимки без раны (внешний
+  // push/amputate) трактуются как captured = false и чужие не очищают.
+  std::size_t kept = 0;
+  for (std::size_t i = 0; i < state.wound_origins.size(); ++i) {
+    const std::size_t matched = state.wound_origins[i].match_index;
+    if (matched == kInvalidWoundIndex || matched == wound_index) {
+      continue;
+    }
+    WoundOrigin moved = state.wound_origins[i];
+    moved.match_index = kInvalidWoundIndex;
+    state.wound_origins[kept++] = moved;
+  }
+  state.wound_origins.resize(kept);
+
+  HealOutcome out;
+  apply_wound_closure(state.body, state.health, state.scars, wound, judged, out);
+  // dt = 0: закрытие раны снимает её боль, shock/consciousness доработает
+  // ближайший тик (как в heal_impl).
+  refresh_vitals(state.health, 0.0f);
+  return true;
 }
 
 void HealthSystem::advance(Health& health, float dt) const {
@@ -679,6 +773,10 @@ std::size_t HealthSystem::merge_slot(const Health& health) const {
     }
   }
   return weakest;
+}
+
+bool close_wound(BodyState& state, std::size_t wound_index) {
+  return HealthSystem{}.close_wound(state, wound_index);
 }
 
 } // namespace nd::body

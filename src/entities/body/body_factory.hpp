@@ -39,11 +39,12 @@
 // постоянный шрам: Scar живёт рядом с Body/Health (BodyState::scars), потому
 // что контрактный Condition не привязан к части, а Wound обязан оставаться
 // неизменным (save-format). Шрам не лечится: HealthSystem::heal его не удаляет
-// и не уменьшает. Штраф шрамов суммирует severity, но эффективность живой
-// неотделённой части от шрамов не опускается ниже
-// kScarFunctionLostEfficiency (D-004: полная потеря функции — только
-// ампутация/некроз, не сумма шрамов). Шрам снижает эффективность функций,
-// но сам по себе не убивает (death_cause считает только ткани и кровь).
+// и не уменьшает. Сумма severity шрамов и scar_penalty капаются в
+// kScarMaxPenalty = 0.5 (D-015, кноб scar_max_penalty01): эффективность живой
+// неотделённой части >= 0.5 > kScarFunctionLostEfficiency = 0.2, поэтому
+// функции части от суммы шрамов не теряются (D-004: полная потеря функции —
+// только ампутация/некроз). Шрам снижает эффективность функций, но сам по
+// себе не убивает (death_cause считает только ткани и кровь).
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
@@ -75,14 +76,14 @@ inline constexpr float kLayerDestroyedIntegrity = 0.15f;
 // раны или перелома. Один шрам на часть: повторная глубокая рана усиливает
 // severity существующего, а не плодит записи.
 //
-// `severity` — 0..1, вклад в потерю функции части (эффективность части =
-// max(kScarFunctionLostEfficiency, 1 - сумма severity), см. part_efficiency).
-// `tissue_layer` — самый глубокий задетый слой на момент закрытия раны,
-// `source` — тип раны. `permanent` документирует, что шрам не лечится;
-// heal() его не трогает.
+// `severity` — 0..kScarMaxPenalty (0.5), вклад в потерю функции части
+// (эффективность части = max(1 - kScarMaxPenalty, 1 - сумма severity), см.
+// part_efficiency). `tissue_layer` — самый глубокий задетый слой на момент
+// закрытия раны, `source` — тип раны. `permanent` документирует, что шрам не
+// лечится; heal() его не трогает.
 struct Scar {
   BodyPartId part = 0;
-  float severity = 0.0f;                      // 0..1
+  float severity = 0.0f;                      // 0..kScarMaxPenalty
   std::uint8_t tissue_layer = kNoTissueLayer; // index into BodyPart::tissues
   WoundType source = WoundType::Blunt;
   bool permanent = true;
@@ -101,11 +102,20 @@ struct ScarRules {
 };
 
 // Ниже этой эффективности функция части считается потерянной для
-// effective_functions()/function_count() со шрамами. Одновременно это пол
-// эффективности живой неотделённой части от шрамов (D-004): сумма шрамов не
-// может опустить часть до нуля или ниже порога — полная потеря функции (0)
-// только у отделённой (ампутация) или разрушенной (некроз) части.
+// effective_functions()/function_count() со шрамами. Сумма шрамов до этого
+// порога не доходит: кап kScarMaxPenalty = 0.5 даёт part_efficiency >= 0.5,
+// поэтому полная потеря функции только у отделённой (ампутация) или
+// разрушенной (некроз) части (D-004/D-015).
 inline constexpr float kScarFunctionLostEfficiency = 0.2f;
+
+// Максимальный суммарный штраф шрамов части (D-015, §2.1 A; кноб
+// scar_max_penalty01): сумма severity, scar_penalty() и severity одного
+// Scar капаются в это значение, поэтому живая неотделённая часть от шрамов
+// имеет part_efficiency >= 1 - kScarMaxPenalty = 0.5 (>= порога потери
+// функции 0.2), и функции Grip/Movement не теряются. Полную потерю (0) дают
+// только part_detached/part_destroyed (ампутация/некроз). Допустимый
+// диапазон по спеке 0..0.8: > 0.8 опускает эффективность ниже 0.2.
+inline constexpr float kScarMaxPenalty = 0.5f;
 
 // Диагностика сборки. `ok = false` означает, что план противоречив; тело при
 // этом всё равно собрано по возможности.
@@ -160,7 +170,7 @@ int function_count(const Body& body, const Health& health, BodyFunction function
 // Шрам на части или nullptr.
 const Scar* find_scar(std::span<const Scar> scars, BodyPartId part) noexcept;
 
-// Суммарная потеря функции части от шрамов: 0..1 (кап 1).
+// Суммарная потеря функции части от шрамов: 0..kScarMaxPenalty (кап 0.5).
 float scar_penalty(std::span<const Scar> scars, BodyPartId part) noexcept;
 
 // true, если зажившая рана оставляет шрам: глубина/ширина не ниже порогов или
@@ -170,14 +180,15 @@ bool leaves_scar(const Body& body, const Wound& wound, const ScarRules& rules) n
 // Тяжесть шрама 0..1 от долей depth/size раны (0 для неизвестной части).
 float scar_severity(const Body& body, const Wound& wound, const ScarRules& rules) noexcept;
 
-// Добавляет шрам или усиливает существующий на той же части. Возвращает true,
-// если шрам создан впервые (false — усилен существующий).
+// Добавляет шрам или усиливает существующий на той же части; severity
+// капается в kScarMaxPenalty (0.5). Возвращает true, если шрам создан впервые
+// (false — усилен существующий).
 bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundType source,
               std::uint8_t tissue_layer);
 
-// Эффективность функций части: max(kScarFunctionLostEfficiency, 1 -
-// scar_penalty); 0 — только у отделённой (ампутация) или разрушенной
-// (некроз) части. Шрам не может сделать часть «разрушенной» сам по себе.
+// Эффективность функций части: max(1 - kScarMaxPenalty, 1 - scar_penalty) >=
+// 0.5; 0 — только у отделённой (ампутация) или разрушенной (некроз) части.
+// Шрам не может сделать часть «разрушенной» сам по себе.
 float part_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
                       BodyPartId id) noexcept;
 
@@ -201,10 +212,9 @@ int function_count(const Body& body, const Health& health, std::span<const Scar>
 // lost_efficiency; порог по умолчанию совпадает с kScarFunctionLostEfficiency,
 // т.е. с effective_functions) тоже считается нерабочей. Часть с нулевой
 // эффективностью нерабочая всегда, даже при lost_efficiency == 0. Живая
-// неотделённая часть от шрамов не опускается ниже
-// kScarFunctionLostEfficiency, поэтому сумма шрамов её не «разрушает»;
-// нулевую эффективность дают только отделение/некроз. Смерть использует
-// версию без шрамов: сам шрам не убивает.
+// неотделённая часть от шрамов не опускается ниже 1 - kScarMaxPenalty (0.5),
+// поэтому сумма шрамов её не «разрушает»; нулевую эффективность дают только
+// отделение/некроз. Смерть использует версию без шрамов: сам шрам не убивает.
 bool part_destroyed(const Body& body, const Health& health, std::span<const Scar> scars,
                     BodyPartId id, float destroyed_integrity = kLayerDestroyedIntegrity,
                     float lost_efficiency = kScarFunctionLostEfficiency) noexcept;

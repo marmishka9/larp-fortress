@@ -15,7 +15,9 @@
 //     Release (NDEBUG) — бюджет «Раны, кровотечение, медицина» из
 //     docs/PERFORMANCE.md §2; в Debug действует отдельный расслабленный порог
 //     20 мс, и это явно печатается в выводе (бюджет 1.0 мс доказан только
-//     Release-логом); половина тел несёт постоянный шрам (M43-BODY-01).
+//     Release-логом); у каждого тела открытая рана, половина тел несёт
+//     постоянный шрам (M43-BODY-01/M47-BODY-01: тик с открытыми ранами и
+//     шрамами).
 
 #include <algorithm>
 #include <array>
@@ -438,17 +440,28 @@ TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[
     states.push_back(std::move(state));
   }
 
-  // M43-BODY-01: у половины тел — постоянный шрам от закрытой глубокой раны.
-  // Тик не должен ни лечить шрам, ни аллоцировать под него.
-  for (std::size_t i = 0; i < states.size(); i += 2) {
-    REQUIRE(
-        system.apply_damage(states[i], make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2)).applied);
-    REQUIRE(system.stop_bleeding(states[i]) >= 1);
-    const nd::body::HealOutcome healed = system.heal(states[i]);
-    REQUIRE(healed.closed == 1);
-    REQUIRE(healed.new_scars == 1);
-    REQUIRE(states[i].scars.size() == 1);
-    REQUIRE(states[i].health.wounds.empty());
+  // M43-BODY-01 / M47-BODY-01: у каждого тела — открытая рана (кровь
+  // сворачивается естественно, heal не зовётся), у половины тел ещё и
+  // постоянный шрам от закрытой глубокой раны. Тик не должен ни лечить
+  // рану/шрам, ни аллоцировать под них.
+  for (std::size_t i = 0; i < states.size(); ++i) {
+    if (i % 2 == 0) {
+      REQUIRE(system.apply_damage(states[i], make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2))
+                  .applied);
+      REQUIRE(system.stop_bleeding(states[i]) >= 1);
+      const nd::body::HealOutcome healed = system.heal(states[i]);
+      REQUIRE(healed.closed == 1);
+      REQUIRE(healed.new_scars == 1);
+      REQUIRE(states[i].scars.size() == 1);
+      REQUIRE(states[i].health.wounds.empty());
+    }
+    // Лёгкая резаная рана ноги (часть 6, Movement): остаётся открытой все
+    // 10 000 тиков, кровь сворачивается естественно, тело не умирает.
+    REQUIRE(system
+                .apply_damage(states[i],
+                              make_damage(6, nd::WoundType::Cut, 20.0f, 0.1f, nd::kNoTissueLayer))
+                .applied);
+    REQUIRE(states[i].health.wounds.size() == 1);
   }
 
   // Вектор сэмплов выделяется до замера: в цикле тиков аллокаций быть не
@@ -518,17 +531,20 @@ TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[
     CHECK(heal_state.wound_origins.empty());
   }
 
-  // Тик не портит тела и не плодит раны; шрамы переживают 10k тиков.
+  // Тик не портит тела и не плодит раны: открытая рана и шрам переживают
+  // 10k тиков; половина тел дополнительно несёт постоянный шрам.
   for (std::size_t i = 0; i < states.size(); ++i) {
     const nd::body::BodyState& state = states[i];
     REQUIRE(state.body.parts.size() == 24);
-    REQUIRE(state.health.wounds.empty());
+    REQUIRE(state.health.wounds.size() == 1);
+    CHECK(state.health.wounds[0].part == 6);
     REQUIRE_FALSE(state.dead);
     if (i % 2 == 0) {
       REQUIRE(state.scars.size() == 1);
       CHECK(state.scars[0].part == 1);
       CHECK(state.scars[0].permanent);
-      CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, 1) < 1.0f);
+      CHECK(nd::body::part_efficiency(state.body, state.health, state.scars, 1) ==
+            1.0f - nd::body::kScarMaxPenalty);
     } else {
       REQUIRE(state.scars.empty());
     }
