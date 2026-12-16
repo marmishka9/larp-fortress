@@ -2,47 +2,47 @@ task: M47-MAIN-BALANCE
 check: bench
 command: /opt/homebrew/bin/godot --headless --path godot --script "/Users/dupper/Projects/neon-depths/scripts/probe_m47_balance.gd" -- --days=40 --farms=59
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-17T00:22:51
+date: 2026-12-17T00:38:57
 rc: 0
 
 ## output (tail 40)
-[neon-depths] work jobs=0 done=24
-[neon-depths] food: food=873 water=2987 fed=574 watered=1014 produced=1136 eaten=628
-[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
-[neon-depths] work jobs=0 done=24
-[neon-depths] resident 7 died at tick 46236 (shock)
-[neon-depths] food: food=865 water=2971 fed=582 watered=1030 produced=1136 eaten=636
-[neon-depths] production: ore=0 bars=200 smelted=200 waste=0
-[neon-depths] work jobs=0 done=24
-[neon-depths] food: food=861 water=2967 fed=586 watered=1034 produced=1136 eaten=640
+[neon-depths] food: food=893 water=2965 fed=588 watered=1038 produced=1172 eaten=642
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
 [neon-depths] migration: gate: food
-[neon-depths] colony: pop=32 migrants=28 starving=0 dehydrated=0 exhausted=28
-[neon-depths] food: food=866 water=3000 fed=586 watered=1035 produced=1148 eaten=642
+[neon-depths] colony: pop=34 migrants=30 starving=0 dehydrated=0 exhausted=28
+[neon-depths] food: food=897 water=3000 fed=588 watered=1039 produced=1184 eaten=644
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[probe] day=39 sc_population=32 sc_food=860 sc_food_fresh=4 sc_food_stored=856 sc_starving=0 sc_deaths=16 sc_water=2996 sc_food_need=48 sc_food_prod_ema=33 sc_spoil_per_day=5.04126996919513 sc_migration_gate=food sc_migration_gate_reason=food sc_farms=56 sc_farmers_needed=10 sc_herders_needed=2 sc_herd_covered=16 sc_herd_feed_per_day=4 sc_culture_upkeep=234.0 sc_culture_active=3
-[neon-depths] food: food=852 water=2995 fed=594 watered=1040 produced=1148 eaten=650
+[probe] day=39 sc_population=34 sc_food=891 sc_food_fresh=4 sc_food_stored=887 sc_starving=0 sc_deaths=16 sc_water=2996 sc_food_need=50 sc_food_prod_ema=34 sc_spoil_per_day=5.21349219558761 sc_migration_gate=food sc_migration_gate_reason=food sc_farms=59 sc_farmers_needed=10 sc_herders_needed=2 sc_herd_covered=16 sc_herd_feed_per_day=4 sc_culture_upkeep=234.0 sc_culture_active=3
+[probe] day=39 death/event: [neon-depths] суд: порка (дело 1424, beating, справедливо) [нападавший вне колонии]
+[probe] day=39 death/event: [neon-depths] суд: порка (дело 1425, beating, справедливо) [нападавший вне колонии]
+[probe] day=39 death/event: [neon-depths] суд: порка (дело 1426, beating, справедливо) [нападавший вне колонии]
+[probe] day=39 death/event: [neon-depths] migration: gate: food
+[neon-depths] food: food=883 water=2995 fed=596 watered=1044 produced=1184 eaten=652
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[neon-depths] food: food=848 water=2989 fed=598 watered=1046 produced=1148 eaten=654
+[neon-depths] food: food=879 water=2989 fed=600 watered=1050 produced=1184 eaten=656
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[neon-depths] food: food=845 water=2980 fed=601 watered=1055 produced=1148 eaten=657
+[neon-depths] food: food=876 water=2980 fed=603 watered=1059 produced=1184 eaten=659
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[neon-depths] food: food=844 water=2969 fed=602 watered=1066 produced=1148 eaten=658
+[neon-depths] food: food=875 water=2967 fed=604 watered=1072 produced=1184 eaten=660
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[neon-depths] food: food=844 water=2968 fed=602 watered=1067 produced=1148 eaten=658
+[neon-depths] food: food=875 water=2966 fed=604 watered=1073 produced=1184 eaten=660
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
 [neon-depths] migration: gate: food
-[neon-depths] colony: pop=32 migrants=28 starving=0 dehydrated=0 exhausted=32
-[neon-depths] food: food=839 water=3000 fed=607 watered=1072 produced=1160 eaten=669
+[neon-depths] colony: pop=34 migrants=30 starving=0 dehydrated=0 exhausted=32
+[neon-depths] food: food=871 water=3000 fed=609 watered=1078 produced=1196 eaten=671
 [neon-depths] production: ore=0 bars=200 smelted=200 waste=0
 [neon-depths] work jobs=0 done=24
-[probe] day=40 sc_population=32 sc_food=833 sc_food_fresh=0 sc_food_stored=833 sc_starving=0 sc_deaths=16 sc_water=3000 sc_food_need=46 sc_food_prod_ema=27 sc_spoil_per_day=4.62777788983658 sc_migration_gate=food sc_migration_gate_reason=food sc_farms=56 sc_farmers_needed=10 sc_herders_needed=3 sc_herd_covered=18 sc_herd_feed_per_day=3 sc_culture_upkeep=240.0 sc_culture_active=3
+[probe] day=40 sc_population=34 sc_food=865 sc_food_fresh=0 sc_food_stored=865 sc_starving=0 sc_deaths=16 sc_water=3000 sc_food_need=48 sc_food_prod_ema=28 sc_spoil_per_day=4.80555567191914 sc_migration_gate=food sc_migration_gate_reason=food sc_farms=59 sc_farmers_needed=10 sc_herders_needed=3 sc_herd_covered=18 sc_herd_feed_per_day=3 sc_culture_upkeep=240.0 sc_culture_active=3
+[probe] final placed=59 requested=59 farms=59
+[probe] final day=3 pop=19 food=746 fresh=10 stored=736 starving=0 deaths=1 farms=59 gate=warmup
+[probe] final day=20 pop=22 food=710 fresh=2 stored=708 starving=0 deaths=6 farms=59 gate=food
+[probe] final day=40 pop=34 food=865 fresh=0 stored=865 starving=0 deaths=16 farms=59 gate=food
 WARNING: 1 ObjectDB instance was leaked at exit (run with `--verbose` for details).
    at: cleanup (core/object/object.cpp:2536)

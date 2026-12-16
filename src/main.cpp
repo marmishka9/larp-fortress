@@ -351,6 +351,7 @@
 #include "sim/work/construction.hpp"
 #include "sim/work/stockpile.hpp"
 #include "sim/work/work_system.hpp"
+#include "world/fire/fire_system.hpp"
 #include "world/weather/weather.hpp"
 #include "worldgen/global/world_generator.hpp"
 #include "worldgen/history/history.hpp"
@@ -514,6 +515,12 @@ constexpr std::uint32_t kDemoStateMaxM47Counter = 1000000000u;
 // транзиентны и в файл не пишутся. Файлы v1–v14 читаются: блока нет,
 // v3–v14 дают stored = старый sc_food, fresh = 0 (v1–v2 — стартовые запасы).
 constexpr std::uint32_t kDemoStateVersionBalance = 15;
+// M47-MAIN-FIRE (D-011/D-017): v16 дописывает в конец активные ячейки огня —
+// u32 count (<= kDemoStateMaxFireCells) + count × {i16 x, i16 y, i16 z,
+// f32 fuel}. Записи сортируются по (z, y, x). Файлы v1–v15 читаются прежними
+// ветками: блока нет, активных ячеек 0. Мусор в блоке (count > cap, позиция
+// вне мира, NaN/<=0/>1e6 fuel, повтор позиции) — reject всего sidecar.
+constexpr std::uint32_t kDemoStateVersionFire = kDemoStateVersionBalance + 1;
 // Потолок кулдауна в файле: штатный breed_cooldown_days = 3 дня, 10000 —
 // заведомо завышенный, но безопасный предел, отсекающий мусор и NaN.
 constexpr float kDemoStateMaxBreedCooldownDays = 10000.0f;
@@ -754,6 +761,14 @@ struct SavedAnimalCare {
   float breed_cooldown_days = 0.0f;
 };
 
+// M47-MAIN-FIRE: активная ячейка огня из sidecar v16 (позиция + топливо).
+struct SavedFireCell {
+  std::int16_t x = 0;
+  std::int16_t y = 0;
+  std::int16_t z = 0;
+  float fuel = 0.0f;
+};
+
 // M47-LOOP-01: петля игрока — цели 10+4, обучение 7 шагов, сложность и локаль.
 // Кнобы §4.1 спеки docs/design/m47-player-loop-goals.md. Порядок целей/шагов
 // фиксирован: индекс — ключ goal_keys/tutorial_keys и локального ключа
@@ -905,7 +920,35 @@ constexpr int kDesignationRamp = 6;
 // M27-INT-01: kind 7 — ферма/грядки (не Job: урожай считается в дневной ветке).
 // M31-INT-01: плоский kFarmFoodPerDay удалён — еду даёт сбор созревшей культуры.
 constexpr int kDesignationFarm = 7;
+// M47-MAIN-FIRE (D-010): 8 — тушить (вода из sc_water), 9 — поджечь дерево.
+constexpr int kDesignationDouse = 8;
+constexpr int kDesignationIgnite = 9;
 constexpr std::uint16_t kBuildVariantStoneCost = 1;
+
+// M47-MAIN-FIRE (D-010, docs/design/m47-fire-showcase.md §4–§5): витрина огня.
+// Горюч только SiteMaterial::Wood; вода 2/6, ожог 35 Дж, молния раз в
+// штормовые сутки, журнал с троттлингом 200 тиков.
+constexpr std::uint8_t kShowcaseSmokeGasId = 1;
+constexpr float kShowcaseFireWoodIgnitionK = 450.0f;
+constexpr float kShowcaseFireWoodFuelUnits = 40.0f;
+constexpr float kShowcaseFireWoodBurnRatePerS = 5.0f;
+constexpr float kShowcaseFireWoodHeatDkPerS = 600.0f;
+constexpr float kShowcaseFireWoodFlammability01 = 0.5f;
+constexpr float kShowcaseFireCooldownDkPerS = 100.0f;
+constexpr std::uint16_t kShowcaseFireBurnHazardRepeatTicks = 4;
+constexpr float kShowcaseFireBurnEnergyJ = 35.0f;
+constexpr float kShowcaseFireBurnPenetration = 0.5f;
+constexpr Tick kShowcaseFireBurnCooldownTicks = 200;
+constexpr std::int64_t kShowcaseFireDouseBurningWater = 2;
+constexpr std::int64_t kShowcaseFireDouseStripWater = 6;
+constexpr float kShowcaseFireDouseSkipDamp = 6.0f;
+constexpr Tick kShowcaseFireLogCooldownTicks = 200;
+constexpr double kShowcaseFireLightningChancePerStormDay = 0.5;
+constexpr int kShowcaseFireLightningRadiusTiles = 24;
+constexpr float kFireHotIntensity01 = 0.5f;
+constexpr std::uint8_t kFireSmokeGrayConc = 64;
+constexpr std::uint32_t kDemoStateMaxFireCells = 16384;
+constexpr float kDemoStateMaxFireFuel = 1.0e6f;
 
 // M15-INT-01: склад камня/дерева и стоимость стены.
 //   * DefId заданы константами витрины: 1 — камень, 2 — дерево (реестр def
@@ -1226,6 +1269,8 @@ char glyph_ascii_fallback(std::uint16_t codepoint) noexcept {
     return '@';
   case 0x263B: // ☻ рейдер
     return 'r';
+  case 0x25B2: // ▲ огонь
+    return '^';
   default:
     break;
   }
@@ -1243,26 +1288,6 @@ bool animal_tile_walkable(const World& world, Vec3i pos) noexcept {
     return false;
   }
   return tile.type == kTileTypeFloor || tile.type == kTileTypeEmpty;
-}
-
-// M42-INT-01: пастбище витрины. Животное пасётся только на поверхности, где
-// floor — трава/почва, а материал — рыхлый грунт. После normalize_tiles трава
-// и почва поверхности уже render-id пола (SiteTile::Grass → kTileTypeFloor), а
-// Tile::material остаётся генераторным, поэтому проверяем пару «пол + рыхлый
-// материал»; SiteTile::Grass принимается отдельно на случай сейва без
-// normalize_tiles. z ниже поверхности — не пастбище (там коренная порода или
-// выкопанный камень).
-bool tile_is_pasture(const World& world, Vec3i pos, int surface) noexcept {
-  if (!world.in_bounds(pos) || static_cast<int>(pos.z) < surface) {
-    return false;
-  }
-  const Tile& tile = world.at(pos);
-  if (tile.type != kTileTypeFloor && tile.type != static_cast<std::uint8_t>(SiteTile::Grass)) {
-    return false;
-  }
-  const auto material = static_cast<SiteMaterial>(tile.material);
-  return material == SiteMaterial::Soil || material == SiteMaterial::Loam ||
-         material == SiteMaterial::Clay || material == SiteMaterial::Sand;
 }
 
 // Детерминированный шум для расстановки/блуждания (splitmix-финализатор).
@@ -1619,6 +1644,12 @@ private:
   bool spawn_tile_free(Vec3i pos) const;
   // M13-INT-01: погода и события колонии.
   void setup_weather();
+  // M47-MAIN-FIRE: инициализация/сброс огня, разбор событий, молния, дым.
+  void setup_fire();
+  void process_fire_events();
+  void maybe_fire_lightning();
+  void apply_saved_fire();
+  void clear_fire_smoke();
   bool spawn_resident();
   bool remove_last_resident();
   void poll_colony_event();
@@ -1837,6 +1868,28 @@ private:
   // M47-LOOP-01 (ревью): стартовые 24 копки витрины из setup_work() не
   // считаются работой игрока и не двигают цель work 25 / sc_completed_jobs.
   std::unordered_set<JobId> showcase_job_ids_;
+
+  // --- M47-MAIN-FIRE: огонь, дым, тепло, ожоги и молния -------------------
+  FireSystem fire_{};
+  std::unordered_set<std::uint32_t> fire_cells_; // горящие тайлы (для save)
+  std::vector<Tick> fire_burn_cooldown_;         // параллелен residents_
+  std::int64_t sc_fire_ignitions_ = 0;
+  std::int64_t sc_fire_burned_ = 0;
+  std::int64_t sc_fire_collapses_ = 0;
+  std::int64_t sc_fire_extinguished_ = 0;
+  std::int64_t sc_fire_burns_ = 0;
+  std::int64_t sc_fire_water_spent_ = 0;
+  std::int64_t sc_fire_strikes_ = 0;
+  int fire_hotspot_x_ = -1;
+  int fire_hotspot_y_ = -1;
+  int fire_hotspot_z_ = -1;
+  std::int64_t fire_log_burned_ = 0;
+  std::int64_t fire_log_collapses_ = 0;
+  std::int64_t fire_log_extinguished_ = 0;
+  bool fire_log_dirty_ = false;
+  Tick next_fire_log_tick_ = 0;
+  Tick next_fire_dropped_log_tick_ = 0;
+
   // Локаль: таблица ru/en загружается лениво из locales/ (_ready или первое
   // обращение). mutable — get_status()/ui_text() const подгружают её.
   mutable LocaleTable locale_table_{};
@@ -1936,6 +1989,9 @@ private:
   bool loaded_food_balance_valid_ = false;
   std::int64_t loaded_food_fresh_ = 0;
   std::int64_t loaded_food_stored_ = 0;
+  // M47-MAIN-FIRE: блок v16 (активные ячейки огня). Для v1–v15 valid=false.
+  bool loaded_fire_valid_ = false;
+  std::vector<SavedFireCell> loaded_fire_;
   bool loaded_m47_valid_ = false;
   std::array<bool, kGoalCount> loaded_m47_goal_done_{};
   std::array<bool, kTutorialStepCount> loaded_m47_tutorial_done_{};
@@ -3860,6 +3916,8 @@ void NeonDepths::reset_extra_systems() {
   setup_trade();
   // M13-INT-01: погода и генератор событий стартуют от того же seed.
   setup_weather();
+  // M47-MAIN-FIRE: огонь стартует с тем же миром/погодой и чистым состоянием.
+  setup_fire();
   // M15-INT-01: склад камня/дерева тоже начинается со стартовых запасов.
   setup_stockpile();
   // M19-INT-01: могильник очищается вместе с населением.
@@ -4575,6 +4633,15 @@ void NeonDepths::advance_clock() {
   // M13-INT-01: погода детерминирована от seed и тика (ленивый догон отрезков).
   weather_system_.tick(clock_.tick);
   const float dt = 1.0f / static_cast<float>(kTickHz);
+  // M47-MAIN-FIRE: ветер из WeatherState каждый тик; шаг огня 1 Гц копит dt,
+  // события (ожоги/счётчики/журнал) забираем каждый базовый тик.
+  {
+    const WeatherState& weather = weather_system_.state();
+    fire_.set_wind(weather.wind_x, weather.wind_y);
+  }
+  fire_.update(world_, dt);
+  maybe_fire_lightning();
+  process_fire_events();
   if (power_system_) {
     power_system_->tick(dt);
   }
@@ -6003,6 +6070,307 @@ void NeonDepths::setup_weather() {
 // Раз в игровые сутки: обновить входы генератора и, если повезёт, выдать
 // петицию. Абсолютный день (tick / 1200) монотонен и годится для cooldown
 // генератора; clock_.day сбрасывается каждый месяц и для этого не подходит.
+// --- M47-MAIN-FIRE: огонь, дым, тепло, ожоги и молния ---------------------
+
+void NeonDepths::setup_fire() {
+  fire_.reset();
+  fire_.set_seed(seed_ ^ 0x4649524534374Dull);
+  fire_.set_smoke_gas(static_cast<DefId>(kShowcaseSmokeGasId));
+  fire_.set_water_fluid(static_cast<DefId>(kSiteFluidWater));
+  // Горюч только SiteMaterial::Wood; остальные 11 материалов — нулевые props.
+  MaterialFireProps zero;
+  for (std::uint16_t material = 1; material <= static_cast<std::uint16_t>(SiteMaterial::Clay);
+       ++material) {
+    if (material == static_cast<std::uint16_t>(SiteMaterial::Wood)) {
+      continue;
+    }
+    fire_.set_material(material, zero);
+  }
+  MaterialFireProps wood;
+  wood.ignition_k = kShowcaseFireWoodIgnitionK;
+  wood.fuel = kShowcaseFireWoodFuelUnits;
+  wood.burn_rate = kShowcaseFireWoodBurnRatePerS;
+  wood.heat_dk_per_s = kShowcaseFireWoodHeatDkPerS;
+  wood.flammability = kShowcaseFireWoodFlammability01;
+  fire_.set_material(static_cast<DefId>(SiteMaterial::Wood), wood);
+
+  FireOptions options;
+  options.cooldown_dk_per_s = kShowcaseFireCooldownDkPerS;
+  options.burn_hazard_repeat_ticks = kShowcaseFireBurnHazardRepeatTicks;
+  fire_.set_options(options);
+  const WeatherState& weather = weather_system_.state();
+  fire_.set_wind(weather.wind_x, weather.wind_y);
+
+  fire_cells_.clear();
+  fire_burn_cooldown_.assign(residents_.size(), 0);
+  sc_fire_ignitions_ = 0;
+  sc_fire_burned_ = 0;
+  sc_fire_collapses_ = 0;
+  sc_fire_extinguished_ = 0;
+  sc_fire_burns_ = 0;
+  sc_fire_water_spent_ = 0;
+  sc_fire_strikes_ = 0;
+  fire_hotspot_x_ = -1;
+  fire_hotspot_y_ = -1;
+  fire_hotspot_z_ = -1;
+  fire_log_burned_ = 0;
+  fire_log_collapses_ = 0;
+  fire_log_extinguished_ = 0;
+  fire_log_dirty_ = false;
+  next_fire_log_tick_ = 0;
+  next_fire_dropped_log_tick_ = 0;
+}
+
+void NeonDepths::process_fire_events() {
+  const auto mark_hotspot = [this](Vec3i pos) {
+    fire_hotspot_x_ = pos.x;
+    fire_hotspot_y_ = pos.y;
+    fire_hotspot_z_ = pos.z;
+  };
+  for (const FireEvent& event : fire_.events()) {
+    switch (event.kind) {
+    case FireEventKind::Ignited:
+      ++sc_fire_ignitions_;
+      fire_cells_.insert(farm_key(event.pos.x, event.pos.y, event.pos.z));
+      fire_log_dirty_ = true;
+      mark_hotspot(event.pos);
+      break;
+    case FireEventKind::BurnHazard: {
+      mark_hotspot(event.pos);
+      if (fire_burn_cooldown_.size() < residents_.size()) {
+        fire_burn_cooldown_.resize(residents_.size(), 0);
+      }
+      for (std::size_t i = 0; i < residents_.size(); ++i) {
+        if (i >= resident_vitals_.size()) {
+          continue;
+        }
+        ResidentVitals& vitals = resident_vitals_[i];
+        if (vitals.dead) {
+          continue;
+        }
+        const Vec3i& rp = residents_[i].pos;
+        const int dx = static_cast<int>(rp.x) - static_cast<int>(event.pos.x);
+        const int dy = static_cast<int>(rp.y) - static_cast<int>(event.pos.y);
+        const int dz = static_cast<int>(rp.z) - static_cast<int>(event.pos.z);
+        const int manhattan = (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy) + (dz < 0 ? -dz : dz);
+        if (manhattan > 1) {
+          continue; // только тайл огня или 6-соседство
+        }
+        if (fire_burn_cooldown_[i] > clock_.tick) {
+          continue;
+        }
+        DamageEvent damage;
+        damage.target = kNoEntity;
+        damage.part = 1; // торс: ожог не выбирает конечность
+        damage.type = WoundType::Burn;
+        damage.energy_j = kShowcaseFireBurnEnergyJ;
+        damage.penetration = kShowcaseFireBurnPenetration;
+        damage.from = event.pos;
+        damage.tissue_layer = kNoTissueLayer;
+        const body::DamageOutcome outcome =
+            health_system_.apply_damage(vitals.body, vitals.health, damage, clock_.tick);
+        if (outcome.applied) {
+          ++sc_fire_burns_;
+          fire_burn_cooldown_[i] = clock_.tick + kShowcaseFireBurnCooldownTicks;
+        }
+      }
+      break;
+    }
+    case FireEventKind::BurnedOut:
+      ++sc_fire_burned_;
+      ++fire_log_burned_;
+      fire_log_dirty_ = true;
+      fire_cells_.erase(farm_key(event.pos.x, event.pos.y, event.pos.z));
+      mark_hotspot(event.pos);
+      break;
+    case FireEventKind::Extinguished:
+      ++sc_fire_extinguished_;
+      ++fire_log_extinguished_;
+      fire_log_dirty_ = true;
+      fire_cells_.erase(farm_key(event.pos.x, event.pos.y, event.pos.z));
+      break;
+    case FireEventKind::Collapsed:
+      ++sc_fire_collapses_;
+      ++fire_log_collapses_;
+      fire_log_dirty_ = true;
+      mark_hotspot(event.pos);
+      break;
+    case FireEventKind::Count:
+      break;
+    }
+  }
+  fire_.clear_events();
+
+  // Сводка пожара — не чаще раза в kShowcaseFireLogCooldownTicks тиков.
+  if (fire_log_dirty_ && clock_.tick >= next_fire_log_tick_) {
+    std::string line = "[neon-depths] пожар:";
+    bool any = false;
+    const auto add = [&line, &any](const char* label, std::int64_t value) {
+      line += any ? ", " : " ";
+      line += label;
+      line += " ";
+      line += std::to_string(value);
+      any = true;
+    };
+    if (fire_.active_tiles() > 0) {
+      add("горит", static_cast<std::int64_t>(fire_.active_tiles()));
+    }
+    if (fire_log_burned_ > 0) {
+      add("выгорело", fire_log_burned_);
+    }
+    if (fire_log_collapses_ > 0) {
+      add("обрушений", fire_log_collapses_);
+    }
+    if (fire_log_extinguished_ > 0) {
+      add("потушено", fire_log_extinguished_);
+    }
+    if (any) {
+      push_log_line(std::move(line));
+      next_fire_log_tick_ = clock_.tick + kShowcaseFireLogCooldownTicks;
+    }
+    fire_log_burned_ = 0;
+    fire_log_collapses_ = 0;
+    fire_log_extinguished_ = 0;
+    fire_log_dirty_ = false;
+  }
+  const std::uint32_t dropped = fire_.dropped_events();
+  if (dropped > 0 && clock_.tick >= next_fire_dropped_log_tick_) {
+    push_log_line("[neon-depths] пожар: очередь событий переполнена (" + std::to_string(dropped) +
+                  ")");
+    next_fire_dropped_log_tick_ = clock_.tick + kShowcaseFireLogCooldownTicks;
+  }
+}
+
+void NeonDepths::maybe_fire_lightning() {
+  if (clock_.tick_in_day != 0) {
+    return;
+  }
+  const WeatherState& weather = weather_system_.state();
+  if (weather.kind != WeatherKind::Storm) {
+    return;
+  }
+  const auto day = static_cast<std::uint32_t>(clock_.tick / kTicksPerDay);
+  const std::uint64_t hash = animal_noise(seed_, static_cast<std::uint64_t>(day));
+  const double roll = static_cast<double>(hash >> 11u) * (1.0 / 9007199254740992.0);
+  if (!(roll < kShowcaseFireLightningChancePerStormDay)) {
+    return;
+  }
+  const int cx = static_cast<int>(world_.size.x) / 2;
+  const int cy = static_cast<int>(world_.size.y) / 2;
+  const int surface = static_cast<int>(site_surface_z(params_));
+  if (surface < 0 || surface >= world_.size.z) {
+    return;
+  }
+  struct Candidate {
+    int distance = 0;
+    int x = 0;
+    int y = 0;
+  };
+  const int radius = kShowcaseFireLightningRadiusTiles;
+  const int min_x = std::max(0, cx - radius);
+  const int max_x = std::min(static_cast<int>(world_.size.x) - 1, cx + radius);
+  const int min_y = std::max(0, cy - radius);
+  const int max_y = std::min(static_cast<int>(world_.size.y) - 1, cy + radius);
+  std::vector<Candidate> candidates;
+  for (int y = min_y; y <= max_y; ++y) {
+    for (int x = min_x; x <= max_x; ++x) {
+      const int dx = x > cx ? x - cx : cx - x;
+      const int dy = y > cy ? y - cy : cy - y;
+      const int distance = dx > dy ? dx : dy; // Чебышёв
+      if (distance > radius) {
+        continue;
+      }
+      const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                      static_cast<std::int16_t>(surface)};
+      const Tile& tile = world_.at(pos);
+      if (tile.material != static_cast<std::uint16_t>(SiteMaterial::Wood)) {
+        continue;
+      }
+      if (fire_.burning(pos) || fire_.damp_water(world_, pos) > 0.0f) {
+        continue;
+      }
+      candidates.push_back(Candidate{distance, x, y});
+    }
+  }
+  std::sort(candidates.begin(), candidates.end(), [](const Candidate& lhs, const Candidate& rhs) {
+    if (lhs.distance != rhs.distance) {
+      return lhs.distance < rhs.distance;
+    }
+    if (lhs.x != rhs.x) {
+      return lhs.x < rhs.x;
+    }
+    return lhs.y < rhs.y;
+  });
+  for (const Candidate& candidate : candidates) {
+    const Vec3i pos{static_cast<std::int16_t>(candidate.x), static_cast<std::int16_t>(candidate.y),
+                    static_cast<std::int16_t>(surface)};
+    if (!fire_.ignite(world_, pos)) {
+      continue;
+    }
+    ++sc_fire_strikes_;
+    push_log_line("[neon-depths] молния: загорелось дерево (" + std::to_string(candidate.x) + ", " +
+                  std::to_string(candidate.y) + ")");
+    break;
+  }
+}
+
+void NeonDepths::apply_saved_fire() {
+  if (!loaded_fire_valid_) {
+    return;
+  }
+  for (const SavedFireCell& row : loaded_fire_) {
+    const Vec3i pos{row.x, row.y, row.z};
+    if (!world_.in_bounds(pos)) {
+      continue;
+    }
+    fire_.set_tile_fuel(world_, pos, row.fuel);
+    const bool ok = fire_.ignite(world_, pos);
+    fire_.set_tile_fuel(world_, pos, kNoTileFuel);
+    if (ok) {
+      fire_cells_.insert(farm_key(pos.x, pos.y, pos.z));
+    }
+  }
+  // Восстановление ячеек — не событие сессии: очередь Ignited очищаем, чтобы
+  // счётчики/hotspot нового мира остались нулевыми/ -1.
+  fire_.clear_events();
+}
+
+void NeonDepths::clear_fire_smoke() {
+  if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
+    return;
+  }
+  const int chunks_x = (static_cast<int>(world_.size.x) + Chunk::SIZE - 1) / Chunk::SIZE;
+  const int chunks_y = (static_cast<int>(world_.size.y) + Chunk::SIZE - 1) / Chunk::SIZE;
+  const int chunks_z = (static_cast<int>(world_.size.z) + Chunk::SIZE - 1) / Chunk::SIZE;
+  for (int cz = 0; cz < chunks_z; ++cz) {
+    for (int cy = 0; cy < chunks_y; ++cy) {
+      for (int cx = 0; cx < chunks_x; ++cx) {
+        Chunk* chunk =
+            world_.chunk(ChunkPos{static_cast<std::int16_t>(cx), static_cast<std::int16_t>(cy),
+                                  static_cast<std::int16_t>(cz)});
+        if (chunk == nullptr) {
+          continue;
+        }
+        for (int i = 0; i < Chunk::TILE_COUNT; ++i) {
+          Tile& tile = chunk->tiles[static_cast<std::size_t>(i)];
+          if (tile.gas != kShowcaseSmokeGasId || tile.gas_conc == 0) {
+            continue;
+          }
+          tile.gas = 0;
+          tile.gas_conc = 0;
+          const int lx = i & 15;
+          const int ly = (i >> 4) & 15;
+          const int lz = (i >> 8) & 15;
+          const Vec3i pos{static_cast<std::int16_t>(cx * Chunk::SIZE + lx),
+                          static_cast<std::int16_t>(cy * Chunk::SIZE + ly),
+                          static_cast<std::int16_t>(cz * Chunk::SIZE + lz)};
+          world_.mark_dirty(pos);
+        }
+      }
+    }
+  }
+}
+
 void NeonDepths::poll_colony_event() {
   const auto population = static_cast<std::uint32_t>(residents_.size());
   event_generator_.set_population(population);
@@ -6202,6 +6570,13 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
   info["liquid"] = static_cast<std::int64_t>(0);
   info["unit"] = false;
   info["desc"] = to_godot_string("вне мира");
+  // M47-MAIN-FIRE: ключи огня/дыма/тепла есть во всех ветках.
+  info["burning"] = false;
+  info["fire_intensity"] = -1.0;
+  info["fire_fuel"] = -1.0;
+  info["smoke"] = static_cast<std::int64_t>(0);
+  info["damp"] = 0.0;
+  info["temperature_dk"] = static_cast<std::int64_t>(0);
 
   if (x < 0 || y < 0 || z < 0 || x >= world_.size.x || y >= world_.size.y || z >= world_.size.z) {
     return info;
@@ -6211,6 +6586,47 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
   const Tile& tile = world_.at(pos);
   info["material"] = static_cast<std::int64_t>(tile.material);
   info["liquid"] = static_cast<std::int64_t>(tile.liquid);
+
+  const bool fire_burning = fire_.burning(pos);
+  const int smoke_conc = tile.gas == kShowcaseSmokeGasId ? static_cast<int>(tile.gas_conc) : 0;
+  const float damp = fire_.damp_water(world_, pos);
+  info["burning"] = fire_burning;
+  info["fire_intensity"] = static_cast<double>(fire_burning ? fire_.intensity_at(pos) : -1.0f);
+  info["fire_fuel"] = static_cast<double>(fire_burning ? fire_.fuel_at(pos) : -1.0f);
+  info["smoke"] = static_cast<std::int64_t>(smoke_conc);
+  info["damp"] = static_cast<double>(damp);
+  info["temperature_dk"] = static_cast<std::int64_t>(tile.temperature_dk);
+  std::string fire_suffix;
+  const auto append_suffix = [&fire_suffix](const std::string& part) {
+    if (!part.empty()) {
+      if (!fire_suffix.empty()) {
+        fire_suffix += ", ";
+      }
+      fire_suffix += part;
+    }
+  };
+  const auto celsius =
+      static_cast<long>(std::lround(static_cast<double>(tile.temperature_dk) / 10.0 - 273.15));
+  if (fire_burning) {
+    append_suffix("горит " + std::to_string(celsius) + "°C");
+  } else if (tile.temperature_dk >= kFireBurnHazardDk) {
+    append_suffix("горячо " + std::to_string(celsius) + "°C");
+  }
+  if (!fire_burning && smoke_conc > 0) {
+    append_suffix("дым");
+  }
+  if (!fire_burning && damp > 0.0f) {
+    append_suffix("мокро");
+  }
+  const auto with_fire_suffix = [&info, &fire_suffix]() {
+    if (!fire_suffix.empty()) {
+      std::string desc = to_std_string(info["desc"]);
+      desc += ", ";
+      desc += fire_suffix;
+      info["desc"] = to_godot_string(desc);
+    }
+    return info;
+  };
 
   // Юниты важнее зданий и террейна: тайл занят — показываем того, кто стоит.
   std::string unit_desc;
@@ -6306,7 +6722,7 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
   if (unit) {
     info["kind"] = to_godot_string("unit");
     info["desc"] = to_godot_string(unit_desc);
-    return info;
+    return with_fire_suffix();
   }
 
   // Здание витрины (маркеры props_: станки, лента, руины, угрозы).
@@ -6316,44 +6732,44 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
     }
     info["kind"] = to_godot_string("building");
     info["desc"] = to_godot_string("здание: " + prop.label);
-    return info;
+    return with_fire_suffix();
   }
 
   // M27-INT-01: размеченная грядка важнее типа тайла (но ниже юнитов/зданий).
   if (farms_.count(farm_key(x, y, z)) != 0) {
     info["kind"] = to_godot_string("farm");
     info["desc"] = to_godot_string("ферма");
-    return info;
+    return with_fire_suffix();
   }
   if (tile.liquid != 0 && tile.liquid_level > 0) {
     info["kind"] = to_godot_string("water");
     info["desc"] = to_godot_string("жидкость");
-    return info;
+    return with_fire_suffix();
   }
   if (tile.material == static_cast<std::uint16_t>(SiteMaterial::Wood)) {
     info["kind"] = to_godot_string("tree");
     info["desc"] = to_godot_string("дерево");
-    return info;
+    return with_fire_suffix();
   }
   if (material_is_ore(tile.material)) {
     info["kind"] = to_godot_string("ore");
     info["desc"] = to_godot_string(site_material_label(tile.material));
-    return info;
+    return with_fire_suffix();
   }
   if (tile.type == kTileTypeDoor) {
     info["kind"] = to_godot_string("door");
     info["desc"] = to_godot_string("дверь");
-    return info;
+    return with_fire_suffix();
   }
   if (tile.type == kTileTypeRamp) {
     info["kind"] = to_godot_string("ramp");
     info["desc"] = to_godot_string("лестница");
-    return info;
+    return with_fire_suffix();
   }
   if (tile.type == kTileTypeWall) {
     info["kind"] = to_godot_string("wall");
     info["desc"] = to_godot_string(site_material_label(tile.material));
-    return info;
+    return with_fire_suffix();
   }
   if (tile.type == kTileTypeFloor) {
     info["kind"] = to_godot_string("floor");
@@ -6365,11 +6781,11 @@ godot::Dictionary NeonDepths::get_tile_info(int x, int y, int z) const {
     } else {
       info["desc"] = to_godot_string(site_material_label(tile.material));
     }
-    return info;
+    return with_fire_suffix();
   }
   info["kind"] = to_godot_string("empty");
   info["desc"] = to_godot_string("пустота");
-  return info;
+  return with_fire_suffix();
 }
 
 void NeonDepths::set_cursor(int x, int y, int z) {
@@ -6395,7 +6811,7 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
     set_io_message("designate: demo not started");
     return 0;
   }
-  if (kind < kDesignationDig || kind > kDesignationFarm) {
+  if (kind < kDesignationDig || kind > kDesignationIgnite) {
     set_io_message("designate: bad kind " + std::to_string(kind));
     return 0;
   }
@@ -6460,6 +6876,102 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
     return farms_added;
   }
 
+  const std::size_t rect_area =
+      static_cast<std::size_t>(max_x - min_x + 1) * static_cast<std::size_t>(max_y - min_y + 1);
+
+  // M47-MAIN-FIRE (D-010): kind 8 — тушить. 2 воды за горящий тайл (тушит и
+  // оставляет damp 1.0), 6 воды за негорящее дерево (damp 6.0), не-дерево
+  // пропускается без списания; нехватка воды — отказ без частичного списания.
+  if (kind == kDesignationDouse) {
+    int watered = 0;
+    std::int64_t water_spent = 0;
+    std::size_t processed = 0;
+    bool stopped_for_water = false;
+    for (int y = min_y; y <= max_y && processed < kDesignationRectLimit && !stopped_for_water;
+         ++y) {
+      for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
+        ++processed;
+        const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                        static_cast<std::int16_t>(z)};
+        const Tile& tile = world_.at(pos);
+        const bool burning = fire_.burning(pos);
+        const bool is_wood = tile.material == static_cast<std::uint16_t>(SiteMaterial::Wood);
+        if (!burning && !is_wood) {
+          continue;
+        }
+        if (!burning && fire_.damp_water(world_, pos) >= kShowcaseFireDouseSkipDamp) {
+          continue; // повторный полив мокрого дерева пропускается без списания
+        }
+        const std::int64_t need =
+            burning ? kShowcaseFireDouseBurningWater : kShowcaseFireDouseStripWater;
+        if (sc_water_stock_ < need) {
+          set_io_message("designate douse: not enough water (need " + std::to_string(need) +
+                         ", have " + std::to_string(sc_water_stock_) + ")");
+          stopped_for_water = true;
+          break;
+        }
+        const DouseResult result = fire_.douse_with_result(world_, pos, static_cast<float>(need));
+        if (result == DouseResult::Ok) {
+          sc_water_stock_ -= need;
+          sc_fire_water_spent_ += need;
+          water_spent += need;
+          ++watered;
+        }
+      }
+    }
+    process_fire_events();
+    if (stopped_for_water) {
+      return watered;
+    }
+    if (watered == 0) {
+      set_io_message("designate douse: no targets");
+      return 0;
+    }
+    std::string message = "designate douse: " + std::to_string(watered) + " tiles, water -" +
+                          std::to_string(water_spent) + " (left " +
+                          std::to_string(sc_water_stock_) + ")";
+    if (processed >= kDesignationRectLimit && rect_area > kDesignationRectLimit) {
+      message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
+    }
+    set_io_message(message);
+    return watered;
+  }
+
+  // M47-MAIN-FIRE: kind 9 — поджечь. Зажигаются только деревья (Wood);
+  // мокрые и уже горящие пропускаются молча, вода/склад не тратятся.
+  if (kind == kDesignationIgnite) {
+    int ignited = 0;
+    std::size_t processed = 0;
+    for (int y = min_y; y <= max_y && processed < kDesignationRectLimit; ++y) {
+      for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
+        ++processed;
+        const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                        static_cast<std::int16_t>(z)};
+        const Tile& tile = world_.at(pos);
+        if (tile.material != static_cast<std::uint16_t>(SiteMaterial::Wood)) {
+          continue;
+        }
+        if (fire_.burning(pos) || fire_.damp_water(world_, pos) > 0.0f) {
+          continue;
+        }
+        if (fire_.ignite(world_, pos)) {
+          ++ignited;
+        }
+      }
+    }
+    process_fire_events();
+    if (ignited == 0) {
+      set_io_message("designate ignite: no targets");
+      return 0;
+    }
+    std::string message = "designate ignite: " + std::to_string(ignited) + " trees";
+    if (processed >= kDesignationRectLimit && rect_area > kDesignationRectLimit) {
+      message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
+    }
+    set_io_message(message);
+    return ignited;
+  }
+
   // M15-INT-01/M23-INT-01: стена — 2 камня, дверь/пол/лестница — 1 камень;
   // снос возвращает материалы по спецификации (2 камня, как и раньше).
   work::BuildSpec build_spec;
@@ -6486,11 +6998,19 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
 
   int created = 0;
   std::size_t processed = 0;
+  int burning_skipped = 0;
   for (int y = min_y; y <= max_y && processed < kDesignationRectLimit; ++y) {
     for (int x = min_x; x <= max_x && processed < kDesignationRectLimit; ++x) {
       ++processed;
       const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                       static_cast<std::int16_t>(z)};
+      // M47-MAIN-FIRE: копать/рубить горящий тайл нельзя — задание не
+      // создаётся, в io-итог идёт «(burning skipped: K)». По выгоревшему
+      // (пустота) поведение прежнее.
+      if ((kind == kDesignationDig || kind == kDesignationChop) && fire_.burning(pos)) {
+        ++burning_skipped;
+        continue;
+      }
       JobId job = 0;
       bool is_new = false;
       switch (kind) {
@@ -6555,9 +7075,11 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   message += " " + std::to_string(max_x - min_x + 1) + "x" + std::to_string(max_y - min_y + 1) +
              ": " + std::to_string(created);
   message += " jobs";
-  if (processed >= kDesignationRectLimit &&
-      static_cast<std::size_t>((max_x - min_x + 1) * (max_y - min_y + 1)) > kDesignationRectLimit) {
+  if (processed >= kDesignationRectLimit && rect_area > kDesignationRectLimit) {
     message += " (limit " + std::to_string(kDesignationRectLimit) + ")";
+  }
+  if (burning_skipped > 0) {
+    message += " (burning skipped: " + std::to_string(burning_skipped) + ")";
   }
   set_io_message(message);
   return created;
@@ -7147,6 +7669,24 @@ godot::Dictionary NeonDepths::get_status() const {
   status["weather_wind_y"] = static_cast<double>(weather.wind_y);
   status["weather_precip"] = static_cast<double>(weather.precipitation);
 
+  // --- M47-MAIN-FIRE: огонь, дым, тепло, ожоги, молния --------------------
+  status["sc_fire_burning"] = static_cast<std::int64_t>(fire_.active_tiles());
+  status["sc_fire_damp"] = static_cast<std::int64_t>(fire_.damp_tiles());
+  status["sc_fire_hot"] = static_cast<std::int64_t>(fire_.hot_tiles());
+  status["sc_fire_ignitions"] = sc_fire_ignitions_;
+  status["sc_fire_burned"] = sc_fire_burned_;
+  status["sc_fire_collapses"] = sc_fire_collapses_;
+  status["sc_fire_extinguished"] = sc_fire_extinguished_;
+  status["sc_fire_burns"] = sc_fire_burns_;
+  status["sc_fire_water_spent"] = sc_fire_water_spent_;
+  status["sc_fire_dropped"] = static_cast<std::int64_t>(fire_.dropped_events());
+  status["sc_fire_strikes"] = sc_fire_strikes_;
+  status["sc_fire_wind_x"] = static_cast<double>(fire_.wind().x);
+  status["sc_fire_wind_y"] = static_cast<double>(fire_.wind().y);
+  status["sc_fire_hotspot_x"] = static_cast<std::int64_t>(fire_hotspot_x_);
+  status["sc_fire_hotspot_y"] = static_cast<std::int64_t>(fire_hotspot_y_);
+  status["sc_fire_hotspot_z"] = static_cast<std::int64_t>(fire_hotspot_z_);
+
   status["event_pending"] = event_pending_;
   if (event_pending_) {
     status["event_kind"] =
@@ -7361,6 +7901,9 @@ bool NeonDepths::load(godot::String path) {
       set_io_message("load failed: corrupt state sidecar");
       return false;
     }
+    // M47-MAIN-FIRE: дым из мира без sidecar рассеивать нечем (очередь
+    // fading_smoke_ пуста), поэтому чистим сканом.
+    clear_fire_smoke();
     set_io_message("loaded world (no state sidecar)");
     return true;
   }
@@ -7451,6 +7994,13 @@ bool NeonDepths::load(godot::String path) {
     // v1: новых полей в файле нет — сбрасываем их явно.
     reset_extra_systems();
   }
+  // M47-MAIN-FIRE: огонь стартует заново после мира/погоды; дым из сейва
+  // чистим сканом (очередь рассеивания транзиентна), затем восстанавливаем
+  // активные ячейки v16 (v1–v15 — 0 горящих). setup_fire() вызывается и в
+  // reset_extra_systems() для v1 — повторный вызов безопасен.
+  setup_fire();
+  clear_fire_smoke();
+  apply_saved_fire();
   // M47-MAIN-BALANCE (D-017): склад еды. v15 несёт fresh/stored отдельными
   // i64; v3–v14 читаются как stored = старый sc_food, fresh = 0; v1–v2 —
   // стартовые запасы. Остаток порчи ведер сбрасывается (транзиентный).
@@ -7723,10 +8273,10 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 15 (D-017): блоки v2–v14 остаются на своих местах байт-в-байт, v15
-  // дописывает в конец два i64 fresh/stored склада еды. Старые версии читаются
-  // ветками загрузчика; остаток порчи ведер и EMA транзиентны (не пишутся).
-  std::uint32_t version = kDemoStateVersionBalance;
+  // Версия 16 (D-011/D-017): блоки v2–v15 остаются на своих местах байт-в-байт,
+  // v16 дописывает в конец активные ячейки огня. Старые версии читаются
+  // ветками загрузчика; damp/hot_/tile_fuel_/fading_smoke_ транзиентны.
+  std::uint32_t version = kDemoStateVersionFire;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -8340,6 +8890,50 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   const std::int64_t stored_out = food_storage_.stored();
   put(&fresh_out, sizeof(fresh_out));
   put(&stored_out, sizeof(stored_out));
+
+  // --- v16: M47-MAIN-FIRE — активные ячейки огня (D-011) -------------------
+  // u32 count (<= kDemoStateMaxFireCells) + count × {i16 x, i16 y, i16 z,
+  // f32 fuel}. Записи сортируются по (z, y, x) ради байт-детерминизма; пишутся
+  // только живые ячейки (burning + fuel > 0). damp/hot_/tile_fuel_ не пишутся.
+  std::vector<SavedFireCell> fire_rows;
+  fire_rows.reserve(std::min<std::size_t>(fire_cells_.size(), kDemoStateMaxFireCells));
+  for (const std::uint32_t key : fire_cells_) {
+    const Vec3i pos{static_cast<std::int16_t>(key & 0xFFu),
+                    static_cast<std::int16_t>((key >> 8u) & 0xFFu),
+                    static_cast<std::int16_t>((key >> 16u) & 0xFFu)};
+    if (!fire_.burning(pos)) {
+      continue;
+    }
+    float fuel = fire_.fuel_at(pos);
+    if (!(fuel > 0.0f)) {
+      continue;
+    }
+    if (fuel > kDemoStateMaxFireFuel) {
+      fuel = kDemoStateMaxFireFuel;
+    }
+    fire_rows.push_back(SavedFireCell{pos.x, pos.y, pos.z, fuel});
+  }
+  std::sort(fire_rows.begin(), fire_rows.end(),
+            [](const SavedFireCell& lhs, const SavedFireCell& rhs) {
+              if (lhs.z != rhs.z) {
+                return lhs.z < rhs.z;
+              }
+              if (lhs.y != rhs.y) {
+                return lhs.y < rhs.y;
+              }
+              return lhs.x < rhs.x;
+            });
+  if (fire_rows.size() > kDemoStateMaxFireCells) {
+    fire_rows.resize(kDemoStateMaxFireCells);
+  }
+  const std::uint32_t fire_count_out = static_cast<std::uint32_t>(fire_rows.size());
+  put(&fire_count_out, sizeof(fire_count_out));
+  for (const SavedFireCell& row : fire_rows) {
+    put(&row.x, sizeof(row.x));
+    put(&row.y, sizeof(row.y));
+    put(&row.z, sizeof(row.z));
+    put(&row.fuel, sizeof(row.fuel));
+  }
   return out.good();
 }
 
@@ -8421,13 +9015,17 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_food_balance_valid_ = false;
   loaded_food_fresh_ = 0;
   loaded_food_stored_ = 0;
+  // M47-MAIN-FIRE: блок v16 по умолчанию отсутствует (v1–v15 — 0 горящих).
+  loaded_fire_valid_ = false;
+  loaded_fire_.clear();
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
       version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice &&
       version != kDemoStateVersionMemories && version != kDemoStateVersionAnimalCare &&
-      version != kDemoStateVersionM47 && version != kDemoStateVersionBalance) {
+      version != kDemoStateVersionM47 && version != kDemoStateVersionBalance &&
+      version != kDemoStateVersionFire) {
     return false;
   }
   loaded_state_version_ = version;
@@ -9312,6 +9910,46 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_food_fresh_ = fresh_saved;
   loaded_food_stored_ = stored_saved;
   loaded_food_balance_valid_ = true;
+
+  // v15 и старше: блока огня в файле нет — 0 активных ячеек.
+  if (loaded_state_version_ < kDemoStateVersionFire) {
+    loaded_fire_valid_ = false;
+    return in.good();
+  }
+  // --- v16: M47-MAIN-FIRE — активные ячейки огня (D-011) -------------------
+  // Строгий reject всего sidecar: count > cap, позиция вне мира, fuel
+  // NaN/<=0/>1e6, повтор позиции или обрезанный блок.
+  std::uint32_t fire_count = 0;
+  get(&fire_count, sizeof(fire_count));
+  if (!in.good() || fire_count > kDemoStateMaxFireCells) {
+    return false;
+  }
+  loaded_fire_.clear();
+  loaded_fire_.reserve(fire_count);
+  std::unordered_set<std::uint32_t> fire_seen;
+  fire_seen.reserve(fire_count);
+  for (std::uint32_t i = 0; i < fire_count; ++i) {
+    SavedFireCell row;
+    get(&row.x, sizeof(row.x));
+    get(&row.y, sizeof(row.y));
+    get(&row.z, sizeof(row.z));
+    get(&row.fuel, sizeof(row.fuel));
+    if (!in.good()) {
+      return false;
+    }
+    const Vec3i pos{row.x, row.y, row.z};
+    if (!world_.in_bounds(pos)) {
+      return false;
+    }
+    if (!std::isfinite(row.fuel) || !(row.fuel > 0.0f) || row.fuel > kDemoStateMaxFireFuel) {
+      return false;
+    }
+    if (!fire_seen.insert(farm_key(row.x, row.y, row.z)).second) {
+      return false; // дубликат позиции в v16-блоке
+    }
+    loaded_fire_.push_back(row);
+  }
+  loaded_fire_valid_ = true;
   return in.good();
 }
 
@@ -9417,6 +10055,34 @@ void NeonDepths::highlight_scene(void* user, Vec3i tile, GlyphInstance& glyph) {
     glyph.fg = static_cast<std::uint8_t>(DfColor::Red);
     glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
     glyph.flags = kGlyphFlagBold | kGlyphFlagOverlay;
+  }
+
+  // 1c) M47-MAIN-FIRE: слой огня/дыма/мокрости. Горит — «▲» (Yellow при
+  //     intensity >= 0.5, иначе Red), дым на негорящем — ':', мокрый
+  //     негорящий не-водный — bg Blue без смены глифа/fg. Юниты/фауна
+  //     рисуются позже и остаются видны поверх.
+  if (self->world_.in_bounds(tile)) {
+    const Tile& fire_tile = self->world_.at(tile);
+    if (self->fire_.burning(tile)) {
+      const float intensity = self->fire_.intensity_at(tile);
+      glyph.glyph = 0x25B2; // ▲
+      glyph.fg = static_cast<std::uint8_t>(intensity >= kFireHotIntensity01 ? DfColor::Yellow
+                                                                            : DfColor::Red);
+      glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+      glyph.flags = kGlyphFlagBold;
+    } else {
+      if (fire_tile.gas == kShowcaseSmokeGasId && fire_tile.gas_conc > 0) {
+        glyph.glyph = 0x3A; // ':'
+        glyph.fg = static_cast<std::uint8_t>(
+            fire_tile.gas_conc >= kFireSmokeGrayConc ? DfColor::Gray : DfColor::DarkGray);
+        glyph.bg = static_cast<std::uint8_t>(DfColor::Black);
+        glyph.flags = 0;
+      }
+      const bool water = fire_tile.liquid != 0 && fire_tile.liquid_level > 0;
+      if (!water && self->fire_.damp_water(self->world_, tile) > 0.0f) {
+        glyph.bg = static_cast<std::uint8_t>(DfColor::Blue);
+      }
+    }
   }
 
   // 2) Предметы на живой ленте: '*' поверх terrain/props.

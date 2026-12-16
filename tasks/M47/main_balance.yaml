@@ -5,6 +5,7 @@ title: "Витрина: баланс еды/воды, склад fresh/stored, E
 goal: "Реализовать по спеке docs/design/m47-balance-food-water.md (§2.1, §7 строки 8–20, §10) и решениям D-012/D-013/D-019/D-017/D-001/D-020: дневной баланс food/water, базу 12/30+20·насосы, склад fresh/stored с аддитивной порчей D-019, EMA урожая/животных (alpha 0.25, прогрев 3 суток) и гейт миграции волной 1200 тиков (2–4, cap 1000) с причинами отказа, труд farmers/herders/covered_livestock (75%, 6 грядок/8 голов), корм/продукцию стада 1:1, содержание культуры только едой из излишка над 2·living с порядком закрытия таверна→храм→искусство и обратимым открытием искусство→храм→таверна (cushion 2×, D-013; без follow-up D-020 — он в M47-MAIN-UPKEEP), сохранение 2 i64 fresh/stored в очередной версии sidecar по D-017 (v13 читается как stored=old/fresh=0), sc_* ключи статуса; стоимость обслуживания станков D-021 не реализуется."
 zone:
   - "src/main.cpp"
+  - "scripts/probe_m47_balance.gd"
 contracts:
   - "include/contracts/sim.hpp"
 depends_on: ["M47-FOOD-01", "M47-ANIMALS-01"]

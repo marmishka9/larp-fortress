@@ -1,0 +1,17 @@
+task: M47-MAIN-FIRE
+check: bench
+command: bash scripts/check-godot.sh && /opt/homebrew/bin/godot --headless --path godot -s res://ui/selftest_panels.gd
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-17T00:38:27
+rc: 0
+
+## output (tail 40)
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+[neon-depths] NeonDepths ready (GDExtension loaded)
+check-godot: ok
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+SELFTEST metrics: body_h=801.00 line_h=22.00 font_h=19.00 page=36
+SELFTEST perf: residents 1000 cached=347.5 us/frame, full_compose=1995.3 us/frame, speedup=5.7x
+SELFTEST OK: 441 checks passed (18 panels, 1000 residents, 60 milestones)
