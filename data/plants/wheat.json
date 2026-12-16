@@ -15,7 +15,7 @@
   "byproducts": [
     { "kind": "item", "def": "item:wheat", "count": 3 },
     { "kind": "item", "def": "item:seeds", "count": 3 },
-    { "kind": "material", "def": "material:fiber", "count": 1 }
+    { "kind": "item", "def": "item:straw", "count": 2 }
   ],
   "tags": ["tag:crop", "tag:food", "tag:farm"]
 }
