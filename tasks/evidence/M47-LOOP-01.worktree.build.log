@@ -2,7 +2,7 @@ task: M47-LOOP-01
 check: build
 command: cmake --build build/debug --target neon_depths -j 2
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T22:23:52
+date: 2026-12-16T23:06:23
 rc: 0
 
 ## output (tail 40)

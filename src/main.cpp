@@ -1510,6 +1510,9 @@ private:
   void reset_tutorial_state();
   void reset_player_progress_counters();
   void evaluate_tutorial();
+  // M47-LOOP-01 (ревью): пересчёт progress/current/done_count по состоянию БЕЗ
+  // новых выполнений и без сдвига tutorial_step — для round-trip v14/v15 load.
+  void refresh_progress_arrays();
   void rebuild_world(std::uint64_t seed);
   void normalize_tiles();
   void decorate_surface();
@@ -1808,6 +1811,9 @@ private:
   std::int64_t sc_completed_jobs_ = 0;
   std::int64_t sc_raid_survived_ = 0;
   bool raid_survived_credited_ = false;
+  // M47-LOOP-01 (ревью): стартовые 24 копки витрины из setup_work() не
+  // считаются работой игрока и не двигают цель work 25 / sc_completed_jobs.
+  std::unordered_set<JobId> showcase_job_ids_;
   // Локаль: таблица ru/en загружается лениво из locales/ (_ready или первое
   // обращение). mutable — get_status()/ui_text() const подгружают её.
   mutable LocaleTable locale_table_{};
@@ -1912,6 +1918,7 @@ private:
   std::array<bool, kTutorialStepCount> loaded_m47_tutorial_done_{};
   bool loaded_m47_tutorial_enabled_ = true;
   int loaded_m47_difficulty_ = kDifficultyNormalIndex;
+  std::int64_t loaded_m47_tutorial_step_ = -1;
   std::int64_t loaded_m47_player_digs_ = 0;
   std::int64_t loaded_m47_player_builds_ = 0;
   std::int64_t loaded_m47_built_tiles_ = 0;
@@ -2007,7 +2014,6 @@ void NeonDepths::ensure_locales_loaded() const {
   if (!ec) {
     candidates.push_back(cwd / "locales");
     candidates.push_back(cwd.parent_path() / "locales");
-    candidates.push_back(cwd / "godot" / ".." / "locales");
   }
   // Путь от исходника (src/main.cpp -> <repo>/locales): удобно при запуске
   // godot с --path godot, когда cwd не корень репозитория.
@@ -2058,10 +2064,9 @@ bool NeonDepths::set_language(godot::String code) {
     if (!locale_table_.set_locale(requested)) {
       return false;
     }
-  } else if (!locale_table_.locales().empty()) {
-    // Таблица загружена, но выбранного файла локали нет — не меняем язык.
-    return false;
   }
+  // M47-LOOP-01 (ревью): если файла выбранной локали нет, язык всё равно
+  // принимается; ui_text отдаст en-фолбэк, затем сам ключ (§4.3/§7.23).
   language_ = requested;
   return true;
 }
@@ -2072,29 +2077,39 @@ godot::String NeonDepths::get_language() const {
 }
 
 godot::String NeonDepths::ui_text(godot::String key) const {
-  ensure_locales_loaded();
-  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
-    (void)locale_table_.set_locale(language_);
-  }
-  const std::string key_text = to_std_string(key);
-  return to_godot_string(std::string(locale_table_.tr(key_text)));
+  return to_godot_string(localized_text(to_std_string(key)));
 }
 
 std::string NeonDepths::localized_text(std::string_view key) const {
   ensure_locales_loaded();
-  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
-    (void)locale_table_.set_locale(language_);
+  if (locale_table_.has_locale(language_)) {
+    if (locale_table_.locale() != language_) {
+      (void)locale_table_.set_locale(language_);
+    }
+    return std::string(locale_table_.tr(key));
   }
-  return std::string(locale_table_.tr(key));
+  // Активной локали нет: откат на en (если есть), затем сам ключ.
+  if (language_ != "en" && locale_table_.has_locale("en")) {
+    (void)locale_table_.set_locale("en");
+    return std::string(locale_table_.tr(key));
+  }
+  return std::string(key);
 }
 
 std::string NeonDepths::localized_format(std::string_view key,
                                          std::initializer_list<LocaleArg> args) const {
   ensure_locales_loaded();
-  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
-    (void)locale_table_.set_locale(language_);
+  if (locale_table_.has_locale(language_)) {
+    if (locale_table_.locale() != language_) {
+      (void)locale_table_.set_locale(language_);
+    }
+    return locale_table_.tr(key, args);
   }
-  return locale_table_.tr(key, args);
+  if (language_ != "en" && locale_table_.has_locale("en")) {
+    (void)locale_table_.set_locale("en");
+    return locale_table_.tr(key, args);
+  }
+  return std::string(key);
 }
 
 void NeonDepths::reset_tutorial_state() {
@@ -2419,6 +2434,7 @@ void NeonDepths::setup_work() {
   job_board_ = std::make_unique<JobBoard>();
   worker_registry_.clear();
   worker_ids_.clear();
+  showcase_job_ids_.clear();
   work_ = std::make_unique<work::WorkSystem>(world_, *job_board_);
   work_->set_chop_item(kWoodDefId);
   // M15-INT-01: склад материалов и стройка. Пока work_ только создан —
@@ -2450,7 +2466,11 @@ void NeonDepths::setup_work() {
         const Vec3i pos{static_cast<std::int16_t>(cx + dx), static_cast<std::int16_t>(cy + dy),
                         static_cast<std::int16_t>(floor_z + dz)};
         if (world_.in_bounds(pos) && world_.at(pos).type == work::kTileTypeWall) {
-          if (work_->add_dig(pos) != 0) {
+          // M47-LOOP-01 (ревью): запоминаем стартовые копки витрины, чтобы их
+          // завершение не засчитывалось как работа игрока (цель work 25).
+          const JobId initial_job = work_->add_dig(pos);
+          if (initial_job != 0) {
+            showcase_job_ids_.insert(initial_job);
             ++dig_added;
           }
         }
@@ -2528,8 +2548,8 @@ void NeonDepths::evaluate_milestones() {
       current = static_cast<std::int64_t>(i);
     }
   }
-  // §7.4 acceptance: после 10/10 основных цель-индекс = 10 (см. отчёт: в §5.7
-  // таблице указано -1, принято значение acceptance).
+  // §7.4 acceptance: после 10/10 основных goal_current_index = 10. Расхождение
+  // с таблицей §5.7 («-1») закрывается doc-fix D-024; UI читает 10.
   if (current < 0) {
     current = static_cast<std::int64_t>(kGoalCountCore);
   }
@@ -2578,6 +2598,71 @@ void NeonDepths::evaluate_tutorial() {
   tutorial_done_count_ = done_count;
   tutorial_step_ =
       step < kTutorialStepCount ? static_cast<std::int64_t>(step) : static_cast<std::int64_t>(-1);
+}
+
+// M47-LOOP-01 (ревью): после load v14/v15 цели/обучение уже восстановлены из
+// файла как есть (acceptance §7.9: round-trip сохраняет goal_done/
+// goal_current_index/tutorial_step). Поэтому здесь только пересчитываем
+// progress и сводные поля по состоянию, не закрывая новые цели и не сдвигая
+// шаг обучения.
+void NeonDepths::refresh_progress_arrays() {
+  const std::int64_t living = living_count();
+  const std::int64_t values[kGoalCount] = {
+      sc_completed_jobs_,                                          // work
+      sc_built_tiles_,                                             // shelter
+      static_cast<std::int64_t>(farms_.size()),                    // farm
+      living,                                                      // pop25
+      sc_stock_bars_,                                              // bars
+      static_cast<std::int64_t>(trade_days_),                      // trade
+      static_cast<std::int64_t>(family_.married_count()),          // families
+      sc_raid_survived_,                                           // raid
+      living,                                                      // pop50
+      living,                                                      // pop100
+      static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId)), // stone500
+      sc_stock_bars_,                                              // bars500
+      living,                                                      // pop500
+      living,                                                      // pop1000
+  };
+  for (std::size_t i = 0; i < kGoalCount; ++i) {
+    goal_progress_[i] = goal_done_[i] ? std::max(values[i], kGoalTargets[i]) : values[i];
+  }
+  std::int64_t current = -1;
+  for (std::size_t i = 0; i < kGoalCountCore; ++i) {
+    if (!goal_done_[i] && current < 0) {
+      current = static_cast<std::int64_t>(i);
+    }
+  }
+  if (current < 0) {
+    current = static_cast<std::int64_t>(kGoalCountCore);
+  }
+  goal_current_index_ = current;
+
+  const std::int64_t tutorial_values[kTutorialStepCount] = {
+      sc_player_digs_,
+      sc_player_builds_,
+      static_cast<std::int64_t>(farms_.size()),
+      living,
+      sc_stock_bars_,
+      static_cast<std::int64_t>(trade_days_),
+      sc_raid_survived_,
+  };
+  if (!tutorial_enabled_) {
+    tutorial_done_.fill(false);
+    tutorial_progress_.fill(0);
+    tutorial_done_count_ = 0;
+    tutorial_step_ = -1;
+    return;
+  }
+  std::int64_t done_count = 0;
+  for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+    if (tutorial_done_[i]) {
+      ++done_count;
+      tutorial_progress_[i] = std::max(tutorial_values[i], kTutorialTargets[i]);
+    } else {
+      tutorial_progress_[i] = tutorial_values[i];
+    }
+  }
+  tutorial_done_count_ = done_count;
 }
 
 // --- M22-INT-01: семьи и дети ---------------------------------------------
@@ -4506,7 +4591,12 @@ void NeonDepths::advance_clock() {
     // M47-LOOP-01: счётчики завершённых заданий и построенных клеток (v14).
     work::WorkCompletion completion;
     while (work_->take_completion(completion)) {
-      ++sc_completed_jobs_;
+      // M47-LOOP-01 (ревью): завершение стартовой копки витрины (setup_work)
+      // не является работой игрока и не двигает sc_completed_jobs/цель work.
+      const bool showcase_job = showcase_job_ids_.erase(completion.job) != 0;
+      if (!showcase_job) {
+        ++sc_completed_jobs_;
+      }
       if (completion.kind == work::DesignationKind::Dig) {
         stockpile_add(kStoneDefId, 1);
       } else if (completion.kind == work::DesignationKind::Chop) {
@@ -6340,26 +6430,34 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
       const Vec3i pos{static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
                       static_cast<std::int16_t>(z)};
       JobId job = 0;
+      bool is_new = false;
       switch (kind) {
       case kDesignationDig:
+        // M47-LOOP-01 (ревью): add_dig/add_build на уже размеченный тайл
+        // возвращает существующий JobId; повторный клик не новый приказ и не
+        // должен растить счётчики/шаги обучения.
+        is_new = work_->designation_at(work::DesignationKind::Dig, pos) == 0;
         job = work_->add_dig(pos);
         break;
       case kDesignationChop:
+        is_new = work_->designation_at(work::DesignationKind::Chop, pos) == 0;
         job = work_->add_chop(pos);
         break;
       case kDesignationBuild:
       case kDesignationDoor:
       case kDesignationFloor:
       case kDesignationRamp:
+        is_new = work_->designation_at(work::DesignationKind::Build, pos) == 0;
         job = work_->add_build(pos, build_spec);
         break;
       case kDesignationRemove:
+        is_new = work_->designation_at(work::DesignationKind::Remove, pos) == 0;
         job = work_->add_remove(pos, build_spec);
         break;
       default:
         break;
       }
-      if (job != 0) {
+      if (job != 0 && is_new) {
         ++created;
       }
     }
@@ -7477,24 +7575,21 @@ bool NeonDepths::load(godot::String path) {
     sc_built_tiles_ = loaded_m47_built_tiles_;
     sc_completed_jobs_ = loaded_m47_completed_jobs_;
     sc_raid_survived_ = loaded_m47_raid_survived_;
+    // M47-LOOP-01 (ревью): сохранённый tutorial_step используется как есть;
+    // load_demo_state отверг несогласованные enabled/mask/step (D-017).
+    tutorial_step_ = loaded_m47_tutorial_step_;
     if (!tutorial_enabled_) {
       tutorial_done_.fill(false);
       tutorial_step_ = -1;
       tutorial_done_count_ = 0;
     } else {
-      // tutorial_step восстанавливается однозначно по маске done (префикс
-      // закрытых шагов); сохранённое поле уже провалидировано (<=7).
       std::int64_t done_count = 0;
-      std::int64_t first_open = -1;
       for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
         if (tutorial_done_[i]) {
           ++done_count;
-        } else if (first_open < 0) {
-          first_open = static_cast<std::int64_t>(i);
         }
       }
       tutorial_done_count_ = done_count;
-      tutorial_step_ = first_open;
     }
     raid_survived_credited_ = false;
   } else {
@@ -7506,7 +7601,14 @@ bool NeonDepths::load(godot::String path) {
   // выставляется здесь, иначе скот с дефолтным covered=true пасся бы без
   // пастухов (D-013). load не меняет суммарный склад и не платит культуру.
   update_labor();
-  evaluate_milestones();
+  // M47-LOOP-01 (ревью): v14/v15 уже несут цель/шаг/маску в файле — не
+  // «догоняем» прогресс после load (иначе save между 20-тиковыми проверками
+  // менял бы goal_done/tutorial_step). Старые v1–v13 пересчитываются сразу.
+  if (loaded_state_version_ >= kDemoStateVersionM47 && loaded_m47_valid_) {
+    refresh_progress_arrays();
+  } else {
+    evaluate_milestones();
+  }
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -8208,6 +8310,7 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   loaded_m47_tutorial_done_.fill(false);
   loaded_m47_tutorial_enabled_ = true;
   loaded_m47_difficulty_ = kDifficultyNormalIndex;
+  loaded_m47_tutorial_step_ = -1;
   loaded_m47_player_digs_ = 0;
   loaded_m47_player_builds_ = 0;
   loaded_m47_built_tiles_ = 0;
@@ -9040,6 +9143,23 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   if (tutorial_step > 7u) {
     return false; // шаг обучения: 0..6 или 7 (завершено/выключено)
   }
+  // M47-LOOP-01 (ревью, D-017): строгая согласованность enabled/mask/step.
+  //   * enabled=0: обучение выключено → mask=0, step=7 (-1);
+  //   * enabled=1, step 0..6: mask — префикс закрытых шагов ((1<<step)-1);
+  //   * enabled=1, step=7 (-1): закрыты все 7 шагов (mask=0x7F).
+  if (tutorial_enabled == 0u) {
+    if (tutorial_mask != 0u || tutorial_step != 7u) {
+      return false;
+    }
+  } else {
+    const std::uint8_t all_done_mask = static_cast<std::uint8_t>((1u << kTutorialStepCount) - 1u);
+    // tutorial_step уже проверен (<=7): 7 = завершено (-1), 0..6 = активный шаг.
+    const std::uint8_t expected_mask =
+        tutorial_step == 7u ? all_done_mask : static_cast<std::uint8_t>((1u << tutorial_step) - 1u);
+    if (tutorial_mask != expected_mask) {
+      return false; // маска не соответствует сохранённому шагу
+    }
+  }
   if (difficulty >= kDifficultyCount) {
     return false; // сложность вне calm/normal/harsh
   }
@@ -9058,6 +9178,8 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_m47_tutorial_done_[i] = (tutorial_mask & static_cast<std::uint8_t>(1u << i)) != 0u;
   }
   loaded_m47_tutorial_enabled_ = tutorial_enabled != 0u;
+  loaded_m47_tutorial_step_ = tutorial_step == 7u ? static_cast<std::int64_t>(-1)
+                                                  : static_cast<std::int64_t>(tutorial_step);
   loaded_m47_difficulty_ = static_cast<int>(difficulty);
   loaded_m47_player_digs_ = static_cast<std::int64_t>(m47_counters[0]);
   loaded_m47_player_builds_ = static_cast<std::int64_t>(m47_counters[1]);

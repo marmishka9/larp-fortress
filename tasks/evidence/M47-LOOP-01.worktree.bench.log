@@ -2,7 +2,7 @@ task: M47-LOOP-01
 check: bench
 command: bash scripts/check-godot.sh && /opt/homebrew/bin/godot --headless --path godot -s res://ui/selftest_panels.gd
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T22:25:30
+date: 2026-12-16T23:07:54
 rc: 0
 
 ## output (tail 40)
@@ -13,5 +13,5 @@ check-godot: ok
 Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
 
 SELFTEST metrics: body_h=801.00 line_h=22.00 font_h=19.00 page=36
-SELFTEST perf: residents 1000 cached=382.3 us/frame, full_compose=1674.5 us/frame, speedup=4.4x
-SELFTEST OK: 306 checks passed (18 panels, 1000 residents, 60 milestones)
+SELFTEST perf: residents 1000 cached=324.8 us/frame, full_compose=2057.4 us/frame, speedup=6.3x
+SELFTEST OK: 409 checks passed (18 panels, 1000 residents, 60 milestones)
