@@ -1,0 +1,23 @@
+id: M47-TEST-BALANCE
+owner: tester
+milestone: M47
+title: "Тесты/перф: баланс, warmup после load, выпас/стадо, культура D-020, порча D-019, v15 round-trip"
+goal: "Закрыть major re-review M47-MAIN-BALANCE (482db48): поведенческие тесты и перф дневной ветви (1000 жителей / 500 животных / 59 грядок <=5 мс Debug, tick_day 1000 животных <2 мс), ассерты пробы (placed==farms=59, пороги D-025, rc!=0 при нарушении, причины смертей/рейдов/миграций), warmup после load, graze_all (4+2 -> 2, 90 грядок -> 3), культура 45/60, порча 100/900 -> 12 и fresh=10/14, round-trip v15/v13/reject."
+zone:
+  - "tests/integration/**"
+  - "tests/perf/**"
+  - "tools/scenarios/**"
+  - "scripts/probe_m47_balance.gd"
+contracts: []
+depends_on: ["M47-MAIN-BALANCE", "M47-BALANCE-TUNE"]
+parallel_safe: true
+checks:
+  build: "cmake --build build/debug --target tests -j 2"
+  test: "ctest --test-dir build/debug -R 'sim_integration|perf_1000|golden' --output-on-failure"
+acceptance:
+  - "integration/сценарий проверяет warmup после load, graze_all (4+2 -> 2, 90 грядок -> 3), культуру 45/60, порчу 100/900 -> 12 и fresh=10/14, v15 round-trip/v13/reject; тесты зелёные"
+  - "перф дневной ветви 1000/500/59 <=5 мс Debug, tick_day 1000 животных <2 мс; лог в tasks/evidence/"
+  - "scripts/probe_m47_balance.gd имеет ассерты placed==farms=59 и порогов D-025, возвращает rc!=0 при нарушении, печатает причины смертей/рейдов/миграций/внешних поставок"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-MAIN-BALANCE"]

@@ -1,0 +1,21 @@
+id: M47-BALANCE-TUNE
+owner: designer
+milestone: M47
+title: "Баланс: тюнинг кривой населения/смертей и гейта миграции по 40-суточной пробе"
+goal: "Разобрать расхождения с acceptance M47-MAIN-BALANCE по пробам 40 суток (seed 20261213, 59 грядок Grain и 0 грядок): pop day3=19 (1 смерть), day20=22, day40=34, deaths=16, starving=0; без грядок day40 pop=9, food=413, starving=0. Найти причину 16 смертей (health/raid/aging/murder), решить: править баланс/лечение/гейт или фиксировать новые целевые числа D-025, обновить acceptance и тесты."
+zone:
+  - "docs/design/**"
+  - "tasks/M47/**"
+contracts: []
+depends_on: ["M47-MAIN-BALANCE"]
+parallel_safe: true
+checks:
+  build: "true"
+  test: "bash scripts/validate-tasks.sh --strict"
+acceptance:
+  - "D-025 фиксирует разобранные причины смертей/падения населения и новые целевые числа для 40-суточной пробы или конкретный план правок (зоны/числа)"
+  - "спека m47-balance-food-water.md §7 синхронизирована с D-025; acceptance M47-MAIN-BALANCE/MAIN-BALANCE-тестов обновлён и не противоречит коду"
+  - "проба scripts/probe_m47_balance.gd остаётся детерминированной и прикладывает summary day 3/20/40 в evidence"
+report: "AGENTS.md §10"
+state: draft
+caused_by: ["M47-MAIN-BALANCE"]
