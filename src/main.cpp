@@ -291,6 +291,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -314,6 +315,7 @@
 #include "contracts/render.hpp"
 #include "contracts/world.hpp"
 #include "contracts/worldgen.hpp"
+#include "data/loc/locale_table.hpp"
 #include "economy/trade/trade.hpp"
 #include "entities/body/body_factory.hpp"
 #include "entities/body/health_system.hpp"
@@ -368,7 +370,6 @@ constexpr std::uint32_t kDaysPerMonth = 28;
 constexpr std::uint32_t kMonthsPerYear = 12;
 
 constexpr std::size_t kResidentCount = 20;      // 0 — игрок, 1.. — гуляющие жители
-constexpr std::size_t kRaiderCount = 8;         // стоят у края поверхности
 constexpr std::int64_t kMaxTicksPerCall = 2000; // защита от зависания GDScript
 constexpr int kMaxFrameWidth = 400;             // с запасом от SPEC §17.1 (240)
 constexpr int kMaxFrameHeight = 200;            // с запасом от SPEC §17.1 (80)
@@ -488,6 +489,16 @@ constexpr std::uint32_t kDemoStateVersionMemories = 12;
 // breed_cooldown_days). Блок идёт после v12 и читается только для v13: файлы
 // v1–v12 восстанавливают стадо как раньше (кулдаун 0).
 constexpr std::uint32_t kDemoStateVersionAnimalCare = 13;
+// M47-LOOP-01 (D-017): v14 дописывает блок петли игрока. Формат (26 байт):
+//   u16 goal_mask (биты 0..13), u8 tutorial_mask (биты 0..6),
+//   u8 tutorial_enabled (0/1), u8 tutorial_step (0..6, 7 = -1 завершено/
+//   выключено), u8 difficulty (0..2), u32 sc_player_digs, u32
+//   sc_player_builds, u32 sc_built_tiles, u32 sc_completed_jobs, u32
+//   sc_raid_survived. Мусор (старшие биты масок, шаг >7, difficulty >2,
+//   счётчик >1e9) — reject всего sidecar. Файлы v1–v13 читаются: блока нет,
+//   difficulty = normal, обучение включено, цели/шаги пересчитаны от состояния.
+constexpr std::uint32_t kDemoStateVersionM47 = 14;
+constexpr std::uint32_t kDemoStateMaxM47Counter = 1000000000u;
 // Потолок кулдауна в файле: штатный breed_cooldown_days = 3 дня, 10000 —
 // заведомо завышенный, но безопасный предел, отсекающий мусор и NaN.
 constexpr float kDemoStateMaxBreedCooldownDays = 10000.0f;
@@ -632,13 +643,6 @@ struct WildAnimal {
   Tick cooldown = 0;
 };
 
-// M25-INT-01: цель колонии (население/камень/слитки/семьи/рейд). Текст — для
-// UI, done ставится один раз при первом выполнении и живёт до rebuild/load.
-struct Milestone {
-  std::string text;
-  bool done = false;
-};
-
 // M26-SAVE-03: брак/ребёнок из sidecar v6 в виде индексов жителей.
 // M32-SAVE-05: v9 дописывает состояние брака (дни/тик/беременность) в том же
 // порядке записей, поэтому поля живут в той же структуре.
@@ -732,6 +736,68 @@ struct SavedMemory {
 struct SavedAnimalCare {
   std::uint32_t id = 0;
   float breed_cooldown_days = 0.0f;
+};
+
+// M47-LOOP-01: петля игрока — цели 10+4, обучение 7 шагов, сложность и локаль.
+// Кнобы §4.1 спеки docs/design/m47-player-loop-goals.md. Порядок целей/шагов
+// фиксирован: индекс — ключ goal_keys/tutorial_keys и локального ключа
+// goal.<id>.title / tutorial.<id>.title.
+constexpr std::size_t kGoalCountCore = 10;
+constexpr std::size_t kGoalCountDistant = 4;
+constexpr std::size_t kGoalCount = kGoalCountCore + kGoalCountDistant;
+constexpr std::size_t kTutorialStepCount = 7;
+constexpr Tick kGoalEvalIntervalTicks = 20; // 1 с при 20 Гц
+
+constexpr const char* kGoalKeys[kGoalCount] = {
+    "work", "shelter", "farm",   "pop25",    "bars",    "trade",  "families",
+    "raid", "pop50",   "pop100", "stone500", "bars500", "pop500", "pop1000",
+};
+constexpr std::int64_t kGoalTargets[kGoalCount] = {
+    25,  // work: sc_completed_jobs
+    8,   // shelter: sc_built_tiles
+    4,   // farm: sc_farms
+    25,  // pop25: sc_population
+    10,  // bars: sc_stock_bars
+    3,   // trade: trade_days
+    3,   // families: sc_families
+    1,   // raid: sc_raid_survived
+    50,  // pop50: sc_population
+    100, // pop100: sc_population
+    500, // stone500: sc_stone
+    500, // bars500: sc_stock_bars
+    500, // pop500: sc_population
+    1000 // pop1000: sc_population
+};
+constexpr const char* kTutorialKeys[kTutorialStepCount] = {
+    "dig", "shelter", "farm", "people", "production", "trade", "defense",
+};
+constexpr std::int64_t kTutorialTargets[kTutorialStepCount] = {
+    1,  // dig: sc_player_digs
+    5,  // shelter: sc_player_builds
+    4,  // farm: sc_farms
+    25, // people: sc_population
+    5,  // production: sc_stock_bars
+    1,  // trade: trade_days
+    1,  // defense: sc_raid_survived
+};
+
+// M47-LOOP-01: пресеты сложности §4.2/D-008. Меняют только пять стартовых
+// значений (еда, вода, камень, дерево, число рейдеров); потребление,
+// производство, урон, цены, гейт миграции и волны одинаковы.
+struct DifficultyPreset {
+  const char* name;
+  std::int64_t food;
+  std::int64_t water;
+  std::uint32_t stone;
+  std::uint32_t wood;
+  std::size_t raiders;
+};
+constexpr std::size_t kDifficultyCount = 3;
+constexpr int kDifficultyNormalIndex = 1;
+constexpr DifficultyPreset kDifficultyPresets[kDifficultyCount] = {
+    {"calm", 900, 1000, 400, 150, 4},
+    {"normal", 600, 800, 300, 100, 8},
+    {"harsh", 400, 600, 200, 60, 12},
 };
 
 // M31-INT-01: грядка из sidecar v8 в порядке записи: ключ тайла
@@ -830,8 +896,6 @@ constexpr std::uint16_t kBuildVariantStoneCost = 1;
 //     со стартовыми значениями (см. setup_stockpile).
 constexpr DefId kStoneDefId = 1;
 constexpr DefId kWoodDefId = 2;
-constexpr std::uint32_t kStoneStart = 300;
-constexpr std::uint32_t kWoodStart = 100;
 constexpr std::uint16_t kBuildWallStoneCost = 2;
 
 // M38-TRADE-01: что привозит и что теряет караван. Прибытие (Arrived) и начало
@@ -1370,7 +1434,16 @@ public:
   godot::String ping() const;
 
   // Генерирует участок world x world x world заново и сбрасывает часы/жителей.
+  // M47-LOOP-01: start_demo = normal + обучение включено (совместимость).
   void start_demo(std::int64_t seed);
+  // M47-LOOP-01: новый старт с выбором сложности (0 calm, 1 normal, 2 harsh);
+  // обучение по умолчанию включено, UI может вызвать set_tutorial_enabled().
+  void start_new_game(std::int64_t seed, std::int64_t difficulty_index);
+  void set_tutorial_enabled(bool enabled);
+  // M47-LOOP-01: локаль (LocaleTable, каталог locales/; ru/en).
+  bool set_language(godot::String code);
+  godot::String get_language() const;
+  godot::String ui_text(godot::String key) const;
   // Двигает симуляцию на `count` тиков (Clock 20 Гц).
   void tick(std::int64_t count);
   // Копает тайл: стена/жила/жидкость превращается в пустоту. false — если
@@ -1420,6 +1493,14 @@ protected:
   static void _bind_methods();
 
 private:
+  void start_demo_impl(std::int64_t seed);
+  void ensure_locales_loaded() const;
+  std::string localized_text(std::string_view key) const;
+  std::string localized_format(std::string_view key, std::initializer_list<LocaleArg> args) const;
+  const DifficultyPreset& difficulty_preset() const;
+  void reset_tutorial_state();
+  void reset_player_progress_counters();
+  void evaluate_tutorial();
   void rebuild_world(std::uint64_t seed);
   void normalize_tiles();
   void decorate_surface();
@@ -1688,13 +1769,38 @@ private:
   // mutable — get_status() const обновляет кэш для отчёта и проверок.
   mutable std::int64_t sc_relationship_memories_ = 0;
 
-  // --- M25-INT-01: цели колонии -------------------------------------------
-  std::vector<Milestone> milestones_;
+  // --- M25-INT-01 / M47-LOOP-01: цели колонии и обучение -------------------
+  // Массивы фиксированной длины 10+4 (goals) и 7 (tutorial), порядок = kGoalKeys
+  // / kTutorialKeys. goal_progress/tutorial_progress — текущее значение в
+  // единицах кноба; у выполненных не ниже порога (монотонно).
+  std::array<bool, kGoalCount> goal_done_{};
+  std::array<std::int64_t, kGoalCount> goal_progress_{};
+  std::int64_t goal_current_index_ = 0;
+  std::int64_t goal_notice_seq_ = 0;
+  std::array<bool, kTutorialStepCount> tutorial_done_{};
+  std::array<std::int64_t, kTutorialStepCount> tutorial_progress_{};
+  std::int64_t tutorial_step_ = 0;
+  bool tutorial_enabled_ = true;
+  std::int64_t tutorial_done_count_ = 0;
+  int difficulty_index_ = kDifficultyNormalIndex;
+  // M47-LOOP-01: счётчики петли игрока (в sidecar v14).
+  std::int64_t sc_player_digs_ = 0;
+  std::int64_t sc_player_builds_ = 0;
+  std::int64_t sc_built_tiles_ = 0;
+  std::int64_t sc_completed_jobs_ = 0;
+  std::int64_t sc_raid_survived_ = 0;
+  bool raid_survived_credited_ = false;
+  // Локаль: таблица ru/en загружается лениво из locales/ (_ready или первое
+  // обращение). mutable — get_status()/ui_text() const подгружают её.
+  mutable LocaleTable locale_table_{};
+  mutable bool locales_load_attempted_ = false;
+  mutable bool locales_error_logged_ = false;
+  mutable std::string language_ = "ru";
+
   // M27-INT-01: грядки (ключи тайлов); M31-INT-01: состояние культуры на каждой
   // грядке живёт в crops_ и входит в sidecar v8.
   std::unordered_set<std::uint32_t> farms_;
   std::unordered_map<std::uint32_t, CropState> crops_;
-  std::int64_t sc_milestones_done_ = 0;
   bool raid_happened_ = false; // рейд включали хотя бы раз
   Tick raid_start_tick_ = 0;   // тик включения текущего рейда
   // M38-COMBAT-01: убитых рейдеров за сессию (в sidecar v13 не входит).
@@ -1761,6 +1867,18 @@ private:
   // блока нет, у восстановленных животных кулдаун 0, как раньше.
   bool loaded_animal_care_valid_ = false;
   std::vector<SavedAnimalCare> loaded_animal_cooldowns_;
+  // M47-LOOP-01: блок v14 (цели/обучение/сложность/счётчики). Для v1–v13
+  // valid остаётся false — значения по умолчанию (normal, обучение вкл).
+  bool loaded_m47_valid_ = false;
+  std::array<bool, kGoalCount> loaded_m47_goal_done_{};
+  std::array<bool, kTutorialStepCount> loaded_m47_tutorial_done_{};
+  bool loaded_m47_tutorial_enabled_ = true;
+  int loaded_m47_difficulty_ = kDifficultyNormalIndex;
+  std::int64_t loaded_m47_player_digs_ = 0;
+  std::int64_t loaded_m47_player_builds_ = 0;
+  std::int64_t loaded_m47_built_tiles_ = 0;
+  std::int64_t loaded_m47_completed_jobs_ = 0;
+  std::int64_t loaded_m47_raid_survived_ = 0;
   bool loaded_pending_valid_ = false;
   colony_events::ColonyEvent loaded_pending_event_{};
   std::string loaded_pending_key_;
@@ -1772,6 +1890,13 @@ private:
 void NeonDepths::_bind_methods() {
   godot::ClassDB::bind_method(godot::D_METHOD("ping"), &NeonDepths::ping);
   godot::ClassDB::bind_method(godot::D_METHOD("start_demo", "seed"), &NeonDepths::start_demo);
+  godot::ClassDB::bind_method(godot::D_METHOD("start_new_game", "seed", "difficulty_index"),
+                              &NeonDepths::start_new_game);
+  godot::ClassDB::bind_method(godot::D_METHOD("set_tutorial_enabled", "enabled"),
+                              &NeonDepths::set_tutorial_enabled);
+  godot::ClassDB::bind_method(godot::D_METHOD("set_language", "code"), &NeonDepths::set_language);
+  godot::ClassDB::bind_method(godot::D_METHOD("get_language"), &NeonDepths::get_language);
+  godot::ClassDB::bind_method(godot::D_METHOD("ui_text", "key"), &NeonDepths::ui_text);
   godot::ClassDB::bind_method(godot::D_METHOD("tick", "count"), &NeonDepths::tick);
   godot::ClassDB::bind_method(godot::D_METHOD("dig", "x", "y", "z"), &NeonDepths::dig);
   godot::ClassDB::bind_method(godot::D_METHOD("move_camera", "dx", "dy"), &NeonDepths::move_camera);
@@ -1806,6 +1931,8 @@ void NeonDepths::_bind_methods() {
 void NeonDepths::_ready() {
   // Строка ниже — маркер загрузки расширения для scripts/check-godot.sh.
   godot::UtilityFunctions::print("[neon-depths] NeonDepths ready (GDExtension loaded)");
+  // M47-LOOP-01: локаль грузится при первом обращении (здесь — заранее).
+  ensure_locales_loaded();
   // Демо стартует сцена (godot/ui/main.gd): seed и момент старта — политика UI,
   // а не расширения. Без сцены класс отдаёт пустой кадр и не тикает.
 }
@@ -1814,7 +1941,160 @@ godot::String NeonDepths::ping() const {
   return "pong";
 }
 
+const DifficultyPreset& NeonDepths::difficulty_preset() const {
+  const int index = std::clamp(difficulty_index_, 0, static_cast<int>(kDifficultyCount) - 1);
+  return kDifficultyPresets[static_cast<std::size_t>(index)];
+}
+
+void NeonDepths::ensure_locales_loaded() const {
+  if (locales_load_attempted_) {
+    if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
+      (void)locale_table_.set_locale(language_);
+    }
+    return;
+  }
+  locales_load_attempted_ = true;
+  const auto log_failure = [this](const std::string& reason) {
+    if (locales_error_logged_) {
+      return;
+    }
+    locales_error_logged_ = true;
+    godot::UtilityFunctions::print(to_godot_string("[neon-depths] locales load failed: " + reason));
+  };
+
+  std::vector<std::filesystem::path> candidates;
+  candidates.reserve(4);
+  std::error_code ec;
+  const std::filesystem::path cwd = std::filesystem::current_path(ec);
+  if (!ec) {
+    candidates.push_back(cwd / "locales");
+    candidates.push_back(cwd.parent_path() / "locales");
+    candidates.push_back(cwd / "godot" / ".." / "locales");
+  }
+  // Путь от исходника (src/main.cpp -> <repo>/locales): удобно при запуске
+  // godot с --path godot, когда cwd не корень репозитория.
+  const std::filesystem::path source = std::filesystem::path(__FILE__);
+  if (!source.empty()) {
+    candidates.push_back(source.parent_path().parent_path() / "locales");
+  }
+
+  std::filesystem::path chosen;
+  for (const std::filesystem::path& dir : candidates) {
+    if (dir.empty()) {
+      continue;
+    }
+    std::error_code dir_ec;
+    if (std::filesystem::is_directory(dir, dir_ec) && !dir_ec) {
+      chosen = dir;
+      break;
+    }
+  }
+  if (chosen.empty()) {
+    log_failure("locales directory not found");
+    return;
+  }
+  const LocaleTable::LoadResult result = locale_table_.load_directory(chosen);
+  if (!result.loaded) {
+    log_failure(result.error.empty() ? std::string("unknown error") : result.error);
+    return;
+  }
+  if (!locale_table_.has_locale(language_)) {
+    if (locale_table_.has_locale("en")) {
+      language_ = "en";
+    } else if (locale_table_.has_locale("ru")) {
+      language_ = "ru";
+    }
+  }
+  if (locale_table_.has_locale(language_)) {
+    (void)locale_table_.set_locale(language_);
+  }
+}
+
+bool NeonDepths::set_language(godot::String code) {
+  const std::string requested = to_std_string(code);
+  if (requested != "ru" && requested != "en") {
+    return false;
+  }
+  ensure_locales_loaded();
+  if (locale_table_.has_locale(requested)) {
+    if (!locale_table_.set_locale(requested)) {
+      return false;
+    }
+  } else if (!locale_table_.locales().empty()) {
+    // Таблица загружена, но выбранного файла локали нет — не меняем язык.
+    return false;
+  }
+  language_ = requested;
+  return true;
+}
+
+godot::String NeonDepths::get_language() const {
+  ensure_locales_loaded();
+  return to_godot_string(language_);
+}
+
+godot::String NeonDepths::ui_text(godot::String key) const {
+  ensure_locales_loaded();
+  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
+    (void)locale_table_.set_locale(language_);
+  }
+  const std::string key_text = to_std_string(key);
+  return to_godot_string(std::string(locale_table_.tr(key_text)));
+}
+
+std::string NeonDepths::localized_text(std::string_view key) const {
+  ensure_locales_loaded();
+  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
+    (void)locale_table_.set_locale(language_);
+  }
+  return std::string(locale_table_.tr(key));
+}
+
+std::string NeonDepths::localized_format(std::string_view key,
+                                         std::initializer_list<LocaleArg> args) const {
+  ensure_locales_loaded();
+  if (locale_table_.has_locale(language_) && locale_table_.locale() != language_) {
+    (void)locale_table_.set_locale(language_);
+  }
+  return locale_table_.tr(key, args);
+}
+
+void NeonDepths::reset_tutorial_state() {
+  tutorial_done_.fill(false);
+  tutorial_progress_.fill(0);
+  tutorial_done_count_ = 0;
+  tutorial_step_ = tutorial_enabled_ ? 0 : -1;
+}
+
+void NeonDepths::reset_player_progress_counters() {
+  sc_player_digs_ = 0;
+  sc_player_builds_ = 0;
+  sc_built_tiles_ = 0;
+  sc_completed_jobs_ = 0;
+  sc_raid_survived_ = 0;
+  raid_survived_credited_ = false;
+}
+
+void NeonDepths::set_tutorial_enabled(bool enabled) {
+  tutorial_enabled_ = enabled;
+  reset_tutorial_state();
+  evaluate_milestones();
+}
+
 void NeonDepths::start_demo(std::int64_t seed) {
+  difficulty_index_ = kDifficultyNormalIndex;
+  tutorial_enabled_ = true;
+  start_demo_impl(seed);
+}
+
+void NeonDepths::start_new_game(std::int64_t seed, std::int64_t difficulty_index) {
+  const std::int64_t max_index = static_cast<std::int64_t>(kDifficultyCount) - 1;
+  difficulty_index_ = static_cast<int>(std::clamp<std::int64_t>(difficulty_index, 0, max_index));
+  tutorial_enabled_ = true;
+  start_demo_impl(seed);
+}
+
+void NeonDepths::start_demo_impl(std::int64_t seed) {
   rebuild_world(static_cast<std::uint64_t>(seed));
   std::string line = "[neon-depths] demo world ";
   line += std::to_string(world_.size.x);
@@ -2141,61 +2421,125 @@ void NeonDepths::setup_work() {
   }
 }
 
-// --- M25-INT-01: цели колонии ---------------------------------------------
+// --- M25-INT-01 / M47-LOOP-01: цели колонии и обучение ---------------------
 
-// Десять целей витрины. Порядок фиксирован: индекс — ключ проверки в
-// evaluate_milestones(), текст уходит в UI как есть.
+// Сброс состояния целей/рейда (новая партия, rebuild, load). Счётчики и
+// обучение сбрасывают отдельные reset_* методы; проверка — evaluate_milestones.
 void NeonDepths::setup_milestones() {
-  milestones_.clear();
-  milestones_.push_back(Milestone{"Население 10"});
-  milestones_.push_back(Milestone{"Население 50"});
-  milestones_.push_back(Milestone{"Население 100"});
-  milestones_.push_back(Milestone{"Население 500"});
-  milestones_.push_back(Milestone{"Камень 500"});
-  milestones_.push_back(Milestone{"Камень 1000"});
-  milestones_.push_back(Milestone{"Слитки 100"});
-  milestones_.push_back(Milestone{"Слитки 500"});
-  milestones_.push_back(Milestone{"Семьи 5"});
-  milestones_.push_back(Milestone{"Пережить рейд"});
-  sc_milestones_done_ = 0;
+  goal_done_.fill(false);
+  goal_progress_.fill(0);
+  goal_current_index_ = 0;
+  goal_notice_seq_ = 0;
   raid_happened_ = false;
   raid_start_tick_ = 0;
-  evaluate_milestones();
+  raid_survived_credited_ = false;
 }
 
-// Раз в игровые сутки (и сразу после rebuild/load): проверяет цели и один раз
-// фиксирует выполнение — счётчик и строка «цель достигнута» в журнале.
-// Детерминировано: зависит только от состояния колонии и тика.
+// Проверка целей 10+4 и обучения (раз в 20 тиков и сразу после
+// start_new_game/load). Повторная фиксация идемпотентна: выполненная цель
+// остаётся выполненной, notice_seq растёт только при новом выполнении.
 void NeonDepths::evaluate_milestones() {
-  // M37-FIX-01: цели считают живых, а не размер residents_: мёртвый житель
-  // остаётся в векторе до удаления и не должен «закрывать» цель населения.
+  // M37-FIX-01: цели считают живых, а не размер residents_.
   const std::int64_t living = living_count();
-  const auto population = living;
-  const auto stone = static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId));
-  const auto bars = sc_stock_bars_;
-  const auto families = static_cast<std::int64_t>(family_.married_count());
-  // «Пережить рейд»: рейд включали, с его начала прошло >= 1200 тиков
-  // (игровые сутки), и в колонии есть живые.
-  const bool survived_raid =
-      raid_happened_ && clock_.tick >= raid_start_tick_ + kTicksPerDay && living > 0;
-  const bool checks[10] = {
-      population >= 10, population >= 50, population >= 100, population >= 500, stone >= 500,
-      stone >= 1000,    bars >= 100,      bars >= 500,       families >= 5,     survived_raid,
+  // «Пережить рейд»: с начала рейда прошли игровые сутки (1200 тиков) и в
+  // колонии есть живые. Считается один раз на рейд (credited).
+  if (raid_happened_ && !raid_survived_credited_ &&
+      clock_.tick >= raid_start_tick_ + kTicksPerDay && living > 0) {
+    ++sc_raid_survived_;
+    raid_survived_credited_ = true;
+  }
+  const std::int64_t values[kGoalCount] = {
+      sc_completed_jobs_,                                          // work
+      sc_built_tiles_,                                             // shelter
+      static_cast<std::int64_t>(farms_.size()),                    // farm
+      living,                                                      // pop25
+      sc_stock_bars_,                                              // bars
+      static_cast<std::int64_t>(trade_days_),                      // trade
+      static_cast<std::int64_t>(family_.married_count()),          // families
+      sc_raid_survived_,                                           // raid
+      living,                                                      // pop50
+      living,                                                      // pop100
+      static_cast<std::int64_t>(stockpile_.count_of(kStoneDefId)), // stone500
+      sc_stock_bars_,                                              // bars500
+      living,                                                      // pop500
+      living,                                                      // pop1000
   };
-  for (std::size_t i = 0; i < milestones_.size() && i < 10; ++i) {
-    if (milestones_[i].done || !checks[i]) {
+  for (std::size_t i = 0; i < kGoalCount; ++i) {
+    if (goal_done_[i]) {
+      goal_progress_[i] = std::max(values[i], kGoalTargets[i]);
       continue;
     }
-    milestones_[i].done = true;
-    ++sc_milestones_done_;
-    const std::string line = "[neon-depths] цель достигнута: " + milestones_[i].text;
-    event_log_.push_back(line);
-    if (event_log_.size() > 5) {
-      event_log_.erase(event_log_.begin());
+    goal_progress_[i] = values[i];
+    if (values[i] < kGoalTargets[i]) {
+      continue;
     }
+    goal_done_[i] = true;
+    goal_progress_[i] = std::max(values[i], kGoalTargets[i]);
+    ++goal_notice_seq_;
+    // Строка цели в event_log — на языке, активном в момент выполнения.
+    const std::string title = localized_text(std::string("goal.") + kGoalKeys[i] + ".title");
+    const std::string line =
+        "[neon-depths] " + localized_format("hud.goal_done", {{"title", title}});
+    push_log_line(line);
     godot::UtilityFunctions::print(to_godot_string(line));
     set_io_message(line);
   }
+  std::int64_t current = -1;
+  for (std::size_t i = 0; i < kGoalCountCore; ++i) {
+    if (!goal_done_[i] && current < 0) {
+      current = static_cast<std::int64_t>(i);
+    }
+  }
+  // §7.4 acceptance: после 10/10 основных цель-индекс = 10 (см. отчёт: в §5.7
+  // таблице указано -1, принято значение acceptance).
+  if (current < 0) {
+    current = static_cast<std::int64_t>(kGoalCountCore);
+  }
+  goal_current_index_ = current;
+  evaluate_tutorial();
+}
+
+// Обучение: 7 шагов-подсказок по состоянию, без модальных окон и блокировки.
+// Активный шаг — первый незакрытый; закрывается по условию шага и никогда не
+// открывается заново. Выключенное обучение: step = -1, done_count = 0.
+void NeonDepths::evaluate_tutorial() {
+  const std::int64_t living = living_count();
+  const std::int64_t values[kTutorialStepCount] = {
+      sc_player_digs_,
+      sc_player_builds_,
+      static_cast<std::int64_t>(farms_.size()),
+      living,
+      sc_stock_bars_,
+      static_cast<std::int64_t>(trade_days_),
+      sc_raid_survived_,
+  };
+  if (!tutorial_enabled_) {
+    tutorial_done_.fill(false);
+    tutorial_progress_.fill(0);
+    tutorial_done_count_ = 0;
+    tutorial_step_ = -1;
+    return;
+  }
+  std::size_t step = 0;
+  while (step < kTutorialStepCount && tutorial_done_[step]) {
+    ++step;
+  }
+  while (step < kTutorialStepCount && values[step] >= kTutorialTargets[step]) {
+    tutorial_done_[step] = true;
+    ++step;
+  }
+  std::int64_t done_count = 0;
+  for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+    if (tutorial_done_[i]) {
+      ++done_count;
+      tutorial_progress_[i] = std::max(values[i], kTutorialTargets[i]);
+    } else {
+      tutorial_progress_[i] = values[i];
+    }
+  }
+  tutorial_done_count_ = done_count;
+  tutorial_step_ =
+      step < kTutorialStepCount ? static_cast<std::int64_t>(step) : static_cast<std::int64_t>(-1);
 }
 
 // --- M22-INT-01: семьи и дети ---------------------------------------------
@@ -2350,8 +2694,10 @@ void NeonDepths::setup_stockpile() {
   stockpile_.set_pos(Vec3i{static_cast<std::int16_t>(world_.size.x / 2),
                            static_cast<std::int16_t>(world_.size.y / 2), site_surface_z(params_)});
   // ItemStack::count — байт (≤255), поэтому большие запасы кладутся стеками.
-  stockpile_add(kStoneDefId, kStoneStart);
-  stockpile_add(kWoodDefId, kWoodStart);
+  // M47-LOOP-01: стартовый камень/дерево зависят от сложности (D-008).
+  const DifficultyPreset& preset = difficulty_preset();
+  stockpile_add(kStoneDefId, preset.stone);
+  stockpile_add(kWoodDefId, preset.wood);
   construction_.set_store(&stockpile_);
   if (work_) {
     work_->set_construction(&construction_);
@@ -2379,12 +2725,14 @@ void NeonDepths::place_raiders() {
   if (world_.size.x <= 0 || world_.size.y <= 0 || world_.size.z <= 0) {
     return;
   }
-  raiders_.reserve(kRaiderCount);
+  // M47-LOOP-01: число рейдеров задаёт сложность (D-008).
+  const std::size_t raider_count = difficulty_preset().raiders;
+  raiders_.reserve(raider_count);
   const int floor_z = static_cast<int>(site_surface_z(params_));
   const int y_center = static_cast<int>(world_.size.y) / 2;
   const int edge_x = static_cast<int>(world_.size.x) - 4;
-  for (std::size_t i = 0; i < kRaiderCount; ++i) {
-    const int y = y_center + static_cast<int>(i) - static_cast<int>(kRaiderCount / 2);
+  for (std::size_t i = 0; i < raider_count; ++i) {
+    const int y = y_center + static_cast<int>(i) - static_cast<int>(raider_count / 2);
     raiders_.push_back(
         Resident{Vec3i{static_cast<std::int16_t>(std::clamp(edge_x, 0, world_.size.x - 1)),
                        static_cast<std::int16_t>(std::clamp(y, 0, world_.size.y - 1)),
@@ -3294,10 +3642,14 @@ void NeonDepths::reset_extra_systems() {
   sc_bars_smelted_ = 0;
   sc_smelt_waste_ = 0;
   // M11-INT-07: свежая колония начинает со стартовых запасов еды/воды.
-  sc_food_stock_ = kFoodStart;
-  sc_water_stock_ = kWaterStart;
+  // M47-LOOP-01: запасы задаёт пресет сложности (D-008).
+  const DifficultyPreset& preset = difficulty_preset();
+  sc_food_stock_ = preset.food;
+  sc_water_stock_ = preset.water;
   sc_fed_ = 0;
   sc_watered_ = 0;
+  reset_player_progress_counters();
+  reset_tutorial_state();
   // M33-BAL-01: счётчики производства/потребления — статистика сессии.
   sc_food_produced_ = 0;
   sc_food_eaten_ = 0;
@@ -3346,11 +3698,14 @@ void NeonDepths::reset_extra_systems() {
   sc_graves_ = 0;
   // M22-INT-01: граф отношений и семьи — заново (worker_ids_ уже созданы).
   setup_family();
-  // M25-INT-01: цели создаются заново и проверяются на стартовом состоянии.
-  setup_milestones();
   // M27-INT-01/M31-INT-01: грядки и их культуры строятся заново вместе с миром.
   farms_.clear();
   crops_.clear();
+  // M25-INT-01/M47-LOOP-01: цели и обучение сбрасываются и проверяются на
+  // стартовом состоянии (после очистки грядок, иначе цель farm увидела бы
+  // прошлый мир).
+  setup_milestones();
+  evaluate_milestones();
 }
 
 // --- M11-INT-03: энергосеть, добыча, конвейер -----------------------------
@@ -3932,8 +4287,8 @@ void NeonDepths::advance_clock() {
     last_day_farm_harvest_ = farm_harvest;
     // M13-INT-01: раз в игровые сутки генератор может выдать петицию колонии.
     poll_colony_event();
-    // M25-INT-01: раз в сутки проверяем цели колонии.
-    evaluate_milestones();
+    // M47-LOOP-01: цели и обучение проверяются раз в 20 тиков (в конце
+    // advance_clock), а не только по смене суток.
     // M32-INT-03: домашние животные кормятся и приручаются, культура даёт
     // дневной бонус настроения/общения и иногда проводит праздник.
     tick_tamed_animals();
@@ -4029,12 +4384,16 @@ void NeonDepths::advance_clock() {
   if (work_) {
     work_->tick();
     // M18-WORK-01: завершённые dig/chop пополняют склад камнем/деревом.
+    // M47-LOOP-01: счётчики завершённых заданий и построенных клеток (v14).
     work::WorkCompletion completion;
     while (work_->take_completion(completion)) {
+      ++sc_completed_jobs_;
       if (completion.kind == work::DesignationKind::Dig) {
         stockpile_add(kStoneDefId, 1);
       } else if (completion.kind == work::DesignationKind::Chop) {
         stockpile_add(kWoodDefId, 1);
+      } else if (completion.kind == work::DesignationKind::Build) {
+        ++sc_built_tiles_;
       }
     }
     for (std::size_t i = 0; i < worker_ids_.size() && i < residents_.size(); ++i) {
@@ -4098,6 +4457,12 @@ void NeonDepths::advance_clock() {
   if (culture_upkeep_due_) {
     culture_upkeep_due_ = false;
     pay_culture_upkeep();
+  }
+  // M47-LOOP-01: цели 10+4 и обучение 7 шагов — не реже раза в 20 тиков
+  // (1 с при 20 Гц). Проверка после всех подсистем тика, чтобы прогресс
+  // (работа, население, рейд) был виден в том же тике.
+  if (clock_.tick % kGoalEvalIntervalTicks == 0u) {
+    evaluate_milestones();
   }
 }
 
@@ -5490,6 +5855,8 @@ bool NeonDepths::dig(int x, int y, int z) {
   tile.gas_conc = 0;
   world_.mark_dirty(pos);
   ++dig_count_;
+  // M47-LOOP-01: прямой удар киркой игрока считается в sc_player_digs (шаг 1).
+  ++sc_player_digs_;
   set_io_message("dug " + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) +
                  " #" + std::to_string(dig_count_));
   return true;
@@ -5843,6 +6210,13 @@ int NeonDepths::designate_rect(int x0, int y0, int x1, int y1, int z, int kind) 
   } else if (kind == kDesignationRamp) {
     kind_name = "ramp";
   }
+  // M47-LOOP-01: счётчики приказов игрока (копать/строить) для обучения.
+  if (kind == kDesignationDig) {
+    sc_player_digs_ += created;
+  } else if (kind == kDesignationBuild || kind == kDesignationDoor || kind == kDesignationFloor ||
+             kind == kDesignationRamp) {
+    sc_player_builds_ += created;
+  }
   std::string message = "designate ";
   message += kind_name;
   message += " " + std::to_string(max_x - min_x + 1) + "x" + std::to_string(max_y - min_y + 1) +
@@ -5862,6 +6236,8 @@ void NeonDepths::toggle_raid() {
     // M25-INT-01: цель «Пережить рейд» считается от начала текущего рейда.
     raid_happened_ = true;
     raid_start_tick_ = clock_.tick;
+    // M47-LOOP-01: каждый рейд даёт не больше +1 к sc_raid_survived.
+    raid_survived_credited_ = false;
     // M38-COMBAT-01: новый налёт — все рейдеры целые. assign держит здоровье
     // параллельным raiders_ и после паузы/отмены (рейдеров могло не остаться).
     raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
@@ -6002,7 +6378,9 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   if (work_) {
     status["sc_jobs"] = static_cast<std::int64_t>(work_->job_count());
-    status["sc_completed_jobs"] = static_cast<std::int64_t>(work_->completed_count());
+    // M47-LOOP-01: собственный счётчик завершённых заданий сохраняется в v14
+    // (work_->completed_count() после load пересоздаётся с нуля).
+    status["sc_completed_jobs"] = sc_completed_jobs_;
     // M14-INT-01: открытые назначения (dig/chop/build/remove) и лимит
     // прямоугольника за один вызов designate_rect.
     status["sc_designations"] = static_cast<std::int64_t>(work_->job_count());
@@ -6060,16 +6438,67 @@ godot::Dictionary NeonDepths::get_status() const {
   }
   status["sc_pregnancies"] = pregnancies;
 
-  // --- M25-INT-01: цели колонии -------------------------------------------
+  // --- M25-INT-01 / M47-LOOP-01: цели 10+4, обучение 7 шагов, сложность ----
+  godot::Array goal_keys;
+  godot::Array goal_progress;
+  godot::Array goal_target;
+  godot::Array goal_done;
   godot::Array milestone_text;
   godot::Array milestone_done;
-  for (const Milestone& milestone : milestones_) {
-    milestone_text.push_back(to_godot_string(milestone.text));
-    milestone_done.push_back(milestone.done);
+  std::int64_t core_done = 0;
+  for (std::size_t i = 0; i < kGoalCount; ++i) {
+    goal_keys.push_back(to_godot_string(std::string(kGoalKeys[i])));
+    goal_progress.push_back(goal_progress_[i]);
+    goal_target.push_back(kGoalTargets[i]);
+    goal_done.push_back(goal_done_[i]);
+    if (i < kGoalCountCore) {
+      const std::string title = localized_text(std::string("goal.") + kGoalKeys[i] + ".title");
+      milestone_text.push_back(to_godot_string(title));
+      milestone_done.push_back(goal_done_[i]);
+      if (goal_done_[i]) {
+        ++core_done;
+      }
+    }
   }
+  status["goal_keys"] = goal_keys;
+  status["goal_progress"] = goal_progress;
+  status["goal_target"] = goal_target;
+  status["goal_done"] = goal_done;
+  status["goal_core_count"] = static_cast<std::int64_t>(kGoalCountCore);
+  status["goal_current_index"] = goal_current_index_;
+  status["goal_notice_seq"] = goal_notice_seq_;
+
+  godot::Array tutorial_keys;
+  godot::Array tutorial_progress;
+  godot::Array tutorial_target;
+  godot::Array tutorial_done;
+  for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+    tutorial_keys.push_back(to_godot_string(std::string(kTutorialKeys[i])));
+    tutorial_progress.push_back(tutorial_progress_[i]);
+    tutorial_target.push_back(kTutorialTargets[i]);
+    tutorial_done.push_back(tutorial_done_[i]);
+  }
+  status["tutorial_keys"] = tutorial_keys;
+  status["tutorial_progress"] = tutorial_progress;
+  status["tutorial_target"] = tutorial_target;
+  status["tutorial_done"] = tutorial_done;
+  status["tutorial_step"] = tutorial_step_;
+  status["tutorial_enabled"] = tutorial_enabled_;
+  status["tutorial_done_count"] = tutorial_done_count_;
+
+  status["sc_player_digs"] = sc_player_digs_;
+  status["sc_player_builds"] = sc_player_builds_;
+  status["sc_built_tiles"] = sc_built_tiles_;
+  status["sc_raid_survived"] = sc_raid_survived_;
+
+  status["difficulty_index"] = static_cast<std::int64_t>(difficulty_index_);
+  status["difficulty"] = to_godot_string(std::string(difficulty_preset().name));
+  status["language"] = to_godot_string(language_);
+
+  // Старые ключи-алиасы 10 основных целей (обратная совместимость панелей).
   status["milestone_text"] = milestone_text;
   status["milestone_done"] = milestone_done;
-  status["sc_milestones_done"] = sc_milestones_done_;
+  status["sc_milestones_done"] = core_done;
 
   godot::Array positions;
   for (const Resident& resident : residents_) {
@@ -6557,6 +6986,12 @@ bool NeonDepths::load(godot::String path) {
   last_day_farm_harvest_ = 0;
   last_day_animal_food_ = 0;
   next_hunger_log_tick_ = 0;
+  // M47-LOOP-01: по умолчанию для старых v1–v13 — normal, обучение включено,
+  // счётчики игрока с нуля; v14-блок ниже перезапишет значения.
+  difficulty_index_ = kDifficultyNormalIndex;
+  tutorial_enabled_ = true;
+  reset_tutorial_state();
+  reset_player_progress_counters();
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
     // v2: здоровье/раны жителей и sc_* счётчики прочитаны из файла, поэтому
     // тела не трогаем. История и караваны у своих систем без публичного
@@ -6576,7 +7011,8 @@ bool NeonDepths::load(godot::String path) {
     setup_weather();
     // M22-INT-01: семьи/отношения не сериализуются — граф и пары заново.
     setup_family();
-    // M25-INT-01: цели не в sidecar — создаём заново по загруженному состоянию.
+    // M25-INT-01/M47-LOOP-01: сбрасываем цели; проверка — в конце load() после
+    // восстановления ферм/семей/счётчиков (иначе увидели бы полу-состояние).
     setup_milestones();
   } else {
     // v1: новых полей в файле нет — сбрасываем их явно.
@@ -6786,6 +7222,43 @@ bool NeonDepths::load(godot::String path) {
     }
   }
   sc_relationship_memories_ = static_cast<std::int64_t>(relations_.memory_entries());
+  // M47-LOOP-01: восстановление блока v14 (цели/обучение/сложность/счётчики)
+  // и немедленная перепроверка целей/обучения после load (§7.3, §7.9).
+  if (loaded_state_version_ >= kDemoStateVersionM47 && loaded_m47_valid_) {
+    difficulty_index_ = loaded_m47_difficulty_;
+    tutorial_enabled_ = loaded_m47_tutorial_enabled_;
+    goal_done_ = loaded_m47_goal_done_;
+    tutorial_done_ = loaded_m47_tutorial_done_;
+    sc_player_digs_ = loaded_m47_player_digs_;
+    sc_player_builds_ = loaded_m47_player_builds_;
+    sc_built_tiles_ = loaded_m47_built_tiles_;
+    sc_completed_jobs_ = loaded_m47_completed_jobs_;
+    sc_raid_survived_ = loaded_m47_raid_survived_;
+    if (!tutorial_enabled_) {
+      tutorial_done_.fill(false);
+      tutorial_step_ = -1;
+      tutorial_done_count_ = 0;
+    } else {
+      // tutorial_step восстанавливается однозначно по маске done (префикс
+      // закрытых шагов); сохранённое поле уже провалидировано (<=7).
+      std::int64_t done_count = 0;
+      std::int64_t first_open = -1;
+      for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+        if (tutorial_done_[i]) {
+          ++done_count;
+        } else if (first_open < 0) {
+          first_open = static_cast<std::int64_t>(i);
+        }
+      }
+      tutorial_done_count_ = done_count;
+      tutorial_step_ = first_open;
+    }
+    raid_survived_credited_ = false;
+  } else {
+    difficulty_index_ = kDifficultyNormalIndex;
+    tutorial_enabled_ = true;
+  }
+  evaluate_milestones();
   set_io_message("loaded " + path_utf8);
   return true;
 }
@@ -6800,10 +7273,11 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
   };
   char magic[8] = {'N', 'D', 'D', 'E', 'M', 'O', '0', '1'};
   put(magic, sizeof(magic));
-  // Версия 13: блоки v2–v12 остаются на своих местах байт-в-байт, v13 дописан в
-  // конец файла (кулдаун разведения животных). Поэтому старый загрузчик тоже
-  // читается нами (см. load_demo_state), а новый разбирает v1..v13 ветками.
-  std::uint32_t version = kDemoStateVersionAnimalCare;
+  // Версия 14: блоки v2–v13 остаются на своих местах байт-в-байт, v14 дописан
+  // в конец файла (петля игрока: цели/обучение/сложность/счётчики). Поэтому
+  // старый v13-хвост = валидный v13 (последние 26 байт отбрасываются), а
+  // загрузчик разбирает v1..v14 ветками.
+  std::uint32_t version = kDemoStateVersionM47;
   put(&version, sizeof(version));
   put(&clock_.tick, sizeof(clock_.tick));
   put(&clock_.tick_in_day, sizeof(clock_.tick_in_day));
@@ -7357,6 +7831,58 @@ bool NeonDepths::save_demo_state(const std::filesystem::path& path) {
     put(&raw_id, sizeof(raw_id));
     put(&animal.breed_cooldown_days, sizeof(animal.breed_cooldown_days));
   }
+
+  // --- v14: M47-LOOP-01 (26 байт) -------------------------------------------
+  // Порядок и размеры зафиксированы (см. kDemoStateVersionM47):
+  //   0..1 u16 goal_mask (биты 0..13), 2 u8 tutorial_mask (биты 0..6),
+  //   3 u8 tutorial_enabled, 4 u8 tutorial_step (0..6, 7 = -1),
+  //   5 u8 difficulty (0..2), 6..9 u32 sc_player_digs, 10..13 u32
+  //   sc_player_builds, 14..17 u32 sc_built_tiles, 18..21 u32
+  //   sc_completed_jobs, 22..25 u32 sc_raid_survived.
+  std::uint16_t goal_mask = 0;
+  for (std::size_t i = 0; i < kGoalCount; ++i) {
+    if (goal_done_[i]) {
+      goal_mask = static_cast<std::uint16_t>(goal_mask | (1u << i));
+    }
+  }
+  std::uint8_t tutorial_mask = 0;
+  if (tutorial_enabled_) {
+    for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+      if (tutorial_done_[i]) {
+        tutorial_mask = static_cast<std::uint8_t>(tutorial_mask | (1u << i));
+      }
+    }
+  }
+  const std::uint8_t tutorial_enabled_out = tutorial_enabled_ ? 1u : 0u;
+  const std::uint8_t tutorial_step_out =
+      (tutorial_enabled_ && tutorial_step_ >= 0 &&
+       tutorial_step_ < static_cast<std::int64_t>(kTutorialStepCount))
+          ? static_cast<std::uint8_t>(tutorial_step_)
+          : static_cast<std::uint8_t>(7);
+  const std::uint8_t difficulty_out = static_cast<std::uint8_t>(
+      std::clamp(difficulty_index_, 0, static_cast<int>(kDifficultyCount) - 1));
+  const auto counter_out = [](std::int64_t value) -> std::uint32_t {
+    if (value <= 0) {
+      return 0;
+    }
+    const std::int64_t max_value = static_cast<std::int64_t>(kDemoStateMaxM47Counter);
+    return static_cast<std::uint32_t>(value > max_value ? max_value : value);
+  };
+  const std::uint32_t player_digs_out = counter_out(sc_player_digs_);
+  const std::uint32_t player_builds_out = counter_out(sc_player_builds_);
+  const std::uint32_t built_tiles_out = counter_out(sc_built_tiles_);
+  const std::uint32_t completed_jobs_out = counter_out(sc_completed_jobs_);
+  const std::uint32_t raid_survived_out = counter_out(sc_raid_survived_);
+  put(&goal_mask, sizeof(goal_mask));
+  put(&tutorial_mask, sizeof(tutorial_mask));
+  put(&tutorial_enabled_out, sizeof(tutorial_enabled_out));
+  put(&tutorial_step_out, sizeof(tutorial_step_out));
+  put(&difficulty_out, sizeof(difficulty_out));
+  put(&player_digs_out, sizeof(player_digs_out));
+  put(&player_builds_out, sizeof(player_builds_out));
+  put(&built_tiles_out, sizeof(built_tiles_out));
+  put(&completed_jobs_out, sizeof(completed_jobs_out));
+  put(&raid_survived_out, sizeof(raid_survived_out));
   return out.good();
 }
 
@@ -7420,12 +7946,25 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
   // перезапишет блок v13 (для v1–v12 он остаётся пустым).
   loaded_animal_care_valid_ = false;
   loaded_animal_cooldowns_.clear();
+  // M47-LOOP-01: блок v14 по умолчанию пуст; для v1–v13 valid остаётся false
+  // (difficulty = normal, обучение включено, цели/шаги пересчитаны от состояния).
+  loaded_m47_valid_ = false;
+  loaded_m47_goal_done_.fill(false);
+  loaded_m47_tutorial_done_.fill(false);
+  loaded_m47_tutorial_enabled_ = true;
+  loaded_m47_difficulty_ = kDifficultyNormalIndex;
+  loaded_m47_player_digs_ = 0;
+  loaded_m47_player_builds_ = 0;
+  loaded_m47_built_tiles_ = 0;
+  loaded_m47_completed_jobs_ = 0;
+  loaded_m47_raid_survived_ = 0;
   if (version != 1 && version != kDemoStateVersionVitals && version != kDemoStateVersionFood &&
       version != kDemoStateVersionStockpile && version != kDemoStateVersionEvents &&
       version != kDemoStateVersionFamily && version != kDemoStateVersionFarms &&
       version != kDemoStateVersionCrops && version != kDemoStateVersionRelations &&
       version != kDemoStateVersionFaunaCulture && version != kDemoStateVersionJustice &&
-      version != kDemoStateVersionMemories && version != kDemoStateVersionAnimalCare) {
+      version != kDemoStateVersionMemories && version != kDemoStateVersionAnimalCare &&
+      version != kDemoStateVersionM47) {
     return false;
   }
   loaded_state_version_ = version;
@@ -8202,6 +8741,70 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     loaded_animal_cooldowns_.push_back(care);
   }
   loaded_animal_care_valid_ = true;
+
+  // v13 и старше: блока M47 в файле нет — значения по умолчанию (normal,
+  // обучение включено, цели/шаги пересчитываются от состояния в load()).
+  if (loaded_state_version_ < kDemoStateVersionM47) {
+    loaded_m47_valid_ = false;
+    return in.good();
+  }
+  // --- v14: M47-LOOP-01 (цели/обучение/сложность/счётчики) ------------------
+  // Формат: u16 goal_mask (биты 0..13), u8 tutorial_mask (биты 0..6),
+  // u8 tutorial_enabled (0/1), u8 tutorial_step (0..6, 7 = -1), u8 difficulty
+  // (0..2), u32 sc_player_digs, u32 sc_player_builds, u32 sc_built_tiles,
+  // u32 sc_completed_jobs, u32 sc_raid_survived. Любой мусор — reject всего
+  // sidecar (как v7–v13): старшие биты масок, шаг >7, difficulty >2,
+  // счётчик >1e9.
+  std::uint16_t goal_mask = 0;
+  std::uint8_t tutorial_mask = 0;
+  std::uint8_t tutorial_enabled = 0;
+  std::uint8_t tutorial_step = 0;
+  std::uint8_t difficulty = 0;
+  std::uint32_t m47_counters[5] = {};
+  get(&goal_mask, sizeof(goal_mask));
+  get(&tutorial_mask, sizeof(tutorial_mask));
+  get(&tutorial_enabled, sizeof(tutorial_enabled));
+  get(&tutorial_step, sizeof(tutorial_step));
+  get(&difficulty, sizeof(difficulty));
+  get(m47_counters, sizeof(m47_counters));
+  const std::uint32_t goal_mask_limit = (1u << kGoalCount) - 1u;
+  if (static_cast<std::uint32_t>(goal_mask) > goal_mask_limit) {
+    return false; // битый файл: старший бит маски целей >13
+  }
+  if ((tutorial_mask & static_cast<std::uint8_t>(~((1u << kTutorialStepCount) - 1u))) != 0u) {
+    return false; // битый файл: старший бит маски обучения >6
+  }
+  if (tutorial_enabled > 1u) {
+    return false; // enabled — только 0/1
+  }
+  if (tutorial_step > 7u) {
+    return false; // шаг обучения: 0..6 или 7 (завершено/выключено)
+  }
+  if (difficulty >= kDifficultyCount) {
+    return false; // сложность вне calm/normal/harsh
+  }
+  for (const std::uint32_t value : m47_counters) {
+    if (value > kDemoStateMaxM47Counter) {
+      return false; // счётчик > 1e9
+    }
+  }
+  if (!in.good()) {
+    return false; // обрезанный v14-блок
+  }
+  for (std::size_t i = 0; i < kGoalCount; ++i) {
+    loaded_m47_goal_done_[i] = (goal_mask & static_cast<std::uint16_t>(1u << i)) != 0u;
+  }
+  for (std::size_t i = 0; i < kTutorialStepCount; ++i) {
+    loaded_m47_tutorial_done_[i] = (tutorial_mask & static_cast<std::uint8_t>(1u << i)) != 0u;
+  }
+  loaded_m47_tutorial_enabled_ = tutorial_enabled != 0u;
+  loaded_m47_difficulty_ = static_cast<int>(difficulty);
+  loaded_m47_player_digs_ = static_cast<std::int64_t>(m47_counters[0]);
+  loaded_m47_player_builds_ = static_cast<std::int64_t>(m47_counters[1]);
+  loaded_m47_built_tiles_ = static_cast<std::int64_t>(m47_counters[2]);
+  loaded_m47_completed_jobs_ = static_cast<std::int64_t>(m47_counters[3]);
+  loaded_m47_raid_survived_ = static_cast<std::int64_t>(m47_counters[4]);
+  loaded_m47_valid_ = true;
   return in.good();
 }
 
