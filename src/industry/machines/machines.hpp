@@ -38,10 +38,12 @@
 //     износ). При wear >= 1 станок ломается (`Machine::state == broken`),
 //     партия замораживается, входы не возвращаются; ремонт обнуляет износ;
 //   * обслуживание (`maintain`, M43-MACHINES-02) — плановое снижение износа и
-//     временный бонус к качеству. Оно не трогает прогресс, очередь и заказы:
+//     временный бонус к качеству на 1..3 следующие партии (окно зависит от
+//     навыка: `1 + skill01 * 2`). Оно не трогает прогресс, очередь и заказы:
 //     станок продолжает ту же партию, следующая начнётся с бонусом. Сломанный
 //     станок обслуживать нельзя — сначала `set_broken(entity, false)` (ремонт);
-//     бонус не складывается: повторное обслуживание лишь продлевает окно;
+//     бонус не складывается: повторное обслуживание лишь продлевает окно и не
+//     съедает заряд идущей бонусной партии;
 //   * гибридная логистика: станок только объявляет потребность
 //     (`pending_inputs`/`collect_demands`), Job создаёт sim. Доставка — запись
 //     в `Machine::input` (так делает sim/work); изъятие входов при старте
@@ -71,6 +73,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 #include "contracts/industry.hpp"
@@ -116,10 +119,12 @@ inline constexpr float kDefaultWearPerSecond = 1.0f / 1800.0f;
 // износа: при полном навыке — половину ресурса, износ не уходит ниже нуля.
 inline constexpr float kMaintenanceWearReduction = 0.5f;
 // Бонус к качеству на время после обслуживания: +1 к бонусу станка на
-// kMaintenanceBonusCrafts следующих (ещё не начатых) партий. Не складывается:
-// повторное обслуживание продлевает окно, а не повышает бонус.
+// `maintenance_bonus_crafts(skill01)` следующих (ещё не начатых) партий; при
+// полном навыке это kMaintenanceBonusCrafts (3), при почти нулевом — 1.
+// Не складывается: повторное обслуживание продлевает окно (берётся максимум
+// будущих зарядов), а не повышает бонус.
 inline constexpr std::uint8_t kMaintenanceQualityBonus = 1;
-inline constexpr std::uint32_t kMaintenanceBonusCrafts = 3;
+inline constexpr std::uint32_t kMaintenanceBonusCrafts = 3; // при skill01 == 1
 // Порог «пора на обслуживание» для UI и `maintenance_due`: половина ресурса.
 inline constexpr float kMaintenanceDueWear = 0.5f;
 
@@ -214,6 +219,11 @@ std::vector<HaulRequest> pending_inputs(const Machine& machine, const RecipeDef&
                                         EntityId entity, Vec3i target,
                                         std::uint8_t priority = kDefaultHaulPriority,
                                         const TagQuery& tags = {});
+
+// Длина окна бонуса качества после обслуживания: `1 + skill01 * 2` партий,
+// skill01 клампится в 0..1 (1 партия при почти нулевом навыке, 3 при полном).
+// skill01 <= 0 или NaN -> 0 (обслуживание не выполняется).
+std::uint32_t maintenance_bonus_crafts(float skill01) noexcept;
 
 // Качество партии 0..4: 0 как база, +1 за каждые 5 уровней навыка выше
 // требуемого `RecipeDef::skill_level`, + `machine_bonus` (0..2 от станка и
@@ -314,14 +324,19 @@ public:
   // --- обслуживание (M43-MACHINES-02) ------------------------------------
   // Плановое обслуживание: снимает `skill01 * kMaintenanceWearReduction` износа
   // (skill01 клампится в 0..1) и продлевает временный бонус к качеству до
-  // kMaintenanceBonusCrafts ещё не начатых партий. Прогресс, очередь заказов и
-  // идущая партия не меняются: бонус получают только партии, начатые после
-  // вызова (как и навык работника).
+  // `maintenance_bonus_crafts(skill01)` ещё не начатых партий (1..3). Прогресс,
+  // очередь заказов и идущая партия не меняются: бонус получают только партии,
+  // начатые после вызова (как и навык работника). Если в середине уже идёт
+  // бонусная партия, её заряд сохраняется: окно даёт skill-зарядов будущих
+  // партий плюс текущую идущую. Повторное обслуживание окно не сокращает.
   // false — станка нет, `skill01 <= 0`/NaN, или станок сломан: broken требует
   // ремонта (`set_broken(entity, false)`), обслуживанием он не оживает.
+  // Станок с wear == kMaxWear, но ещё не broken, обслужить можно (он не успел
+  // сломаться) — износ снизится, как у любого не сломанного.
   bool maintain(EntityId entity, float skill01);
-  // Сколько ещё (не начатых) партий получат бонус качества после
-  // обслуживания; 0 — бонуса нет.
+  // Сколько зарядов бонуса качества осталось, включая идущую партию, если она
+  // была начата с бонусом (заряд списывается на её завершении); 0 — бонуса
+  // нет.
   std::uint32_t maintenance_crafts_left(EntityId entity) const noexcept;
   // Пора ли станку на обслуживание: wear >= kMaintenanceDueWear и он не сломан
   // (сломанному нужен ремонт, а не обслуживание).
@@ -400,6 +415,9 @@ private:
   entt::registry* registry_ = nullptr;
   MachineDefs defs_{};
   std::vector<Runtime> runtimes_;
+  // Индекс entity -> позиция в runtimes_ (O(1) для UI-запросов maintain/
+  // maintenance_due/wear по всем станкам, без линейного find на каждый).
+  std::unordered_map<std::uint32_t, std::size_t> index_;
   // Буферы, переиспользуемые между тиками (без аллокаций в горячем пути).
   std::vector<std::uint16_t> inspect_scratch_;
   std::vector<InputTake> take_log_;

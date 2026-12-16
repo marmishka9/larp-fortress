@@ -40,6 +40,12 @@ bool usable_stack(const ItemStack& stack) noexcept {
   return stack.def != kInvalidDef && stack.count != 0;
 }
 
+// Ключ индекса runtimes_: EnTT хранит version в самом entity, поэтому
+// приводим к 32-битному числу, как это делает sim/work/id_index.
+std::uint32_t entity_key(EntityId entity) noexcept {
+  return static_cast<std::uint32_t>(entity);
+}
+
 } // namespace
 
 // --- Селекторы и совместимость ---------------------------------------------
@@ -268,31 +274,36 @@ MachineSystem::MachineSystem(entt::registry& registry, MachineDefs defs)
     : registry_(&registry), defs_(defs) {}
 
 MachineSystem::Runtime* MachineSystem::find(EntityId entity) noexcept {
-  for (Runtime& runtime : runtimes_) {
-    if (runtime.entity == entity) {
-      return &runtime;
-    }
+  if (entity == kNoEntity) {
+    return nullptr;
   }
-  return nullptr;
+  const auto it = index_.find(entity_key(entity));
+  if (it == index_.end() || it->second >= runtimes_.size()) {
+    return nullptr;
+  }
+  return &runtimes_[it->second];
 }
 
 const MachineSystem::Runtime* MachineSystem::find(EntityId entity) const noexcept {
-  for (const Runtime& runtime : runtimes_) {
-    if (runtime.entity == entity) {
-      return &runtime;
-    }
+  if (entity == kNoEntity) {
+    return nullptr;
   }
-  return nullptr;
+  const auto it = index_.find(entity_key(entity));
+  if (it == index_.end() || it->second >= runtimes_.size()) {
+    return nullptr;
+  }
+  return &runtimes_[it->second];
 }
 
 std::vector<MachineSystem::Runtime>::iterator MachineSystem::find_it(EntityId entity) noexcept {
-  auto it = runtimes_.begin();
-  for (; it != runtimes_.end(); ++it) {
-    if (it->entity == entity) {
-      break;
-    }
+  if (entity == kNoEntity) {
+    return runtimes_.end();
   }
-  return it;
+  const auto it = index_.find(entity_key(entity));
+  if (it == index_.end() || it->second >= runtimes_.size()) {
+    return runtimes_.end();
+  }
+  return runtimes_.begin() + static_cast<std::ptrdiff_t>(it->second);
 }
 
 bool MachineSystem::add_machine(EntityId entity, Vec3i pos) {
@@ -314,7 +325,9 @@ bool MachineSystem::add_machine(EntityId entity, Vec3i pos) {
   runtime.orders.reserve(queue);
   runtime.staging.reserve(4);
   runtime.reagent_materials.reserve(4);
+  const std::size_t slot = runtimes_.size();
   runtimes_.push_back(std::move(runtime));
+  index_[entity_key(entity)] = slot;
   return true;
 }
 
@@ -329,7 +342,13 @@ bool MachineSystem::remove_machine(EntityId entity) {
       return false; // не теряем готовую продукцию: сначала нужно место в output
     }
   }
+  const std::size_t removed = static_cast<std::size_t>(it - runtimes_.begin());
   runtimes_.erase(it);
+  index_.erase(entity_key(entity));
+  // Порядок регистрации сохраняется, поэтому сдвинутые позиции переиндексируем.
+  for (std::size_t i = removed; i < runtimes_.size(); ++i) {
+    index_[entity_key(runtimes_[i].entity)] = i;
+  }
   return true;
 }
 
@@ -430,6 +449,17 @@ bool MachineSystem::set_wear(EntityId entity, float wear) {
   return true;
 }
 
+std::uint32_t maintenance_bonus_crafts(float skill01) noexcept {
+  // `!(skill01 > 0)` отсекает и ноль, и отрицательные, и NaN.
+  if (!(skill01 > 0.0f)) {
+    return 0u;
+  }
+  const float skill = skill01 < 1.0f ? skill01 : 1.0f;
+  const float scaled = 1.0f + skill * static_cast<float>(kMaintenanceBonusCrafts - 1u);
+  const std::uint32_t crafts = static_cast<std::uint32_t>(scaled);
+  return crafts < kMaintenanceBonusCrafts ? crafts : kMaintenanceBonusCrafts;
+}
+
 bool MachineSystem::maintain(EntityId entity, float skill01) {
   Runtime* runtime = find(entity);
   // `!(skill01 > 0)` отсекает и ноль, и отрицательные, и NaN.
@@ -444,8 +474,18 @@ bool MachineSystem::maintain(EntityId entity, float skill01) {
   const float skill = skill01 < 1.0f ? skill01 : 1.0f;
   const float reduction = skill * kMaintenanceWearReduction;
   runtime->wear = runtime->wear > reduction ? runtime->wear - reduction : 0.0f;
-  // Не складывается: повторное обслуживание лишь продлевает окно бонуса.
-  runtime->maintenance_crafts = kMaintenanceBonusCrafts;
+  // Окно зависит от навыка: 1..3 будущих партии. Заряд уже идущей бонусной
+  // партии (craft_maintenance) зарезервирован за ней и не должен пропадать при
+  // повторном обслуживании в её середине: считаем будущие заряды отдельно,
+  // берём максимум (повторный maintain не сокращает окно) и возвращаем заряд
+  // идущей партии.
+  const std::uint32_t skill_crafts = maintenance_bonus_crafts(skill);
+  const std::uint32_t reserved_current = runtime->craft_maintenance ? 1u : 0u;
+  const std::uint32_t existing_future = runtime->maintenance_crafts > reserved_current
+                                            ? runtime->maintenance_crafts - reserved_current
+                                            : 0u;
+  const std::uint32_t future = existing_future > skill_crafts ? existing_future : skill_crafts;
+  runtime->maintenance_crafts = future + reserved_current;
   ++stats_.maintenances;
   return true;
 }
