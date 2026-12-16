@@ -2,7 +2,7 @@ task: M47-FIRE-01
 check: release
 command: ctest --test-dir build/tasks/M47-FIRE-01-release -R '^world_fire$' --output-on-failure -V
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T22:37:20
+date: 2026-12-16T22:49:02
 rc: 0
 
 ## output (tail 40)
@@ -20,10 +20,10 @@ test 69
 69: Test command: /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01-release/bin/world_fire_tests
 69: Working Directory: /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01-release/tests/world/fire
 69: Test timeout computed to be: 120
-69: Randomness seeded to: 2374449809
-69: world_fire: 10k tiles avg 0.524 ms, p95 0.591 ms (budget 1.0 ms)
-69: world_fire: 10k filled damp+hot+fuel avg 0.578 ms, p95 0.635 ms (budget 1.0 ms)
-69: world_fire wind+smoke: 10k tiles avg 0.558 ms, p95 0.595 ms (budget 5.0 ms)
+69: Randomness seeded to: 2997433816
+69: world_fire: 10k tiles avg 0.523 ms, p95 0.534 ms (budget 1.0 ms)
+69: world_fire: 10k filled damp+hot+fuel avg 0.732 ms, p95 0.751 ms (budget 1.0 ms)
+69: world_fire wind+smoke: 10k tiles avg 0.555 ms, p95 0.555 ms (budget 5.0 ms)
 69: ===============================================================================
 69: All tests passed (67199 assertions in 31 test cases)
 69: 

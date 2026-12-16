@@ -471,7 +471,7 @@ private:
   // позиция хранится рядом со slot, чтобы охлаждение не пересчитывало linear().
   struct HotEntry {
     std::size_t slot = 0;
-    Tile* tile = nullptr;
+    Vec3i pos{};
     std::uint32_t chunk = 0;
   };
 
@@ -514,7 +514,7 @@ private:
   void evaporate_damp(float dt_seconds);
   void erase_damp_at(std::size_t index);
   void cool_hot(World& world, float dt_seconds);
-  void add_hot(Vec3i pos, std::size_t slot, Tile* tile);
+  void add_hot(Vec3i pos, std::size_t slot);
   void remove_hot(std::size_t slot);
   void erase_hot_at(std::size_t index);
   void sync_hot(Vec3i pos, std::size_t slot, Tile& tile);

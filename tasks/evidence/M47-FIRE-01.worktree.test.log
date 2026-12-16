@@ -2,19 +2,19 @@ task: M47-FIRE-01
 check: test
 command: ctest --test-dir build/tasks/M47-FIRE-01 -R fire --output-on-failure
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T22:36:53
+date: 2026-12-16T22:48:38
 rc: 0
 
 ## output (tail 40)
 Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-FIRE-01
     Start 69: world_fire
-1/1 Test #69: world_fire .......................   Passed    2.83 sec
+1/1 Test #69: world_fire .......................   Passed    3.48 sec
 
 100% tests passed out of 1
 
 Label Time Summary:
-perf     =   2.83 sec*proc (1 test)
-unit     =   2.83 sec*proc (1 test)
-world    =   2.83 sec*proc (1 test)
+perf     =   3.48 sec*proc (1 test)
+unit     =   3.48 sec*proc (1 test)
+world    =   3.48 sec*proc (1 test)
 
-Total Test time (real) =   2.85 sec
+Total Test time (real) =   3.52 sec

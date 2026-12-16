@@ -432,7 +432,7 @@ void FireSystem::erase_hot_at(std::size_t index) {
   hot_.pop_back();
 }
 
-void FireSystem::add_hot(Vec3i pos, std::size_t slot, Tile* tile) {
+void FireSystem::add_hot(Vec3i pos, std::size_t slot) {
   // Переполнение: список не растёт, новые горячие тайлы не остывают. Уже
   // зарегистрированный тайл при этом не дублируется.
   if (hot_.size() >= options_.max_hot_tiles) {
@@ -460,7 +460,7 @@ void FireSystem::add_hot(Vec3i pos, std::size_t slot, Tile* tile) {
     }
   }
   const std::size_t index = hot_.size();
-  hot_.push_back(HotEntry{slot, tile, chunk});
+  hot_.push_back(HotEntry{slot, pos, chunk});
   hot_map_.put(slot, static_cast<std::uint32_t>(index + 1));
 }
 
@@ -476,7 +476,7 @@ void FireSystem::remove_hot(std::size_t slot) {
 
 void FireSystem::sync_hot(Vec3i pos, std::size_t slot, Tile& tile) {
   if (normalize_temperature_dk(tile.temperature_dk) > kRoomTemperatureDk) {
-    add_hot(pos, slot, &tile);
+    add_hot(pos, slot);
   } else {
     remove_hot(slot);
   }
@@ -508,12 +508,9 @@ void FireSystem::cool_hot(World& world, float dt_seconds) {
       ++i;
       continue;
     }
-    Tile* tile = hot_[i].tile;
-    if (tile == nullptr) {
-      erase_hot_at(i);
-      continue;
-    }
-    const std::uint16_t current = tile->temperature_dk;
+    const Vec3i pos = hot_[i].pos;
+    Tile& tile = world.at(pos);
+    const std::uint16_t current = tile.temperature_dk;
     // kInvalidTemperatureDk ("not tracked") не convert'им в комнату: просто
     // убираем из горячих, ничего не записывая в тайл.
     if (current == kInvalidTemperatureDk || current <= kRoomTemperatureDk) {
@@ -522,11 +519,11 @@ void FireSystem::cool_hot(World& world, float dt_seconds) {
     }
     const float cooled = static_cast<float>(current) - drop;
     if (cooled <= room) {
-      tile->temperature_dk = kRoomTemperatureDk;
+      tile.temperature_dk = kRoomTemperatureDk;
       erase_hot_at(i);
       continue;
     }
-    tile->temperature_dk = static_cast<std::uint16_t>(cooled + 0.5f);
+    tile.temperature_dk = static_cast<std::uint16_t>(cooled + 0.5f);
     ++i;
   }
 }
