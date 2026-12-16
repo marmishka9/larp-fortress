@@ -752,6 +752,55 @@ TEST_CASE("medical: fever rises with infection and subsides", "[entities][medica
   CHECK(system.triage(body, below).priority == nd::medical::TriagePriority::Minimal);
 }
 
+TEST_CASE("medical: fever owns only [3101, 3120] dK", "[entities][medical]") {
+  const nd::Body body = make_body();
+  const nd::medical::MedicalSystem system;
+
+  // Внешний перегрев 3200 при infection 0.5: 1000 тиков medical оставляют
+  // температуру 3200 (внешний перегрев не сбрасывается).
+  nd::Health over;
+  over.temperature_dk = 3200;
+  over.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.5f));
+  for (int i = 0; i < 1000; ++i) {
+    system.tick(body, over, kTickSeconds);
+    CHECK(over.temperature_dk == 3200);
+  }
+
+  // 3101 при infection 0.8: температура растёт, но не выше 3120 dK.
+  nd::Health fever;
+  fever.temperature_dk = nd::kBodyTemperatureDk;
+  fever.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.8f));
+  bool rose = false;
+  for (int i = 0; i < 200; ++i) {
+    system.tick(body, fever, kTickSeconds);
+    CHECK(fever.temperature_dk >= nd::kBodyTemperatureDk);
+    CHECK(fever.temperature_dk <= system.params().fever_target_dk);
+    if (fever.temperature_dk > nd::kBodyTemperatureDk) {
+      rose = true;
+    }
+  }
+  CHECK(rose);
+  CHECK(fever.temperature_dk > nd::kBodyTemperatureDk);
+
+  // После снятия инфекции температура падает до нормы 3101 dK.
+  fever.wounds[0].infection = 0.0f;
+  for (int i = 0; i < 100; ++i) {
+    system.tick(body, fever, kTickSeconds);
+    CHECK(fever.temperature_dk >= nd::kBodyTemperatureDk);
+    CHECK(fever.temperature_dk <= system.params().fever_target_dk);
+  }
+  CHECK(fever.temperature_dk == nd::kBodyTemperatureDk);
+
+  // Переохлаждение (< 3101) medical тоже не трогает даже при инфекции.
+  nd::Health cold;
+  cold.temperature_dk = 3000;
+  cold.wounds.push_back(make_wound(4, nd::WoundType::Bite, 0.01f, 0.005f, 0.0f, 0.8f));
+  for (int i = 0; i < 100; ++i) {
+    system.tick(body, cold, kTickSeconds);
+    CHECK(cold.temperature_dk == 3000);
+  }
+}
+
 TEST_CASE("medical: fever fall is 1 dK per 20 Hz tick", "[entities][medical]") {
   // M47-MED-FOLLOWUP: шаг лихорадки квантуется явно. Дефолт fever_fall_per_s
   // = 20 dK/с при 20 Гц (kBaseTickHz) даёт 1 dK/тик, поэтому 3120 -> 3101
@@ -925,13 +974,17 @@ TEST_CASE("medical: scar_risk parity with body::leaves_scar", "[entities][medica
   // обязаны совпадать на всей сетке depth/size/tissue_layer, иначе
   // enqueue_best зря предложит дебридемент или пропустит шрам.
   nd::Body body = make_body();
+  // Часть 1 — 6 слоёв (покрываем tissue_layer 0..5), часть 8 — орган без слоёв.
+  body.parts[0].tissue_count = 6;
+  for (std::size_t i = 0; i < 6; ++i) {
+    body.parts[0].tissues[i].thickness_m = 0.002f * static_cast<float>(i + 1);
+    body.parts[0].tissues[i].integrity = 1.0f;
+  }
   body.parts[7].tissue_count = 0; // орган без слоёв (часть 8)
   const nd::medical::MedicalSystem system;
   const nd::body::ScarRules rules;
 
-  const float depth_fractions[] = {0.0f, 0.1f, 0.25f, 0.49f, 0.5f, 0.51f, 0.9f, 1.0f};
-  const float size_fractions[] = {0.0f, 0.1f, 0.24f, 0.25f, 0.26f, 0.5f, 1.0f};
-  const std::uint8_t layers[] = {nd::kNoTissueLayer, 0, 1, 2};
+  const std::uint8_t layers[] = {0, 1, 2, 3, 4, 5, nd::kNoTissueLayer};
   const nd::BodyPartId part_ids[] = {1, 8};
 
   for (const nd::BodyPartId part_id : part_ids) {
@@ -942,8 +995,11 @@ TEST_CASE("medical: scar_risk parity with body::leaves_scar", "[entities][medica
         break;
       }
     }
-    for (const float depth_fraction : depth_fractions) {
-      for (const float size_fraction : size_fractions) {
+    // Сетка depth_fraction/size_fraction 0..1 с шагом 0.05.
+    for (int depth_step = 0; depth_step <= 20; ++depth_step) {
+      const float depth_fraction = 0.05f * static_cast<float>(depth_step);
+      for (int size_step = 0; size_step <= 20; ++size_step) {
+        const float size_fraction = 0.05f * static_cast<float>(size_step);
         for (const std::uint8_t layer : layers) {
           nd::Wound layered = make_wound(part_id, nd::WoundType::Cut, depth_fraction * part_size,
                                          size_fraction * part_size, 0.0f, 0.0f);

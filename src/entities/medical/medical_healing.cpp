@@ -99,7 +99,14 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
 
     const std::uint16_t fever_ceiling =
         params_.fever_target_dk > kBodyTemperatureDk ? params_.fever_target_dk : kBodyTemperatureDk;
+    // Владение температурой (D-004/D-015, ADR-0017): medical пишет только
+    // внутри лихорадочного диапазона [kBodyTemperatureDk, fever_ceiling].
+    // Внешний перегрев (> fever_ceiling) и переохлаждение (< kBodyTemperatureDk)
+    // медицинский тик читает, но не меняет — это зона будущей термальной
+    // системы. Даже инфекция не поднимает температуру из переохлаждения.
     const bool external_overheat = health.temperature_dk > fever_ceiling;
+    const bool external_below_normal = health.temperature_dk < kBodyTemperatureDk;
+    const bool temperature_owned = !external_overheat && !external_below_normal;
     // M47-MED-FOLLOWUP: температура — целое число dK, поэтому шаг лихорадки
     // квантуется до целых dK за тик честно: скорость задана в dK/с, а при
     // 20 Гц (kBaseTickHz) дефолтные 20 dK/с дают ровно 1 dK/тик. Дробный
@@ -107,13 +114,13 @@ HealingReport MedicalSystem::tick(const Body& body, Health& health, float dt) co
     // накопителя), поэтому параметры задаются кратными частоте тика; шаг
     // не подменяется принудительной единицей (прежний `step < 1 -> 1`
     // превращал 5 dK/с в 20 dK/с и делал динамику зависимой от частоты).
-    if (!external_overheat && health.temperature_dk < target) {
+    if (temperature_owned && health.temperature_dk < target) {
       const int diff = static_cast<int>(target) - static_cast<int>(health.temperature_dk);
       const float step_f =
           params_.fever_rise_per_s * dt > 0.0f ? params_.fever_rise_per_s * dt : 0.0f;
       const int step = step_f >= static_cast<float>(diff) ? diff : static_cast<int>(step_f);
       health.temperature_dk = static_cast<std::uint16_t>(health.temperature_dk + step);
-    } else if (!external_overheat && health.temperature_dk > target) {
+    } else if (temperature_owned && health.temperature_dk > target) {
       const int diff = static_cast<int>(health.temperature_dk) - static_cast<int>(target);
       const float step_f =
           params_.fever_fall_per_s * dt > 0.0f ? params_.fever_fall_per_s * dt : 0.0f;

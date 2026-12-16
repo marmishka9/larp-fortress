@@ -35,15 +35,24 @@
 //     иначе оставит шрам; enqueue_best() сам берёт самую срочную рану пациента
 //     и приоритет из triage(); reprioritize() пересортировывает активные
 //     задачи, когда состояние раненого изменилось.
+//   * M47-MED-01: restore() восстанавливает активные задачи из sidecar v14
+//     (care/priority/wound/remaining_s + patient/body/health/queued). Запись
+//     проверяется целиком: невалидные care/priority/wound/patient, NaN или
+//     remaining_s вне [0, kMaxRestoredRemainingS], дубликат пациента
+//     отклоняются; пакетный restore() атомарен (false — очередь не меняется).
+//     duration восстанавливаемой задачи = duration_for(care, wound,
+//     doctor_skill01), progress = remaining_s в той же шкале навыка.
 //
 // Глобального состояния нет: все данные и MedicalSystem живут в экземпляре
 // TreatmentQueue. Очередь не аллоцирует в tick() после того, как задачи уже
-// добавлены (массивы по приоритету растут только в enqueue()/reprioritize()).
+// добавлены (массивы по приоритету растут только в enqueue()/reprioritize()/
+// restore()).
 // ---------------------------------------------------------------------------
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "contracts/core.hpp"
@@ -60,6 +69,26 @@ enum class CareKind : std::uint8_t {
   Antiseptic = 3,       // антисептик: снижает infection раны
   Debride = 4,          // дебридемент: infection/боль вниз, размеры ниже порога шрама
   Amputation = 5,       // ампутация части раны: severed-рана, функции теряются
+};
+
+// Число допустимых значений CareKind/TriagePriority (sidecar v14 пишет их
+// как u8: care < 6, priority < 4) и верхняя граница remaining_s из спеки.
+inline constexpr std::uint8_t kCareKindCount = 6;
+inline constexpr std::uint8_t kTriagePriorityCount = 4;
+inline constexpr float kMaxRestoredRemainingS = 3600.0f;
+
+// Запись очереди для restore() (sidecar v14). Указатели body/health
+// привязывает владелец после load (resident_vitals_); patient — EntityId
+// жителя. remaining_s — оставшееся время в секундах в шкале doctor_skill01.
+struct TreatmentSaveEntry {
+  EntityId patient = kNoEntity;
+  Body* body = nullptr;
+  Health* health = nullptr;
+  CareKind care = CareKind::Bandage;
+  TriagePriority priority = TriagePriority::Minimal;
+  std::size_t wound = kNoWoundIndex;
+  float remaining_s = 0.0f;
+  Tick queued = 0;
 };
 
 // Задача лечения. Не владеет Body/Health: это заимствованные указатели,
@@ -107,6 +136,18 @@ public:
   // которым уход всё ещё нужен, сохраняются; порядок внутри приоритета
   // стабилен. Возвращает число задач, сменивших приоритет.
   std::size_t reprioritize();
+
+  // Восстановить одну задачу из сохранения (sidecar v14). false и очередь не
+  // меняется, если patient == kNoEntity, body/health == nullptr, care или
+  // priority вне допустимых значений, wound >= health->wounds.size(),
+  // remaining_s не конечен или вне [0, kMaxRestoredRemainingS], либо пациент
+  // уже активен. duration = duration_for(care, wound, doctor_skill01),
+  // progress = remaining_s (шкала того же навыка).
+  bool restore(const TreatmentSaveEntry& entry, float doctor_skill01);
+
+  // Пакетное восстановление: атомарно — любая невалидная запись или дубликат
+  // пациента (в пакете либо уже активный) возвращает false и не меняет очередь.
+  bool restore(std::span<const TreatmentSaveEntry> entries, float doctor_skill01);
 
   // Продвинуть голову очереди на dt_seconds. true, если хотя бы одна задача
   // завершилась и уход был применён. Остаток dt переносится на следующую

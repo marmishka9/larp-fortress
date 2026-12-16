@@ -18,10 +18,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
+#include <limits>
+#include <span>
 #include <vector>
 
 #include "contracts/core.hpp"
@@ -460,6 +464,212 @@ TEST_CASE("treatment queue: doctor skill shortens treatment", "[entities][medica
   // skill 0 -> x2 времени; допускаем один тик на округление step/dt.
   CHECK(slow_steps >= 2 * fast_steps - 1);
   CHECK(slow_steps <= 2 * fast_steps + 1);
+}
+
+TEST_CASE("treatment queue: duration_for scales with doctor skill", "[entities][medical]") {
+  const nd::Wound wound = make_wound(0.01f);
+  // base(Bandage, bleeding 0.01) = 4 * (0.5 + 2 * 0.5) = 6 с.
+  // skill 0.6 -> множитель 1.4 -> 8.4 с; skill 0/1 -> 12.0/6.0 с.
+  CHECK(std::fabs(TreatmentQueue::duration_for(CareKind::Bandage, wound, 0.6f) - 8.4f) < 1.0e-4f);
+  CHECK(std::fabs(TreatmentQueue::duration_for(CareKind::Bandage, wound, 0.0f) - 12.0f) < 1.0e-4f);
+  CHECK(std::fabs(TreatmentQueue::duration_for(CareKind::Bandage, wound, 1.0f) - 6.0f) < 1.0e-4f);
+  // NaN-навык трактуется как отсутствие навыка: x2.
+  CHECK(TreatmentQueue::skill_multiplier(std::numeric_limits<float>::quiet_NaN()) == 2.0f);
+  CHECK(std::fabs(TreatmentQueue::duration_for(CareKind::Bandage, wound,
+                                               std::numeric_limits<float>::quiet_NaN()) -
+                  12.0f) < 1.0e-4f);
+
+  // Смена навыка сохраняет долю прогресса: 25% работы за 1.5 с при skill 1
+  // (duration 6.0), затем 0.5 с при skill 0.6 (duration 8.4) оставляют
+  // 0.75 * 8.4 - 0.5 = 5.8 с.
+  nd::Body body = make_body();
+  nd::Health health = wounded(0.01f);
+  TreatmentQueue queue;
+  const nd::EntityId p = entity(31);
+  REQUIRE(queue.enqueue(p, &body, &health, TriagePriority::Delayed, CareKind::Bandage, 0));
+  queue.tick(1.5f, 1.0f);
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(std::fabs(queue.peek()->duration - 6.0f) < 1.0e-4f);
+  CHECK(std::fabs(queue.peek()->progress - 4.5f) < 1.0e-4f);
+
+  queue.tick(0.5f, 0.6f);
+  REQUIRE(queue.peek() != nullptr);
+  CHECK(std::fabs(queue.peek()->duration - 8.4f) < 1.0e-4f);
+  CHECK(std::fabs(queue.peek()->progress - 5.8f) < 1.0e-4f);
+  CHECK(std::fabs(queue.peek()->progress / queue.peek()->duration - 5.8f / 8.4f) < 1.0e-4f);
+}
+
+TEST_CASE("treatment queue: restore resumes saved progress", "[entities][medical]") {
+  nd::Body body = make_body();
+  nd::Health continuous_health = wounded(0.01f);
+  nd::Health restored_health = continuous_health;
+  const nd::EntityId p = entity(11);
+  constexpr float kDt = 1.0f / static_cast<float>(nd::kBaseTickHz);
+  constexpr float kSkill = 0.6f;
+
+  TreatmentQueue continuous;
+  REQUIRE(continuous.enqueue(p, &body, &continuous_health, TriagePriority::Delayed,
+                             CareKind::Bandage, 0, 5));
+  for (int i = 0; i < 50; ++i) {
+    continuous.tick(kDt, kSkill);
+  }
+  REQUIRE(continuous.active(p));
+  REQUIRE(continuous.peek() != nullptr);
+  const float saved_remaining = continuous.peek()->progress;
+  REQUIRE(saved_remaining > 0.0f);
+
+  TreatmentQueue restored;
+  nd::medical::TreatmentSaveEntry entry;
+  entry.patient = p;
+  entry.body = &body;
+  entry.health = &restored_health;
+  entry.care = CareKind::Bandage;
+  entry.priority = TriagePriority::Delayed;
+  entry.wound = 0;
+  entry.remaining_s = saved_remaining;
+  entry.queued = 5;
+  REQUIRE(restored.restore(entry, kSkill));
+  REQUIRE(restored.peek() != nullptr);
+  CHECK(restored.peek()->patient == p);
+  CHECK(restored.peek()->care == CareKind::Bandage);
+  CHECK(restored.peek()->priority == TriagePriority::Delayed);
+  CHECK(restored.peek()->wound == 0);
+  CHECK(restored.peek()->queued == 5);
+  CHECK(std::fabs(restored.peek()->progress - saved_remaining) < 1.0e-5f);
+  CHECK(std::fabs(restored.peek()->duration -
+                  TreatmentQueue::duration_for(CareKind::Bandage, restored_health.wounds[0],
+                                               kSkill)) < 1.0e-5f);
+
+  // 100 тиков после восстановления: прогресс совпадает с непрерывным
+  // прогоном ±1 тик (задача ещё активна: осталось ~5.9 с из 8.4 с).
+  for (int i = 0; i < 100; ++i) {
+    const bool continuous_done = continuous.tick(kDt, kSkill);
+    const bool restored_done = restored.tick(kDt, kSkill);
+    CHECK(continuous_done == restored_done);
+  }
+  CHECK(continuous.active(p) == restored.active(p));
+  REQUIRE(continuous.active(p));
+  REQUIRE(continuous.peek() != nullptr);
+  REQUIRE(restored.peek() != nullptr);
+  CHECK(std::fabs(continuous.peek()->progress - restored.peek()->progress) <= kDt + 1.0e-4f);
+  CHECK(std::fabs(continuous_health.wounds[0].bleeding - restored_health.wounds[0].bleeding) <
+        1.0e-6f);
+
+  // Дальнейшее завершение занимает одинаковое число тиков (±1).
+  int continuous_steps = 0;
+  int restored_steps = 0;
+  while (continuous.active(p) && continuous_steps < 1000) {
+    continuous.tick(kDt, kSkill);
+    ++continuous_steps;
+  }
+  while (restored.active(p) && restored_steps < 1000) {
+    restored.tick(kDt, kSkill);
+    ++restored_steps;
+  }
+  CHECK(continuous_steps > 0);
+  CHECK(std::abs(continuous_steps - restored_steps) <= 1);
+  CHECK(std::fabs(continuous_health.wounds[0].bleeding - restored_health.wounds[0].bleeding) <
+        1.0e-6f);
+}
+
+TEST_CASE("treatment queue: restore rejects invalid entries", "[entities][medical]") {
+  nd::Body body = make_body();
+  nd::Health health = wounded(0.01f);
+  const nd::EntityId p = entity(21);
+  TreatmentQueue queue;
+
+  auto valid = [&]() {
+    nd::medical::TreatmentSaveEntry entry;
+    entry.patient = p;
+    entry.body = &body;
+    entry.health = &health;
+    entry.care = CareKind::Bandage;
+    entry.priority = TriagePriority::Delayed;
+    entry.wound = 0;
+    entry.remaining_s = 3.0f;
+    return entry;
+  };
+
+  // Пустая запись: patient == kNoEntity, body/health == nullptr.
+  CHECK_FALSE(queue.restore(nd::medical::TreatmentSaveEntry{}, 1.0f));
+
+  {
+    auto entry = valid();
+    entry.patient = nd::kNoEntity;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.body = nullptr;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.health = nullptr;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.wound = 1;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.care = static_cast<CareKind>(nd::medical::kCareKindCount);
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.priority = static_cast<TriagePriority>(nd::medical::kTriagePriorityCount);
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.remaining_s = -0.5f;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.remaining_s = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  {
+    auto entry = valid();
+    entry.remaining_s = nd::medical::kMaxRestoredRemainingS + 1.0f;
+    CHECK_FALSE(queue.restore(entry, 1.0f));
+  }
+  CHECK(queue.size() == 0);
+
+  REQUIRE(queue.restore(valid(), 1.0f));
+  CHECK(queue.size() == 1);
+  // Повторный restore активного пациента отклоняется.
+  CHECK_FALSE(queue.restore(valid(), 1.0f));
+  CHECK(queue.size() == 1);
+
+  // Пакет: одна невалидная запись отвергает весь пакет атомарно.
+  TreatmentQueue batch;
+  auto second = valid();
+  second.patient = entity(22);
+  auto third = valid();
+  third.patient = entity(24);
+  auto broken = valid();
+  broken.patient = entity(23);
+  broken.wound = 9;
+  const std::array<nd::medical::TreatmentSaveEntry, 2> invalid_batch = {second, broken};
+  CHECK_FALSE(batch.restore(std::span<const nd::medical::TreatmentSaveEntry>(invalid_batch), 1.0f));
+  CHECK(batch.size() == 0);
+
+  // Дубликат пациента внутри пакета.
+  const std::array<nd::medical::TreatmentSaveEntry, 2> duplicate_batch = {second, second};
+  CHECK_FALSE(
+      batch.restore(std::span<const nd::medical::TreatmentSaveEntry>(duplicate_batch), 1.0f));
+  CHECK(batch.size() == 0);
+
+  const std::array<nd::medical::TreatmentSaveEntry, 2> good_batch = {second, third};
+  REQUIRE(batch.restore(std::span<const nd::medical::TreatmentSaveEntry>(good_batch), 1.0f));
+  CHECK(batch.size() == 2);
+  CHECK(batch.active(entity(22)));
+  CHECK(batch.active(entity(24)));
 }
 
 TEST_CASE("treatment queue: cancel and vanished data free the slot", "[entities][medical]") {

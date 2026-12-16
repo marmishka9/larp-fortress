@@ -1,6 +1,7 @@
 #include "treatment_queue.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "medical_detail.hpp"
@@ -29,6 +30,24 @@ float bleeding_factor(const Wound& wound) noexcept {
 
 float infection_factor(const Wound& wound) noexcept {
   return 0.5f + 1.5f * clamp01(wound.infection);
+}
+
+bool valid_save_entry(const TreatmentSaveEntry& entry) noexcept {
+  if (entry.patient == kNoEntity || entry.body == nullptr || entry.health == nullptr) {
+    return false;
+  }
+  if (static_cast<std::uint8_t>(entry.care) >= kCareKindCount ||
+      static_cast<std::uint8_t>(entry.priority) >= kTriagePriorityCount) {
+    return false;
+  }
+  if (entry.wound >= entry.health->wounds.size()) {
+    return false;
+  }
+  if (!std::isfinite(entry.remaining_s) || entry.remaining_s < 0.0f ||
+      entry.remaining_s > kMaxRestoredRemainingS) {
+    return false;
+  }
+  return true;
 }
 
 } // namespace
@@ -209,6 +228,42 @@ std::size_t TreatmentQueue::reprioritize() {
     heads_[b] = 0;
   }
   return moved;
+}
+
+bool TreatmentQueue::restore(const TreatmentSaveEntry& entry, float doctor_skill01) {
+  return restore(std::span<const TreatmentSaveEntry>(&entry, 1), doctor_skill01);
+}
+
+bool TreatmentQueue::restore(std::span<const TreatmentSaveEntry> entries, float doctor_skill01) {
+  // Сначала проверяем весь пакет: при ошибке очередь остаётся нетронутой
+  // (main обязан отвергнуть весь sidecar, а не применять его частично).
+  for (std::size_t i = 0; i < entries.size(); ++i) {
+    const TreatmentSaveEntry& entry = entries[i];
+    if (!valid_save_entry(entry) || active(entry.patient)) {
+      return false;
+    }
+    for (std::size_t j = 0; j < i; ++j) {
+      if (entries[j].patient == entry.patient) {
+        return false;
+      }
+    }
+  }
+
+  for (const TreatmentSaveEntry& entry : entries) {
+    TreatmentTask task;
+    task.patient = entry.patient;
+    task.body = entry.body;
+    task.health = entry.health;
+    task.priority = entry.priority;
+    task.care = entry.care;
+    task.wound = entry.wound;
+    task.duration = duration_for(entry.care, entry.health->wounds[entry.wound], doctor_skill01);
+    task.progress = entry.remaining_s;
+    task.queued = entry.queued;
+    const std::size_t bucket = static_cast<std::size_t>(priority_rank(entry.priority));
+    buckets_[bucket].push_back(task);
+  }
+  return true;
 }
 
 bool TreatmentQueue::tick(float dt_seconds, float doctor_skill01, Tick now) {
