@@ -21,7 +21,8 @@
 //     clamp(1 - late_days * late_price_penalty, min_late_price_factor, 1).
 //     delivered_value = gross * price_factor. Опоздание один раз вычитает из
 //     репутации фракции min(late_days * late_reputation_penalty,
-//     max_late_reputation_penalty) (M46-ECON-01);
+//     max_late_reputation_penalty) только у каравана игрока (linked_contract
+//     той же фракции); NPC/чужой контракт репутацию не меняют (M46-ECON-01);
 //   * ограбление: chance = robbery_base * risk_factor * (1 - guard/guard_required)
 //     * (1 + cargo_risk_weight * fill), при guard >= guard_required — 0.
 //     Загрузка трюма повышает риск, пустой трюм — нет (M46-ECON-01).
@@ -739,11 +740,21 @@ void TradeSystem::begin_arrival(TradeCaravan& caravan, const PriceSource* prices
   }
   caravan.price_factor = factor;
 
-  // M46-ECON-01: опоздание бьёт по репутации у фракции прибытия ровно один
-  // раз — здесь, в момент первого наблюдения прибытия. Штраф линеен по дням
-  // и ограничен сверху, чтобы одна очень поздняя доставка не обнуляла
-  // репутацию целиком.
-  if (caravan.late_days > 0) {
+  // M46-ECON-01: опоздание бьёт по репутации ровно один раз — здесь, в момент
+  // первого наблюдения прибытия. Штраф применяется только к каравану игрока:
+  // у каравана должен быть контракт (linked_contract != 0), и контракт должен
+  // принадлежать той же фракции, что и караван. Пустой/NPC-караван или чужой
+  // контракт репутацию не меняет. Штраф линеен по дням и ограничен сверху,
+  // чтобы одна очень поздняя доставка не обнуляла репутацию целиком.
+  // В суточном темпе main (advance_day раз в 1200 тиков, ETA кратен суткам)
+  // late_days == 0, поэтому в живой петле штраф не срабатывает; он остаётся
+  // для вызовов с пропуском суток/сдвигом ETA.
+  bool player_caravan = false;
+  if (caravan.linked_contract != 0) {
+    const TradeContract* linked = contract(caravan.linked_contract);
+    player_caravan = linked != nullptr && linked->faction == caravan.faction;
+  }
+  if (player_caravan && caravan.late_days > 0u) {
     const float raw_penalty =
         static_cast<float>(caravan.late_days) * config_.late_reputation_penalty;
     const float cap =

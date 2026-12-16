@@ -1,0 +1,37 @@
+task: M46-ECON-01
+check: bench
+command: ctest --test-dir build/tasks/M46-ECON-01 -R '^trade_perf$' --output-on-failure -V
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:41:44
+rc: 0
+
+## output (tail 40)
+UpdateCTestConfiguration  from :/Users/dupper/Projects/neon-depths/build/tasks/M46-ECON-01/DartConfiguration.tcl
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M46-ECON-01
+Constructing a list of tests
+Done constructing a list of tests
+Updating test list for fixtures
+Added 0 tests to meet fixture requirements
+Checking test dependency graph...
+Checking test dependency graph end
+test 24
+    Start 24: trade_perf
+
+24: Test command: /Users/dupper/Projects/neon-depths/build/tasks/M46-ECON-01/bin/trade_perf
+24: Working Directory: /Users/dupper/Projects/neon-depths/build/tasks/M46-ECON-01/tests/economy/trade
+24: Test timeout computed to be: 120
+24: trade_perf: 1000 caravans, 200 days, p50 0.0848 ms, p95 0.1312 ms, max 0.1362 ms (budget 0.20 ms/day)
+24: trade_perf: graph schedule 1000 caravans / 32 posts, p95 0.0605 ms/day (budget 2.00)
+24: trade_perf: ok
+1/1 Test #24: trade_perf .......................   Passed    0.56 sec
+
+The following tests passed:
+	trade_perf
+
+100% tests passed out of 1
+
+Label Time Summary:
+bench      =   0.56 sec*proc (1 test)
+economy    =   0.56 sec*proc (1 test)
+
+Total Test time (real) =   0.58 sec

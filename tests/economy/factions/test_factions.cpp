@@ -341,20 +341,67 @@ TEST_CASE("economy_factions: alliance raises trade, war blocks it", "[economy_fa
 }
 
 TEST_CASE("economy_factions: player reputation feeds faction wealth", "[economy_factions]") {
-  // M46-ECON-01: дневной доход от торговли с игроком идёт через
-  // player_trade_factor. Дружественная репутация обогащает фракцию, вражда
-  // перекрывает канал; нейтральная — середина.
+  // M46-ECON-01: доход идёт только от превышения player_trade_factor над
+  // нейтральной базой 0.5. Нейтральная репутация 0 (factor 0.5) не даёт
+  // ничего, вражда (factor 0) — тоже 0 (не отрицательный доход), высокая
+  // репутация 100 (factor 1.0) добавляет +0.5 богатства в день.
   const float hostile = daily_wealth_delta_with_reputation(-100);
   const float neutral = daily_wealth_delta_with_reputation(0);
   const float friendly = daily_wealth_delta_with_reputation(100);
 
   REQUIRE(friendly > neutral);
-  REQUIRE(neutral > hostile);
-  REQUIRE(hostile >= 0.0f); // рейд/вражда не создают отрицательного дохода
+  REQUIRE(neutral == hostile); // нейтраль 0 и вражда дают одинаковый базовый прирост
+  REQUIRE(neutral > 0.0f);     // базовый доход фракции остался (не обнулён)
+  REQUIRE(hostile >= 0.0f);    // рейд/вражда не создают отрицательного дохода
 
-  // Разница в точности равна вкладу канала: friendly 1.0, neutral 0.5.
+  // Прирост от игрока — ровно превышение над базой: friendly 0.5, neutral 0.
   REQUIRE(friendly - neutral > 0.4f);
-  REQUIRE(neutral - hostile > 0.4f);
+  REQUIRE(friendly - neutral < 0.6f);
+  REQUIRE(neutral - hostile == 0.0f);
+}
+
+TEST_CASE("economy_factions: neutral_faction_has_no_player_income", "[economy_factions]") {
+  // M46-ECON-01: нейтральная фракция с репутацией 0 не получает дотации от
+  // «торговли с игроком»: богатство за день совпадает с прежней формулой без
+  // вклада игрока (побитово), а вражда не делает доход отрицательным.
+  FactionSystem system(31);
+  const std::vector<FactionDef> defs = {make_traders(1), make_traders(2)};
+  add_all(system, defs);
+  system.set_attitude(1, 2, 0);
+
+  const float partner_factor = system.trade_factor(1, 2);
+  const auto before = *system.state(1);
+  system.update_daily();
+  const auto after = *system.state(1);
+
+  const float wealth_cap = static_cast<float>(before.population) * 8.0f + 8.0f;
+  float expected_delta = before.trade * static_cast<float>(before.territory) * 2.0f -
+                         static_cast<float>(before.army) * 0.05f;
+  expected_delta += nd::factions::kTradePartnerWealth * partner_factor;
+  const float raw_wealth = before.wealth + expected_delta;
+  const float expected_wealth =
+      raw_wealth < 0.0f ? 0.0f : (raw_wealth > wealth_cap ? wealth_cap : raw_wealth);
+
+  REQUIRE(after.wealth == expected_wealth); // ровно как до M46, без вклада игрока
+
+  // Вражда/война даёт 0, а не отрицательный доход от игрока.
+  FactionSystem hostile(31);
+  add_all(hostile, defs);
+  hostile.set_attitude(1, 2, 0);
+  hostile.adjust_reputation(1, -100);
+  const auto hostile_before = *hostile.state(1);
+  hostile.update_daily();
+  const auto hostile_after = *hostile.state(1);
+  const float hostile_cap = static_cast<float>(hostile_before.population) * 8.0f + 8.0f;
+  float hostile_expected_delta =
+      hostile_before.trade * static_cast<float>(hostile_before.territory) * 2.0f -
+      static_cast<float>(hostile_before.army) * 0.05f;
+  hostile_expected_delta += nd::factions::kTradePartnerWealth * partner_factor;
+  const float raw_hostile = hostile_before.wealth + hostile_expected_delta;
+  const float expected_hostile =
+      raw_hostile < 0.0f ? 0.0f : (raw_hostile > hostile_cap ? hostile_cap : raw_hostile);
+  REQUIRE(hostile_after.wealth == expected_hostile);
+  REQUIRE(hostile_after.wealth >= hostile_before.wealth);
 }
 
 TEST_CASE("economy_factions: hostility drives raids, alliance prevents them",

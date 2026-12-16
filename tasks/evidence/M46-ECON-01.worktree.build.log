@@ -1,0 +1,18 @@
+task: M46-ECON-01
+check: build
+command: cmake --build build/tasks/M46-ECON-01 --target economy economy_tests trade_perf -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:41:42
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+[1/7] Building CXX object tests/economy/trade/CMakeFiles/economy_trade_tests.dir/test_trade.cpp.o
+[2/7] Building CXX object tests/economy/factions/CMakeFiles/economy_factions_tests.dir/test_factions.cpp.o
+[3/7] Linking CXX executable bin/economy_factions_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[4/7] Linking CXX executable bin/economy_trade_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[5/7] Building CXX object tests/economy/trade/CMakeFiles/trade_perf.dir/trade_perf.cpp.o
+[6/7] Linking CXX executable bin/trade_perf
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'

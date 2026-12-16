@@ -103,6 +103,17 @@ const trade::TradeEvent* find_event(const TradeSystem& system, TradeEventKind ki
   return nullptr;
 }
 
+// Привязывает к каравану контракт фракции `faction` (Escort, без товара):
+// такой караван считается караваном игрока для штрафа за опоздание.
+bool link_escort_contract(TradeSystem& system, std::uint32_t caravan_id, nd::FactionId faction) {
+  TradeContract contract;
+  contract.kind = nd::ContractKind::Escort;
+  contract.faction = faction;
+  contract.required = 1;
+  const std::uint32_t contract_id = system.add_contract(contract);
+  return system.link_contract(caravan_id, contract_id);
+}
+
 } // namespace
 
 TEST_CASE("economy_trade: caravan spawns, ETA falls, arrives with cargo", "[economy_trade]") {
@@ -622,13 +633,16 @@ TEST_CASE("economy_trade: late arrival costs faction reputation exactly once", "
   // Вовремя: репутация не меняется.
   TradeSystem on_time(TradeSystem::Config{0.0f, 0.95f});
   const std::uint32_t on_time_id = on_time.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  REQUIRE(link_escort_contract(on_time, on_time_id, 3));
   on_time.advance_day(kDay);
   REQUIRE(on_time.caravan(on_time_id)->late_days == 0u);
   REQUIRE(close(on_time.reputation(3), 0.0f));
 
-  // Опоздание на 3 дня: штраф 3 * 0.05 = 0.15, репутация падает.
+  // Опоздание на 3 дня: штраф 3 * 0.05 = 0.15, репутация падает (караван
+  // игрока: контракт той же фракции привязан).
   TradeSystem late(TradeSystem::Config{0.0f, 0.95f});
   const std::uint32_t late_id = late.spawn_caravan(CaravanKind::Pack, 3, make_route(1), 0);
+  REQUIRE(link_escort_contract(late, late_id, 3));
   late.advance_day(4u * kDay); // ETA был 1 день
   REQUIRE(late.caravan(late_id)->late_days == 3u);
   REQUIRE(close(late.reputation(3), -0.15f));
@@ -642,6 +656,7 @@ TEST_CASE("economy_trade: late arrival costs faction reputation exactly once", "
   TradeSystem very_late(TradeSystem::Config{0.0f, 0.95f});
   const std::uint32_t very_late_id =
       very_late.spawn_caravan(CaravanKind::Pack, 4, make_route(1), 0);
+  REQUIRE(link_escort_contract(very_late, very_late_id, 4));
   very_late.advance_day(20u * kDay); // 19 дней опоздания
   REQUIRE(very_late.caravan(very_late_id)->late_days == 19u);
   REQUIRE(close(very_late.reputation(4), -0.30f)); // cap, а не 0.95
@@ -651,9 +666,55 @@ TEST_CASE("economy_trade: late arrival costs faction reputation exactly once", "
   no_penalty_config.late_reputation_penalty = 0.0f;
   TradeSystem no_penalty(no_penalty_config);
   const std::uint32_t free_id = no_penalty.spawn_caravan(CaravanKind::Pack, 5, make_route(1), 0);
+  REQUIRE(link_escort_contract(no_penalty, free_id, 5));
   no_penalty.advance_day(4u * kDay);
   REQUIRE(no_penalty.caravan(free_id)->late_days == 3u);
   REQUIRE(close(no_penalty.reputation(5), 0.0f));
+}
+
+TEST_CASE("economy_trade: npc_late_caravan_keeps_reputation", "[economy_trade]") {
+  constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
+
+  // Пустой NPC-караван без контракта опаздывает на 3 дня, но репутация
+  // фракции не меняется: штраф за опоздание — только для караванов игрока.
+  TradeSystem npc(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t npc_id = npc.spawn_caravan(CaravanKind::Pack, 6, make_route(1), 0);
+  npc.advance_day(4u * kDay);
+  REQUIRE(npc.caravan(npc_id)->late_days == 3u);
+  REQUIRE(npc.caravan(npc_id)->linked_contract == 0u);
+  REQUIRE(close(npc.reputation(6), 0.0f));
+
+  // Контракт чужой фракции не делает караван игрока владельцем: репутация
+  // не меняется ни у фракции каравана, ни у фракции контракта.
+  TradeSystem foreign(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t foreign_id = foreign.spawn_caravan(CaravanKind::Pack, 7, make_route(1), 0);
+  REQUIRE(link_escort_contract(foreign, foreign_id, 8));
+  foreign.advance_day(4u * kDay);
+  REQUIRE(foreign.caravan(foreign_id)->late_days == 3u);
+  REQUIRE(close(foreign.reputation(7), 0.0f));
+  REQUIRE(close(foreign.reputation(8), 0.0f));
+}
+
+TEST_CASE("economy_trade: main daily tempo never marks caravans late", "[economy_trade]") {
+  // Темп main.cpp:3173-3188 и 3866-3879: караваны спавнятся на старте с
+  // route.days 1 и 2, advance_day вызывается ровно раз в сутки на границе дня
+  // (1200 тиков). ETA кратен суткам, поэтому late_days всегда 0 и штраф за
+  // опоздание в живой петле не срабатывает.
+  constexpr std::uint32_t kDay = trade::kTradeTicksPerDay;
+  TradeSystem system(TradeSystem::Config{0.0f, 0.95f});
+  const std::uint32_t pack_id = system.spawn_caravan(CaravanKind::Pack, 1, make_route(1), 0);
+  TradeRoute freight = make_route(1);
+  freight.days = 2;
+  const std::uint32_t freight_id = system.spawn_caravan(CaravanKind::Freight, 2, freight, 0);
+  REQUIRE(link_escort_contract(system, pack_id, 1));
+  REQUIRE(link_escort_contract(system, freight_id, 2));
+  for (std::uint32_t day = 1; day <= 6; ++day) {
+    system.advance_day(day * kDay);
+    REQUIRE(system.caravan(pack_id)->late_days == 0u);
+    REQUIRE(system.caravan(freight_id)->late_days == 0u);
+  }
+  REQUIRE(close(system.reputation(1), 0.0f));
+  REQUIRE(close(system.reputation(2), 0.0f));
 }
 
 TEST_CASE("economy_trade: repeated construction releases state (RAII)", "[economy_trade]") {

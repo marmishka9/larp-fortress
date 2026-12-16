@@ -1,0 +1,24 @@
+task: M46-ECON-01
+check: test
+command: ctest --test-dir build/tasks/M46-ECON-01 -R economy --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:27:15
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M46-ECON-01
+    Start 20: economy_factions
+1/3 Test #20: economy_factions .................   Passed    0.55 sec
+    Start 21: economy_market
+2/3 Test #21: economy_market ...................   Passed    0.47 sec
+    Start 22: economy_trade
+3/3 Test #22: economy_trade ....................   Passed    0.49 sec
+
+100% tests passed out of 3
+
+Label Time Summary:
+economy    =   1.51 sec*proc (3 tests)
+perf       =   0.55 sec*proc (1 test)
+unit       =   1.51 sec*proc (3 tests)
+
+Total Test time (real) =   1.53 sec
