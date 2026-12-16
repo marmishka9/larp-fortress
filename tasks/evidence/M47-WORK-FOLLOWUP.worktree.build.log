@@ -1,0 +1,10 @@
+task: M47-WORK-FOLLOWUP
+check: build
+command: cmake --build build/tasks/M47-WORK-FOLLOWUP --target sim_work sim_work_tests -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T21:44:51
+rc: 0
+
+## output (tail 40)
+[0/2] Re-checking globbed directories...
+ninja: no work to do.

@@ -195,6 +195,7 @@ TEST_CASE("sim_work: designating 512 tiles with 10k live jobs stays within budge
 
   std::vector<double> samples;
   samples.reserve(kAdds);
+  nd::JobId first_id = 0;
   for (std::size_t i = 0; i < kAdds; ++i) {
     const Vec3i target = to_tile(kLive + i);
     world.at(target).type = nd::work::kTileTypeFloor;
@@ -202,14 +203,21 @@ TEST_CASE("sim_work: designating 512 tiles with 10k live jobs stays within budge
     const nd::JobId id = system.add_dig(target, 3, 1);
     const auto end = std::chrono::steady_clock::now();
     REQUIRE(id != 0);
+    if (i == 0) {
+      first_id = id;
+    }
     samples.push_back(std::chrono::duration<double, std::milli>(end - start).count());
   }
+  REQUIRE(first_id != 0);
   REQUIRE(system.job_count() == kLive + kAdds);
 
-  // Повторная разметка уже размеченного тайла тоже O(1) и возвращает тот же id.
-  const Vec3i existing = to_tile(0);
-  REQUIRE(system.add_dig(existing, 3, 1) ==
-          system.designation_at(nd::work::DesignationKind::Dig, existing));
+  // Повторная разметка уже размеченного тайла тоже O(1) и возвращает тот же id,
+  // а не только совпадает с designation_at (M47-WORK-FOLLOWUP).
+  const Vec3i existing = to_tile(kLive);
+  const nd::JobId repeated = system.add_dig(existing, 3, 1);
+  REQUIRE(repeated != 0);
+  REQUIRE(repeated == first_id);
+  REQUIRE(repeated == system.designation_at(nd::work::DesignationKind::Dig, existing));
   REQUIRE(system.job_count() == kLive + kAdds);
 
   std::sort(samples.begin(), samples.end());

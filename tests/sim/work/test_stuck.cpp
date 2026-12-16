@@ -10,6 +10,9 @@
 //     прокопанный соседним жителем проход подхватывается без ручного retry();
 //   * retry() при Blocked/Materials не списывает уже зарезервированные
 //     материалы второй раз;
+//   * M47-WORK-FOLLOWUP: retry() возвращает false, если работу сняли с доски
+//     в обход WorkSystem (board.cancel(id)), и точная граница backoff
+//     Blocked/Unreachable (64 тика до возврата в очередь);
 //   * длинный, но открытый маршрут не считается «застреванием»;
 //   * stuck_timeout == 0 выключает проверку (старое поведение);
 //   * cancel() активной работы освобождает рабочего сразу и не оставляет
@@ -310,4 +313,103 @@ TEST_CASE("sim_work: retry of a reserved build blocked by materials does not dou
   REQUIRE(world.at(target).type == nd::work::kTileTypeWall);
   REQUIRE(store.count_of(7) == 2); // ровно одно списание за всю работу
   REQUIRE(system.completed_count() == 1);
+}
+
+TEST_CASE("sim_work: retry returns false when job removed from board", "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(5, 1, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+  make_barrier(world);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  system.set_stuck_timeout(4);
+  REQUIRE(system.add_worker(worker(1), tile(1, 1, 0)));
+
+  const JobId id = system.add_dig(target, 3, 8);
+  REQUIRE(id != 0);
+
+  for (int i = 0; i < 32; ++i) {
+    system.tick();
+    const nd::work::Designation* designation = system.designation(id);
+    if (designation != nullptr && designation->state == nd::work::DesignationState::Blocked) {
+      break;
+    }
+  }
+  const nd::work::Designation* blocked = system.designation(id);
+  REQUIRE(blocked != nullptr);
+  REQUIRE(blocked->state == nd::work::DesignationState::Blocked);
+  REQUIRE(blocked->blocked == nd::work::BlockReason::Unreachable);
+
+  // Работу снимают с доски в обход WorkSystem: retry() не должен вернуть
+  // назначение в очередь, потому что JobBoard уже не знает этот JobId.
+  board.cancel(id);
+  REQUIRE(board.get(id) == nullptr);
+  REQUIRE_FALSE(system.retry(id));
+  const nd::work::Designation* after = system.designation(id);
+  REQUIRE(after != nullptr);
+  REQUIRE(after->state == nd::work::DesignationState::Blocked);
+  REQUIRE(after->blocked == nd::work::BlockReason::Unreachable);
+
+  // Следующий tick() подчищает осиротевшую запись (работа снята с доски).
+  system.tick();
+  REQUIRE(system.designation(id) == nullptr);
+  REQUIRE(system.job_count() == 0);
+  REQUIRE(system.completed_count() == 0);
+}
+
+TEST_CASE("sim_work: unreachable backoff returns to the queue after exactly 64 ticks",
+          "[sim_work]") {
+  nd::World world;
+  make_world(world, 8, 8, 4);
+  const Vec3i target = tile(5, 1, 0);
+  world.at(target).type = nd::work::kTileTypeFloor;
+  make_barrier(world);
+
+  nd::JobBoard board;
+  nd::work::WorkSystem system(world, board);
+  system.set_stuck_timeout(4);
+  REQUIRE(system.add_worker(worker(1), tile(1, 1, 0)));
+
+  const JobId id = system.add_dig(target, 3, 8);
+  REQUIRE(id != 0);
+
+  for (int i = 0; i < 32; ++i) {
+    system.tick();
+    const nd::work::Designation* designation = system.designation(id);
+    if (designation != nullptr && designation->state == nd::work::DesignationState::Blocked) {
+      break;
+    }
+  }
+  const nd::work::Designation* blocked = system.designation(id);
+  REQUIRE(blocked != nullptr);
+  REQUIRE(blocked->state == nd::work::DesignationState::Blocked);
+  REQUIRE(blocked->blocked == nd::work::BlockReason::Unreachable);
+  REQUIRE(blocked->unblock_ticks == nd::work::kUnreachableRetryTicks);
+  REQUIRE(nd::work::kUnreachableRetryTicks == 64);
+  REQUIRE(system.worker(worker(1))->job == 0);
+
+  // До 63-го тика включительно назначение остаётся Blocked/Unreachable,
+  // таймер убывает на единицу за тик и не срабатывает раньше времени.
+  for (std::uint32_t tick = 1; tick < nd::work::kUnreachableRetryTicks; ++tick) {
+    system.tick();
+    const nd::work::Designation* remained = system.designation(id);
+    REQUIRE(remained != nullptr);
+    REQUIRE(remained->state == nd::work::DesignationState::Blocked);
+    REQUIRE(remained->blocked == nd::work::BlockReason::Unreachable);
+    REQUIRE(remained->unblock_ticks == nd::work::kUnreachableRetryTicks - tick);
+    REQUIRE(system.worker(worker(1))->job == 0);
+  }
+
+  // Ровно на 64-м тике backoff истекает: назначение возвращается в очередь и
+  // сразу раздаётся свободному рабочему.
+  system.tick();
+  const nd::work::Designation* requeued = system.designation(id);
+  REQUIRE(requeued != nullptr);
+  REQUIRE(requeued->state == nd::work::DesignationState::Active);
+  REQUIRE(requeued->blocked == nd::work::BlockReason::None);
+  REQUIRE(requeued->unblock_ticks == 0);
+  REQUIRE(requeued->assignee == worker(1));
+  REQUIRE(system.worker(worker(1))->job == id);
 }
