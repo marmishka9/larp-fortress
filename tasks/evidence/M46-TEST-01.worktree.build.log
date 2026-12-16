@@ -1,0 +1,48 @@
+task: M46-TEST-01
+check: build
+command: cmake --build build/debug --target tests -j 4
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:32:21
+rc: 0
+
+## output (tail 40)
+[184/219] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/medical_system.cpp.o
+[185/219] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/medical_healing.cpp.o
+[186/219] Linking CXX static library src/industry/belts/libindustry_belts.a
+[187/219] Linking CXX static library src/industry/fluids/libindustry_fluids.a
+[188/219] Linking CXX static library src/industry/items/libindustry_items.a
+[189/219] Linking CXX static library src/industry/logic/libindustry_logic.a
+[190/219] Linking CXX static library src/industry/machines/libindustry_machines.a
+[191/219] Linking CXX static library src/industry/mining/libindustry_mining.a
+[192/219] Linking CXX static library src/industry/power/libindustry_power.a
+[193/219] Building CXX object src/entities/medical/CMakeFiles/entities_medical.dir/treatment_queue.cpp.o
+[194/219] Building CXX object src/industry/CMakeFiles/industry.dir/industry.cpp.o
+[195/219] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/needs.cpp.o
+[196/219] Linking CXX static library src/sim/relations/libsim_relations.a
+[197/219] Linking CXX static library src/sim/skills/libsim_skills.a
+[198/219] Building CXX object src/sim/family/CMakeFiles/sim_family.dir/family.cpp.o
+[199/219] Linking CXX static library _deps/catch2-build/src/libCatch2d.a
+[200/219] Linking CXX static library src/entities/body/libentities_body.a
+[201/219] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/need_effects.cpp.o
+[202/219] Linking CXX static library src/entities/medical/libentities_medical.a
+[203/219] Linking CXX static library src/industry/libindustry.a
+[204/219] Building CXX object src/sim/needs/CMakeFiles/sim_needs.dir/__/mood/mood.cpp.o
+[205/219] Linking CXX static library src/sim/family/libsim_family.a
+[206/219] Linking CXX static library src/sim/needs/libsim_needs.a
+[207/219] Building CXX object _deps/catch2-build/src/CMakeFiles/Catch2WithMain.dir/catch2/internal/catch_main.cpp.o
+[208/219] Linking CXX static library _deps/catch2-build/src/libCatch2Maind.a
+[209/219] Building CXX object tests/CMakeFiles/neon_golden_smoke.dir/golden/test_golden_smoke.cpp.o
+[210/219] Building CXX object tests/golden/sim/CMakeFiles/tests_sim_golden.dir/test_golden_sim.cpp.o
+[211/219] Linking CXX executable bin/neon_golden_smoke
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'
+[212/219] Linking CXX executable bin/tests_sim_golden
+ld: warning: ignoring duplicate libraries: 'src/core/events/libcore_events.a', 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/core/time/libcore_time.a'
+[213/219] Building CXX object tests/CMakeFiles/neon_tests.dir/integration/test_contracts.cpp.o
+[214/219] Linking CXX executable bin/neon_tests
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/data/libdata.a'
+[215/219] Building CXX object tests/integration/sim/CMakeFiles/tests_sim_integration.dir/test_resident_soak.cpp.o
+[216/219] Linking CXX executable bin/tests_sim_integration
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a', 'src/core/time/libcore_time.a'
+[217/219] Building CXX object tests/perf/CMakeFiles/perf_1000_residents.dir/test_1000_residents.cpp.o
+[218/219] Linking CXX executable bin/perf_1000_residents
+ld: warning: ignoring duplicate libraries: 'src/core/libcore.a', 'src/core/rng/libcore_rng.a'

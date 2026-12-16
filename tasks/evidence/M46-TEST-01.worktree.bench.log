@@ -1,0 +1,11 @@
+task: M46-TEST-01
+check: bench
+command: bash tools/scenarios/run_scenario.sh build/debug
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:28:55
+rc: 0
+
+## output (tail 40)
+== sim golden cross-process determinism ==
+sim_golden: ok workers=1 fixed_rng=1 seed=7 ticks=2400 residents=256 hash=8e1663b4646ad637 events_hash=2a570d11ad452cd4 events=2400 date=0002-01-01
+== sim scenario ok ==

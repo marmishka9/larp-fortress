@@ -17,8 +17,12 @@
 // непрерывной симуляции и не появилось ли скрытого общего состояния.
 //
 // Инварианты (реальные, не тавтологии):
-//   1) потребности не растут: NeedSystem только уменьшает значения, пока никто
-//      не кормит и не поит; проверяется на границе каждого игрового дня;
+//   1) потребности не растут внутри игрового дня: NeedSystem только уменьшает
+//      значения (вызывается на Hz1, шаг 0.4 ч — на 20-Гц шаге байт-хранилище
+//      съедает падение округлением). В начале каждого дня «кормилец» поднимает
+//      Hunger/Thirst/Social/Fun до ~80 (set_need_value), поэтому 4 дня проверяют колебания
+//      по всему окну, а не «нули остаются нулями»; конец дня обязан быть
+//      строго ниже старта (средние в (1, 79)), иначе тик «залип»;
 //   2) кровь не растёт: HealthSystem списывает её на кровотечение и не
 //      восстанавливает; тела живы весь прогон (death_cause == None);
 //   3) mood/stress в контрактных границах -100..100 / 0..100, все float-виталы
@@ -31,12 +35,20 @@
 //   7) owned-память (ёмкости тел/ран/графа/семьи) после 4 дней равна памяти
 //      после первого дня — горячий путь не аллоцирует;
 //   8) два экземпляра симуляции, тикающие по очереди, дают тот же checksum, что
-//      и последовательный прогон: у модулей нет скрытого общего состояния.
+//      и последовательный прогон: у модулей нет скрытого общего состояния;
+//   9) save→load после 4 дней через Archive сохраняет checksum и продолжение
+//      симуляции: состояние, Rng семьи и производные поля переносятся целиком.
 //
-// Флейк-факторы исключены: нет реального времени, сети, потоков и случайности
-// кроме детерминированного family Rng; нет проверок бюджета (их место —
-// tests/perf). Проверки идут по счётчикам нарушений, а не по одному CHECK на
-// жителя, чтобы вывод оставался читаемым.
+// Бюджет времени: CPU-время (std::clock) на игровой день ограничено 8 s в
+// Debug и 40 s под ASAN. Если mood/needs незаметно замедлятся, soak упадёт с
+// понятной причиной, а не съест CI. Бюджет — страховка от деградации; точные
+// перф-бюджеты живут в tests/perf. Проверки идут по счётчикам нарушений, а не
+// по одному CHECK на жителя, чтобы вывод оставался читаемым (нарушение печатает
+// количество и первый индекс нарушившего жителя).
+//
+// Флейк-факторы исключены: нет сети, потоков и случайности кроме
+// детерминированного family Rng; реальное время не влияет на состояние
+// симуляции, только на страховочный бюджет CPU.
 
 #include <array>
 #include <cmath>
@@ -44,6 +56,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
+#include <utility>
 #include <vector>
 
 #include "contracts/core.hpp"
@@ -79,6 +93,36 @@ constexpr std::uint32_t kForgetAfterTicks = 2 * kTicksPerDay;
 constexpr float kDt = 1.0f / static_cast<float>(nd::kBaseTickHz);
 constexpr float kGameHoursPerTick = nd::kGameHoursPerDay / static_cast<float>(kTicksPerDay);
 constexpr float kGameDaysPerTick = 1.0f / static_cast<float>(kTicksPerDay);
+
+// «Кормилец» в начале дня: стартовый уровень еды/воды/общения/отдыха. Ниже
+// дневных норм падения (25/40/30/25), поэтому к концу дня значения заметно
+// падают, но не упираются в 0 на всё окно soak.
+constexpr float kDayStartNeed = 80.0f;
+
+// Потребности тикают на SystemRate::Hz1 (каждые 20 тиков, шаг 0.4 игрового
+// часа), как предписывает src/sim/needs/needs.hpp. Вызов на каждом 20-Гц тике
+// с шагом 0.02 ч теряет падение меньше 1/255 шкалы на округлении байта, и
+// значения вообще не меняются — soak стал бы тавтологией.
+constexpr std::uint32_t kNeedsIntervalTicks = 20;
+constexpr float kNeedsStepHours = kGameHoursPerTick * static_cast<float>(kNeedsIntervalTicks);
+
+#if defined(__SANITIZE_ADDRESS__)
+inline constexpr bool kUnderAsan = true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+inline constexpr bool kUnderAsan = true;
+#else
+inline constexpr bool kUnderAsan = false;
+#endif
+#else
+inline constexpr bool kUnderAsan = false;
+#endif
+
+// Бюджет CPU на один игровой день 1000 жителей: страховка от тихой
+// деградации горячего пути. ASAN замедляет в несколько раз — бюджет мягче.
+constexpr double kDayCpuBudgetSeconds = kUnderAsan ? 40.0 : 8.0;
+
+constexpr std::size_t kNoResidentIndex = static_cast<std::size_t>(-1);
 
 // Те же исходные мнения/флаги, что в перф-сцене: две дружбы, соперник и
 // обида. Пороги relation_tier (+25/-25/-50) не пересекаются за 4 дня decay.
@@ -197,6 +241,9 @@ int magnitude(int value) {
 
 struct DaySample {
   double mean_hunger = 0.0;
+  double mean_thirst = 0.0;
+  double mean_social = 0.0;
+  double mean_fun = 0.0;
   double mean_blood = 0.0;
   std::int16_t min_mood = 0;
   std::int16_t max_mood = 0;
@@ -204,6 +251,7 @@ struct DaySample {
   std::uint64_t skill_xp_sum = 0;
   int opinion_1_2 = 0;
   std::size_t violations = 0;
+  std::size_t first_violation = kNoResidentIndex;
 };
 
 // Один мир симуляции: жители, соцграф, семья и часы. Никакого глобального
@@ -259,15 +307,30 @@ struct Colony {
     return true;
   }
 
+  // «Кормилец» в начале игрового дня: еда/вода/общение/отдых поднимаются до
+  // kDayStartNeed. Без этого жажда и общение упираются в 0 к середине 2-го
+  // дня и вторая половина soak проверяет только «нули остаются нулями».
+  void feed_all() {
+    for (Resident& resident : residents) {
+      nd::set_need_value(resident.needs, nd::NeedKind::Hunger, kDayStartNeed);
+      nd::set_need_value(resident.needs, nd::NeedKind::Thirst, kDayStartNeed);
+      nd::set_need_value(resident.needs, nd::NeedKind::Social, kDayStartNeed);
+      nd::set_need_value(resident.needs, nd::NeedKind::Fun, kDayStartNeed);
+    }
+  }
+
   // Один базовый тик 20 Гц. Игровой день закрывается на тиках 1200/2400/...:
   // отношения стареют раз в день, семья проживает день, часы идут вперёд.
   void tick_once() {
     nd::advance(clock, 1);
     const nd::Tick now = clock.tick;
+    const bool needs_due = (now % kNeedsIntervalTicks) == 0;
 
     for (std::size_t i = 0; i < residents.size(); ++i) {
       Resident& resident = residents[i];
-      needs_system.tick(resident.needs, kGameHoursPerTick);
+      if (needs_due) {
+        needs_system.tick(resident.needs, kNeedsStepHours);
+      }
       mood_system.tick(resident.mood, resident.thoughts, resident.needs, resident.personality, now,
                        kGameDaysPerTick);
       (void)health_system.tick(resident.body, resident.health, kDt);
@@ -346,7 +409,8 @@ struct Colony {
       hash = mix(hash, marriage.pregnancy_days);
       hash = mix(hash, static_cast<std::uint32_t>(marriage.expectant));
     }
-    hash = mix(hash, family.memory_bytes());
+    // Ёмкости контейнеров (memory_bytes) в checksum не входят: это политика
+    // роста std::vector, а не состояние мира. Аллокации проверяет owned_bytes.
 
     hash = mix(hash, clock.tick);
     hash = mix(hash, clock.tick_in_day);
@@ -358,6 +422,288 @@ struct Colony {
   }
 };
 
+// --- save/load через Archive (контракт contracts/core.hpp) -----------------
+// Формат payload: все поля контрактных структур и модульные значения, которые
+// влияют на checksum и продолжение симуляции. Восстановление идёт через
+// публичные API модулей (add/record_memory/restore_marriage/restore_child/
+// gain_xp), без доступа к приватным полям. SaveWriter/IO-поток здесь не нужны:
+// тест проверяет полноту сериализации, а не файловый ввод-вывод.
+
+template <class T> void put(nd::Archive& archive, const T& value) {
+  T copy = value;
+  archive.field(copy);
+}
+
+template <class T> T take(nd::Archive& archive) {
+  T value{};
+  archive.field(value);
+  return value;
+}
+
+void save_thoughts(nd::Archive& archive, const nd::ThoughtBuffer& thoughts) {
+  put(archive, thoughts.count);
+  put(archive, thoughts.mood_carry);
+  put(archive, thoughts.stress_carry);
+  for (std::uint32_t i = 0; i < nd::kMaxThoughtsPerResident; ++i) {
+    put(archive, thoughts.items[i].id);
+    put(archive, thoughts.items[i].weight);
+    put(archive, thoughts.items[i].expires_tick);
+    put(archive, thoughts.items[i].about);
+  }
+}
+
+void load_thoughts(nd::Archive& archive, nd::ThoughtBuffer& thoughts) {
+  thoughts.count = take<std::uint32_t>(archive);
+  thoughts.mood_carry = take<float>(archive);
+  thoughts.stress_carry = take<float>(archive);
+  for (std::uint32_t i = 0; i < nd::kMaxThoughtsPerResident; ++i) {
+    thoughts.items[i].id = take<nd::DefId>(archive);
+    thoughts.items[i].weight = take<std::int16_t>(archive);
+    thoughts.items[i].expires_tick = take<nd::Tick>(archive);
+    thoughts.items[i].about = take<nd::EntityId>(archive);
+  }
+}
+
+void save_skills(nd::Archive& archive, const nd::SkillSystem& skills) {
+  for (std::uint32_t id = 1; id <= static_cast<std::uint32_t>(nd::kSkillCount); ++id) {
+    const nd::Skill skill = static_cast<nd::Skill>(id);
+    put(archive, skills.xp(skill));
+    put(archive, skills.max_level(skill));
+  }
+}
+
+void load_skills(nd::Archive& archive, nd::SkillSystem& skills) {
+  for (std::uint32_t id = 1; id <= static_cast<std::uint32_t>(nd::kSkillCount); ++id) {
+    const nd::Skill skill = static_cast<nd::Skill>(id);
+    const std::uint32_t xp = take<std::uint32_t>(archive);
+    const std::uint8_t max_level = take<std::uint8_t>(archive);
+    skills.set_max_level(skill, max_level);
+    (void)skills.gain_xp(skill, xp);
+  }
+}
+
+void save_body(nd::Archive& archive, const nd::Body& body) {
+  put(archive, body.plan);
+  put(archive, static_cast<std::uint32_t>(body.parts.size()));
+  for (const nd::BodyPart& part : body.parts) {
+    put(archive, part);
+  }
+}
+
+bool load_body(nd::Archive& archive, nd::Body& body) {
+  body.plan = take<nd::BodyPlanId>(archive);
+  const std::uint32_t part_count = take<std::uint32_t>(archive);
+  if (!archive.ok() || part_count > 64u) {
+    return false;
+  }
+  body.parts.resize(part_count);
+  for (nd::BodyPart& part : body.parts) {
+    archive.field(part);
+  }
+  return archive.ok();
+}
+
+void save_health(nd::Archive& archive, const nd::Health& health) {
+  put(archive, health.blood);
+  put(archive, health.pain);
+  put(archive, health.shock);
+  put(archive, health.consciousness);
+  put(archive, health.oxygen);
+  put(archive, health.temperature_dk);
+  put(archive, health.dizziness);
+  put(archive, health.nausea);
+  put(archive, health.grime);
+  put(archive, static_cast<std::uint32_t>(health.wounds.size()));
+  for (const nd::Wound& wound : health.wounds) {
+    put(archive, wound);
+  }
+  put(archive, static_cast<std::uint32_t>(health.conditions.size()));
+  for (const nd::Condition& condition : health.conditions) {
+    put(archive, condition);
+  }
+}
+
+bool load_health(nd::Archive& archive, nd::Health& health) {
+  health.blood = take<float>(archive);
+  health.pain = take<float>(archive);
+  health.shock = take<float>(archive);
+  health.consciousness = take<float>(archive);
+  health.oxygen = take<float>(archive);
+  health.temperature_dk = take<std::uint16_t>(archive);
+  health.dizziness = take<float>(archive);
+  health.nausea = take<float>(archive);
+  health.grime = take<float>(archive);
+  const std::uint32_t wound_count = take<std::uint32_t>(archive);
+  if (!archive.ok() || wound_count > 4096u) {
+    return false;
+  }
+  health.wounds.resize(wound_count);
+  for (nd::Wound& wound : health.wounds) {
+    archive.field(wound);
+  }
+  const std::uint32_t condition_count = take<std::uint32_t>(archive);
+  if (!archive.ok() || condition_count > 4096u) {
+    return false;
+  }
+  health.conditions.resize(condition_count);
+  for (nd::Condition& condition : health.conditions) {
+    archive.field(condition);
+  }
+  return archive.ok();
+}
+
+void save_colony(nd::Archive& archive, const Colony& colony) {
+  put(archive, static_cast<std::uint32_t>(colony.residents.size()));
+  for (const Resident& resident : colony.residents) {
+    put(archive, resident.needs);
+    put(archive, resident.mood);
+    save_thoughts(archive, resident.thoughts);
+    put(archive, resident.personality);
+    save_skills(archive, resident.skills);
+    save_body(archive, resident.body);
+    save_health(archive, resident.health);
+  }
+
+  // Рёбра идут по тому же фиксированному шаблону, что и setup_relations().
+  for (std::size_t i = 0; i < colony.residents.size(); ++i) {
+    const nd::EntityId a = ent(static_cast<std::uint32_t>(i + 1));
+    for (std::size_t k = 0; k < kRelationsPerResident; ++k) {
+      const std::size_t target = (i + 1 + k * 7) % colony.residents.size();
+      const nd::EntityId b = ent(static_cast<std::uint32_t>(target + 1));
+      put(archive, static_cast<std::int16_t>(colony.relations.opinion(a, b)));
+      put(archive, colony.relations.flags(a, b));
+    }
+    const std::uint32_t memory_count = static_cast<std::uint32_t>(colony.relations.memory_count(a));
+    put(archive, memory_count);
+    const nd::RelationMemory* memories = colony.relations.memories(a);
+    for (std::uint32_t m = 0; m < memory_count; ++m) {
+      put(archive, memories[m].other);
+      put(archive, memories[m].weight);
+      put(archive, memories[m].tick);
+      put(archive, memories[m].event);
+    }
+  }
+
+  put(archive, static_cast<std::uint32_t>(colony.family.married_count()));
+  for (const nd::Marriage& marriage : colony.family.marriages()) {
+    put(archive, marriage.a);
+    put(archive, marriage.b);
+    put(archive, marriage.married_tick);
+    put(archive, marriage.days_married);
+    put(archive, marriage.expectant);
+    put(archive, marriage.pregnancy_days);
+  }
+  put(archive, static_cast<std::uint32_t>(colony.family.child_count()));
+  for (const nd::Child& child : colony.family.children()) {
+    put(archive, child.id);
+    put(archive, child.mother);
+    put(archive, child.father);
+    put(archive, child.age_days);
+    put(archive, child.focus);
+    put(archive, child.mother_dead);
+    put(archive, child.father_dead);
+    save_skills(archive, child.skills);
+  }
+
+  put(archive, colony.family_rng.state);
+  put(archive, colony.clock.tick);
+  put(archive, colony.clock.tick_in_day);
+  put(archive, colony.clock.day);
+  put(archive, colony.clock.month);
+  put(archive, colony.clock.year);
+  put(archive, colony.days_ticked);
+}
+
+bool load_colony(nd::Archive& archive, Colony& colony) {
+  const std::uint32_t count = take<std::uint32_t>(archive);
+  if (!archive.ok() || count != colony.residents.size()) {
+    return false;
+  }
+  for (Resident& resident : colony.residents) {
+    resident.needs = take<nd::Needs>(archive);
+    resident.mood = take<nd::Mood>(archive);
+    load_thoughts(archive, resident.thoughts);
+    resident.personality = take<nd::Personality>(archive);
+    load_skills(archive, resident.skills);
+    if (!load_body(archive, resident.body) || !load_health(archive, resident.health) ||
+        !archive.ok()) {
+      return false;
+    }
+  }
+
+  colony.relations.clear();
+  for (std::size_t i = 0; i < colony.residents.size(); ++i) {
+    const nd::EntityId a = ent(static_cast<std::uint32_t>(i + 1));
+    for (std::size_t k = 0; k < kRelationsPerResident; ++k) {
+      const std::size_t target = (i + 1 + k * 7) % colony.residents.size();
+      const nd::EntityId b = ent(static_cast<std::uint32_t>(target + 1));
+      const std::int16_t opinion = take<std::int16_t>(archive);
+      const std::uint8_t flags = take<std::uint8_t>(archive);
+      if (!archive.ok() || !colony.relations.add(a, b, opinion, flags)) {
+        return false;
+      }
+    }
+    const std::uint32_t memory_count = take<std::uint32_t>(archive);
+    if (!archive.ok() || memory_count > nd::kMaxMemoriesPerEntity) {
+      return false;
+    }
+    for (std::uint32_t m = 0; m < memory_count; ++m) {
+      const nd::EntityId other = take<nd::EntityId>(archive);
+      const std::int16_t weight = take<std::int16_t>(archive);
+      const nd::Tick tick = take<nd::Tick>(archive);
+      const nd::SocialEvent event = take<nd::SocialEvent>(archive);
+      if (!archive.ok() || !colony.relations.record_memory(a, other, event, tick, weight)) {
+        return false;
+      }
+    }
+  }
+
+  colony.family.clear();
+  const std::uint32_t marriage_count = take<std::uint32_t>(archive);
+  if (!archive.ok() || marriage_count > colony.residents.size()) {
+    return false;
+  }
+  for (std::uint32_t m = 0; m < marriage_count; ++m) {
+    nd::Marriage marriage;
+    marriage.a = take<nd::EntityId>(archive);
+    marriage.b = take<nd::EntityId>(archive);
+    marriage.married_tick = take<nd::Tick>(archive);
+    marriage.days_married = take<std::uint32_t>(archive);
+    marriage.expectant = take<nd::EntityId>(archive);
+    marriage.pregnancy_days = take<std::uint32_t>(archive);
+    if (!archive.ok() || !colony.family.restore_marriage(marriage)) {
+      return false;
+    }
+  }
+  const std::uint32_t child_count = take<std::uint32_t>(archive);
+  if (!archive.ok() || child_count > nd::kFamilyMaxChildren) {
+    return false;
+  }
+  for (std::uint32_t c = 0; c < child_count; ++c) {
+    nd::Child child;
+    child.id = take<nd::EntityId>(archive);
+    child.mother = take<nd::EntityId>(archive);
+    child.father = take<nd::EntityId>(archive);
+    child.age_days = take<std::uint32_t>(archive);
+    child.focus = take<nd::Skill>(archive);
+    child.mother_dead = take<bool>(archive);
+    child.father_dead = take<bool>(archive);
+    load_skills(archive, child.skills);
+    if (!archive.ok() || !colony.family.restore_child(child)) {
+      return false;
+    }
+  }
+
+  colony.family_rng.state = take<std::uint64_t>(archive);
+  colony.clock.tick = take<nd::Tick>(archive);
+  colony.clock.tick_in_day = take<std::uint32_t>(archive);
+  colony.clock.day = take<std::uint32_t>(archive);
+  colony.clock.month = take<std::uint32_t>(archive);
+  colony.clock.year = take<std::uint32_t>(archive);
+  colony.days_ticked = take<std::uint32_t>(archive);
+  return archive.ok();
+}
+
 // Снимок одного дня: агрегаты для печати и счётчик нарушений инвариантов.
 DaySample sample_day(Colony& colony, std::vector<nd::Needs>& previous_needs,
                      std::vector<float>& previous_blood, std::uint64_t& previous_skill_xp) {
@@ -368,27 +714,34 @@ DaySample sample_day(Colony& colony, std::vector<nd::Needs>& previous_needs,
   std::int16_t max_mood = -128;
   std::int16_t max_stress = 0;
 
+  const auto flag = [&sample](std::size_t index) {
+    if (sample.violations == 0) {
+      sample.first_violation = index;
+    }
+    ++sample.violations;
+  };
+
   for (std::size_t i = 0; i < colony.residents.size(); ++i) {
     const Resident& resident = colony.residents[i];
 
     if (!needs_not_increased(previous_needs[i], resident.needs)) {
-      ++sample.violations;
+      flag(i);
     }
     previous_needs[i] = resident.needs;
 
     if (!(resident.health.blood <= previous_blood[i] + 1e-6f)) {
-      ++sample.violations; // кровь не восстанавливается тиком
+      flag(i); // кровь не восстанавливается тиком
     }
     previous_blood[i] = resident.health.blood;
 
     if (!std::isfinite(resident.health.blood) || !std::isfinite(resident.health.pain) ||
         !std::isfinite(resident.health.shock) || !std::isfinite(resident.health.consciousness)) {
-      ++sample.violations;
+      flag(i);
     }
 
     if (resident.mood.mood < nd::kMoodMin || resident.mood.mood > nd::kMoodMax ||
         resident.mood.stress < nd::kStressMin || resident.mood.stress > nd::kStressMax) {
-      ++sample.violations;
+      flag(i);
     }
     if (resident.mood.mood < min_mood) {
       min_mood = resident.mood.mood;
@@ -402,19 +755,22 @@ DaySample sample_day(Colony& colony, std::vector<nd::Needs>& previous_needs,
 
     if (resident.skills.level(nd::Skill::Mining) > nd::kMaxSkillLevel ||
         resident.skills.level(nd::Skill::Cooking) > nd::kMaxSkillLevel) {
-      ++sample.violations;
+      flag(i);
     }
 
     if (resident.health.wounds.size() != kWoundsPerBody) {
-      ++sample.violations; // тик не лечит и не плодит раны
+      flag(i); // тик не лечит и не плодит раны
     }
 
     if (colony.health_system.death_cause(resident.body, resident.health) !=
         nd::body::DeathCause::None) {
-      ++sample.violations;
+      flag(i);
     }
 
     sample.mean_hunger += static_cast<double>(nd::need_value(resident.needs, nd::NeedKind::Hunger));
+    sample.mean_thirst += static_cast<double>(nd::need_value(resident.needs, nd::NeedKind::Thirst));
+    sample.mean_social += static_cast<double>(nd::need_value(resident.needs, nd::NeedKind::Social));
+    sample.mean_fun += static_cast<double>(nd::need_value(resident.needs, nd::NeedKind::Fun));
     sample.mean_blood += static_cast<double>(resident.health.blood);
     sample.skill_xp_sum += resident.skills.xp(nd::Skill::Mining);
     sample.skill_xp_sum += resident.skills.xp(nd::Skill::Cooking);
@@ -422,6 +778,9 @@ DaySample sample_day(Colony& colony, std::vector<nd::Needs>& previous_needs,
 
   const double population = static_cast<double>(colony.residents.size());
   sample.mean_hunger /= population;
+  sample.mean_thirst /= population;
+  sample.mean_social /= population;
+  sample.mean_fun /= population;
   sample.mean_blood /= population;
   sample.min_mood = min_mood;
   sample.max_mood = max_mood;
@@ -429,7 +788,7 @@ DaySample sample_day(Colony& colony, std::vector<nd::Needs>& previous_needs,
   sample.opinion_1_2 = colony.relations.opinion(ent(1), ent(2));
 
   if (sample.skill_xp_sum < previous_skill_xp) {
-    ++sample.violations; // practice() не отнимает опыт
+    flag(kNoResidentIndex); // practice() не отнимает опыт (агрегат)
   }
   previous_skill_xp = sample.skill_xp_sum;
   return sample;
@@ -458,18 +817,58 @@ TEST_CASE("sim_integration: 1000 residents soak four game days", "[sim_integrati
   std::size_t bytes_after_first_day = 0;
 
   for (std::uint32_t day = 1; day <= kDays; ++day) {
+    // «Кормилец» в начале дня: иначе к середине 2-го дня жажда/общение
+    // упираются в 0, и дни 3–4 проверяют только «нули остаются нулями».
+    colony.feed_all();
+    for (std::size_t i = 0; i < kPopulation; ++i) {
+      previous_needs[i] = colony.residents[i].needs;
+    }
+
+    const std::clock_t day_cpu_start = std::clock();
     for (std::uint32_t tick = 0; tick < kTicksPerDay; ++tick) {
       colony.tick_once();
     }
+    const std::clock_t day_cpu_stop = std::clock();
+    const double day_cpu_seconds = (day_cpu_start == static_cast<std::clock_t>(-1) ||
+                                    day_cpu_stop == static_cast<std::clock_t>(-1))
+                                       ? -1.0
+                                       : static_cast<double>(day_cpu_stop - day_cpu_start) /
+                                             static_cast<double>(CLOCKS_PER_SEC);
 
     const DaySample sample = sample_day(colony, previous_needs, previous_blood, previous_skill_xp);
-    std::printf("sim_soak: day=%u hunger_mean=%.2f blood_mean=%.4f mood=[%d..%d] stress_max=%d "
-                "skill_xp=%llu opinion(1->2)=%d\n",
-                day, sample.mean_hunger, sample.mean_blood, static_cast<int>(sample.min_mood),
-                static_cast<int>(sample.max_mood), static_cast<int>(sample.max_stress),
-                static_cast<unsigned long long>(sample.skill_xp_sum), sample.opinion_1_2);
+    std::printf(
+        "sim_soak: day=%u hunger_mean=%.2f thirst_mean=%.2f social_mean=%.2f fun_mean=%.2f "
+        "blood_mean=%.4f mood=[%d..%d] stress_max=%d skill_xp=%llu opinion(1->2)=%d "
+        "violations=%zu first_violation=%ld cpu=%.2fs\n",
+        day, sample.mean_hunger, sample.mean_thirst, sample.mean_social, sample.mean_fun,
+        sample.mean_blood, static_cast<int>(sample.min_mood), static_cast<int>(sample.max_mood),
+        static_cast<int>(sample.max_stress), static_cast<unsigned long long>(sample.skill_xp_sum),
+        sample.opinion_1_2, sample.violations,
+        sample.first_violation == kNoResidentIndex ? -1L
+                                                   : static_cast<long>(sample.first_violation),
+        day_cpu_seconds);
 
     CHECK(sample.violations == 0);
+
+    // За день поднятые «кормильцем» потребности реально упали, но не в ноль:
+    // средние лежат в (1, 79), иначе тик «залип» или окно вырождено.
+    CHECK(sample.mean_hunger > 1.0);
+    CHECK(sample.mean_hunger < 79.0);
+    CHECK(sample.mean_thirst > 1.0);
+    CHECK(sample.mean_thirst < 79.0);
+    CHECK(sample.mean_social > 1.0);
+    CHECK(sample.mean_social < 79.0);
+    CHECK(sample.mean_fun > 1.0);
+    CHECK(sample.mean_fun < 79.0);
+
+    // Бюджет CPU на игровой день — страховка от тихой деградации горячего
+    // пути; под ASAN бюджет мягче (см. kDayCpuBudgetSeconds).
+    if (day_cpu_seconds > kDayCpuBudgetSeconds) {
+      std::fprintf(stderr, "sim_soak: day=%u CPU budget exceeded: %.2fs > %.2fs\n", day,
+                   day_cpu_seconds, kDayCpuBudgetSeconds);
+    }
+    CHECK(day_cpu_seconds >= 0.0);
+    CHECK(day_cpu_seconds <= kDayCpuBudgetSeconds);
 
     // Часы: ровно day * 1200 тиков, день календаря сдвинулся на day.
     CHECK(colony.clock.tick == static_cast<nd::Tick>(day) * kTicksPerDay);
@@ -540,4 +939,54 @@ TEST_CASE("sim_integration: soak is deterministic and isolated between instances
 
   std::printf("sim_soak: isolation checksum=%016llx ticks=%u population=%zu\n",
               static_cast<unsigned long long>(expected), kTicks, kPopulation);
+}
+
+TEST_CASE("sim_integration: save-load roundtrip after four game days",
+          "[sim_integration][soak][save]") {
+  constexpr std::size_t kPopulation = 64;
+  constexpr std::uint32_t kDays = 4;
+  constexpr std::uint64_t kSeed = 0x5A7E5EEDULL;
+
+  Colony original(kSeed, kPopulation);
+  REQUIRE(original.setup_ok);
+  for (std::uint32_t day = 0; day < kDays; ++day) {
+    original.feed_all();
+    for (std::uint32_t tick = 0; tick < kTicksPerDay; ++tick) {
+      original.tick_once();
+    }
+  }
+  const std::uint64_t before = original.checksum();
+
+  nd::Archive archive;
+  archive.writing = true;
+  save_colony(archive, original);
+  REQUIRE(archive.ok());
+
+  nd::Archive input;
+  input.writing = false;
+  input.storage = std::move(archive.storage);
+  input.position = 0;
+
+  Colony restored(kSeed, kPopulation);
+  REQUIRE(restored.setup_ok);
+  REQUIRE(load_colony(input, restored));
+  REQUIRE(input.ok());
+  CHECK(input.position == input.storage.size());
+
+  // Состояние после загрузки совпадает с исходным день-в-день.
+  CHECK(restored.checksum() == before);
+  CHECK(restored.relations.edge_count() == original.relations.edge_count());
+  CHECK(restored.relations.memory_entries() == original.relations.memory_entries());
+  CHECK(restored.family.married_count() == original.family.married_count());
+
+  // Продолжение симуляции после загрузки совпадает с исходной: перенесены не
+  // только поля checksum, но и Rng семьи и счётчики простоя навыков.
+  for (std::uint32_t tick = 0; tick < 2 * kTicksPerDay; ++tick) {
+    original.tick_once();
+    restored.tick_once();
+  }
+  CHECK(restored.checksum() == original.checksum());
+
+  std::printf("sim_soak: save-load checksum=%016llx ticks=%u population=%zu\n",
+              static_cast<unsigned long long>(before), kTicksPerDay * kDays, kPopulation);
 }

@@ -7,8 +7,8 @@
 // потребности, эмоции, тело/кровь, навыки, отношения и семья. Сцена
 // воспроизводит ту же логику дня, что тест soak
 // (tests/integration/sim), но в виде отдельного бинарника с CLI — её можно
-// запустить дважды из разных процессов и сравнить строку `hash=`:
-// tests/tools и tools/scenarios делают именно это.
+// запустить дважды из разных процессов и сравнить строку `hash=`: это делает
+// tools/scenarios/run_scenario.sh (образец — tests/tools/core/run_core_smoke.sh).
 //
 // Проверяется:
 //   * один сид -> одинаковый checksum состояния И событий, в том числе между
@@ -464,7 +464,9 @@ SceneResult run_scene(std::uint64_t seed, int ticks, int resident_count) {
     mix(hash, marriage.pregnancy_days);
     mix(hash, static_cast<std::uint32_t>(marriage.expectant));
   }
-  mix(hash, family.memory_bytes());
+  // Ёмкости контейнеров (memory_bytes) намеренно не входят в checksum: это
+  // политика роста std::vector, а не состояние мира. Аллокации контролирует
+  // owned_bytes в soak-тесте.
 
   SceneResult result;
   result.hash = hash;
@@ -606,8 +608,9 @@ int main(int argc, char** argv) {
   expect(first.children == 0, "без spawner детей быть не должно");
   expect(first.mining_xp > 0, "навык жителя не вырос за сцену");
 
-  // Календарь: 1200 тиков — ровно один день, day начинается с 1.
-  const SceneResult one_day = run_scene(options.seed, 1200, 4);
+  // Календарь: 1200 тиков — ровно один день, day начинается с 1. Население —
+  // kMinResidents, чтобы сцена не нарушала собственный инвариант шаблона рёбер.
+  const SceneResult one_day = run_scene(options.seed, 1200, kMinResidents);
   expect(one_day.tick == 1200, "1200 тиков не дошли до tick=1200");
   expect(one_day.tick_in_day == 0u, "после 1200 тиков tick_in_day должен быть 0");
   expect(one_day.day == 2u, "после одного дня day должен стать 2");

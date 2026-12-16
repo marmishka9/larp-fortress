@@ -50,8 +50,11 @@ set_target_properties(
     PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
                FOLDER "tests/integration")
 
+# TIMEOUT — только аварийный предохранитель: собственный бюджет soak
+# (std::clock на игровой день, Debug <= 8 s, ASAN <= 40 s) проверяется внутри
+# теста и падает с внятной причиной раньше, чем ctest убьёт процесс.
 add_test(NAME sim_integration COMMAND tests_sim_integration)
-set_tests_properties(sim_integration PROPERTIES TIMEOUT 300
+set_tests_properties(sim_integration PROPERTIES TIMEOUT 120
                                                       LABELS "integration;sim;soak")
 
 # `--target tests` собирает весь набор, включая этот soak.
