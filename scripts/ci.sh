@@ -25,6 +25,9 @@ cmake --build build/debug -j
 step "tests (debug)"
 ctest --test-dir build/debug --output-on-failure
 
+step "scenario"
+bash tools/scenarios/run_scenario.sh
+
 # Контракты и EnTT без Godot: ровно та конфигурация, что у кодеров в
 # build/tasks/<id> (scripts/configure-task.sh). Ловит случайную зависимость
 # модуля от godot-cpp.

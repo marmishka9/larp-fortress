@@ -1,0 +1,48 @@
+task: M42-INT-01
+check: test
+command: ctest --test-dir build/debug --output-on-failure -j 2
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:30:37
+rc: 0
+
+## output (tail 40)
+80/85 Test #71: world_path .......................   Passed    0.21 sec
+      Start 64: sim_skills
+81/85 Test #13: core_tasks .......................   Passed    0.02 sec
+      Start 66: spike_core
+82/85 Test #64: sim_skills .......................   Passed    0.02 sec
+      Start 57: sim_jobs
+83/85 Test #66: spike_core .......................   Passed    0.02 sec
+      Start 23: trade
+84/85 Test #57: sim_jobs .........................   Passed    0.03 sec
+85/85 Test #23: trade ............................   Passed    0.01 sec
+
+100% tests passed out of 85
+
+Label Time Summary:
+bench          =   0.06 sec*proc (3 tests)
+combat         =   0.45 sec*proc (6 tests)
+contracts      =   0.01 sec*proc (1 test)
+core           =   5.17 sec*proc (8 tests)
+data           =   0.45 sec*proc (5 tests)
+e2e            =   0.33 sec*proc (1 test)
+economy        =   0.11 sec*proc (5 tests)
+entities       =  14.76 sec*proc (3 tests)
+golden         =   5.69 sec*proc (5 tests)
+industry       =   0.40 sec*proc (7 tests)
+integration    =   4.24 sec*proc (2 tests)
+ml             =   0.84 sec*proc (3 tests)
+modding        =   0.56 sec*proc (3 tests)
+perf           =  11.10 sec*proc (24 tests)
+render         =   0.03 sec*proc (1 test)
+save           =   0.65 sec*proc (2 tests)
+sim            =   7.03 sec*proc (19 tests)
+soak           =   3.70 sec*proc (1 test)
+spike          =   0.36 sec*proc (2 tests)
+stress         =   0.54 sec*proc (1 test)
+ui_bridge      =   0.01 sec*proc (1 test)
+unit           =  31.88 sec*proc (72 tests)
+world          =   5.63 sec*proc (10 tests)
+worldgen       =   6.10 sec*proc (7 tests)
+
+Total Test time (real) =  23.02 sec

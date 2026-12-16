@@ -158,11 +158,16 @@
 //     ++sc_grazed_ (животное × сутки).
 //   * setup_culture() задаёт местам дневное содержание (храм 2, таверна 3,
 //     искусство 1), поэтому daily_upkeep() ненулевой; в sidecar v10 upkeep мест
-//     и раньше писался, теперь он реально расходуется. tick_culture() раз в
-//     сутки списывает содержание из sc_food_stock_ (clamp 0), остаток — из
-//     камня stockpile_.take; если не хватило и камня — последнее активное
-//     место закрывается (set_active(false)) и в журнал идёт строка о долге.
+//     и раньше писался, теперь он реально расходуется. Раз в сутки (после
+//     кормления жителей, см. advance_clock) pay_culture_upkeep() списывает
+//     содержание из излишка еды над резервом (living * 2), остаток — из камня
+//     stockpile_.take; если не хватило и камня — последнее активное место
+//     закрывается (set_active(false)) и в журнал идёт строка о долге. Закрытие
+//     обратимо: когда содержание активных мест оплачено и излишка хватает на
+//     следующее закрытое место, оно возвращается в строй (set_active(true)).
 //     sc_culture_upkeep_ — фактически оплаченное содержание (еда + камень).
+//   * Гейт миграции step_migration() учитывает содержание культуры в food_need
+//     и фактическую животную продукцию прошедших суток в food_per_day.
 //   * Оба счётчика сессионные: в sidecar v13 их нет (формат не менялся),
 //     reset_extra_systems() и load() начинают их с нуля.
 //
@@ -590,6 +595,23 @@ constexpr float kAnimalGrazePasture01 = 0.8f;
 constexpr float kShrineUpkeepPerDay = 2.0f;
 constexpr float kTavernUpkeepPerDay = 3.0f;
 constexpr float kArtUpkeepPerDay = 1.0f;
+// M42-INT-01 (ревью): потолок содержания одного места — защита от +inf/1e38 в
+// sidecar/моде (каст в int64 — UB). Валидация сейва клампит upkeep этим числом.
+constexpr float kMaxVenueUpkeepPerDay = 1000.0f;
+// Верхняя граница суммарного содержания за сутки (int64-каст в double до
+// округления): заведомо больше любого достижимого при потолке на место.
+constexpr double kMaxTotalUpkeepUnits = 1.0e7;
+
+// Округление дневного содержания до целых единиц: отрицательные/NaN → 0,
+// +inf/огромные значения клампятся до kMaxTotalUpkeepUnits, чтобы каст в
+// int64 не был UB.
+std::int64_t clamp_upkeep_units(double value) {
+  if (!(value > 0.0)) {
+    return 0;
+  }
+  const double capped = value > kMaxTotalUpkeepUnits ? kMaxTotalUpkeepUnits : value;
+  return static_cast<std::int64_t>(capped + 0.5);
+}
 
 // M40-LABOR-01: труд — дефицитный ресурс. Один фермер ведёт до 6 грядок, один
 // пастух — до 8 голов скота, а работать могут только 75% живых жителей
@@ -1464,6 +1486,10 @@ private:
   void step_tamed_guards();
   void setup_culture();
   void tick_culture();
+  // M42-INT-01: сумма содержания активных мест в целых единицах (кламп от
+  // +inf/NaN) и фактическая оплата из излишка над резервом после кормления.
+  std::int64_t culture_upkeep_units() const;
+  void pay_culture_upkeep();
   // M33-SAVE-06: применить записи v10 поверх setup_tamed_animals()/setup_culture().
   void apply_saved_fauna_culture();
   // M34-SAVE-07: применить дела и сроки тюрьмы из v11 после setup_work().
@@ -1641,6 +1667,9 @@ private:
   // (еда + камень, доли округлены до единиц).
   std::int64_t sc_grazed_ = 0;
   double sc_culture_upkeep_ = 0.0;
+  // M42-INT-01: оплата содержания откладывается из дневной ветки (tick_culture)
+  // до конца тика, когда жители уже прошли кормление (step_health).
+  bool culture_upkeep_due_ = false;
 
   // --- M11-INT-06: население и потребности ---------------------------------
   std::vector<NeedEffects> resident_effects_; // параллелен residents_
@@ -1685,6 +1714,9 @@ private:
   // Урожай грядок за прошлые сутки: по нему миграция решает, прокормит ли
   // колония новых жителей (M33-BAL-01).
   std::int64_t last_day_farm_harvest_ = 0;
+  // M42-INT-01: фактическая животная продукция (молоко+яйца) за прошедшие
+  // сутки, реально зачисленная на склад — вход food_per_day гейта миграции.
+  std::int64_t last_day_animal_food_ = 0;
   // Не спамить «голод» в event_log: следующий тик, когда его можно писать.
   Tick next_hunger_log_tick_ = 0;
   LegendsResult legends_{}; // герои/артефакты/осады из history_
@@ -3280,6 +3312,7 @@ void NeonDepths::reset_extra_systems() {
   // менялся); новая сессия/сброс начинают с нуля.
   sc_grazed_ = 0;
   sc_culture_upkeep_ = 0.0;
+  culture_upkeep_due_ = false;
   // M40-LABOR-01: раскладка труда — статистика сессии; до первой смены суток
   // доли полные (нечего обслуживать), иначе старт показывал бы 0.
   sc_farmers_ = 0;
@@ -3297,6 +3330,7 @@ void NeonDepths::reset_extra_systems() {
   sc_raiders_killed_ = 0;
   raider_health_.assign(raiders_.size(), kRaiderMaxHealth);
   last_day_farm_harvest_ = 0;
+  last_day_animal_food_ = 0;
   next_hunger_log_tick_ = 0;
   init_vitals();
   // M32-INT-02: дела/приговоры/очередь лечения в sidecar не входят.
@@ -4060,6 +4094,11 @@ void NeonDepths::advance_clock() {
   step_raid_damage();
   step_health();
   update_deaths();
+  // M42-INT-01: содержание культуры — после кормления жителей в этом тике.
+  if (culture_upkeep_due_) {
+    culture_upkeep_due_ = false;
+    pay_culture_upkeep();
+  }
 }
 
 void NeonDepths::step_raiders() {
@@ -4575,6 +4614,7 @@ void NeonDepths::setup_tamed_animals() {
 // едят. M34-INT-01: молоко коз и яйца кур из AnimalDayResult попадают в
 // sc_food_stock_ (clamp kFoodCap) и в sc_milk_/sc_eggs_/sc_animal_births_.
 void NeonDepths::tick_tamed_animals() {
+  last_day_animal_food_ = 0;
   if (tamed_animals_.empty()) {
     return;
   }
@@ -4607,7 +4647,11 @@ void NeonDepths::tick_tamed_animals() {
       static_cast<std::int64_t>(static_cast<double>(products.eggs) * sc_animal_factor_);
   const std::int64_t produced = milk + eggs;
   if (produced > 0) {
-    sc_food_stock_ = std::min(kFoodCap, sc_food_stock_ + produced);
+    const std::int64_t before = sc_food_stock_;
+    sc_food_stock_ = std::min(kFoodCap, before + produced);
+    // M42-INT-01: в гейт миграции идёт фактически зачисленное на склад, а не
+    // сырое производство (упёрлись в kFoodCap — сверх потолка еды нет).
+    last_day_animal_food_ = sc_food_stock_ - before;
     sc_milk_ += milk;
     sc_eggs_ += eggs;
     std::string note = "[neon-depths] animals: milk=+";
@@ -4961,53 +5005,94 @@ void NeonDepths::tick_culture() {
       satisfy_need(residents_[i].needs, NeedKind::Social, bonus.social_delta);
     }
   }
-  // M42-INT-01: ежедневное содержание активных мест. daily_upkeep() — кеш
-  // суммы upkeep (O(1)); округляем до целых вниз/вверх (+0.5). Списываем
-  // сначала из еды, остаток — из камня склада; если не хватило и камня,
-  // закрываем последнее ещё активное место, чтобы содержание не копило долг.
-  // sc_culture_upkeep_ считает фактически оплаченное (еда + камень).
-  const std::int64_t upkeep_units = static_cast<std::int64_t>(daily_upkeep(culture_) + 0.5f);
-  if (upkeep_units > 0) {
-    std::int64_t remaining = upkeep_units;
-    const std::int64_t from_food = std::min(sc_food_stock_, remaining);
-    sc_food_stock_ -= from_food;
-    remaining -= from_food;
-    std::int64_t from_stone = 0;
-    if (remaining > 0) {
-      const std::uint32_t available = stockpile_.count_of(kStoneDefId);
-      const std::int64_t wanted = std::min<std::int64_t>(remaining, available);
-      if (wanted > 0) {
-        ItemStack taken;
-        if (stockpile_.take(kStoneDefId, static_cast<std::uint16_t>(wanted), taken)) {
-          from_stone = wanted;
-          remaining -= wanted;
-        }
-      }
-    }
-    sc_culture_upkeep_ += static_cast<double>(from_food + from_stone);
-    if (remaining > 0) {
-      // venues().back().id, но только среди активных: иначе при уже закрытом
-      // хвосте журнал спамил бы одной и той же строкой каждый день.
-      VenueId doomed = kNoVenue;
-      for (std::size_t i = culture_.venues().size(); i > 0; --i) {
-        const Venue& venue = culture_.venues()[i - 1];
-        if (venue.active) {
-          doomed = venue.id;
-          break;
-        }
-      }
-      if (doomed != kNoVenue && culture_.set_active(doomed, false)) {
-        std::string note = "[neon-depths] культура: содержание не оплачено (-";
-        note += std::to_string(remaining);
-        note += "), место закрыто";
-        push_log_line(std::move(note));
-      }
-    }
-  }
+  // M42-INT-01: ежедневное содержание активных мест оплачивается в конце этого
+  // же тика после кормления жителей (step_health) — см. pay_culture_upkeep().
+  // Здесь только поднимаем флаг, чтобы порядок «сначала паёк, потом культура»
+  // не зависел от места вызова в ветке смены суток.
+  culture_upkeep_due_ = true;
   const auto day = static_cast<std::uint32_t>(clock_.tick / kTicksPerDay);
   if (culture_.maybe_festival(day, pop, culture_rng_)) {
     ++sc_festivals_;
     push_log_line("[neon-depths] праздник: культура собрала колонию");
+  }
+}
+
+// M42-INT-01: сумма содержания активных мест в целых единицах. daily_upkeep —
+// O(1)-кеш CultureSystem; клампятся NaN/отрицательные и +inf/огромные значения
+// до каста в int64 (ревью: иначе +inf/1e38 из сейва — UB).
+std::int64_t NeonDepths::culture_upkeep_units() const {
+  return clamp_upkeep_units(static_cast<double>(daily_upkeep(culture_)));
+}
+
+// M42-INT-01: фактическая оплата содержания культуры. Вызывается из
+// advance_clock после step_health(), чтобы жители успели поесть в этот тик;
+// еда берётся только из излишка над резервом (living * 2 — тот же резерв, что
+// у гейта миграции), остаток — из камня склада. Неоплаченный остаток закрывает
+// последнее активное место; закрытие обратимо: при излишке, покрывающем
+// дневное содержание закрытого места, оно возвращается в строй.
+void NeonDepths::pay_culture_upkeep() {
+  if (culture_.empty()) {
+    return;
+  }
+  const std::int64_t upkeep_units = culture_upkeep_units();
+  std::int64_t remaining = upkeep_units;
+  const std::int64_t reserve = living_count() * kMigrantFoodReservePerResident;
+  const std::int64_t food_surplus = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
+  const std::int64_t from_food = std::min(food_surplus, remaining);
+  sc_food_stock_ -= from_food;
+  remaining -= from_food;
+  std::int64_t from_stone = 0;
+  if (remaining > 0) {
+    const std::uint32_t available = stockpile_.count_of(kStoneDefId);
+    const std::int64_t wanted = std::min<std::int64_t>(remaining, available);
+    if (wanted > 0) {
+      ItemStack taken;
+      if (stockpile_.take(kStoneDefId, static_cast<std::uint16_t>(wanted), taken)) {
+        from_stone = wanted;
+        remaining -= wanted;
+      }
+    }
+  }
+  sc_culture_upkeep_ += static_cast<double>(from_food + from_stone);
+  if (remaining > 0) {
+    // venues().back().id, но только среди активных: иначе при уже закрытом
+    // хвосте журнал спамил бы одной и той же строкой каждый день.
+    VenueId doomed = kNoVenue;
+    for (std::size_t i = culture_.venues().size(); i > 0; --i) {
+      const Venue& venue = culture_.venues()[i - 1];
+      if (venue.active) {
+        doomed = venue.id;
+        break;
+      }
+    }
+    if (doomed != kNoVenue && culture_.set_active(doomed, false)) {
+      std::string note = "[neon-depths] культура: содержание не оплачено (-";
+      note += std::to_string(remaining);
+      note += "), место закрыто";
+      push_log_line(std::move(note));
+    }
+    return;
+  }
+  // Содержание активных мест оплачено. Одно закрытое место возвращаем в строй,
+  // если излишка над резервом хватает на его дневное содержание: каскад
+  // открывается по одному в сутки и только при реальном запасе.
+  VenueId reopen = kNoVenue;
+  double reopen_upkeep = 0.0;
+  for (const Venue& venue : culture_.venues()) {
+    if (!venue.active) {
+      reopen = venue.id;
+      reopen_upkeep = static_cast<double>(venue.upkeep);
+      break;
+    }
+  }
+  if (reopen == kNoVenue) {
+    return;
+  }
+  const std::int64_t reopen_cost = clamp_upkeep_units(reopen_upkeep);
+  const std::int64_t surplus_after = std::max<std::int64_t>(0, sc_food_stock_ - reserve);
+  if (surplus_after >= reopen_cost && culture_.set_active(reopen, true)) {
+    std::string note = "[neon-depths] культура: содержание оплачено, место открыто";
+    push_log_line(std::move(note));
   }
 }
 
@@ -5051,8 +5136,13 @@ void NeonDepths::step_migration() {
     // Темп волны и cap 1000 не меняются — меняется только допуск.
     const std::int64_t living = living_count();
     const std::int64_t future_pop = living + static_cast<std::int64_t>(wave);
-    const std::int64_t food_per_day = kFoodPerDayBase + last_day_farm_harvest_;
-    const std::int64_t food_need = future_pop * kFoodPerResidentPerDay + kTamedFoodPerDay;
+    // M42-INT-01: в дневной баланс входят фактическая животная продукция
+    // прошедших суток (food_per_day) и содержание активных мест культуры
+    // (food_need). Без них гейт пропускал рост, пока колония тихо шла в минус.
+    const std::int64_t food_per_day =
+        kFoodPerDayBase + last_day_farm_harvest_ + last_day_animal_food_;
+    const std::int64_t food_need =
+        future_pop * kFoodPerResidentPerDay + kTamedFoodPerDay + culture_upkeep_units();
     const std::int64_t water_need = future_pop * kWaterPerResidentPerDay;
     const std::int64_t reserve_food = kMigrantFoodReservePerResident * living;
     const std::int64_t reserve_water = kMigrantWaterReservePerResident * living;
@@ -6448,6 +6538,7 @@ bool NeonDepths::load(godot::String path) {
   // после load счётчики начинаются с нуля.
   sc_grazed_ = 0;
   sc_culture_upkeep_ = 0.0;
+  culture_upkeep_due_ = false;
   // M40-LABOR-01: труд сессионный (в v13 его нет): доли полные до первой смены
   // суток, счётчики работников нулевые.
   sc_farmers_ = 0;
@@ -6464,6 +6555,7 @@ bool NeonDepths::load(godot::String path) {
   // рейдеров load_demo_state() уже поставило параллельно загруженным raiders_.
   sc_raiders_killed_ = 0;
   last_day_farm_harvest_ = 0;
+  last_day_animal_food_ = 0;
   next_hunger_log_tick_ = 0;
   if (loaded_state_version_ >= kDemoStateVersionVitals) {
     // v2: здоровье/раны жителей и sc_* счётчики прочитаны из файла, поэтому
@@ -7925,6 +8017,11 @@ bool NeonDepths::load_demo_state(const std::filesystem::path& path) {
     }
     if (!(venue.upkeep >= 0.0f)) {
       return false; // содержание отрицательное или NaN
+    }
+    // M42-INT-01 (ревью): +inf/1e38 раньше проходили как >= 0 и затем давали
+    // UB при касте daily_upkeep в int64. Клампим к потолку одного места.
+    if (venue.upkeep > kMaxVenueUpkeepPerDay) {
+      venue.upkeep = kMaxVenueUpkeepPerDay;
     }
     if (venue.active > 1u) {
       return false; // active — только 0/1

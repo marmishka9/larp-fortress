@@ -52,6 +52,16 @@ for path in sorted(root.rglob("*.json")):
         ids[did] = str(path)
         if "schema_version" not in d:
             errors.append(f"{path}: {did}: missing schema_version")
+        # M42: каждое растение обязано быть либо диким (tag:wild), либо
+        # культурным (tag:farm) — теги лежат в top-level "tags": ["tag:..."].
+        if did.startswith("plant:"):
+            tags = d.get("tags")
+            if not isinstance(tags, list):
+                tags = []
+            if "tag:wild" not in tags and "tag:farm" not in tags:
+                errors.append(
+                    f"{path}: {did}: plant must have tag:wild or tag:farm (tags={tags!r})"
+                )
         defs.append((path, d))
 
 

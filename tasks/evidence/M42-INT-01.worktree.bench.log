@@ -1,0 +1,48 @@
+task: M42-INT-01
+check: bench
+command: godot --headless --path godot --script scripts/probe_m42_culture.gd 2>&1 | grep \"^\\[probe\\]\"; exit ${PIPESTATUS[0]}
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T16:30:22
+rc: 0
+
+## output (tail 40)
+[probe] day=11 tick=13200 pop=19 food=722 starving=0 grazed=44 upkeep=66.0 herders=1
+[probe] day=12 tick=14400 pop=19 food=732 starving=0 grazed=48 upkeep=72.0 herders=1
+[probe] day=13 tick=15600 pop=19 food=721 starving=0 grazed=52 upkeep=78.0 herders=1
+[probe] day=14 tick=16800 pop=19 food=712 starving=0 grazed=56 upkeep=84.0 herders=1
+[probe] day=15 tick=18000 pop=17 food=720 starving=0 grazed=60 upkeep=90.0 herders=1
+[probe] day=16 tick=19200 pop=16 food=713 starving=0 grazed=64 upkeep=96.0 herders=1
+[probe] day=17 tick=20400 pop=16 food=706 starving=0 grazed=68 upkeep=102.0 herders=1
+[probe] day=18 tick=21600 pop=16 food=716 starving=0 grazed=72 upkeep=108.0 herders=1
+[probe] day=19 tick=22800 pop=16 food=708 starving=0 grazed=76 upkeep=114.0 herders=1
+[probe] day=20 tick=24000 pop=16 food=700 starving=0 grazed=80 upkeep=120.0 herders=1
+[probe] day=21 tick=25200 pop=15 food=693 starving=0 grazed=84 upkeep=126.0 herders=1
+[probe] day=22 tick=26400 pop=15 food=704 starving=0 grazed=90 upkeep=132.0 herders=1
+[probe] day=23 tick=27600 pop=14 food=700 starving=0 grazed=96 upkeep=138.0 herders=1
+[probe] day=24 tick=28800 pop=15 food=698 starving=0 grazed=102 upkeep=144.0 herders=1
+[probe] day=25 tick=30000 pop=14 food=709 starving=0 grazed=110 upkeep=150.0 herders=2
+[probe] day=26 tick=31200 pop=14 food=710 starving=0 grazed=118 upkeep=156.0 herders=2
+[probe] day=27 tick=32400 pop=13 food=710 starving=0 grazed=126 upkeep=162.0 herders=2
+[probe] day=28 tick=33600 pop=13 food=724 starving=0 grazed=136 upkeep=168.0 herders=2
+[probe] day=29 tick=34800 pop=13 food=726 starving=0 grazed=146 upkeep=174.0 herders=2
+[probe] day=30 tick=36000 pop=13 food=727 starving=0 grazed=156 upkeep=180.0 herders=2
+[probe] day=31 tick=37200 pop=12 food=738 starving=0 grazed=168 upkeep=186.0 herders=2
+[probe] day=32 tick=38400 pop=12 food=746 starving=0 grazed=180 upkeep=192.0 herders=2
+[probe] day=33 tick=39600 pop=11 food=752 starving=0 grazed=192 upkeep=198.0 herders=2
+[probe] day=34 tick=40800 pop=11 food=767 starving=0 grazed=206 upkeep=204.0 herders=2
+[probe] day=35 tick=42000 pop=11 food=776 starving=0 grazed=220 upkeep=210.0 herders=2
+[probe] day=36 tick=43200 pop=11 food=787 starving=0 grazed=234 upkeep=216.0 herders=2
+[probe] day=37 tick=44400 pop=10 food=801 starving=0 grazed=250 upkeep=222.0 herders=3
+[probe] day=38 tick=45600 pop=10 food=815 starving=0 grazed=266 upkeep=228.0 herders=3
+[probe] day=39 tick=46800 pop=15 food=828 starving=0 grazed=282 upkeep=234.0 herders=3
+[probe] day=40 tick=48000 pop=15 food=841 starving=0 grazed=300 upkeep=240.0 herders=3
+[probe] day=41 tick=49200 pop=14 food=850 starving=0 grazed=318 upkeep=246.0 herders=3
+[probe] day=42 tick=50400 pop=18 food=863 starving=0 grazed=336 upkeep=252.0 herders=3
+[probe] day=43 tick=51600 pop=18 food=880 starving=0 grazed=356 upkeep=258.0 herders=3
+[probe] day=44 tick=52800 pop=17 food=890 starving=0 grazed=376 upkeep=264.0 herders=3
+[probe] day=45 tick=54000 pop=16 food=903 starving=0 grazed=396 upkeep=270.0 herders=3
+[probe] day=46 tick=55200 pop=16 food=920 starving=0 grazed=418 upkeep=276.0 herders=3
+[probe] day=47 tick=56400 pop=21 food=932 starving=0 grazed=440 upkeep=282.0 herders=3
+[probe] day=48 tick=57600 pop=21 food=950 starving=0 grazed=462 upkeep=288.0 herders=3
+[probe] day=49 tick=58800 pop=20 food=962 starving=0 grazed=486 upkeep=294.0 herders=4
+[probe] day=50 tick=60000 pop=20 food=974 starving=0 grazed=510 upkeep=300.0 herders=4
