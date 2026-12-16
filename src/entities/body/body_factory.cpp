@@ -288,10 +288,12 @@ float part_efficiency(const Body& body, const Health& health, std::span<const Sc
   if (find_part(body, id) == nullptr) {
     return 0.0f;
   }
+  // Нулевая эффективность — только ампутация/некроз. Сумма шрамов снижает
+  // функцию, но не отнимает её целиком (D-004): пол — порог потери функции.
   if (part_detached(body, health, id) || part_destroyed(body, health, id)) {
     return 0.0f;
   }
-  return 1.0f - scar_penalty(scars, id);
+  return std::max(kScarFunctionLostEfficiency, 1.0f - scar_penalty(scars, id));
 }
 
 float function_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,

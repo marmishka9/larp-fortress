@@ -1,0 +1,19 @@
+task: M43-BODY-01
+check: test
+command: ctest --test-dir build/tasks/M43-BODY-01 -R body --output-on-failure
+cwd: /Users/dupper/Projects/neon-depths
+date: 2026-12-16T17:14:33
+rc: 0
+
+## output (tail 40)
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M43-BODY-01
+    Start 25: entities_body
+1/1 Test #25: entities_body ....................   Passed   14.87 sec
+
+100% tests passed out of 1
+
+Label Time Summary:
+entities    =  14.87 sec*proc (1 test)
+unit        =  14.87 sec*proc (1 test)
+
+Total Test time (real) =  14.90 sec

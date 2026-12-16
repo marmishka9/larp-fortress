@@ -12,8 +12,10 @@
 //   * лечение: stop_bleeding стабилизирует blood;
 //   * OOB tissue_layer и неизвестная часть — no-op без изменения Health;
 //   * 1000 тел × 10k тиков: 0 аллокаций в тике, p95 < 1.0 мс на тик в
-//     release (бюджет «Раны, кровотечение, медицина» из docs/PERFORMANCE.md
-//     §2; в debug — 20 мс); половина тел несёт постоянный шрам (M43-BODY-01).
+//     Release (NDEBUG) — бюджет «Раны, кровотечение, медицина» из
+//     docs/PERFORMANCE.md §2; в Debug действует отдельный расслабленный порог
+//     20 мс, и это явно печатается в выводе (бюджет 1.0 мс доказан только
+//     Release-логом); половина тел несёт постоянный шрам (M43-BODY-01).
 
 #include <algorithm>
 #include <array>
@@ -477,14 +479,46 @@ TEST_CASE("health: 1000 bodies x 10k ticks, no allocations, < 1 ms per tick", "[
   REQUIRE(sample_count == samples.size());
 
   std::sort(samples.begin(), samples.end());
+  const double p50_ms = samples[samples.size() * 50 / 100];
   const double p95_ms = samples[samples.size() * 95 / 100];
 #ifdef NDEBUG
   // docs/PERFORMANCE.md §2: «Раны, кровотечение, медицина» — 1.0 мс на тик.
+  constexpr const char* kBuildConfig = "Release(NDEBUG)";
   constexpr double kBodyBudgetMs = 1.0;
+  constexpr bool kDebugRelaxed = false;
 #else
+  // Debug-сборка не доказывает бюджет 1.0 мс: отдельный расслабленный порог
+  // только для отладки, с явной пометкой в выводе.
+  constexpr const char* kBuildConfig = "Debug(no-NDEBUG)";
   constexpr double kBodyBudgetMs = 20.0;
+  constexpr bool kDebugRelaxed = true;
 #endif
+  std::printf(
+      "[body][bench] bodies=%d ticks=%d config=%s p50_ms=%.4f p95_ms=%.4f "
+      "budget_ms=%.3f debug_relaxed=%s budget_source=docs/PERFORMANCE.md:38\n",
+      kBodies, kTicks, kBuildConfig, p50_ms, p95_ms, kBodyBudgetMs,
+      kDebugRelaxed ? "true" : "false");
+  std::fflush(stdout);
   CHECK(p95_ms < kBodyBudgetMs);
+
+  // heal(BodyState&) компактизирует снимки геометрии ран на месте: при
+  // согласованном состоянии и уже существующем шраме аллокаций быть не должно.
+  {
+    nd::body::HealthSystem heal_system;
+    nd::body::BodyState heal_state = make_state();
+    REQUIRE(nd::body::add_scar(heal_state.scars, 1, 0.1f, nd::WoundType::Cut, 2));
+    REQUIRE(heal_system
+                .apply_damage(heal_state, make_damage(1, nd::WoundType::Cut, 60.0f, 0.5f, 2))
+                .applied);
+    REQUIRE(heal_system.stop_bleeding(heal_state) >= 1);
+    g_allocation_count = 0;
+    g_count_allocations = true;
+    const nd::body::HealOutcome healed = heal_system.heal(heal_state);
+    g_count_allocations = false;
+    CHECK(healed.closed == 1);
+    CHECK(g_allocation_count == 0);
+    CHECK(heal_state.wound_origins.empty());
+  }
 
   // Тик не портит тела и не плодит раны; шрамы переживают 10k тиков.
   for (std::size_t i = 0; i < states.size(); ++i) {

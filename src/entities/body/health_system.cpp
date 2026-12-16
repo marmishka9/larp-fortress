@@ -205,6 +205,49 @@ void merge_wound(Wound& target, const Wound& incoming) noexcept {
   target.created_tick = incoming.created_tick;
 }
 
+// --- Снимки геометрии ран (M43-BODY-01) -----------------------------------
+
+// Ключ снимка — поля раны, которые не меняет лечение (medical правит только
+// depth/size/bleeding/pain/infection/arterial). Позиция в health.wounds
+// ключом не является: внешний push/erase/resize не должен ронять чужие
+// снимки.
+bool origin_matches_wound(const WoundOrigin& origin, const Wound& wound) noexcept {
+  return origin.captured && origin.created_tick == wound.created_tick &&
+         origin.part == wound.part && origin.type == wound.type && origin.severed == wound.severed;
+}
+
+void capture_origin(WoundOrigin& origin, const Wound& wound) noexcept {
+  origin.depth = wound.depth;
+  origin.size = wound.size;
+  origin.tissue_layer = wound.tissue_layer;
+  origin.created_tick = wound.created_tick;
+  origin.part = wound.part;
+  origin.type = wound.type;
+  origin.severed = wound.severed;
+  origin.captured = true;
+  origin.match_index = kInvalidWoundIndex;
+}
+
+// Снимок слитой раны: геометрия — максимум из прежней (на момент ранения) и
+// текущего слота, ключ — по слитой ране (merge_wound берёт поля входящей).
+void merge_origin(WoundOrigin& origin, const Wound& wound) noexcept {
+  if (!origin.captured) {
+    capture_origin(origin, wound);
+    return;
+  }
+  origin.depth = std::max(origin.depth, wound.depth);
+  origin.size = std::max(origin.size, wound.size);
+  if (wound.tissue_layer != kNoTissueLayer &&
+      (origin.tissue_layer == kNoTissueLayer || wound.tissue_layer > origin.tissue_layer)) {
+    origin.tissue_layer = wound.tissue_layer;
+  }
+  origin.created_tick = wound.created_tick;
+  origin.part = wound.part;
+  origin.type = wound.type;
+  origin.severed = wound.severed;
+  origin.match_index = kInvalidWoundIndex;
+}
+
 } // namespace
 
 DamageOutcome HealthSystem::apply_damage(Body& body, Health& health, const DamageEvent& event,
@@ -317,10 +360,27 @@ DamageOutcome HealthSystem::apply_damage(BodyState& state, const DamageEvent& ev
     out.reject = DamageReject::DeadBody;
     return out;
   }
+  // Согласуем снимки с текущими ранами ДО изменения: внешний код (medical,
+  // сейв, combat) мог добавить/убрать раны в обход BodyState. Снимок без
+  // своей раны отбрасывается, новая рана остаётся без снимка (fallback на
+  // текущую геометрию) — чужие снимки не теряются.
+  assign_origins_to_wounds(state);
+  std::size_t kept = 0;
+  for (std::size_t i = 0; i < state.wound_origins.size(); ++i) {
+    if (state.wound_origins[i].match_index == kInvalidWoundIndex) {
+      continue;
+    }
+    state.wound_origins[kept++] = state.wound_origins[i];
+  }
+  state.wound_origins.resize(kept);
+
   const std::size_t wounds_before = state.health.wounds.size();
   DamageOutcome out = apply_damage(state.body, state.health, event, state.tick);
   if (out.applied) {
     record_wound_origin(state, wounds_before, out.wound_index);
+  }
+  for (WoundOrigin& origin : state.wound_origins) {
+    origin.match_index = kInvalidWoundIndex;
   }
   if (out.lethal) {
     state.dead = true;
@@ -330,50 +390,53 @@ DamageOutcome HealthSystem::apply_damage(BodyState& state, const DamageEvent& ev
   return out;
 }
 
+void HealthSystem::assign_origins_to_wounds(BodyState& state) const {
+  for (WoundOrigin& origin : state.wound_origins) {
+    origin.match_index = kInvalidWoundIndex;
+  }
+  const std::vector<Wound>& wounds = state.health.wounds;
+  for (std::size_t i = 0; i < wounds.size(); ++i) {
+    for (WoundOrigin& origin : state.wound_origins) {
+      if (origin.match_index != kInvalidWoundIndex) {
+        continue;
+      }
+      if (!origin_matches_wound(origin, wounds[i])) {
+        continue;
+      }
+      origin.match_index = i;
+      break;
+    }
+  }
+}
+
 void HealthSystem::record_wound_origin(BodyState& state, std::size_t wounds_before,
                                        std::size_t wound_index) const {
   if (wound_index >= state.health.wounds.size()) {
     return;
   }
-  // Снимки обязаны идти индекс-в-индекс с health.wounds. Если внешний код
-  // (medical) добавил/убрал раны в обход body, недостающие помечаем
-  // captured = false: heal возьмёт для них текущую геометрию.
-  if (state.wound_origins.size() != wounds_before) {
-    state.wound_origins.resize(wounds_before);
-  }
   const Wound& wound = state.health.wounds[wound_index];
   if (state.health.wounds.size() > wounds_before) {
-    // apply_damage добавил рану в конец.
+    // apply_damage добавил рану в конец: у неё ещё нет снимка.
     WoundOrigin origin;
-    origin.depth = wound.depth;
-    origin.size = wound.size;
-    origin.tissue_layer = wound.tissue_layer;
-    origin.captured = true;
-    if (state.wound_origins.size() < wound_index) {
-      state.wound_origins.resize(wound_index);
-    }
+    capture_origin(origin, wound);
     state.wound_origins.push_back(origin);
     return;
   }
-  // merge в существующий слот: исходная геометрия — максимум из прежней и
-  // новой (рана после merge хранит максимум, эрозия его не увеличивает).
-  if (wound_index >= state.wound_origins.size()) {
-    return;
+  // merge в существующий слот: снимок слота (если был) помечен match_index ==
+  // wound_index до изменения. Геометрия — максимум из прежней и новой (рана
+  // после merge хранит максимум, эрозия его не увеличивает), ключ — по
+  // слитой ране.
+  for (WoundOrigin& origin : state.wound_origins) {
+    if (origin.match_index == wound_index) {
+      merge_origin(origin, wound);
+      return;
+    }
   }
-  WoundOrigin& origin = state.wound_origins[wound_index];
-  if (!origin.captured) {
-    origin.depth = wound.depth;
-    origin.size = wound.size;
-    origin.tissue_layer = wound.tissue_layer;
-    origin.captured = true;
-    return;
-  }
-  origin.depth = std::max(origin.depth, wound.depth);
-  origin.size = std::max(origin.size, wound.size);
-  if (wound.tissue_layer != kNoTissueLayer &&
-      (origin.tissue_layer == kNoTissueLayer || wound.tissue_layer > origin.tissue_layer)) {
-    origin.tissue_layer = wound.tissue_layer;
-  }
+  // Снимка у слота не было (рана пришла извне/из сейва) — фиксируем текущую
+  // геометрию слитой раны как исходную.
+  WoundOrigin origin;
+  capture_origin(origin, wound);
+  state.wound_origins.push_back(origin);
 }
 
 bool HealthSystem::tick(Body& body, Health& health, float dt) const {
@@ -444,7 +507,7 @@ std::uint32_t HealthSystem::stop_bleeding(BodyState& state, BodyPartId part) con
 
 HealOutcome HealthSystem::heal(Body& body, Health& health, std::vector<Scar>& scars,
                                BodyPartId part) const {
-  return heal_impl(body, health, scars, {}, nullptr, part);
+  return heal_impl(body, health, scars, nullptr, part);
 }
 
 HealOutcome HealthSystem::heal(BodyState& state, BodyPartId part) const {
@@ -452,32 +515,34 @@ HealOutcome HealthSystem::heal(BodyState& state, BodyPartId part) const {
     return {};
   }
   // Снимки геометрии на момент ранения: решение о шраме не должно зависеть
-  // от того, что medical успел уменьшить в depth/size. При рассинхроне
-  // (внешний код менял health.wounds) падаем на текущую геометрию и сбрасываем
-  // снимки, чтобы не сопоставить их не той ране.
-  if (state.wound_origins.size() != state.health.wounds.size()) {
-    state.wound_origins.clear();
-    return heal_impl(state.body, state.health, state.scars, {}, nullptr, part);
-  }
-  std::vector<WoundOrigin> compacted;
-  compacted.reserve(state.wound_origins.size());
-  HealOutcome out =
-      heal_impl(state.body, state.health, state.scars, state.wound_origins, &compacted, part);
-  state.wound_origins.swap(compacted);
-  return out;
+  // от того, что medical успел уменьшить в depth/size. Снимки сопоставляются
+  // с ранами по стабильному ключу, поэтому внешний push/erase/resize
+  // health.wounds не обнуляет чужие снимки; раны без снимка судятся по
+  // текущей геометрии. Аллокаций нет: assign только читает, heal_impl
+  // компактизирует снимки на месте.
+  assign_origins_to_wounds(state);
+  return heal_impl(state.body, state.health, state.scars, &state.wound_origins, part);
 }
 
 HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar>& scars,
-                                    std::span<const WoundOrigin> origins,
-                                    std::vector<WoundOrigin>* compacted, BodyPartId part) const {
+                                    std::vector<WoundOrigin>* origins, BodyPartId part) const {
   HealOutcome out;
   const std::size_t count = health.wounds.size();
-  const bool track_origins = compacted != nullptr && origins.size() == count;
   // Компактизация на месте: закрытые раны выпадают, порядок остальных
-  // сохраняется. Аллокаций нет — wounds уже принадлежат Health.
+  // сохраняется. Аллокаций нет — wounds уже принадлежат Health, а origins
+  // (если переданы) компактизируются in-place.
   std::size_t keep = 0;
   for (std::size_t i = 0; i < count; ++i) {
     const Wound wound = health.wounds[i];
+    WoundOrigin* origin = nullptr;
+    if (origins != nullptr) {
+      for (WoundOrigin& candidate : *origins) {
+        if (candidate.match_index == i) {
+          origin = &candidate;
+          break;
+        }
+      }
+    }
     const bool in_scope = part == kAllBodyParts || wound.part == part;
     // Отделённая часть не заживает: severed-рана — это отсутствие части, а не
     // открытая рана. Убирать её нельзя, иначе part_severed «пришьёт» часть.
@@ -487,20 +552,24 @@ HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar
       if (in_scope && !wound.severed) {
         ++out.deferred;
       }
-      health.wounds[keep++] = wound;
-      if (track_origins) {
-        compacted->push_back(origins[i]);
+      health.wounds[keep] = wound;
+      if (origin != nullptr) {
+        origin->match_index = keep; // снимок переезжает вместе с раной
       }
+      ++keep;
       continue;
     }
 
     ++out.closed;
     // Оценка шрама — по геометрии на момент ранения, если снимок есть.
     Wound judged = wound;
-    if (track_origins && origins[i].captured) {
-      judged.depth = origins[i].depth;
-      judged.size = origins[i].size;
-      judged.tissue_layer = origins[i].tissue_layer;
+    if (origin != nullptr && origin->captured) {
+      judged.depth = origin->depth;
+      judged.size = origin->size;
+      judged.tissue_layer = origin->tissue_layer;
+    }
+    if (origin != nullptr) {
+      origin->match_index = kInvalidWoundIndex; // снимок закрытой раны не нужен
     }
     if (!leaves_scar(body, judged, params_.scar_rules)) {
       continue;
@@ -516,6 +585,19 @@ HealOutcome HealthSystem::heal_impl(Body& body, Health& health, std::vector<Scar
     }
   }
   health.wounds.resize(keep);
+  if (origins != nullptr) {
+    std::size_t origin_keep = 0;
+    for (std::size_t i = 0; i < origins->size(); ++i) {
+      if ((*origins)[i].match_index == kInvalidWoundIndex) {
+        continue;
+      }
+      (*origins)[origin_keep++] = (*origins)[i];
+    }
+    origins->resize(origin_keep);
+    for (WoundOrigin& origin : *origins) {
+      origin.match_index = kInvalidWoundIndex;
+    }
+  }
   if (out.closed > 0) {
     // dt = 0: закрытие раны снимает её боль, shock/consciousness доработает
     // ближайший тик.

@@ -42,9 +42,13 @@
 //     (BodyState::wound_origins), а не по мутируемой Wound::depth/size:
 //     медицинское заживление (MedicalSystem::tick) уменьшает depth/size прямо
 //     в Health::wounds и обнуляет size, поэтому эрозия раны не должна стирать
-//     шрам от изначально глубокой раны. Перегрузка heal(Body&, Health&, ...)
-//     без снимков вынуждена читать текущую геометрию — для интеграции
-//     использовать перегрузку с BodyState;
+//     шрам от изначально глубокой раны. Снимок привязан к ране стабильным
+//     ключом (created_tick+part+type+severed), а не позицией: внешний
+//     push/erase/resize health.wounds (medical::amputate, сейв, combat) не
+//     обнуляет чужие снимки; рана без снимка судит о шраме по текущей
+//     геометрии. Перегрузка heal(Body&, Health&, ...) без снимков вынуждена
+//     читать текущую геометрию — для интеграции использовать перегрузку с
+//     BodyState;
 //   * шрам не лечится: heal его не удаляет и не уменьшает, а эффективность
 //     функций части считает body_factory (part_efficiency/effective_functions);
 //   * шрам не убивает: death_cause() считает только кровь, шок и ткани.
@@ -114,7 +118,11 @@ struct HealthParams {
 
   // Заживление и шрамы (M43-BODY-01).
   float heal_max_infection = 0.5f; // рана с infection не ниже порога не закрывается
-  float min_bleeding = 1.0e-4f;    // не выше порога кровотечение считается остановленным
+  // Не выше порога кровотечение считается остановленным. Дефолт синхронизирован
+  // с medical::MedicalParams::min_bleeding (1e-4): оба модуля должны считать
+  // «кровь остановилась» одинаково, иначе heal закрывает/откладывает раны не по
+  // правилу medical. При смене порога в медицине менять и здесь.
+  float min_bleeding = 1.0e-4f;
   ScarRules scar_rules{};          // пороги «закрытая рана оставляет шрам»
 
   std::uint32_t max_wounds = 64;
@@ -122,23 +130,36 @@ struct HealthParams {
 
 // Геометрия раны на момент ранения (M43-BODY-01). Wound — save-format и
 // контракт, поэтому «исходные» depth/size/tissue_layer хранятся рядом, в
-// BodyState, параллельно health.wounds (индекс в индекс). `captured == false`
-// означает, что снимка нет (рана пришла извне, например от medical::amputate
-// или из старого сейва) — решение о шраме падает на текущую геометрию раны.
+// BodyState. Снимок привязан к ране стабильным ключом (created_tick + part +
+// type + severed — поля, которые не меняет лечение), а НЕ позицией в
+// health.wounds: внешний код (medical::amputate, загрузка сейва, combat)
+// может добавить/убрать/переставить раны напрямую, и это не должно обнулять
+// снимки чужих ран. Рана без снимка (внешний push, старый сейв) судит о шраме
+// по текущей геометрии; снимок без своей раны отбрасывается при следующей
+// операции модуля. `captured == false` означает, что геометрии на момент
+// ранения нет — решение о шраме падает на текущую геометрию раны.
 struct WoundOrigin {
   float depth = 0.0f;
   float size = 0.0f;
   std::uint8_t tissue_layer = kNoTissueLayer;
+  std::uint32_t created_tick = 0; // ключ раны: не меняется лечением
+  BodyPartId part = 0;            // ключ раны
+  WoundType type = WoundType::Blunt; // ключ раны (merge берёт тип входящей)
+  bool severed = false;               // ключ раны
   bool captured = false;
+  // Транзиентный индекс сопоставления; kInvalidWoundIndex вне прохода.
+  std::size_t match_index = kInvalidWoundIndex;
 };
 
 // Тело + здоровье + признак смерти. Контракты остаются чистыми: BodyState —
 // удобная обёртка модуля для систем и тестов. `scars` — постоянные шрамы
 // (Scar из body_factory.hpp): heal() их только добавляет/усиливает.
-// `wound_origins` — снимки геометрии ран на момент ранения, поддерживаются в
-// паре с health.wounds (apply_damage добавляет/обновляет, heal компактизирует).
-// Если external-код (medical) меняет размер health.wounds, размеры
-// расходятся: heal один раз использует текущую геометрию и сбрасывает снимки.
+// Инвариант `wound_origins`: это набор снимков захваченных ран (не более
+// одного на рану), сопоставляемых с health.wounds по ключу, а не по позиции.
+// apply_damage/ heal согласуют набор с текущими ранами (снимки без раны
+// отбрасываются, новые раны без снимка получают fallback на текущую
+// геометрию); число снимков может быть меньше числа ран. heal компактизирует
+// снимки на месте, без аллокаций и временных векторов.
 struct BodyState {
   Body body;
   Health health;
@@ -208,15 +229,20 @@ private:
   float consciousness_of(const Health& health) const;
   std::size_t merge_slot(const Health& health) const;
 
+  // Помечает снимки индексом раны (match_index), с которой они совпали по
+  // ключу created_tick+part+type+severed; несопоставленные получают
+  // kInvalidWoundIndex. Аллокаций нет.
+  void assign_origins_to_wounds(BodyState& state) const;
+
   // Обновляет снимок геометрии раны после apply_damage(BodyState&).
   void record_wound_origin(BodyState& state, std::size_t wounds_before,
                            std::size_t wound_index) const;
 
-  // Общая часть heal: если compacted != nullptr и origins.size() совпадает с
-  // health.wounds.size(), снимки читаются и компактизируются параллельно ранам.
+  // Общая часть heal: origins != nullptr — набор снимков с уже расставленным
+  // match_index (индекс их раны). Снимки читаются по ключу и компактизируются
+  // на месте под незакрытые раны; временных векторов и аллокаций нет.
   HealOutcome heal_impl(Body& body, Health& health, std::vector<Scar>& scars,
-                        std::span<const WoundOrigin> origins, std::vector<WoundOrigin>* compacted,
-                        BodyPartId part) const;
+                        std::vector<WoundOrigin>* origins, BodyPartId part) const;
 
   HealthParams params_;
 };

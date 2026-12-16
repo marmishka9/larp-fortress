@@ -39,9 +39,11 @@
 // постоянный шрам: Scar живёт рядом с Body/Health (BodyState::scars), потому
 // что контрактный Condition не привязан к части, а Wound обязан оставаться
 // неизменным (save-format). Шрам не лечится: HealthSystem::heal его не удаляет
-// и не уменьшает. Эффект шрама — доля потерянной функции части: 1 - сумма
-// severity, поэтому шрам снижает эффективность функций, но сам по себе не
-// убивает (death_cause считает только ткани и кровь).
+// и не уменьшает. Штраф шрамов суммирует severity, но эффективность живой
+// неотделённой части от шрамов не опускается ниже
+// kScarFunctionLostEfficiency (D-004: полная потеря функции — только
+// ампутация/некроз, не сумма шрамов). Шрам снижает эффективность функций,
+// но сам по себе не убивает (death_cause считает только ткани и кровь).
 // ---------------------------------------------------------------------------
 
 #include <cstddef>
@@ -73,10 +75,11 @@ inline constexpr float kLayerDestroyedIntegrity = 0.15f;
 // раны или перелома. Один шрам на часть: повторная глубокая рана усиливает
 // severity существующего, а не плодит записи.
 //
-// `severity` — 0..1, доля потерянной функции части (эффективность части =
-// 1 - сумма severity, см. part_efficiency). `tissue_layer` — самый глубокий
-// задетый слой на момент закрытия раны, `source` — тип раны. `permanent`
-// документирует, что шрам не лечится; heal() его не трогает.
+// `severity` — 0..1, вклад в потерю функции части (эффективность части =
+// max(kScarFunctionLostEfficiency, 1 - сумма severity), см. part_efficiency).
+// `tissue_layer` — самый глубокий задетый слой на момент закрытия раны,
+// `source` — тип раны. `permanent` документирует, что шрам не лечится;
+// heal() его не трогает.
 struct Scar {
   BodyPartId part = 0;
   float severity = 0.0f;                      // 0..1
@@ -98,7 +101,10 @@ struct ScarRules {
 };
 
 // Ниже этой эффективности функция части считается потерянной для
-// effective_functions()/function_count() со шрамами.
+// effective_functions()/function_count() со шрамами. Одновременно это пол
+// эффективности живой неотделённой части от шрамов (D-004): сумма шрамов не
+// может опустить часть до нуля или ниже порога — полная потеря функции (0)
+// только у отделённой (ампутация) или разрушенной (некроз) части.
 inline constexpr float kScarFunctionLostEfficiency = 0.2f;
 
 // Диагностика сборки. `ok = false` означает, что план противоречив; тело при
@@ -169,8 +175,9 @@ float scar_severity(const Body& body, const Wound& wound, const ScarRules& rules
 bool add_scar(std::vector<Scar>& scars, BodyPartId part, float severity, WoundType source,
               std::uint8_t tissue_layer);
 
-// Эффективность функций части: 1 - scar_penalty; 0 у отделённой или
-// разрушенной части. Шрам не может сделать часть «разрушенной» сам по себе.
+// Эффективность функций части: max(kScarFunctionLostEfficiency, 1 -
+// scar_penalty); 0 — только у отделённой (ампутация) или разрушенной
+// (некроз) части. Шрам не может сделать часть «разрушенной» сам по себе.
 float part_efficiency(const Body& body, const Health& health, std::span<const Scar> scars,
                       BodyPartId id) noexcept;
 
@@ -193,8 +200,11 @@ int function_count(const Body& body, const Health& health, std::span<const Scar>
 // Как part_destroyed, но часть с потерянной функцией (эффективность ниже
 // lost_efficiency; порог по умолчанию совпадает с kScarFunctionLostEfficiency,
 // т.е. с effective_functions) тоже считается нерабочей. Часть с нулевой
-// эффективностью нерабочая всегда, даже при lost_efficiency == 0. Смерть
-// использует версию без шрамов: сам шрам не убивает.
+// эффективностью нерабочая всегда, даже при lost_efficiency == 0. Живая
+// неотделённая часть от шрамов не опускается ниже
+// kScarFunctionLostEfficiency, поэтому сумма шрамов её не «разрушает»;
+// нулевую эффективность дают только отделение/некроз. Смерть использует
+// версию без шрамов: сам шрам не убивает.
 bool part_destroyed(const Body& body, const Health& health, std::span<const Scar> scars,
                     BodyPartId id, float destroyed_integrity = kLayerDestroyedIntegrity,
                     float lost_efficiency = kScarFunctionLostEfficiency) noexcept;
