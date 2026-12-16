@@ -1,0 +1,22 @@
+id: M47-MED-01
+owner: coder
+milestone: M47
+title: "Медицина: restore очереди лечения, длительность от навыка и владение температурой/лихорадкой"
+goal: "Реализовать по спеке docs/design/m47-health-scars-justice.md (§2.1 B–D, §7 Medical, §10) и решениям D-015/D-004/D-017: TreatmentQueue::restore (care/priority/wound/remaining_s с валидацией) для сохранения очереди, duration_for с множителем (2 - clamp01(doctor_skill01)) и сохранением доли прогресса при смене навыка, медицинское владение temperature_dk только лихорадочным диапазоном [3101, 3120] dK (внешний перегрев не сбрасывается), parity medical::scar_risk ↔ body::leaves_scar; политика доз/кулдаунов/запаса лекарств — в M47-MAIN-HEALTH (main.cpp), модуль её не хранит."
+zone:
+  - "src/entities/medical/**"
+  - "tests/entities/medical/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: ["M47-ARCH-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-MED-01 && cmake --build build/tasks/M47-MED-01 --target entities_medical entities_medical_tests entities_medical_perf -j 2"
+  test: "ctest --test-dir build/tasks/M47-MED-01 -R medical --output-on-failure"
+acceptance:
+  - "§7 Medical: TreatmentQueue::restore восстанавливает задачу с care/priority/wound/remaining_s; после 100 тиков прогресс совпадает с непрерывным прогоном ±1 тик; невалидные care/priority/wound/patient отклоняются"
+  - "§7 Medical: лихорадка/температура: при temperature_dk = 3200 и infection 0.5 1000 тиков medical оставляют температуру 3200 (внешний перегрев не сбрасывается); при 3101 и infection 0.8 температура растёт не выше 3120 dK, после снятия инфекции падает до 3101"
+  - "§7 Medical: duration_for(Bandage, wound, 0.6) для bleeding 0.01 равен 8.4 с (base 6 с × 1.4); skill 0/1 дают 12.0/6.0 с; смена skill сохраняет долю прогресса"
+  - "§7 Medical: parity medical::scar_risk(body, wound).likely == body::leaves_scar(body, wound, rules) на сетке depth_fraction/size_fraction 0..1 с шагом 0.05 и tissue_layer 0..5 + kNoTissueLayer; старые medical-тесты и бюджет medical_perf зелёные"
+report: "AGENTS.md §10"
+state: draft

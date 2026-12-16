@@ -1,0 +1,22 @@
+id: M47-ECON-MARKET-01
+owner: coder
+milestone: M47
+title: "Рынок: один предел спреда, кольцо истории 40 дней и потолок волатильности"
+goal: "Реализовать по спеке docs/design/m47-trade-market.md (§7.2, §4) и решениям D-014/D-016/D-017: зафиксировать один балансовый предел спреда (kMaxSpreadFactor) и kMaxVolatility как потолок возврата/отображения, покрыть переполнение кольца истории kHistoryDays=30 на 40 днях и сохранить старые тесты/перф без ослабления бюджета."
+zone:
+  - "src/economy/market/**"
+  - "tests/economy/market/**"
+contracts:
+  - "include/contracts/economy.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-ECON-MARKET-01 && cmake --build build/tasks/M47-ECON-MARKET-01 --target economy_market economy_market_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-ECON-MARKET-01 -R market --output-on-failure"
+acceptance:
+  - "§7.2: half_spread: при volatility >= (kMaxSpreadFactor-1)/kVolatilitySpreadGain множитель полуспреда равен ровно kMaxSpreadFactor; при vol=0 — 1.0; ask >= bid при любом reputation [-1,1]"
+  - "§7.2: kMaxVolatility задокументирован в market.hpp как потолок возврата volatility() (отображение/защита), а не второй балансовый предел спреда; комментарий и тест фиксируют это"
+  - "§7.2: moving_average/volatility на 40 днях с известным рядом возвращают значения по последним min(days, kHistoryDays) точкам (переполнение кольца kHistoryDays=30 проверено)"
+  - "§7.2: market tests и перф-тест 10k товаров остаются зелёными без ослабления бюджета"
+report: "AGENTS.md §10"
+state: draft

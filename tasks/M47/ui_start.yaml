@@ -1,0 +1,24 @@
+id: M47-UI-START-01
+owner: coder
+milestone: M47
+title: "UI: стартовый экран, prefs, пауза нового старта и передача сложности"
+goal: "Реализовать по спеке docs/design/m47-player-loop-goals.md (§5.1, §7 строки 7, 12, 15–16, 22) и решениям D-006/D-008/D-009: новый godot/ui/start_screen.gd (язык, сложность, сид с валидацией, обучение, Начать/Продолжить/Выход), prefs user://neon_depths_prefs.cfg, toggle_language()/set_language() в main.gd, пауза при новом старте с обучением и старт без паузы при выключенном, вызов start_new_game(seed, difficulty_index)/set_tutorial_enabled, локализация строк main.gd, ошибка загрузки битого сейва, selftest_start.gd. Задача в draft, не запускать пока UI-зону занимает M47-UI-FOLLOWUP."
+zone:
+  - "godot/ui/main.gd"
+  - "godot/ui/start_screen.gd"
+  - "godot/ui/selftest_start.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M47-LOOP-01", "M47-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "cmake -S . -B build/tasks/M47-UI-START-01 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-UI-START-01 --target neon_depths -j 2"
+  test: "bash scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_start.gd"
+acceptance:
+  - "§7.15: новый стартовый экран godot/ui/start_screen.gd показывается до генерации мира: язык, сложность, сид (редактируется цифрами, нечисловой не запускает), обучение вкл/выкл, Начать, Продолжить (неактивна без сейва), Выход; ↑/↓/←/→/Enter/мышь/клик работают, Esc не запускает игру и не закрывает окно"
+  - "§7.16: prefs user://neon_depths_prefs.cfg сохраняет и переживает перезапуск language/tutorial/difficulty/seed; битый или отсутствующий файл даёт значения по умолчанию (ru, обучение вкл, normal, seed 20261213) без ошибки"
+  - "§7.7: новый старт с обучением — игра на паузе (main.gd paused=true), HUD показывает ОБУЧЕНИЕ 1/7 и подсказку Space; обучение выключено (стартовый экран или set_tutorial_enabled(false)): tutorial_enabled=false, tutorial_step=-1, tutorial_done_count=0, игра не на паузе, HUD показывает только строку цели"
+  - "§7.12 (часть start): main.gd передаёт start_new_game(seed, difficulty_index) для Спокойный/Обычный/Суровый как 0/1/2 и set_tutorial_enabled(bool); «Продолжить» вызывает существующий load_demo() и при ошибке остаётся на экране с локализованной строкой ошибки"
+  - "§7.22 (часть start): F9 на стартовом экране переключает ru↔en за один кадр; выбор сохраняется в prefs и применяется при следующем запуске; godot/ui/selftest_start.gd headless rc 0, 0 SCRIPT ERROR"
+report: "AGENTS.md §10"
+state: draft

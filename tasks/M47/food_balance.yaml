@@ -1,0 +1,22 @@
+id: M47-FOOD-01
+owner: coder
+milestone: M47
+title: "Еда: формулы баланса, EMA, ведра fresh/stored и профили культур"
+goal: "Реализовать по спеке docs/design/m47-balance-food-water.md (§2.1, §7 строки 1–4) и решениям D-012/D-019/D-017 модульные функции sim/food: EMA урожая (alpha=0.25, прогрев 3 суток), food_need_units/water_need_units/food_reserve_units/water_reserve_units, аддитивную порчу ведер fresh/stored по единой модели D-019 (spoil_day/FoodStack, double-остаток, ceil) и профили CropKind Grain/Vegetable; контракты не меняются."
+zone:
+  - "src/sim/food/**"
+  - "tests/sim/food/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-FOOD-01 && cmake --build build/tasks/M47-FOOD-01 --target sim_food sim_food_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-FOOD-01 -R food --output-on-failure"
+acceptance:
+  - "§7.1: порча ведра аддитивна по D-019 (spoil_day/FoodStock, spoil_fresh/spoil_remaining double, видимые штуки = ceil остатка): 100 порций stored (срок 180 сут, доля 1/180 в сутки) за 1 сутки теряют 0 целых (остаток 5/9 копится), за 90 — 50, за 180 суточных вызовов — 100 (как один вызов на 180 сут); spoil_ratio_for_shelf_life(1, 14*86400) == 1/14 (±1e-7), (1, 180*86400) == 1/180 (±1e-7), ratio <= 0/NaN/мусорный срок -> 0, ratio >= 1 -> полная порча; 10k порций < 2 мс"
+  - "§7.2: EMA с alpha=0.25 от 100,0,0,0 даёт 25.0, 18.75, 14.06, 10.55 (±0.01); alpha санитизируется в (0,1]; после <3 отсчётов гейт миграции закрыт"
+  - "§7.3: food_need_units(pop=50, herd_feed=2, upkeep=6) == 58; water_need_units(50) == 50; food_reserve_units(50) == 100; water_reserve_units(50) == 50"
+  - "§7.4: профиль Grain (growth_per_day 0.35, harvest 3, shelf 180 суток, bucket stored) и Vegetable (0.50, 3, 14 суток, bucket fresh) различимы; неизвестный/битый kind -> Grain; harvest_crop отдаёт ровно harvest_amount один раз"
+report: "AGENTS.md §10"
+state: draft

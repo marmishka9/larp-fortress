@@ -1,0 +1,23 @@
+id: M47-LOOP-01
+owner: integrator
+milestone: M47
+title: "Петля игрока: цели 10+4, обучение 7 шагов, сложность, локаль и sidecar"
+goal: "Реализовать по спеке docs/design/m47-player-loop-goals.md (§2, §4.1–4.3, §5.5–5.7, §7, §10) и решениям D-006/D-007/D-008/D-009/D-017: цели 10+4 с порогами §4.1, обучение 7 шагов, счётчики sc_player_digs/sc_player_builds/sc_built_tiles/sc_raid_survived, sc_milestones_done/алиасы, ключи get_status §5.7, start_new_game(seed, difficulty_index), set_tutorial_enabled(bool), set_language/get_language/ui_text + загрузка LocaleTable, пресеты сложности §4.2, сохранение целей/обучения/сложности/счётчиков в очередной версии sidecar по D-017 (первый M47-батч получает v14), проверка целей раз в 20 тиков и после rebuild/load, локализованная строка event_log цели."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: false
+reason: "Общая зона src/main.cpp: одновременно выполняется только одна интеграционная задача по main.cpp, поэтому задача не параллелится с другими main-задачами M47."
+checks:
+  build: "cmake -S . -B build/tasks/M47-LOOP-01 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-LOOP-01 -j 2"
+  test: "ctest --test-dir build/tasks/M47-LOOP-01 --output-on-failure && bash scripts/check-godot.sh"
+acceptance:
+  - "§7.1: на свежем старте (normal, seed 20261213) goal_done — 14 false, goal_progress[0..9] ниже goal_target, sc_milestones_done == 0, goal_current_index == 0; ни одна цель не выполнена на тике 0"
+  - "§7.2: порядок и пороги 10 основных целей: work 25 (sc_completed_jobs), shelter 8 (sc_built_tiles), farm 4 (sc_farms), pop25 25 (sc_population), bars 10 (sc_stock_bars), trade 3 (trade_days), families 3 (sc_families), raid 1 (sc_raid_survived), pop50 50, pop100 100; goal_keys/progress/target/done — массивы длины 14, tutorial_* — длины 7"
+  - "§7.3: цели проверяются не реже раза в 20 тиков и сразу после start_new_game/load; при выполнении goal_done[i]=true, goal_progress[i]>=goal_target[i], goal_current_index сдвигается на следующую невыполненную, goal_notice_seq растёт на 1, в event_log добавляется строка цели на активном языке"
+  - "§7.9: save/load round-trip по D-017 сохраняет goal_done[14], tutorial_enabled, tutorial_step, tutorial_done, difficulty и счётчики player_digs/player_builds/built_tiles/completed_jobs; после load sc_milestones_done, goal_current_index и tutorial_step те же; sidecar v1–v13 читаются без ошибок, битый блок отвергает sidecar"
+  - "§7.12: сложности calm/normal/harsh задают старт (food, water, stone, wood, raiders) = (900,1000,400,150,4) / (600,800,300,100,8) / (400,600,200,60,12); проверяется через get_status (sc_food, sc_water, sc_stone, sc_wood, sc_raiders) сразу после start_new_game(seed, d) для d=0,1,2; start_demo(seed) = normal, обучение вкл, без паузы"
+report: "AGENTS.md §10"
+state: draft

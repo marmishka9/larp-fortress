@@ -1,0 +1,23 @@
+id: M47-BODY-01
+owner: coder
+milestone: M47
+title: "Тело: снимки ранений (origins), close_wound, кап шрамов 0.5 и сохранение функций частей"
+goal: "Реализовать по спеке docs/design/m47-health-scars-justice.md (§2.1 A, §7 Body, §10) и решениям D-015/D-004/D-017: BodyState::wound_origins/снимок ранения, close_wound(BodyState&, wound_index) закрывает одну созревшую рану и создаёт шрам по снимку (fallback по текущей геометрии для старых сейвов), кап scar_max_penalty01 = 0.5 в add_scar/scar_penalty (part_efficiency >= 0.5, функции Grip/Movement не теряются от суммы шрамов), heal остаётся совместимой обёрткой и после лечения восстанавливает/сохраняет integrity функций части; 10k-тик перф-лог."
+zone:
+  - "src/entities/body/**"
+  - "tests/entities/body/**"
+contracts:
+  - "include/contracts/entities.hpp"
+depends_on: ["M47-ARCH-01"]
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-BODY-01 && cmake --build build/tasks/M47-BODY-01 --target entities_body entities_body_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-BODY-01 -R body --output-on-failure"
+acceptance:
+  - "§7 Body: после медицинской эрозии глубокой резаной раны (depth 0.8×size части, size 0.4×size части, bleeding остановлен, infection 0.2) вызов close_wound создаёт ровно 1 шрам с part/tissue_layer исходной раны и severity по снимку ранения (не 0), даже если medical обнулил depth/size"
+  - "§7 Body: два глубоких шрама на одной части дают part_efficiency == 0.5 (кап scar_max_penalty01 = 0.5), effective_functions/function_count для Grip и Movement не теряют функцию; эффективность 0 даёт только part_detached/part_destroyed (ампутация/некроз)"
+  - "§7 Body: add_scar и scar_penalty не превышают 0.5: сумма 0.5+0.5+0.5 даёт 0.5, старые ожидания 1.0 обновлены тестом"
+  - "§7 Body: close_wound(BodyState&, wound_index) закрывает ровно одну рану, удаляет её снимок и компактизирует wound_origins; после amputate (добавлена severed-рана) снимки остальных ран не сбрасываются, недостающие помечаются captured=false; heal(BodyState&) при отсутствии снимков (раны из v2–v13) не падает и использует текущую геометрию, повторный heal шрам не удаляет и не уменьшает"
+  - "§7 Body: 1000 тел с открытыми ранами и шрамами — 10 000 тиков укладываются в бюджет docs/PERFORMANCE.md §2 «Раны, кровотечение, медицина» 1.0 мс (лог в evidence)"
+report: "AGENTS.md §10"
+state: draft

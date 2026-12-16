@@ -1,0 +1,23 @@
+id: M47-MAIN-BALANCE
+owner: integrator
+milestone: M47
+title: "Витрина: баланс еды/воды, склад fresh/stored, EMA-гейт, труд и культура"
+goal: "Реализовать по спеке docs/design/m47-balance-food-water.md (§2.1, §7 строки 8–20, §10) и решениям D-012/D-013/D-019/D-017/D-001/D-020: дневной баланс food/water, базу 12/30+20·насосы, склад fresh/stored с аддитивной порчей D-019, EMA урожая/животных (alpha 0.25, прогрев 3 суток) и гейт миграции волной 1200 тиков (2–4, cap 1000) с причинами отказа, труд farmers/herders/covered_livestock (75%, 6 грядок/8 голов), корм/продукцию стада 1:1, содержание культуры только едой из излишка над 2·living с порядком закрытия таверна→храм→искусство и обратимым открытием искусство→храм→таверна (cushion 2×, D-013; без follow-up D-020 — он в M47-MAIN-UPKEEP), сохранение 2 i64 fresh/stored в очередной версии sidecar по D-017 (v13 читается как stored=old/fresh=0), sc_* ключи статуса; стоимость обслуживания станков D-021 не реализуется."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: ["M47-FOOD-01", "M47-ANIMALS-01"]
+parallel_safe: false
+reason: "Общая зона src/main.cpp: одновременно выполняется только одна интеграционная задача по main.cpp, поэтому задача не параллелится с другими main-задачами M47."
+checks:
+  build: "cmake -S . -B build/tasks/M47-MAIN-BALANCE -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-MAIN-BALANCE -j 2"
+  test: "ctest --test-dir build/tasks/M47-MAIN-BALANCE --output-on-failure && bash scripts/check-godot.sh"
+acceptance:
+  - "§7 строки 8–9: seed 20261213, 59 грядок Grain, 40 суток (48000 тиков): pop на 3-и сутки == 20 (EMA warmup), на 20-е в [30,64], на 40-е в [44,64]; starving == 0 на 20-е и 40-е сутки; sc_deaths == 0; sc_food <= 2000; sc_water <= 3000; без грядок за 40 суток sc_food не растёт выше старта 600, starving > 0 хотя бы на одних сутках после 20-х, pop <= 20"
+  - "§7 строки 10–13: волна раз в 1200 тиков 2–4 жителя, при food < 2·future_pop или water < 1·future_pop или числе отсчётов EMA < 3 отклоняется и pop не меняется, причина отказа видна в логе; sc_food_prod_ema = 12 + floor(harvest_ema) + floor(animal_food_ema); spoil_per_day = fresh/14 + stored/180 (дробный); sc_food_need = ceil(future_pop*1) + herd_feed_units + culture_upkeep_units() + ceil(spoil_per_day), значения в get_status совпадают ±1; sc_food == fresh+stored <= 2000, sc_water <= 3000, переполнение растёт в sc_food_wasted/sc_water_wasted и не входит в sc_food_produced/sc_water_produced; порча ведер fresh (1/14) и stored (1/180) по D-019 копит double-остаток, видимые порции = ceil, fresh=100/stored=900 за сутки дают 7+5=12 и sc_food_spoiled += 12, fresh=10 за 14 вызовов теряет все 10, порча до нового прихода суток, после load остаток сброшен (расхождение <=1 порции)"
+  - "§7 строки 14–16: культура — upkeep платится только из излишка над 2·living и только едой (stock=45, living=20, upkeep=6 -> списано 5, закрыта таверна, stock=40, камень не изменился; при stock=60 на следующих сутках таверна открывается, если surplus_after >= 2*3; порядок закрытия таверна→храм→искусство, открытие искусство→храм→таверна по D-013); труд — 59 грядок -> sc_farmers_needed=10, 4 головы -> sc_herders_needed=1, pop=20 (pool 15) -> farmers=10/herders=1/covered=8>=4; 90 грядок -> farmers=15/herders=0, скот не пасётся, sc_herd_feed_per_day == ceil(4*0.5 + 2*0.5) == 3; корм/продукт: 1 корм=1 еда, 1 молоко/яйцо=1 еда, за 10 суток на 4 покрытых головы разница (sc_milk+sc_eggs)-скот-корм в пределах ±1 на голову; недокормленные health01<=0 удаляются из стада"
+  - "§7 строки 17–18: save-блок fresh/stored по D-017 (два i64 0..2000, сумма <= kFoodCap; для первой M47-задачи версия v14, далее текущая+1 на старте); остаток порчи ведер в sidecar не пишется (транзиентный), v13 читается как stored=old sc_food, fresh=0, отрицательные/NaN/>cap отклоняются или клампятся, два save байт-в-байт; после load EMA сбрасывается, 3 суток миграция закрыта, затем гейт снова работает; load не меняет суммарный склад и не повторяет оплату культуры"
+  - "§7 строки 19–20: дневная ветка на 1000 жителей / 500 животных / 59 грядках не превышает 5 мс Debug и не хуже baseline более чем на 5%; 1000 животных tick_day < 2 мс; пустые/битые данные (0 грядок, 0 животных, 0 мест культуры, NaN/отрицательный/+inf upkeep) — без падения, клампы, панели показывают 0 или прочерк; follow-up D-020 (частичный платёж, reopen с резервом, потолки 1000/1e6) и D-021 (стоимость maintenance станков) в этой задаче не реализуются"
+report: "AGENTS.md §10"
+state: draft

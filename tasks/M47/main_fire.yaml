@@ -1,0 +1,23 @@
+id: M47-MAIN-FIRE
+owner: integrator
+milestone: M47
+title: "Витрина: огонь, тушение/поджиг, ожоги, статус/глифы и sidecar огня"
+goal: "Реализовать по спеке docs/design/m47-fire-showcase.md (§7.2, §10.2–10.3) и решениям D-010/D-011/D-017/D-005: подключить FireSystem в src/main.cpp (Wood-only материалы §4.1, wind из WeatherSystem, cooldown_dk_per_s=100, burn_hazard_repeat_ticks=4), designate_rect kind 8/9 (тушить/поджечь, вода 2/6, запрет dig/chop по горящему), молнию в шторм, ожоги WoundType::Burn, get_tile_info/get_status/highlight_scene/glyph_ascii_fallback, журнал с троттлингом 200 тиков, сохранение активных ячеек по D-011 в очередной версии sidecar по D-017 (count<=16384, строгий reject, v1–v13 без блока); include/contracts/** и src/save/** не менять."
+zone:
+  - "src/main.cpp"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: ["M47-FIRE-01"]
+parallel_safe: false
+reason: "Общая зона src/main.cpp: одновременно выполняется только одна интеграционная задача по main.cpp, поэтому задача не параллелится с другими main-задачами M47."
+checks:
+  build: "cmake -S . -B build/tasks/M47-MAIN-FIRE -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-MAIN-FIRE -j 2"
+  test: "ctest --test-dir build/tasks/M47-MAIN-FIRE --output-on-failure && bash scripts/check-godot.sh"
+acceptance:
+  - "§7.2: start_demo(20261213): после каждого тика sc_fire_wind_x == weather_wind_x и sc_fire_wind_y == weather_wind_y (допуск 1e-6); горюч только SiteMaterial::Wood (ignition_k 450 K, fuel 40, burn_rate 5/с, heat 600 dk/s, flammability 0.5), остальные 11 материалов не зажигаются ни ignite, ни от соседа — 0 событий Ignited"
+  - "§7.2: designate_rect(...,9) по прямоугольнику с N деревьями возвращает N, sc_fire_burning == N, io = 'designate ignite: N trees'; без деревьев — 0, 'designate ignite: no targets', вода/склад не меняются; kind 0/1 по горящему не создают заданий и пишут '(burning skipped: K)'; по выгоревшему тайлу поведение прежнее"
+  - "§7.2: одиночное дерево выгорает за 15 ± 3 с (300 ± 60 тиков) с 1 BurnedOut и 1 Collapsed, пустотой (material==0,type==0), sc_fire_burned/collapses; распространение по ветру/штилю (§7.2), дым gas==1/conc>=12/temp>=3332 через 1 с, остывание до комнаты <=60 с (cooldown 100); ожог WoundType::Burn 35 Дж/penetration 0.5 не чаще 200 тиков жителю в тайле или 6-соседстве, sc_fire_burns += 1"
+  - "§7.2: тушение designate_rect(...,8): 2 воды за горящий тайл (тушит сразу, Extinguished, damp==1.0), 6 воды за негорящее дерево (damp==6.0), по не-дереву 0 без списания; нехватка воды/0 целей/вне мира — io-строки 'designate douse: not enough water (need 2, have 1)'/'no targets' без частичного списания; damp>=6 не зажигается и повторный полив пропускается без списания, через 24±2 с damp==0; молния на tick_in_day==0 в Storm с hash(seed_, day)<0.5 в радиусе 24 (Chebyshev)"
+  - "§7.2: get_tile_info (burning/fire_intensity/fire_fuel/smoke/damp/temperature_dk + суффиксы desc 'горит/горячо {T}°C, дым, мокро'), глифы ▲/':'/bg Blue и ASCII-фолбэк '^', sc_fire_* в get_status (на новом мире 0, hotspot=-1), журнал с троттлингом 200 тиков и sc_fire_dropped==0; save-блок огня по D-011 в очередной версии sidecar по D-017 (count<=16384, позиции/fuel, строгий reject битого блока, v13 читается с 0 горящих, 3 дерева round-trip fuel ±0.01, дым после load 0, два save байт-в-байт)"
+report: "AGENTS.md §10"
+state: draft

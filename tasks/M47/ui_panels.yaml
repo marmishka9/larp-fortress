@@ -1,0 +1,22 @@
+id: M47-UI-PANELS-01
+owner: coder
+milestone: M47
+title: "UI: панели O/H, перевод 18 панелей и обновление selftest_panels"
+goal: "Реализовать по спеке docs/design/m47-player-loop-goals.md (§5.3–5.4, §7 строки 18–19, 21–22) и решениям D-006/D-007/D-009: панель O «ЦЕЛИ» (10 основных + 4 дальние вехи, счётчик, подвал сложность/язык), панель H «СПРАВКА» ([ПЕРВЫЕ ШАГИ] 7 шагов, F9 язык, все 18 пар), перевод всех 18 панелей через _t(), обновить selftest_panels (18 панелей, полный чек-лист, 0 кириллицы при en, sample status с новыми ключами, обратная совместимость milestone_*). Задача в draft, не запускать пока UI-зону занимает M47-UI-FOLLOWUP."
+zone:
+  - "godot/ui/panels.gd"
+  - "godot/ui/selftest_panels.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M47-LOOP-01", "M47-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "cmake -S . -B build/tasks/M47-UI-PANELS-01 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-UI-PANELS-01 --target neon_depths -j 2"
+  test: "bash scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_panels.gd"
+acceptance:
+  - "§7.18: панель O показывает 10 основных целей с [x]/[ ]/→ и прогрессом p/t, 4 дальние вехи, счётчик «основные N/10», подвал со сложностью и языком; пустой или короткий status даёт «— (нет данных)» или обрезку по минимальной длине без падения"
+  - "§7.19: панель H: секция [ПЕРВЫЕ ШАГИ] с чек-листом 7 шагов, строка F9 язык, все 18 пар панелей, последняя строка достижима PgDn/End; headless selftest_panels открывает все 18 панелей, body не пуст, последняя строка видна, 0 SCRIPT ERROR"
+  - "§7.21: при locale=en отрисованные строки всех 18 панелей и справки/целей не содержат кириллицы, кроме динамических полей симуляции; перевод через _t() с прочерком при отсутствии ключа"
+  - "§7.22 (часть panels): F9 переключает ru↔en за один кадр: открытая панель, цели и справка перерисовываются без перезапуска; PANEL_ORDER и 18 панелей не расширялись, обратная совместимость milestone_* сохранена"
+report: "AGENTS.md §10"
+state: draft

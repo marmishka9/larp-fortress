@@ -1,0 +1,21 @@
+id: M47-CONTENT-01
+owner: content
+milestone: M47
+title: "Локаль: ключи ru/en для целей, обучения, HUD, стартового экрана и 18 панелей"
+goal: "Реализовать по спеке docs/design/m47-player-loop-goals.md (§5.6, §7 строки 20–24) и решениям D-006/D-007/D-008/D-009/D-014: добавить в locales/ru.json и locales/en.json ключи start.*, hud.*, tutorial.<step>.title|hint (7 шагов), goal.<id>.title|hint (14 целей), help.*, panel.* (18), ui.<panel>.<field> для всех строк 18 панелей/правого меню, common.*; сохранить 262 старых ключа, паритет и порядок ru/en, формы множественного числа; строки T/I/L торговли остаются hardcoded ru (D-009/D-014)."
+zone:
+  - "locales/ru.json"
+  - "locales/en.json"
+contracts: []
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-CONTENT-01 && cmake --build build/tasks/M47-CONTENT-01 --target data_loc_tests data_validate_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-CONTENT-01 -R 'data_loc|data_validate' --output-on-failure && python3 -c 'import json; [json.load(open(f)) for f in (\"locales/ru.json\",\"locales/en.json\")]'"
+acceptance:
+  - "§7.20: locales/ru.json и locales/en.json имеют идентичный набор ключей (0 missing/extra) и одинаковый порядок; все ключи goal.*, tutorial.*, start.*, hud.*, help.*, panel.*, ui.*, common.*, используемые в godot/ui/** и в goal_keys/tutorial_keys, присутствуют в обоих файлах; ctest -R data_loc зелёный"
+  - "§7.23: ru/en ключи множественного числа дают «1 житель / 2 жителя / 5 жителей» через trn; отсутствующий ключ/битый JSON не ломает загрузку (откат en -> ключ)"
+  - "§5.6: неймспейсы start.*, hud.*, tutorial.* (dig/shelter/farm/people/production/trade/defense), goal.* (work/shelter/farm/pop25/bars/trade/families/raid/pop50/pop100/stone500/bars500/pop500/pop1000), help.*, panel.* (18), ui.<panel>.<field>, common.*; старые 262 ключа не удалены и не переименованы, новые дописаны в оба файла в одинаковом порядке"
+  - "§7.20/D-009: ключи для строк панелей T/I/L торговли и динамических строк симуляции не добавляются (панели T/I/L остаются hardcoded ru; перевод динамики — вне рамок M47)"
+report: "AGENTS.md §10"
+state: draft

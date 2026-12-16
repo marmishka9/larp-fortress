@@ -1,0 +1,24 @@
+id: M47-ARCH-01
+owner: architect
+milestone: M47
+title: "Архитектура: заморозка Wound/close_wound, владения temperature_dk и синтетического id жертвы"
+goal: "Закрыть открытые вопросы docs/design/m47-health-scars-justice.md (§9, §10) и D-015/D-004/D-016/D-017 до старта BODY/MED/MAIN: зафиксировать, что Wound остаётся 36 байт, WoundOrigin/BodyState::scars принадлежат body, close_wound(BodyState&, wound_index) — модульный API body, medical владеет temperature_dk только в [3101, 3120] dK, синтетический kColonyStockVictimId = 0x62000000 зарезервирован; при необходимости — ADR/запись в docs/CONTRACTS.md без ломки сигнатур."
+zone:
+  - "include/contracts/**"
+  - "docs/CONTRACTS.md"
+  - "docs/adr/**"
+contracts:
+  - "include/contracts/entities.hpp"
+  - "include/contracts/combat.hpp"
+depends_on: []
+parallel_safe: false
+reason: "Фиксирует модульный API Wound/close_wound и владение temperature_dk до старта M47-BODY-01/M47-MED-01/M47-MAIN-HEALTH; без этого семантика контрактов не заморожена."
+checks:
+  build: "bash scripts/configure-task.sh M47-ARCH-01 && cmake --build build/tasks/M47-ARCH-01 --target contracts entities_body entities_medical sim_justice -j 2"
+  test: "ctest --test-dir build/tasks/M47-ARCH-01 -R 'contracts|body|medical|justice' --output-on-failure"
+acceptance:
+  - "Wound остаётся 36 байт (static_assert не сломан), WoundOrigin/BodyState::scars принадлежат body, а close_wound(BodyState&, wound_index) зафиксирован как модульный API body (не ломает raw-чтение ранений v2–v13)"
+  - "Владение Health::temperature_dk: medical меняет только лихорадочный диапазон [3101, 3120] dK; внешний перегрев >3120 и значения ниже нормы medical не трогает (D-004/D-015)"
+  - "Синтетический kColonyStockVictimId = 0x62000000 и политика sidecar по D-017 (текущая версия + 1 на старте, новые блоки в конец, строгий reject) согласованы; BODY/MED/MAIN могут стартовать без дополнительных правок контрактов"
+report: "AGENTS.md §10"
+state: draft

@@ -1,0 +1,22 @@
+id: M47-UI-HUD-01
+owner: coder
+milestone: M47
+title: "UI: HUD-строка цели/обучения, локализация ascii_view и F9"
+goal: "Реализовать по спеке docs/design/m47-player-loop-goals.md (§5.2, §7 строки 17, 21–22, 25) и решениям D-006/D-009: HUD-строка под картой (обучение/цель/дальше/все цели выполнены, баннер 8 с, после load без баннера), локализацию правого меню/TopBar/StatusLine/BottomLog через _t(), F9 -> _host.toggle_language() (fallback _sim.set_language), layout 80×25 и новый selftest_hud.gd. Задача в draft, не запускать пока UI-зону занимает M47-UI-FOLLOWUP."
+zone:
+  - "godot/ui/ascii_view.gd"
+  - "godot/ui/selftest_hud.gd"
+contracts:
+  - "include/contracts/ui_bridge.hpp"
+depends_on: ["M47-LOOP-01", "M47-CONTENT-01"]
+parallel_safe: true
+checks:
+  build: "cmake -S . -B build/tasks/M47-UI-HUD-01 -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEON_BUILD_GODOT=ON -DNEON_BUILD_TOOLS=OFF && cmake --build build/tasks/M47-UI-HUD-01 --target neon_depths -j 2"
+  test: "bash scripts/check-godot.sh && \"${GODOT_BIN:-godot}\" --headless --path godot -s res://ui/selftest_hud.gd"
+acceptance:
+  - "§7.17: HUD-строка под картой: при активном обучении «ОБУЧЕНИЕ i/7: …», после — «ЦЕЛЬ i/10: … p/t», после 10/10 — «ДАЛЬШЕ: …», после 14 — «ВСЕ ЦЕЛИ ВЫПОЛНЕНЫ · O — цели»; при выполнении цели 8 с показывается «ЦЕЛЬ ВЫПОЛНЕНА: …», после load баннер не проигрывается; на окне 80×25 строка не перекрывает карту/лог/статус и не даёт SCRIPT ERROR"
+  - "§7.21: при locale=en отрисованные строки ascii_view.gd (правое меню, TopBar, StatusLine, HUD-строка, BottomLog chrome) не содержат кириллицы, кроме динамических полей симуляции; перевод через _t()"
+  - "§7.22 (часть ascii): F9 переключает ru↔en за один кадр: правое меню, HUD-строка и статус перерисовываются без перезапуска и без потери состояния мира; вызывается _host.toggle_language() с fallback на _sim.set_language"
+  - "§7.25: цели/обучение/локаль не добавляют к тику > 0.1 мс на 1000 жителей и не выводят упаковку UI за бюджет 1 мс (docs/PERFORMANCE.md §2); headless selftest_hud.gd возвращает rc 0, 0 SCRIPT ERROR"
+report: "AGENTS.md §10"
+state: draft

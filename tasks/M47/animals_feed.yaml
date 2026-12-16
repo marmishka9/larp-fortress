@@ -1,0 +1,22 @@
+id: M47-ANIMALS-01
+owner: coder
+milestone: M47
+title: "Животные: fed_today, продукция при кормлении, покрытие пастухами и корм стада"
+goal: "Реализовать по спеке docs/design/m47-balance-food-water.md (§7 строки 5–7, §2.1 «Труд», «Корм стада») и решениям D-012/D-013/D-001: Animal::fed_today (feed выставляет, tick_day сбрасывает после выдачи), продукцию только для tame && fed_today && hunger01 < 0.8 && health01 > 0.3, herd_feed_units_per_day, покрытие стада пастухами (covered_livestock = min(livestock, herders*8), собаки не входят), graze/pasture01 и отзыв загона без регрессий D-001."
+zone:
+  - "src/sim/animals/**"
+  - "tests/sim/animals/**"
+contracts:
+  - "include/contracts/sim.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-ANIMALS-01 && cmake --build build/tasks/M47-ANIMALS-01 --target sim_animals sim_animals_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-ANIMALS-01 -R animals --output-on-failure"
+acceptance:
+  - "§7.5: молоко/яйца даёт только tame && fed_today && hunger01 < 0.8 && health01 > 0.3; feed() выставляет fed_today, tick_day сбрасывает после выдачи; без кормления продукции 0"
+  - "§7.6: herd_feed_units_per_day: 4 покрытых скота + 2 собаки -> ceil(0.4 + 1.0) == 2; 4 непокрытых -> ceil(2.0) == 2; пустое стадо -> 0; NaN/отрицательные доли -> 0"
+  - "§7.7: graze(0.8) на скоте даёт net +0.05 голода/сутки (0.25 - 0.25*0.8); собака/волк/не-скот не пасутся; AnimalPen вне границ обнуляет pasture01 (D-001)"
+  - "D-013: покрытие пастухами — covered_livestock = min(livestock, herders*8), собаки не входят; пасётся, плодится и даёт продукцию только покрытый скот, непокрытый ест 0.5/голову/сутки и не даёт молоко/яйца"
+report: "AGENTS.md §10"
+state: draft

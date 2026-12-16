@@ -1,0 +1,23 @@
+id: M47-FIRE-01
+owner: coder
+milestone: M47
+title: "Огонь: остывание, список hot_, O(1) индексы и перф 10k+16384"
+goal: "Реализовать по спеке docs/design/m47-fire-showcase.md (§7.1, §10.2) и решениям D-010/D-011/D-005/D-017: FireOptions::cooldown_dk_per_s (default 0) и max_hot_tiles (16384), список hot_/hot_tiles(), остывание прогретых тайлов к kRoomTemperatureDk, O(1) доступ к damp_/hot_/tile_fuel_ без линейных поисков в горячем пути, ранний выход пустого шага до ensure_grid и бенч 10k горящих + 16384 damp + 16384 hot + 16384 tile_fuel; include/contracts/world.hpp не трогать."
+zone:
+  - "src/world/fire/**"
+  - "tests/world/fire/**"
+contracts:
+  - "include/contracts/world.hpp"
+depends_on: []
+parallel_safe: true
+checks:
+  build: "bash scripts/configure-task.sh M47-FIRE-01 && cmake --build build/tasks/M47-FIRE-01 --target world_fire world_fire_tests -j 2"
+  test: "ctest --test-dir build/tasks/M47-FIRE-01 -R fire --output-on-failure"
+acceptance:
+  - "§7.1: Остывание: FireOptions::cooldown_dk_per_s (default 0) и max_hot_tiles (16384); при cooldown 100 dk/s тайл после BurnedOut/Extinguished и прогретые соседи возвращаются к kRoomTemperatureDk не позже 60 шагов 1 Гц после последнего события; при cooldown_dk_per_s = 0 все тесты M9/M46 проходят без изменения ожиданий"
+  - "§7.1: hot_tiles() <= max_hot_tiles; при переполнении список не растёт; active_tiles() и hot_tiles() не учитывают мёртвые ячейки после douse() вне шага; доступ к damp_/hot_/tile_fuel_ в горячем пути O(1) без бинарного поиска в цикле соседей"
+  - "§7.1: Пустой шаг (0 ячеек, 0 мокрости, 0 рассеиваемого дыма) не выделяет index_ (память FireSystem не растёт до первого ignite/douse), ticks() при этом растёт как раньше"
+  - "§7.1: Бенч world_fire: 10k горящих + 16 384 мокрых (damp_) + 16 384 горячих (hot_) + 16 384 переопределений топлива (tile_fuel_) — p95 <= 1.0 мс в Release и <= 10 мс в Debug; лог бенча в tasks/evidence/"
+  - "§7.1: Очередь событий: 10k горящих тайлов, 600 шагов, burn_hazard_repeat_ticks = 4 — dropped_events() == 0, счётчики Ignited == BurnedOut == Collapsed == 10000; регрессия douse_then_ignite_same_tile: после douse() тайл можно снова поджечь без tick() до конца шага, без force мокрый тайл не зажигается"
+report: "AGENTS.md §10"
+state: draft
