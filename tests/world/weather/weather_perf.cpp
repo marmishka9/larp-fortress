@@ -29,7 +29,7 @@ double millis(Clock::duration duration) {
 int main() {
   constexpr std::uint64_t kTicks = 10'000;
   constexpr int kRuns = 3;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 50.0;
 #else
   constexpr double kBudgetMs = 5.0; // acceptance: 10k тиков < 5 мс Debug

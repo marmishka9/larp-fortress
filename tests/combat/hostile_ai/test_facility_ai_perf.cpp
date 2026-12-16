@@ -78,7 +78,7 @@ TEST_CASE("combat_hostile_ai: 100 facilities x 100 ticks under budget",
   std::printf("[combat_hostile_ai] %zu facilities x %zu ticks: %.3f ms\n", kFacilities, kTicks,
               elapsed_ms);
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   CHECK(elapsed_ms < 40.0);
 #else
   CHECK(elapsed_ms < 10.0);

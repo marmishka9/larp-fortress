@@ -446,7 +446,7 @@ TEST_CASE("world_weather: 10k ticks fit the Debug budget", "[world_weather]") {
   const auto end = std::chrono::steady_clock::now();
   const double elapsed_ms = std::chrono::duration<double, std::milli>(end - start).count();
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
   constexpr double kBudgetMs = 50.0;
 #else

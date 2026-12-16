@@ -263,7 +263,7 @@ TEST_CASE("sim_relations: M30 100k social events under 20 ms in Debug", "[sim_re
   const auto elapsed =
       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   REQUIRE(elapsed < 100.0);
 #else
   REQUIRE(elapsed < 20.0);

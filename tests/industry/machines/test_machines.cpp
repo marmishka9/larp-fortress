@@ -870,7 +870,7 @@ TEST_CASE("industry_machines: 1000 machines are maintained inside the budget",
 
   // M43-MACHINES-02: обслуживание 1000 станков укладывается в 5 мс Release
   // (в Debug запас 10 мс, под санитайзерами — 50 мс).
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 50.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 5.0;
@@ -1153,7 +1153,7 @@ TEST_CASE("industry_machines: 1000 machines run 100 ticks inside the tick budget
   std::printf("industry_machines: %d machines, p95 tick = %.3f ms\n", kMachines, p95_ms);
 
   // M6-MACHINES-02: 1000 станков укладываются в 2 мс на тик даже в Debug.
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kP95BudgetMs = 20.0;
 #else
   constexpr double kP95BudgetMs = 2.0;

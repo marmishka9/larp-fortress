@@ -526,7 +526,7 @@ TEST_CASE("treatment queue: 1000 casualties drain within budget", "[entities][me
       samples[0], samples[1], samples[2], best_ms);
 
   // Задача: < 1 мс Debug. ASan замедляет в разы, для него бюджет отдельный.
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 10.0;
 #else
   constexpr double kBudgetMs = 1.0;

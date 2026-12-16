@@ -397,7 +397,7 @@ TEST_CASE("perf_1000: 1000 residents x 1000 ticks p95 within budget", "[perf][pe
   REQUIRE(resident_bytes(residents) == bytes_first_run);
 
   // --- бюджет -------------------------------------------------------------
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 30.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 2.0;
@@ -454,7 +454,7 @@ TEST_CASE("perf_1000: 1000 couples + 1000 children tick_day within budget",
   REQUIRE(family.memory_bytes() == bytes_before);
 
   // Бюджет family.hpp: tick_day() для 1000 пар + 1000 детей < 1 мс Debug.
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMsPerDay = 8.0;
 #else
   constexpr double kBudgetMsPerDay = 1.0;

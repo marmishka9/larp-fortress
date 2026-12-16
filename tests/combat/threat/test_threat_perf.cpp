@@ -145,7 +145,7 @@ TEST_CASE("combat_threat: 1000 raid calculations stay under 1 ms in Debug",
   CHECK(tier_sum > 0);
   CHECK(plan_units > 0);
   CHECK(tier_ms < 1.0);
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   CHECK(plan_ms < 5.0);
 #else
   CHECK(plan_ms < 1.0);

@@ -359,5 +359,9 @@ TEST_CASE("core_rng: 1M stream draws in under 5 ms", "[core_rng][perf]") {
     }
   }
 
+#if defined(TSAN_ENABLED) || defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  REQUIRE(best_ms < 100.0);
+#else
   REQUIRE(best_ms < 5.0);
+#endif
 }

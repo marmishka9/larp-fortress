@@ -270,7 +270,7 @@ TEST_CASE("render_glyph: 20000 glyphs fit the CPU budget", "[render_glyph]") {
   // docs/ARCHITECTURE.md §11 and the M3-RENDER-02 acceptance criterion: 20k
   // glyphs under 4 ms on the CPU. Best-of-5 keeps one-off scheduling noise out;
   // the budget is the same for Debug and Release.
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kGlyphBudgetMs = 20.0;
 #else
   constexpr double kGlyphBudgetMs = 4.0;

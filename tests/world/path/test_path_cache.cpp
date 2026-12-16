@@ -410,13 +410,14 @@ TEST_CASE("world_path_cache: 1000 cached requests over 128 tiles stay under 3 ms
     REQUIRE(result.points.size() == static_cast<std::size_t>(120 - 4 * i));
   }
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   // Sanitizers slow every copy down by an order of magnitude.
   constexpr double kBudgetMs = 100.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 3.0;
 #else
-  constexpr double kBudgetMs = 5.0; // Debug-запас на -O0
+  // Debug-запас на -O0 и шум общего CI (на Linux-раннере бывало 7.5 мс).
+  constexpr double kBudgetMs = 12.0;
 #endif
   REQUIRE(elapsed.count() < kBudgetMs);
 }

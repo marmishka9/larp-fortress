@@ -102,7 +102,7 @@ TEST_CASE("schedule: 1000 residents x 1440 minutes within Debug budget", "[sched
   std::printf("sim_schedule perf: %zu residents x 1440 minutes, best = %.3f ms (fill_day)\n",
               kResidents, best_ms);
 
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   // Санитайзеры замедляют в несколько раз: бюджеты в ASan ослаблены.
   constexpr double kBudgetMs = 20.0;
 #else
@@ -153,7 +153,7 @@ TEST_CASE("schedule: 1000 residents seasonal priority fill within Debug budget",
   std::printf("sim_schedule perf: %zu residents seasonal+priority, best = %.3f ms (fill_day)\n",
               kResidents, best_ms);
 
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 20.0;
 #else
   constexpr double kBudgetMs = 2.0;
@@ -213,7 +213,7 @@ TEST_CASE("schedule: 1000 residents assigned shifts seasonal priority fill withi
       "sim_schedule perf: %zu residents assign_shift(5 blocks), best = %.3f ms (fill_day)\n",
       kResidents, best_ms);
 
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 20.0;
 #else
   constexpr double kBudgetMs = 2.0;
@@ -275,7 +275,7 @@ TEST_CASE("schedule: 1000 residents 24-block worst case within Debug budget", "[
   std::printf("sim_schedule perf: %zu residents 24 blocks worst case, best = %.3f ms (fill_day)\n",
               kResidents, best_ms);
 
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 20.0;
 #else
   constexpr double kBudgetMs = 2.0;

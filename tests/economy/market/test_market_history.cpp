@@ -244,7 +244,7 @@ TEST_CASE("economy_market: 10k goods daily update fits the budget", "[economy_ma
   std::printf("economy_market: %zu goods, %.4f ms/day (best of %d, budget check below)\n", kGoods,
               per_day_ms, kRuns);
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
   constexpr double kBudgetMsPerDay = 20.0;
 #elif defined(NDEBUG)

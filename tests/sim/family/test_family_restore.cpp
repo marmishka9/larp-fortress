@@ -295,7 +295,7 @@ TEST_CASE("sim_family: 1000 marriages and 1000 children restore under Debug budg
   // Загрузка — не горячий путь: под ASan 1000 браков + 1000 детей стоят
   // ~3.6 мс, поэтому бюджет санитайзера ослаблен; в обычной Debug-сборке
   // держим 2 мс (на разгруженной машине ~1.1 мс).
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 8.0;
 #else
   // На разгруженной машине ~1.1 мс; на общем CI-раннере бывает 2.5 мс,

@@ -305,7 +305,7 @@ TEST_CASE("world_fire: 10k burning tiles with wind and smoke fit 5 ms in Debug",
   const double avg_ms = sum / static_cast<double>(samples.size());
   const double p95_ms = samples[static_cast<std::size_t>(samples.size() * 95 / 100)];
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
   constexpr double kBudgetMs = 100.0;
 #elif defined(NDEBUG)

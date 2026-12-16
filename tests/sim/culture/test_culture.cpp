@@ -879,7 +879,7 @@ TEST_CASE("sim_culture: all 1000 venues x 1000 days stay under budget", "[sim_cu
   // 1000 мест × 1000 дней — дневной бюджет. Best-of-5; под ASan всё в разы
   // дороже, поэтому бюджет санитайзера отдельный; Debug — 8 мс с запасом на
   // нагруженный CI.
-#if defined(ASAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(TSAN_ENABLED)
   // На общем CI под ASan лучший из 5 прогонов доходит до ~20.2 мс — 30 мс
   // оставляет запас на шум раннера.
   constexpr double kBudgetMs = 30.0;

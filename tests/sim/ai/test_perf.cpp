@@ -130,7 +130,7 @@ TEST_CASE("sim_ai: 1000 residents decide within 1 ms", "[sim_ai][perf]") {
   // строже по числу решений, но без refresh_jobs в цикле.
   constexpr std::size_t kResidents = 1000;
   constexpr std::size_t kPasses = 1000;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMsPerPass = 10.0;
 #else
   constexpr double kBudgetMsPerPass = 1.0;

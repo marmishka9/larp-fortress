@@ -347,7 +347,7 @@ TEST_CASE("world_radiation: 10k tiles with doses fit the 5 ms Debug budget", "[w
   const double avg_ms = sum / static_cast<double>(samples.size());
   const double p95_ms = samples[static_cast<std::size_t>(samples.size() * 95 / 100)];
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 100.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 2.0;

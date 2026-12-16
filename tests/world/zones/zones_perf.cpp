@@ -63,7 +63,7 @@ int main() {
   constexpr std::uint32_t kZones = 1000;
   constexpr std::uint32_t kQueries = 10'000;
   constexpr int kRuns = 3;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMs = 50.0;
 #elif defined(NDEBUG)
   constexpr double kBudgetMs = 5.0; // acceptance: < 5 мс Release
@@ -175,7 +175,7 @@ int main() {
   }
 
   constexpr std::uint32_t kReserveOps = 10'000;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kReserveBudgetMs = 20.0;
 #elif defined(NDEBUG)
   constexpr double kReserveBudgetMs = 1.0;

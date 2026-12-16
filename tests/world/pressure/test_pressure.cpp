@@ -473,7 +473,7 @@ TEST_CASE("world_pressure: 40k active tiles fit the 10 Hz budget", "[world_press
   const double avg_ms = sum / static_cast<double>(samples.size());
   const double p95_ms = samples[static_cast<std::size_t>(samples.size() * 95 / 100)];
 
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   // Санитайзеры замедляют код в разы: бюджет проверяется в обычной сборке.
   constexpr double kBudgetMs = 100.0;
 #elif defined(NDEBUG)

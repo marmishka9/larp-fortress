@@ -355,5 +355,9 @@ TEST_CASE("TaskPool: 1000 submissions under 1 ms of overhead", "[core][tasks][po
   pool.wait_all();
 
   REQUIRE(counter.calls.load(std::memory_order_relaxed) == kTasks);
+#if defined(TSAN_ENABLED) || defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  REQUIRE(elapsed_ms < 50.0);
+#else
   REQUIRE(elapsed_ms < 1.0);
+#endif
 }

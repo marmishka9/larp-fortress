@@ -46,7 +46,7 @@ bool graph_schedule_scenario() {
   constexpr std::size_t kCaravans = 1000;
   constexpr int kWarmupDays = 10;
   constexpr int kDays = 200;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMsPerDay = 20.0; // sanitizers: бюджет ослаблен
 #else
   constexpr double kBudgetMsPerDay = 2.0;
@@ -108,7 +108,7 @@ int main() {
   constexpr std::size_t kCaravans = 1000;
   constexpr int kWarmupDays = 20;
   constexpr int kDays = 200;
-#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED) || defined(TSAN_ENABLED)
   constexpr double kBudgetMsPerDay = 4.0; // sanitizers: бюджет ослаблен
 #elif defined(NDEBUG)
   constexpr double kBudgetMsPerDay = 0.2;
