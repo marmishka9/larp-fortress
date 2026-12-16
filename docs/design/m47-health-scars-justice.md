@@ -5,7 +5,7 @@
 - status: accepted
 - author: designer
 - date: 2026-12-16
-- decisions: `D-015`, `D-016` (единый источник краж), `D-017` (политика sidecar), `D-022` (шаг лихорадки 1 dK/тик при 20 Гц) — accepted; опирается на `D-003`, `D-004`, `D-005`; новые числа меняются только новой записью D-023+
+- decisions: `D-015`, `D-016` (единый источник краж), `D-017` (политика sidecar), `D-022` (шаг лихорадки 1 dK/тик при 20 Гц), `D-024` (doc-fix/уточнения после ревью) — accepted; опирается на `D-003`, `D-004`, `D-005`; новые числа меняются только новой записью D-024+
 - related tasks: `M47-ARCH-01`, `M47-BODY-01`, `M47-MED-01`, `M47-MAIN-01`, `M47-UI-01`, `M47-TEST-01` (YAML-задачи нарезаются оркестратором; часть follow-up уже в `tasks/M47/`; нарезка — §10)
 
 Спека — вход для задач новых механик. Кодер не начинает новую механику без
@@ -73,12 +73,19 @@ justice-дела и очередь лечения в save v14.
   считается по `WoundOrigin`, а не по текущей геометрии; при отсутствии
   снимка (`captured == false`, старый сейв) — по текущей геометрии, как
   раньше. `heal(BodyState&)` остаётся совместимой обёрткой для тестов.
+  Постcondition при `true`: рана удалена из `health.wounds`, индексы ран
+  > `wound_index` сдвигаются на −1 — вызывающий не делает `++i` после `true`
+  (или обходит с конца). `healed_layer_integrity = 1.0` (D-024) восстанавливает
+  integrity слоёв `0..origin_layer` закрытой раны до 1.0; `part_detached`/
+  `part_destroyed` не оживают.
 - **Порядок в `step_health`.** После `medical_system_.tick(...)` главный цикл
   проходит раны жителя и вызывает `close_wound` для «созревших» ран (условия
   выше). Медицинский тик больше не является единственным «закрывателем»:
   тело закрывает рану и создаёт шрам. `close_wound` компактизирует
   `wound_origins`; если medical добавил severed-рану ампутацией, origins
-  дополняются `captured=false`, а не сбрасываются все.
+  дополняются `captured=false`, а не сбрасываются все. Для v14 origins
+  собираются по `health.wounds` с подстановкой `captured=false` для ран без
+  снимка (внешний severed-push), чтобы выполнялось `origin_count == wounds.size()`.
 - **Кап шрамов.** `kScarMaxPenalty = 0.5`: сумма `severity` одного шрама и
   `scar_penalty(part)` капается в 0.5, поэтому `part_efficiency >= 0.5` и
   функции части **никогда не теряются от суммы шрамов** (`0.5 >=
@@ -115,7 +122,8 @@ justice-дела и очередь лечения в save v14.
 - **Врач и время.** В витрине один абстрактный врач с
   `doctor_skill01 = 0.6` (у `Resident` нет `SkillSystem`; это
   задокументированный кноб, а не скрытая константа). `TreatmentQueue::tick`
-  вызывается раз в тик с `dt = 1/20 с` и `doctor_skill01`; пока в колонии
+  вызывается раз в тик с `dt = 1/20 с`, `doctor_skill01` и `now = clock_.tick`
+  (M47-MAIN-HEALTH, D-024); пока в колонии
   нет живых, очередь не тикает (`living_count() == 0`). Время =
   `base_duration(care, wound) × (2 - clamp01(doctor_skill01))`: при 0.6
   множитель 1.4 (бинт на bleeding 0.01: 4 × 1.5 × 1.4 = 8.4 с = 168 тиков).
@@ -128,10 +136,14 @@ justice-дела и очередь лечения в save v14.
   получает `TreatmentQueue::restore(...)` (восстановление прогресса).
   После load указатели снова привязаны к `resident_vitals_`; невалидные
   записи отклоняют sidecar.
-- **API-уточнения.** `care`/очередь — модульный API; сигнатурные уточнения
-  follow-up-батча (`TreatmentQueue::tick` третий параметр `now`, в `main` не
-  передаётся; `daily_bonus` снят `const` ради `booked_daily_mood_`) —
-  совместимые детали без смены чисел/acceptance, см. D-023.
+- **API-уточнения.** `care`/очередь — модульный API; `TreatmentQueue::tick`
+  принимает третий параметр `now`, и в витрине `main` обязан передавать
+  `now = clock_.tick` (M47-MAIN-HEALTH, D-024), иначе `Wound::created_tick`
+  ампутации = 0; `daily_bonus` снят `const` ради `booked_daily_mood_` —
+  совместимые детали без смены чисел/acceptance, см. D-023/D-024. `restore`
+  отвергает `remaining_s > duration_for(care, wound, doctor_skill01) + 1e-3`
+  и `!(duration > 0)`: смена кноба `doctor_skill01` между save/load
+  инвалидирует незавершённые задачи и отвергает sidecar целиком (D-017).
 
 #### C. Лекарства: доза, кулдаун, расход предмета
 
@@ -312,6 +324,7 @@ justice-дела и очередь лечения в save v14.
 | `scar_severity_floor` / `min_severity` | 0..1 | `0.35` / `0.05` | шрам-царапина или невидимый шрам | те же |
 | `heal_max_infection` / `min_bleeding` | 0..1 / 0..1 | `0.5` / `1e-4` | heal до остановки крови/при сепсисе; вечное `deferred` | `src/entities/body/health_system.hpp` |
 | `closed_wound_size_m` | 0..1 м | `1e-5` м | закрытие раны до/после медицинской эрозии (время лечения) | `src/entities/medical/medical_system.hpp` |
+| `healed_layer_integrity` | 0..1 | `1.0` | 1.0 — закрытая рана восстанавливает integrity слоёв `0..origin_layer` (detached/destroyed не оживают); 0 — старая семантика «рубец = остаточный ущерб», слои копят урон | `src/entities/body/health_system.hpp` |
 | `doctor_skill01` | 0..1 | `0.6` | 0 → множитель 2.0 (лечение вдвое дольше), 1 → 1.0; NaN → 2.0 | `src/main.cpp` |
 | `queue_reprioritize_ticks` | 0..1200 | `200` | 0 — приоритеты не обновляются до ручного изменения; слишком часто — лишняя сортировка | `src/main.cpp` |
 | `queue_max_saved_tasks` | 0..256 | `256` | >256 reject сейва; меньше — потеря активных задач при save | `src/main.cpp`, `src/entities/medical/treatment_queue.hpp` |
@@ -410,7 +423,7 @@ justice-дела и очередь лечения в save v14.
 - "После медицинской эрозии глубокой резаной раны (depth 0.8×size части, size 0.4×size части, bleeding остановлен, infection 0.2) вызов `close_wound` создаёт ровно 1 шрам с part/tissue_layer исходной раны и severity по снимку ранения (не 0), даже если medical обнулил depth/size"
 - "Два глубоких шрама на одной части: `part_efficiency` == 0.5 (кап `scar_max_penalty01 = 0.5`), `effective_functions`/`function_count` для Grip и Movement не теряют функцию; эффективность 0 даёт только `part_detached`/`part_destroyed` (ампутация/некроз)"
 - "`add_scar` и `scar_penalty` не превышают 0.5: сумма 0.5+0.5+0.5 даёт 0.5, старые ожидания 1.0 обновлены тестом"
-- "`close_wound(BodyState&, wound_index)` закрывает ровно одну рану, удаляет её снимок и компактизирует `wound_origins`; после `amputate` (добавлена severed-рана) снимки остальных ран не сбрасываются, недостающие помечаются `captured=false`"
+- "`close_wound(BodyState&, wound_index)` закрывает ровно одну рану, удаляет её снимок и компактизирует `wound_origins`; при `true` индексы ран > `wound_index` сдвигаются на −1; `healed_layer_integrity = 1.0` восстанавливает integrity слоёв `0..origin_layer` закрытой раны, `part_detached`/`part_destroyed` не оживают (D-024); после `amputate` (добавлена severed-рана) снимки остальных ран не сбрасываются, недостающие в v14 пишутся как `captured=false`"
 - "`heal(BodyState&)` при отсутствии снимков (раны из v2–v13) не падает и использует текущую геометрию; повторный `heal` шрам не удаляет и не уменьшает"
 - "1000 тел с открытыми ранами и шрамами: 10 000 тиков укладываются в бюджет `docs/PERFORMANCE.md` §2 «Раны, кровотечение, медицина» 1.0 мс (лог в evidence)"
 
@@ -526,4 +539,4 @@ sidecar; v14 — ориентир), `D-022` (явный шаг лихорадк�
 `fever_fall_per_s = 20`), опора на `D-003`/`D-004`/`D-005`. Спека и решения
 `D-015`/`D-016`/`D-017`/`D-022` приняты (accepted); YAML-задачи нарезаются
 оркестратором, часть follow-up уже в `tasks/M47/`; новые числа меняются
-только новой записью D-023+.
+только новой записью D-024+.
