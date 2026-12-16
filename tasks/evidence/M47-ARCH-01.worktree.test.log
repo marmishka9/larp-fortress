@@ -2,47 +2,29 @@ task: M47-ARCH-01
 check: test
 command: ctest --test-dir build/tasks/M47-ARCH-01 -R 'contracts|body|medical|justice' --output-on-failure
 cwd: /Users/dupper/Projects/neon-depths
-date: 2026-12-16T22:10:18
-rc: 8
+date: 2026-12-16T22:11:11
+rc: 0
 
 ## output (tail 40)
-/Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Development/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Release/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Release/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Debug/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Debug/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/MinSizeRel/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/MinSizeRel/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/RelWithDebInfo/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/RelWithDebInfo/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Deployment/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Deployment/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Development/neon_tests
-Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/Development/neon_tests
-Unable to find executable: /Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01/bin/neon_tests
-1/5 Test  #1: contracts ........................***Not Run   0.00 sec
+Test project /Users/dupper/Projects/neon-depths/build/tasks/M47-ARCH-01
+    Start  1: contracts
+1/5 Test  #1: contracts ........................   Passed    0.43 sec
     Start 25: entities_body
-2/5 Test #25: entities_body ....................   Passed   26.78 sec
+2/5 Test #25: entities_body ....................   Passed   14.31 sec
     Start 26: medical
-3/5 Test #26: medical ..........................   Passed    0.46 sec
+3/5 Test #26: medical ..........................   Passed    0.02 sec
     Start 27: medical_perf
-4/5 Test #27: medical_perf .....................   Passed    0.83 sec
+4/5 Test #27: medical_perf .....................   Passed    0.40 sec
     Start 58: justice
-5/5 Test #58: justice ..........................   Passed    0.49 sec
+5/5 Test #58: justice ..........................   Passed    0.04 sec
 
-80% tests passed, 1 tests failed out of 5
+100% tests passed out of 5
 
 Label Time Summary:
-contracts    =   0.00 sec*proc (1 test)
-entities     =  28.07 sec*proc (3 tests)
-perf         =   0.83 sec*proc (1 test)
-sim          =   0.49 sec*proc (1 test)
-unit         =  27.73 sec*proc (4 tests)
+contracts    =   0.43 sec*proc (1 test)
+entities     =  14.73 sec*proc (3 tests)
+perf         =   0.40 sec*proc (1 test)
+sim          =   0.04 sec*proc (1 test)
+unit         =  14.81 sec*proc (4 tests)
 
-Total Test time (real) =  28.60 sec
-
-The following tests FAILED:
-	  1 - contracts (Not Run)                               contracts unit
-Errors while running CTest
+Total Test time (real) =  15.24 sec

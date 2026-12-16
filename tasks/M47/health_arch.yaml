@@ -14,7 +14,7 @@ depends_on: []
 parallel_safe: false
 reason: "Фиксирует модульный API Wound/close_wound и владение temperature_dk до старта M47-BODY-01/M47-MED-01/M47-MAIN-HEALTH; без этого семантика контрактов не заморожена."
 checks:
-  build: "bash scripts/configure-task.sh M47-ARCH-01 && cmake --build build/tasks/M47-ARCH-01 --target contracts entities_body entities_body_tests entities_medical entities_medical_tests entities_medical_perf sim_justice sim_justice_tests -j 2"
+  build: "bash scripts/configure-task.sh M47-ARCH-01 && cmake --build build/tasks/M47-ARCH-01 --target contracts neon_tests entities_body entities_body_tests entities_medical entities_medical_tests entities_medical_perf sim_justice sim_justice_tests -j 2"
   test: "ctest --test-dir build/tasks/M47-ARCH-01 -R 'contracts|body|medical|justice' --output-on-failure"
 acceptance:
   - "Wound остаётся 36 байт (static_assert не сломан), WoundOrigin/BodyState::scars принадлежат body, а close_wound(BodyState&, wound_index) зафиксирован как модульный API body (не ломает raw-чтение ранений v2–v13)"
