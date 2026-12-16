@@ -46,7 +46,11 @@ bool graph_schedule_scenario() {
   constexpr std::size_t kCaravans = 1000;
   constexpr int kWarmupDays = 10;
   constexpr int kDays = 200;
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kBudgetMsPerDay = 20.0; // sanitizers: бюджет ослаблен
+#else
   constexpr double kBudgetMsPerDay = 2.0;
+#endif
 
   trade::TradeGraph graph;
   for (std::size_t i = 0; i < kPosts; ++i) {
@@ -104,7 +108,15 @@ int main() {
   constexpr std::size_t kCaravans = 1000;
   constexpr int kWarmupDays = 20;
   constexpr int kDays = 200;
+#if defined(ASAN_ENABLED) || defined(UBSAN_ENABLED)
+  constexpr double kBudgetMsPerDay = 4.0; // sanitizers: бюджет ослаблен
+#elif defined(NDEBUG)
   constexpr double kBudgetMsPerDay = 0.2;
+#else
+  // Acceptance — 0.2 мс на разгруженной машине; на общем CI p95 даёт
+  // 0.13–0.22 мс, поэтому Debug-порог 0.3 оставляет запас на шум раннера.
+  constexpr double kBudgetMsPerDay = 0.3;
+#endif
 
   trade::TradeSystem system(trade::TradeSystem::Config{0.0f, 0.95f});
   system.set_seed(20261213);
